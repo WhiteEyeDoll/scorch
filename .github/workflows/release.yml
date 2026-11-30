@@ -40,7 +40,7 @@ jobs:
             echo "Tag $TAG is not on the default branch $DEFAULT_BRANCH." >&2
             exit 1
           fi
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           # Keep in step with CI_UV_VERSION in ci.yml.
           version: "0.13.8"

@@ -75,13 +75,13 @@ The CLI has one escape hatch. Typer vendors Click as the private `typer._click` 
 
 ### Versions, release names, and tags
 
-The version lives only in `pyproject.toml` (`uv version --bump minor` changes it). Each minor release also has a volcano name in [`src/scorch/cli/release.py`](../src/scorch/cli/release.py), shown by `scorch --version` (`scorch 0.1.0 (Surtsey)`). Patch releases keep their minor release's name. A version without a name fails the test suite, so bumping the minor version means adding the next volcano in the same change.
+The version lives only in `pyproject.toml` (`uv version --bump minor` changes it). Each minor release also has a volcano name in [`src/scorch/cli/release.py`](../src/scorch/cli/release.py), shown by `scorch --version` (`scorch v0.1.1 (Surtsey)`). Patch releases keep their minor release's name. A version without a name fails the test suite, so bumping the minor version means adding the next volcano in the same change.
 
 Pushing a tag `vVERSION` runs the [release workflow](../.github/workflows/release.yml). A read-only job first refuses a tag that is not on the default branch, differs from the project version, names a version without a release name, or names one whose [changelog](../CHANGELOG.md) entry is missing or still says "unreleased". The workflow then reruns every CI job on the tagged commit, without restoring a cache. Its last job downloads the archives, refuses any file that does not match the digests the `build` job recorded, since the jobs that checked the archives ran project code, and attests their build provenance. It then creates a **draft** GitHub release titled `Scorch vVERSION (Name)` with the wheel, the source archive, a `SHA256SUMS` file of those digests, and generated notes. Only that last job may write to the repository or sign an attestation, and it checks out nothing and runs no project code. Nothing is published: a maintainer reviews the draft and publishes it after the signoff below. [Verify a release](packaging.md#verify-a-release) shows how a user checks the attestation.
 
 A passing release check is **not** approval to publish. Before a release:
 
-- Replace "unreleased" in the version's changelog heading, such as `## v0.1.0 (Surtsey), unreleased`, with the release date; the release workflow refuses the tag until then.
+- Replace "unreleased" in the version's changelog heading, such as `## v0.1.1 (Surtsey), unreleased`, with the release date; the release workflow refuses the tag until then.
 - Commit the release and rerun the check from a clean checkout.
 - Review the tracked files and the reachable Git history for credentials and personal or machine-specific data.
 - Verify the release URLs and the installation instructions.

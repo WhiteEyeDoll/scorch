@@ -26,8 +26,8 @@ def test_names_belong_to_minor_releases(given, expected):
 
 
 def test_description_names_the_release_only_when_it_has_one():
-    assert describe("0.1.0") == "scorch 0.1.0 (Surtsey)"
-    assert describe("9.9.0") == "scorch 9.9.0"
+    assert describe("0.1.0") == "scorch v0.1.0 (Surtsey)"
+    assert describe("9.9.0") == "scorch v9.9.0"
 
 
 def test_each_volcano_names_one_minor_release():

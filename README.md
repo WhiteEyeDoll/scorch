@@ -50,10 +50,10 @@ Scorch needs Python 3.14 or newer. The recommended install uses [uv](https://doc
 uv tool install --python 3.14 git+https://github.com/WhiteEyeDoll/scorch.git
 
 # Tagged version
-uv tool install --python 3.14 git+https://github.com/WhiteEyeDoll/scorch.git@v0.1.0
+uv tool install --python 3.14 git+https://github.com/WhiteEyeDoll/scorch.git@v0.1.1
 
 # Prebuilt wheel from a GitHub release, without Git
-uv tool install --python 3.14 https://github.com/WhiteEyeDoll/scorch/releases/download/v0.1.0/scorch-0.1.0-py3-none-any.whl
+uv tool install --python 3.14 https://github.com/WhiteEyeDoll/scorch/releases/download/v0.1.1/scorch-0.1.1-py3-none-any.whl
 
 scorch --version
 ```

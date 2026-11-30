@@ -202,9 +202,10 @@ def _on_course(
 ) -> bool:
     """Whether a budgeted read looks like finishing within its budget.
 
-    Slack returns history newest first, so the pages read cover the window
-    from its newest end down to the oldest row received. At that rate the
-    whole window takes ``pages_read`` times the window over the part covered.
+    Slack returns history newest first (docs/providers/slack/behaviour.md),
+    so the pages read cover the window from its newest end down to the oldest
+    row received. At that rate the whole window takes ``pages_read`` times
+    the window over the part covered.
     A window whose bounds are open, or a page without rows, says nothing.
     This decides only what a read costs, never what it finds: what a read
     given up did not settle is read another way.

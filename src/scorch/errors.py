@@ -1,0 +1,225 @@
+import re
+from typing import Annotated, ClassVar, Literal
+
+from pydantic import AfterValidator
+
+from scorch.models import Record
+from scorch.values import Choice, DisplayText, readable
+
+_SAFE_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
+def safe_code(value: object) -> str:
+    """An error code fit for output, or ``unknown_error``; never raises.
+
+    Codes come from services and reach reports; anything that is not a short
+    lowercase identifier may carry other data, so it is replaced.
+    """
+    if isinstance(value, str) and _SAFE_CODE.fullmatch(value):
+        return value
+    return "unknown_error"
+
+
+# A record's error code: anything that is not a short code-shaped string
+# becomes unknown_error, so the record is safe to print.
+SafeCode = Annotated[str, AfterValidator(safe_code)]
+
+
+class ChatError(Exception):
+    """A chat operation failure with a message safe for user-facing output."""
+
+
+class RefusedInputError(ChatError):
+    """A refusal of the run's inputs or setup before any request.
+
+    An unknown provider or malformed credentials, for example. Its message
+    never includes raw credentials.
+    """
+
+
+# What a change does to an item. A definitive refusal names the one it permits
+# as the fallback: redact after a refused deletion, or delete after a refused edit.
+type ChangeKind = Literal["redact", "delete"]
+_CHANGE_KINDS = Choice[ChangeKind](ChangeKind)
+
+# What a failure says about the request. "refused": a definitive refusal of
+# this one item, which changed nothing, and the run continues. "stopped": the
+# run ends. "uncertain": a change was sent but no answer confirmed or refused
+# it, so it may have happened; the run ends, and the change is never sent again.
+type FailureOutcome = Literal["refused", "stopped", "uncertain"]
+_OUTCOMES = Choice[FailureOutcome](FailureOutcome)
+
+
+def _outcome(value: object) -> FailureOutcome:
+    # Any other value may hide a change that happened.
+    return _OUTCOMES.find(value) or "uncertain"
+
+
+def _fallback(value: object, outcome: FailureOutcome) -> ChangeKind | None:
+    # Only a definitive refusal can permit a fallback operation, and only one
+    # a change can be: redaction after a refused deletion, or deletion after a
+    # refused edit. Any other value permits none.
+    return _CHANGE_KINDS.find(value) if outcome == "refused" else None
+
+
+def _reason(message: object) -> str | None:
+    # The provider's own safe words for what went wrong, when it gave any
+    # that a person can read: a blank or multi-line message is not one, and
+    # leaves the reason out rather than failing the failure's record.
+    if not isinstance(message, str):
+        return None
+    return readable(message.strip().rstrip(".").strip())
+
+
+# What a failure asks of the person running Scorch, in terms no provider owns,
+# so a caller can advise them without knowing any provider's codes.
+type FailureMeaning = Literal[
+    # A sign-in or renewal was refused or did not finish.
+    "sign_in_failed",
+    # Credentials that renew expired during the run; the next run renews them
+    # before it starts.
+    "expired_during_run",
+    # The provider's app, its permissions, or its settings must change.
+    "setup_required",
+    # The local address a browser sign-in returns to cannot be used.
+    "callback_unavailable",
+    # The request needs a date range.
+    "dates_required",
+    # The request needs credentials from an app sign-in.
+    "app_sign_in_required",
+    # The credentials act as another account than the one the run is for.
+    "other_account",
+    # A sign-in returned another account than the one being signed in.
+    "sign_in_other_account",
+]
+_MEANINGS = Choice[FailureMeaning](FailureMeaning)
+
+# Failure codes that mean the same for every provider, so a report, a guide,
+# or a script reads them alike whichever service a run used. A provider raises
+# them with its own message, in its platform's words, and adds codes of its
+# own for what only its platform has.
+type CommonCode = Literal[
+    # Transport: a request that failed without an answer, which the engine
+    # also records for a change that failed in a way no provider classified;
+    # an unexpected HTTP status; an answer that could not be read; or a rate
+    # limit that asked for longer than Scorch waits.
+    "request_failed",
+    "http_error",
+    "invalid_response",
+    "ratelimited",
+    # Listings that do not add up: pages beyond Scorch's limit, a repeated
+    # page or item, inconsistent paging, a listing that changed between its
+    # pages, or one the service said is incomplete.
+    "pagination_limit",
+    "repeated_cursor",
+    "repeated_message",
+    "repeated_file",
+    "invalid_pagination",
+    "listing_changed",
+    "incomplete_listing",
+    # Channel resolution: no channel or several for a name, a set or pattern
+    # that matched none, or channels resolved for another account.
+    "channel_not_found",
+    "ambiguous_channel",
+    "selector_no_matches",
+    "channel_identity_mismatch",
+    # Checks right before a change: a file shared somewhere new, or an item
+    # that is no longer one Scorch may change.
+    "file_changed",
+    "file_not_deletable",
+    "message_not_changeable",
+]
+
+
+class ProviderError(ChatError):
+    """A normalized operation error. Unknown or ambiguous outcomes stop cleanup.
+
+    An optional message must already be safe for user-facing output; providers
+    must never pass raw SDK errors, response text, or credentials here.
+
+    ``outcome`` says whether the run continues and whether a change may have
+    happened; only a ``refused`` item may name a ``fallback``. ``meaning``
+    says what the failure asks of the user, when the provider can tell;
+    ``code`` stays the provider's own.
+    """
+
+    # The meaning an error of this class has when none is given.
+    default_meaning: ClassVar[FailureMeaning | None] = None
+
+    def __init__(
+        self,
+        code: str,
+        *,
+        outcome: FailureOutcome = "stopped",
+        fallback: ChangeKind | None = None,
+        message: str | None = None,
+        meaning: FailureMeaning | None = None,
+    ):
+        self.code = safe_code(code)
+        if meaning is None:
+            meaning = self.default_meaning
+        # Any other value is no meaning a caller could act on.
+        self.meaning = _MEANINGS.find(meaning)
+        self.reason = _reason(message)
+        self.outcome: FailureOutcome = _outcome(outcome)
+        self.fallback = _fallback(fallback, self.outcome)
+        # Built from the sanitized parts only, so the text is as safe to show
+        # as the record a failure becomes.
+        super().__init__(
+            f"{self.reason} ({self.code})."
+            if self.reason
+            else f"The provider reported {self.code}."
+        )
+
+
+class Classification(Record):
+    """What a ``ProviderError`` says about a failure, read back safely.
+
+    Its attributes are plain, so a provider may change them after raising, or
+    never set them, as a subclass that skips ``__init__`` does. Each is read
+    with the rule ``ProviderError`` applies when it is built: the code made
+    safe, an unknown outcome uncertain, a fallback only for a refusal and
+    only one a change can be, a meaning only when it is one, and a reason only
+    when a person can read it.
+    """
+
+    code: SafeCode
+    outcome: FailureOutcome
+    fallback: ChangeKind | None = None
+    meaning: FailureMeaning | None = None
+    reason: DisplayText | None = None
+
+
+def classification(error: ProviderError) -> Classification | None:
+    """``error``'s classification, or None when its attributes cannot be read."""
+    try:
+        code, outcome, fallback, meaning, reason = (
+            error.code,
+            error.outcome,
+            error.fallback,
+            error.meaning,
+            error.reason,
+        )
+    except Exception:  # noqa: BLE001 - Sanitization boundary: a provider's attributes may raise private errors.
+        return None
+    checked = _outcome(outcome)
+    return Classification(
+        code=safe_code(code),
+        outcome=checked,
+        fallback=_fallback(fallback, checked),
+        meaning=_MEANINGS.find(meaning),
+        reason=readable(reason),
+    )
+
+
+class AuthenticationError(ProviderError):
+    """The provider refused the credentials themselves: invalid, expired, or revoked.
+
+    Signing in again may help; nothing about the request was at fault.
+    """
+
+    default_meaning = "sign_in_failed"
+
+
+class BrowserUnavailableError(RefusedInputError):
+    """No browser could be opened for sign-in on this machine."""

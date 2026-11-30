@@ -1,0 +1,11 @@
+# Allowlist: the image needs only the package sources and their lockfile, so
+# nothing else from the checkout (caches, environments, local configuration)
+# can reach the build context. Podman reads this file; Docker does not, and
+# the image still holds only what the Containerfile copies.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src/
+src/**/__pycache__

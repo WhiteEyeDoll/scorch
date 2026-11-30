@@ -1,0 +1,272 @@
+"""The one boundary between a command's failures and what its user sees.
+
+``guarded`` runs a command's work; anything it raises becomes one coded error
+report through ``failure_of``, the only mapping from exceptions to codes and
+messages. The code depends on the error's type and the provider's code, and on
+whether a change may already have happened, never on the command or the step
+the error surfaced in. An unexpected error is named only by its type, because
+its text can carry credentials or private data.
+"""
+
+import asyncio
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
+from typing import NoReturn
+
+import typer
+from rich.text import Text
+
+from scorch.cleanup import PlanIdentityError
+from scorch.cli import console as consoles
+from scorch.cli.codes import EXIT_STATUS, CliError, ErrorCode
+from scorch.cli.console import escape_controls
+from scorch.cli.debug import trace_unexpected
+from scorch.cli.invocation import CliOptions
+from scorch.cli.output import emit_json
+from scorch.cli.reports import CodedMessage, ErrorDocument
+from scorch.cli.wording import SIGN_IN_AGAIN, sentence
+from scorch.errors import (
+    ChatError,
+    FailureMeaning,
+    ProviderError,
+    RefusedInputError,
+    classification,
+)
+from scorch.models import Record
+
+
+class Failure(CodedMessage):
+    """A sanitized failure, as reports and error documents print it.
+
+    It differs from a report's other coded messages, such as limitations, only
+    in its code: one of the CLI's error codes, so it has an exit status.
+    """
+
+    code: ErrorCode
+
+
+# What ends a command without being an error of its own.
+CANCELLATIONS = (typer.Abort, KeyboardInterrupt, asyncio.CancelledError)
+
+# The report's error when closing the provider fails after the outcomes were
+# recorded; the outcomes stay correct.
+CONNECTION_CLOSE_FAILED = Failure(
+    code="connection_close_failed",
+    message="Closing the connection failed or was interrupted after execution; "
+    "known outcomes are preserved.",
+)
+
+
+class Activity(Record):
+    """What a command was doing, in the words its failures use."""
+
+    # The start of "<label> failed: <cause>", such as "Message cleanup".
+    label: str
+    # What a cancellation before any change says was left unchanged.
+    cancelled_message: str
+
+
+class _Advice(Record):
+    """The CLI code of a provider's code, and what the user can do about it."""
+
+    code: ErrorCode
+    hint: str | None = None
+
+
+_SIGN_IN_AGAIN = sentence(SIGN_IN_AGAIN)
+_SETUP_PROBLEM = _Advice(code="invalid_configuration", hint=_SIGN_IN_AGAIN)
+# The CLI code and advice for each meaning a provider can give a failure;
+# providers never name commands or options. A failure without a meaning is
+# service_failed.
+_ADVICE: Mapping[FailureMeaning, _Advice] = MappingProxyType(
+    {
+        "sign_in_failed": _Advice(code="authentication_failed", hint=_SIGN_IN_AGAIN),
+        # Every command renews such credentials before it starts.
+        "expired_during_run": _Advice(
+            code="authentication_failed",
+            hint="Run the command again; it renews the credentials first.",
+        ),
+        "setup_required": _SETUP_PROBLEM,
+        "callback_unavailable": _Advice(
+            code="invalid_configuration",
+            hint=(
+                "Free the port, or register another localhost redirect URI in the "
+                "app, then run 'scorch auth' again."
+            ),
+        ),
+        "dates_required": _Advice(
+            code="invalid_configuration",
+            hint="Pass --older-than, --after, or --before.",
+        ),
+        "app_sign_in_required": _Advice(
+            code="invalid_configuration",
+            hint="Run 'scorch auth' to sign in with an app.",
+        ),
+        "other_account": _Advice(code="identity_mismatch"),
+        "sign_in_other_account": _Advice(code="identity_mismatch", hint=_SIGN_IN_AGAIN),
+    }
+)
+_SERVICE_FAILED = _Advice(code="service_failed")
+
+
+def _advice_for(error: ProviderError) -> _Advice:
+    # The attributes are plain, so they are read through classification():
+    # one that cannot be read, or a value a provider set afterwards, is no
+    # meaning the CLI knows.
+    classified = classification(error)
+    meaning = None if classified is None else classified.meaning
+    return _SERVICE_FAILED if meaning is None else _ADVICE[meaning]
+
+
+def _failed_message(error: ChatError, activity: Activity) -> str:
+    """``<label> failed: <the error's safe text>``, with its provider hint."""
+    hint = _advice_for(error).hint if isinstance(error, ProviderError) else None
+    message = f"{activity.label} failed: {error}"
+    return message if hint is None else f"{message} {hint}"
+
+
+def _unexpected(error: BaseException, activity: Activity) -> str:
+    return (
+        f"{activity.label} failed due to an unexpected error "
+        f"({type(error).__qualname__})."
+    )
+
+
+def provider_code(error: ProviderError) -> str | None:
+    """The provider's own code for ``error``, None when it cannot be read."""
+    classified = classification(error)
+    return None if classified is None else classified.code
+
+
+def _provider_code(error: BaseException) -> str | None:
+    if isinstance(error, ProviderError):
+        return provider_code(error)
+    return error.provider_code if isinstance(error, CliError) else None
+
+
+def coded_failure(error: CliError | RefusedInputError) -> Failure:
+    """The report of an error that names its code, or of refused inputs."""
+    if isinstance(error, CliError):
+        return Failure(
+            code=error.code, message=str(error), provider_code=error.provider_code
+        )
+    return Failure(code="invalid_configuration", message=str(error))
+
+
+def _incomplete(error: BaseException, activity: Activity, changed_noun: str) -> Failure:
+    """A failure after the first change: some changes may have completed."""
+    match error:
+        case _ if isinstance(error, CANCELLATIONS):
+            message = f"{activity.label} was interrupted while applying."
+        case ChatError():
+            message = _failed_message(error, activity)
+        case _:
+            message = _unexpected(error, activity)
+    return Failure(
+        code="apply_incomplete",
+        message=(
+            f"{message} Some {changed_noun} may already have completed; their outcomes "
+            "are unknown."
+        ),
+        provider_code=_provider_code(error),
+    )
+
+
+def failure_of(
+    error: BaseException, activity: Activity, *, changed_noun: str | None = None
+) -> Failure:
+    """The coded report of ``error``.
+
+    ``changed_noun`` names what may already have been changed once the first change
+    began, such as "deletions"; every failure is then ``apply_incomplete``.
+    """
+    if changed_noun is not None:
+        return _incomplete(error, activity, changed_noun)
+    match error:
+        case _ if isinstance(error, CANCELLATIONS):
+            return Failure(code="cancelled", message=activity.cancelled_message)
+        case CliError() | RefusedInputError():
+            return coded_failure(error)
+        case ProviderError():
+            return Failure(
+                code=_advice_for(error).code,
+                message=_failed_message(error, activity),
+                provider_code=provider_code(error),
+            )
+        case PlanIdentityError():
+            return Failure(
+                code="identity_mismatch", message=_failed_message(error, activity)
+            )
+        case ChatError():
+            # The engine's own refusals, before any request: what was asked
+            # cannot be done with this provider or selection.
+            return Failure(
+                code="refused_before_change", message=_failed_message(error, activity)
+            )
+        case _:
+            return Failure(
+                code="unexpected_error", message=_unexpected(error, activity)
+            )
+
+
+def trace_if_unexpected(error: BaseException) -> None:
+    """Trace where ``error`` happened, under --debug, when Scorch has no code
+    for it: it is neither a ``ChatError`` nor a cancellation."""
+    if not isinstance(error, (ChatError, *CANCELLATIONS)):
+        trace_unexpected(error)
+
+
+def report_error(
+    invocation: CliOptions,
+    code: ErrorCode,
+    message: str,
+    *,
+    provider_code: str | None = None,
+) -> NoReturn:
+    """Report a safe message under ``code`` and exit with the code's status.
+
+    ``provider_code`` is the provider's own error code, for JSON readers.
+    """
+    report_failure(
+        invocation,
+        Failure(code=code, message=message, provider_code=provider_code),
+    )
+
+
+def report_failure(invocation: CliOptions, failure: Failure) -> NoReturn:
+    """Print ``failure`` and exit with its code's status."""
+    if invocation.output_format == "json":
+        emit_json(ErrorDocument(error=failure))
+    else:
+        consoles.error_console.print(Text(escape_controls(failure.message)))
+    raise typer.Exit(EXIT_STATUS[failure.code]) from None
+
+
+def _unchanged() -> str | None:
+    return None
+
+
+def guarded[T](
+    invocation: CliOptions,
+    activity: Activity,
+    work: Callable[[], T],
+    *,
+    changed_noun: Callable[[], str | None] = _unchanged,
+) -> T:
+    """Run ``work``; report anything it raises, except ``typer.Exit``, and exit.
+
+    ``changed_noun`` says, when a failure arrives, what may already have been
+    changed: None until the first change begins.
+    """
+    try:
+        return work()
+    except typer.Exit, SystemExit:
+        raise
+    # Sanitization boundary: provider, resource, and SDK errors can carry
+    # credentials or private data; only failure_of's text is printed. Any
+    # BaseException counts: a misbehaving provider may raise one mid-change.
+    except BaseException as error:  # noqa: BLE001
+        trace_if_unexpected(error)
+        report_failure(
+            invocation, failure_of(error, activity, changed_noun=changed_noun())
+        )

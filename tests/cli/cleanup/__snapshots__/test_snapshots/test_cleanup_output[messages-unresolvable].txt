@@ -1,0 +1,5 @@
+exit code: 1
+--- stdout ---
+--- stderr ---
+Discovering eligible messages…
+Message cleanup failed: The provider reported channel_not_found.

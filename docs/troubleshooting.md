@@ -1,0 +1,94 @@
+# Troubleshooting
+
+[README](../README.md) · [Configuration](configuration.md) · [CLI reference](cli.md) · [Providers](providers/README.md)
+
+Scorch stops rather than guess. Each failure names an error code; when the provider gave a more specific one, the message and the JSON `provider_code` carry it too, and the provider's own troubleshooting guide, listed under [providers](providers/README.md), explains it. Every command also exits with a status: `0` for success, `1` when something failed or was stopped, `2` when the command, options, or configuration were wrong. The [CLI reference](cli.md#errors-and-exit-codes) lists every error code.
+
+## Setup and sign-in
+
+| What you see                                                              | What to do                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Configuration file not found` or `No matching workspace`                 | Run `scorch --provider PROVIDER --workspace NAME auth` to add the workspace, or pass the `--config-dir` you used before. Options for Scorch itself go before the command.                                                    |
+| `Multiple workspaces match`                                               | Add both `--provider PROVIDER` and `--workspace NAME`; `scorch config --list` lists the saved ones.                                                                                                                         |
+| `No saved credentials`                                                    | Run `scorch --workspace NAME auth` (or `auth --manual`).                                                                                                                                                                   |
+| `is an option for scorch itself`, `Unknown option`, `Unknown command`     | Options for Scorch itself (`--workspace`, `--provider`, `--config-dir`, `--output-format`, `--timeout`, `--theme`, `--no-colour`, `--debug`, `--debug-file`) go before the command: `scorch --workspace work messages`. Run `scorch --help` or `scorch COMMAND --help` for the rest. |
+| `Credential entry requires an interactive terminal`, `Interactive configuration requires a terminal` | Run `auth` in a terminal, not in JSON mode; `auth --check` works anywhere. For `config`, pass `--non-interactive` with the flags instead.                                                    |
+| `request_failed`: the service could not be reached, the connection was lost, or a request did not answer | A network problem, not a credential one. Check the connection or a proxy setting, and raise `--timeout` for a slow link. If it happened while changing items, preview again before retrying: a lost answer can follow a change the service already made. |
+| `The credentials file can be read or changed by other users`, `The credentials file belongs to another user` | Run `chmod 600` on `credentials.yaml` in your configuration directory, and make sure your own account owns it. If other people could read it, sign in again so the exposed credentials are replaced. |
+| `The configuration directory`, `The configuration`, or `The pins file` followed by `can be changed by other users` or `belongs to another user` | Run `chmod go-w` on the directory or file the message names, and make sure your own account owns it; others may still read `config.yaml` and `pins.yaml`. For a directory another user owns, pass `--config-dir` with one of your own. |
+| `Reading the OS keychain failed; nothing was changed` | The keychain service did not answer. Run the command again; if it keeps failing, restart the keychain service or sign out and back in. Scorch never treats this as missing credentials, so nothing was replaced or deleted. |
+| The OS keychain `is locked or refused access`                              | Unlock the keychain, or allow Scorch access when asked, and run the command again; signing in again cannot help, and Scorch refuses to sign in or move credentials while the keychain is locked, so nothing is lost. For scheduled runs, keep the workspace's credentials in the file store: run `scorch --workspace NAME config --credential-store file` while the keychain is unlocked. |
+| The OS keychain is `unavailable`                                          | You are on a machine without a keychain (for example over SSH). Run `scorch --workspace NAME config --credential-store file`, then `auth`, or sign in where the keychain is available.                                   |
+| `No credentials for this workspace in the OS keychain`                     | The entry `credentials.yaml` names is gone: usually a copy of this directory signed in again and replaced the entry both shared. Run `scorch --workspace NAME auth` here. See [sharing the directory](configuration.md#sharing-and-copying-the-directory). |
+| `The OS keychain entry for this workspace is malformed`                    | Run `scorch --workspace NAME auth` to save the credentials again.                                                                                                                                                          |
+| `identity_mismatch`                                                       | The saved credential now signs in as a different user or workspace than the one recorded at sign-in. If that is intended, run `auth --reset` to record the new account; a plain `auth` refuses to switch accounts.        |
+| `stale_pins`                                                              | `pins.yaml` no longer matches: a pinned entry was removed from the saved lists, or the credentials now sign in to another workspace. Run `scorch --workspace NAME pin` to review and update the pins.                      |
+| Unexpected `scorch` after installing                                      | Run `command -v scorch` to see which executable the shell picks, and reinstall in the intended environment. For uv tools, `uv tool update-shell` adds the directory to your PATH.                                           |
+
+## Choosing channels
+
+| What you see                                                    | What to do                                                                                                                                                         |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Explicit inclusions are required`                              | The workspace has no saved inclusions. Run `config`, pass `--include`, or for files use `--orphaned`.                                                           |
+| `channel_not_found`, `ambiguous_channel`                        | No visible channel, or more than one, has that name. Check the spelling, or use the channel's ID from the service. `pin` stores IDs for you. |
+| `selector_no_matches`                                           | A set or pattern in `include` matched no channel. Check it against the provider's syntax: `scorch --provider PROVIDER messages --help`. |
+
+## Stops before any change
+
+Nothing was changed when one of these stops a run.
+
+| Code                                                        | Meaning                                                                                                                                                       | What to do                                                                                                      |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `incomplete_listing`, `invalid_pagination`, `listing_changed` | The service returned a listing whose pages do not add up, changed between its pages, or said it is incomplete. A service's search can be inconsistent for a while after deletions; the provider's guide says for how long. | Wait a minute and run again, or narrow the channels or dates. |
+| `pagination_limit`                                          | A listing ran past Scorch's page limit, so it could not be read to the end. | Narrow the dates or the channels. |
+| `repeated_cursor`, `repeated_message`, `repeated_file`, `invalid_response`, `http_error` | The service repeated a page or an item, answered with something Scorch could not read, or with an unexpected HTTP status. | Run again; if it persists, report the code (never the data). |
+| `channel_identity_mismatch` (an `identity_mismatch` error)  | The credential now acts as another account or workspace than the one that resolved the channels in this run, or than the one a listing was asked for. | Check which credential the workspace uses, then run again. |
+| `confirmation_required`                                     | JSON output, or a run without a terminal, cannot ask you to type `DELETE`. Checked before signing in.                                                         | Add `--no-confirm` to an unattended command, after reviewing a preview.                                         |
+| `plan_too_large`                                            | A change was requested and more items qualified than the cap set with `--max-messages`, `--max-files`, or `--max-reactions`. A preview only records the cap. | Review the preview; raise the cap or narrow the scope deliberately.                                             |
+| `refused_before_change`                                     | Scorch refused before any change: the provider cannot do what the command asks, the provider returned no channels, or the plan failed its checks before the first change. | Run a fresh preview. If the channels are the problem, check the saved lists with `config --show`.            |
+| `unexpected_error`                                          | Something failed that Scorch has no code for; the message names only the type of the error, never its text.                                                  | Run again; if it persists, report the command and the type name.                                                |
+
+`history_limited` in a plan is not a stop: the service hid older history, and the plan covers only what it shows.
+
+## Failures during a change
+
+While a run changes items, each refusal is recorded against its item in the result's `failures`.
+
+- **The run continues** after a definitive refusal that left the item unchanged, such as a workspace's time limit for deleting or editing, or `file_changed`, a file shared somewhere new since the preview, which is not deleted. With `--redact-on-failure`, Scorch redacts a message whose deletion was refused that way; with `--delete-on-failure`, it deletes a message whose edit was refused that way.
+- **Already gone is not a failure:** an item the service reports missing counts under already gone.
+- **Every other refusal stops the run** after recording it, for example a missing permission, an exhausted rate limit (`ratelimited`), or a refused sign-in. Workspace rules decide what you may delete or edit; Scorch cannot override them.
+- **An uncertain failure** (`uncertain: true` in JSON) means the request was sent but never confirmed or refused: `interrupted` (Ctrl-C or a cancellation cut the request short), `request_failed` (also recorded when the provider's error could not be read), and similar. The run stops, and the item may already have changed.
+- **`invalid_delete_outcome` and `invalid_redaction_outcome`** are uncertain too: the provider answered a deletion or a redaction with something that is none of its outcomes. Scorch counts nothing for the item and stops; the answer points to a defect in the provider.
+
+The codes above mean the same for every provider; each provider's troubleshooting guide, listed under [providers](providers/README.md), adds its own and says which of them mean which.
+
+`ratelimited` means the service kept limiting the requests. Scorch waits as the service asks, within bounds the provider sets (Slack's: at most three times per request and at most 60 seconds each), and stops after that, or at once when the service asks for a longer wait or gives none it can read. Run again later; items already deleted are then reported as already gone.
+
+## After a stopped run
+
+A run can stop in the middle: you pressed Ctrl-C, the network failed, the service refused a request, or a rate limit ran out. Scorch then prints what it knows and exits with status `1`.
+
+1. Read the result. `Deleted` (`Removed` for reactions), `Redacted`, `Already gone`, and `Failed` are counts of outcomes Scorch saw. Items it never reached are not listed as failed.
+2. Treat an uncertain failure as unknown. The result warns about requests with an unknown outcome, and Scorch never sends such a request again.
+3. Fix the cause if there is one: sign in again, add a permission, wait for the service's search to settle.
+4. Run a fresh preview before deleting again. Messages that are already gone are reported as such and cost nothing.
+
+There is no undo and no rollback. A successful run does not prove that no copy exists elsewhere: exports, retention systems, and other people's quotes are outside Scorch's reach.
+
+### A second Ctrl-C, or `connection_close_failed`
+
+Ctrl-C stops the run and reports the known outcomes. A second Ctrl-C is handled the same way, but one that lands while Scorch is shutting down can cut the report short, so check the exit status as well. If the report cannot list the outcomes, it says that some changes may already have completed. A failure while Scorch closes its connection afterwards adds an `error` with code `connection_close_failed` to the report, and exits with status `1`; the outcomes it lists are still correct. `stopped: true` appears only when items were left unattempted, so a run that reached every item shows its normal result and a warning about the connection. Check the service directly if the report is incomplete.
+
+## Where things are
+
+| Item                              | Location                                                                                      |
+| --------------------------------- | --------------------------------------------------------------------------------------------- |
+| Configuration                     | `config.yaml` in `~/.config/scorch/` (or `$XDG_CONFIG_HOME/scorch/`), unless you pass `--config-dir` |
+| Credentials                       | `credentials.yaml` in the same directory, holding them or naming their OS keychain entry       |
+| Pins                              | `pins.yaml` in the same directory                                                              |
+| Reports                           | The result goes to standard output (in JSON mode, the one JSON document); plans awaiting confirmation, prompts, progress, and errors go to standard error |
+| Test data created for development | `.cache/test-data/` in a source checkout                                                        |
+
+Scorch keeps no logs of its own. If you keep table output from `--verbose`, remember that it contains message text; JSON reports never do.
+
+For a bug report, run the command again with `--debug`, or with `--debug-file PATH` in JSON mode or under a timer, and attach the trace: it names each request, its status and time, and where an unexpected error happened, and holds no credentials, content, names, or IDs ([debug trace](cli.md#debug-trace)). A run that seems stuck shows there whether requests are still being answered, or waiting out rate limits.

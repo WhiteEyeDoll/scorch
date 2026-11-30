@@ -1,0 +1,5 @@
+{
+  "name": "scorch",
+  "build": { "dockerfile": "Containerfile" },
+  "postCreateCommand": ["uv", "sync", "--locked"],
+}

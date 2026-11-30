@@ -1,0 +1,25 @@
+exit code: 0
+--- stdout ---
+{
+  "version": 1,
+  "mode": "preview",
+  "subject": "files",
+  "provider": "fake",
+  "identity": {
+    "user_id": "me",
+    "workspace_id": "ws"
+  },
+  "files_scope": "orphaned",
+  "channels": [],
+  "eligible": 1,
+  "oldest": "2023-11-14T22:13:20+00:00",
+  "newest": "2023-11-14T22:13:20+00:00",
+  "limitations": [
+    {
+      "code": "unreported_shares",
+      "message": "Some shares are not reported; deleting a file removes it from them too"
+    }
+  ],
+  "duration_seconds": 0.0
+}
+--- stderr ---

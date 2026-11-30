@@ -1,0 +1,37 @@
+exit code: 0
+--- stdout ---
+
+✓ Cleanup result ───────────────────────────────────────────────────────────────────────────────────
+
+Deleted 1 · Redacted 1 · Already gone 0 · Failed 0
+Processed 2 of 2 eligible
+Time taken: 0.00 seconds
+--- stderr ---
+Discovering eligible messages…
+
+╭─ 🔥 SCORCH · Redaction plan with deletion fallback ──────────────────────────────────────────────╮
+│                                                                                                  │
+│  Configuration  fake/work                                                                        │
+│  Workspace      team · ws                                                                        │
+│  User           alice · me                                                                       │
+│                                                                                                  │
+│  Dates          All dates                                                                        │
+│  Include        room/general                                                                     │
+│                 C0123456789                                                                      │
+│                 general                                                                          │
+│                                                                                                  │
+│  Scope          2 eligible messages in 1 channel · sent 2023-11-14 – 2023-11-14                  │
+│                                                                                                  │
+│  Action         Redact content; permanently delete messages that cannot be edited                │
+│  Marker         Message content redacted by its author using Scorch.                             │
+│  Warning        Redaction edits content; it is not erasure. Original content may remain in       │
+│                 retained history, exports, uploads, or other users’ quotes/replies.              │
+│                                                                                                  │
+╰─ ⚠ Content redaction with deletion fallback · review this scope ─────────────────────────────────╯
+
+# Channels
+╭────────────────────────────────────────────┬───────────────────┬─────────────────────────────────╮
+│ name                                       │ id                │                           count │
+├────────────────────────────────────────────┼───────────────────┼─────────────────────────────────┤
+│ general                                    │ C1                │                               2 │
+╰────────────────────────────────────────────┴───────────────────┴─────────────────────────────────╯

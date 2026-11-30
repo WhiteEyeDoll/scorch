@@ -1,0 +1,260 @@
+"""The files command: scoped and orphaned previews, authorization, privacy, reports."""
+
+import re
+
+import pytest
+
+from scorch.errors import ProviderError
+from tests.support.cli_cleanup import (
+    UNREPORTED_SHARES,
+    file,
+    merge_workspace_settings,
+)
+from tests.support.cli_harness import json_output
+from tests.support.providers import file_deletion
+from tests.support.reports import unwrapped
+from tests.support.secrets import (
+    PRIVATE_FILE_NAME,
+    assert_private,
+)
+
+
+def _listings(provider) -> list[tuple[str, tuple[str, ...]]]:
+    return [(listing.operation, listing.channel_ids) for listing in provider.listings]
+
+
+def _deleted(provider) -> list[str]:
+    return [deleted.id for deleted in provider.received("delete_file")]
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_preview_lists_ids_without_names_and_reports_skips(
+    workspace_cli, with_files, verbose
+):
+    flags = ["--verbose"] if verbose else []
+    result = workspace_cli.run("files", *flags, output_format="json")
+    assert result.exit_code == 0, result.output
+    data = json_output(result)
+    assert data["mode"] == "preview"
+    assert data["subject"] == "files"
+    assert not {"include", "exclude"} & set(data)
+    assert data["channels"] == [{"id": "C1", "count": 1}]
+    assert data["eligible"] == 1
+    assert data["shared_elsewhere"] == 1
+    assert data["ineligible"] == 1
+    # The files themselves are listed only with --verbose, by ID and never
+    # by name.
+    assert data.get("files") == (
+        [
+            {
+                "id": "F1",
+                "created_at": "2023-11-14T22:13:20+00:00",
+                "file_type": "pdf",
+                "size": 2048,
+                "channel_ids": ["C1"],
+            }
+        ]
+        if verbose
+        else None
+    )
+    assert PRIVATE_FILE_NAME not in result.output
+    assert _listings(with_files) == [("list_files", ("C1",))]
+    assert _deleted(with_files) == []
+    assert_private(result)
+
+
+def test_verbose_table_preview_explains_the_skipped_files(workspace_cli, with_files):
+    result = workspace_cli.run("files", "--verbose", terminal_width=140)
+    assert result.exit_code == 0, result.output
+    assert "1 eligible file" in result.stdout
+    assert "also shared outside the scope" in result.stdout
+    assert "not eligible (not deletable, or not fully described" in result.stdout
+
+
+def test_table_preview_summarizes_size_and_the_unreported_share_limitation(
+    workspace_cli, with_files
+):
+    result = workspace_cli.run("files", terminal_width=140)
+    assert result.exit_code == 0, result.output
+    assert (
+        "1 eligible file in 1 channel · 2.0 KiB · uploaded 2023-11-14 – 2023-11-14"
+        in result.stdout
+    )
+    assert UNREPORTED_SHARES.message in result.stdout
+
+
+def test_json_file_plans_and_reports_state_the_unreported_share_limitation(
+    workspace_cli, with_files
+):
+    # Unattended runs never see the table note or the DELETE prompt.
+    for extra in ([], ["--delete", "--no-confirm"]):
+        result = workspace_cli.run("files", *extra, output_format="json")
+        assert result.exit_code == 0, result.output
+        (limitation,) = json_output(result)["limitations"]
+        assert limitation == {
+            "code": UNREPORTED_SHARES.code,
+            "message": UNREPORTED_SHARES.message,
+        }
+    # Nothing eligible: nothing that could be deleted, so no limitation.
+    result = workspace_cli.run("files", "--before", "2000-01-01", output_format="json")
+    assert result.exit_code == 0, result.output
+    assert "limitations" not in json_output(result)
+
+
+def test_orphaned_mode_ignores_the_channels(workspace_cli, with_files):
+    result = workspace_cli.run("files", "--orphaned", "--verbose", output_format="json")
+    assert result.exit_code == 0, result.output
+    data = json_output(result)
+    assert data["files_scope"] == "orphaned"
+    assert "include" not in data
+    assert data["channels"] == []
+    assert [item["id"] for item in data["files"]] == ["F4"]
+    assert [item["code"] for item in data["limitations"]] == [UNREPORTED_SHARES.code]
+    assert _listings(with_files) == [("list_files", ())]
+    assert with_files.listings[0].files_scope == "orphaned"
+    assert with_files.resolutions == []
+
+    result = workspace_cli.run("files", "--orphaned", terminal_width=120)
+    assert result.exit_code == 0, result.output
+    assert "Orphaned · your uploads" in result.stdout
+    assert "Channels" not in result.stdout
+    # Orphan mode is where a file shared only where it is not reported shows up.
+    assert UNREPORTED_SHARES.message in result.stdout
+
+
+def test_confirmed_deletion_warns_about_every_share_and_deletes_only_the_plan(
+    terminal, workspace_cli, with_files
+):
+    terminal.stdin = True
+    result = workspace_cli.run(
+        "files", "--delete", input="DELETE\n", terminal_width=120
+    )
+    assert result.exit_code == 0, result.output
+    assert _deleted(with_files) == ["F1"]
+    assert "Deleted 1" in result.stdout
+    assert "Processed 1 of 1 eligible" in result.stdout
+    assert "Redacted" not in result.stdout
+    assert "redacted" not in result.stderr
+    # The provider's limitation is repeated at the prompt and in the Action
+    # row, after the plan's own note.
+    shown = unwrapped(result.stderr)
+    note = UNREPORTED_SHARES.message
+    assert f"conversation they are shared in. {note}" in shown
+    assert f"conversation it is shared in. {note}" in shown
+    assert shown.count(note) == 3
+    assert "Delete files; a deleted file disappears" in result.stderr
+    # Authorization shows the channel list; the file list needs --verbose.
+    assert "# Channels" in result.stderr
+    assert "🗎 Files" not in result.stderr
+    assert not re.search(r"\bF1\b", result.stderr)
+    assert PRIVATE_FILE_NAME not in result.output
+    assert_private(result)
+
+
+def test_json_delete_with_no_confirm_reports_outcomes_and_failures(
+    workspace_cli, with_files
+):
+    with_files.files.append(file("F5", "C1"))
+    with_files.replies[file_deletion("F5")] = ProviderError(
+        "cant_delete_file", outcome="refused"
+    )
+    result = workspace_cli.run(
+        "files", "--delete", "--no-confirm", output_format="json"
+    )
+    assert result.exit_code == 1, result.output
+    data = json_output(result)
+    assert data["mode"] == "apply"
+    # test_subjects checks the counts every command reports; a file's failure
+    # names the file.
+    assert (data["result"]["eligible"], data["result"]["deleted"]) == (2, 1)
+    assert data["result"]["failures"] == [
+        {"kind": "file", "file_id": "F5", "code": "cant_delete_file"}
+    ]
+    assert _deleted(with_files) == ["F1", "F5"]
+    assert_private(result)
+
+
+def test_files_require_a_scope_unless_orphaned(workspace_cli, with_files):
+    merge_workspace_settings(include=[])
+    result = workspace_cli.run("files", output_format="json")
+    assert result.exit_code == 2
+    assert "select --orphaned" in result.output
+    result = workspace_cli.run("files", "--orphaned", output_format="json")
+    assert result.exit_code == 0, result.output
+
+
+def test_table_apply_shows_discovery_on_stderr_and_results_on_stdout(
+    workspace_cli, with_files
+):
+    result = workspace_cli.run(
+        "files", "--delete", "--no-confirm", "--verbose", terminal_width=120
+    )
+    assert result.exit_code == 0, result.output
+    assert "Discovering your files" in result.stderr
+    assert result.stdout.count("Cleanup result") == 1
+    assert "Deleted 1" in result.stdout
+    # The pre-confirmation scope and file table stay on stderr, names only with -v.
+    assert PRIVATE_FILE_NAME in result.stderr
+    assert PRIVATE_FILE_NAME not in result.stdout
+    assert_private(result, verbose=True)
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_with_orphaned_adds_files_shared_nowhere_to_the_channels_files(
+    workspace_cli, with_files, apply
+):
+    flags = ["--delete", "--no-confirm"] if apply else []
+    result = workspace_cli.run(
+        "files", "--with-orphaned", "--verbose", *flags, output_format="json"
+    )
+    assert result.exit_code == 0, result.output
+    data = json_output(result)
+    assert data["files_scope"] == "channels_and_orphaned"
+    # F1 is in scope and F4 is shared nowhere; F2 is also shared in the
+    # protected channel and F3 cannot be deleted.
+    assert [item["id"] for item in data["files"]] == ["F1", "F4"]
+    assert (data["shared_elsewhere"], data["ineligible"]) == (1, 1)
+    assert _listings(with_files) == [("list_files", ()), ("list_files", ("C1",))]
+    # One list_files call serves both parts; its orphans are logged apart.
+    assert {listing.files_scope for listing in with_files.listings} == {
+        "channels_and_orphaned"
+    }
+    assert _deleted(with_files) == (["F1", "F4"] if apply else [])
+    assert_private(result)
+
+
+def test_with_orphaned_shows_both_parts_of_the_scope(workspace_cli, with_files):
+    result = workspace_cli.run("files", "--with-orphaned", terminal_width=160)
+    assert result.exit_code == 0, result.output
+    plain = unwrapped(result.stdout)
+    assert "2 eligible files · 1 in 1 channel · 1 orphaned" in plain
+    assert "In these channels, and orphaned" in plain
+    assert "Include C1" in plain
+
+
+@pytest.mark.parametrize(
+    ("flags", "says"),
+    [
+        (["--with-orphaned", "--orphaned"], "choose one"),
+        (["--orphaned", "--include", "C1"], "--include"),
+        # An orphaned file is in no channel, so no exclusion can remove one.
+        (["--orphaned", "--exclude", "C1"], "--exclude"),
+    ],
+)
+def test_the_orphan_options_refuse_contradicting_combinations(
+    workspace_cli, with_files, flags, says
+):
+    result = workspace_cli.run("files", *flags, output_format="json")
+    assert result.exit_code == 2, result.output
+    error = json_output(result)["error"]
+    assert error["code"] == "invalid_options"
+    assert says in error["message"]
+    assert with_files.listings == []
+
+
+def test_with_orphaned_still_needs_a_channel_scope(workspace_cli, with_files):
+    merge_workspace_settings(include=[])
+    result = workspace_cli.run("files", "--with-orphaned", output_format="json")
+    assert result.exit_code == 2
+    assert "select --orphaned" in result.output
+    assert with_files.listings == []

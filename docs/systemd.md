@@ -1,0 +1,186 @@
+# Scheduled runs with systemd
+
+[README](../README.md) · [CLI reference](cli.md) · [Configuration](configuration.md)
+
+This guide runs Scorch on a schedule with a systemd **user** timer on Linux. It runs as your own account; no root or system service is involved. Run every `systemctl --user` command below as the account that configured Scorch, never through `sudo`.
+
+You first set up a timer that only previews, check what it would do, and only then let it make changes. Once it may make changes, nobody reviews the plan before each run.
+
+## 1. Check the setup in a terminal
+
+Install Scorch ([installation guide](packaging.md)) and find the executable:
+
+```sh
+command -v scorch
+```
+
+The units below assume `~/.local/bin/scorch`, where uv and pipx install it. Use the path `command -v` printed instead. For a source checkout, use the absolute path of its `.venv/bin/python` followed by `-m scorch`; never run `uv run` from a timer.
+
+The examples use Slack's provider (`slack`), workspace `work`, and the default configuration directory. Sign in, choose the channels and exclusions, and preview:
+
+```sh
+scorch --config-dir ~/.config/scorch --provider slack --workspace work auth
+scorch --config-dir ~/.config/scorch --provider slack --workspace work config
+scorch --config-dir ~/.config/scorch --provider slack --workspace work --output-format json messages --older-than 30d
+```
+
+Check the account, workspace, channel IDs, dates, and counts. Keep lasting exclusions in the saved `exclude`. Sets and patterns are expanded again on every run, so they can pick up new channels; see [choosing channels](configuration.md#choosing-channels).
+
+Two things matter for unattended runs:
+
+- **Credentials.** Scorch reads them from its own store, never from the unit file, arguments, or `Environment=`. A timer without a desktop session cannot unlock the OS keychain, so for such a workspace run `scorch --workspace work config --credential-store file`, and `auth` if it warns that no saved credentials could be read. Otherwise the run fails with an error.
+- **Renewal.** Even a preview may renew credentials, such as a Slack app's, and save them. It never changes messages.
+
+## 2. Create the units
+
+```sh
+mkdir -p ~/.config/systemd/user
+```
+
+Save this as `~/.config/systemd/user/scorch-work.service`:
+
+```ini
+[Unit]
+Description=Scorch messages for work
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/scorch --config-dir %h/.config/scorch --provider slack --workspace work --output-format json messages --older-than 30d
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+UMask=0077
+Restart=no
+```
+
+- The workspace and the date limits can also come from `Environment=` lines, which keeps `ExecStart` short; the action flags must stay in `ExecStart` (see [environment variables](cli.md#environment-variables)):
+
+  ```ini
+  Environment=SCORCH_CONFIG_DIR=%h/.config/scorch SCORCH_PROVIDER=slack SCORCH_WORKSPACE=work
+  Environment=SCORCH_OUTPUT_FORMAT=json SCORCH_OLDER_THAN=30d
+  ExecStart=%h/.local/bin/scorch messages
+  ```
+
+- `%h` is your home directory. `ExecStart` is not run by a shell: `~`, shell scripts, and command substitution do not work, and your shell's startup files are not read. Quote any argument with spaces using systemd's quoting rules.
+- `--output-format json` is what a run without a terminal picks anyway; writing it out makes the report format explicit.
+- `Restart=no` keeps a failed run from restarting at once. The next timer activation still starts a fresh run.
+
+Optional hardening, if your systemd supports it (check with `systemd-analyze --user security scorch-work.service`):
+
+```ini
+[Service]
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.config/scorch
+```
+
+`ReadWritePaths` must include the configuration directory: renewing credentials replaces `credentials.yaml` by writing a new file beside it.
+
+Save this as `~/.config/systemd/user/scorch-work.timer`:
+
+```ini
+[Unit]
+Description=Run Scorch daily for work
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+RandomizedDelaySec=15m
+Persistent=false
+Unit=scorch-work.service
+
+[Install]
+WantedBy=timers.target
+```
+
+This runs once a day after 03:00 **local time**, up to 15 minutes later at random. Scorch's own date limits stay in UTC. To see when the expression fires, without activating anything:
+
+```sh
+systemd-analyze calendar '*-*-* 03:00:00'
+```
+
+`Persistent=false` skips runs missed while the machine was off. With `Persistent=true`, a missed run happens soon after the timer is active again. With either setting, an active timer may fire right after the machine wakes from sleep. The timer never wakes a sleeping machine.
+
+## 3. Run the preview once
+
+```sh
+systemd-analyze --user verify ~/.config/systemd/user/scorch-work.service ~/.config/systemd/user/scorch-work.timer
+systemctl --user daemon-reload
+systemctl --user start scorch-work.service
+journalctl --user-unit=scorch-work.service --since today --no-pager --output=cat
+```
+
+Read the JSON preview, or the error report. The journal also contains systemd's own messages, so its whole output is not one JSON document.
+
+A oneshot service is `inactive` after it finishes; that is normal. Its result and exit status show whether it succeeded:
+
+```sh
+systemctl --user show scorch-work.service --property=Result --property=ExecMainStatus
+```
+
+## 4. Turn on the timer
+
+```sh
+systemctl --user enable --now scorch-work.timer
+systemctl --user list-timers --all scorch-work.timer
+systemctl --user status --no-pager scorch-work.timer scorch-work.service
+```
+
+The timer now starts the service on schedule, and does so again after every login or reboot. **The scheduled runs are still previews.** `list-timers` shows the next run, including the random delay.
+
+systemd does not start the service while it is still running, but nothing stops a manual Scorch run, or another service, at the same time. Avoid overlapping runs that share renewable credentials.
+
+## 5. Let it make changes
+
+Do this only after checking the preview. First stop the timer:
+
+```sh
+systemctl --user disable --now scorch-work.timer
+```
+
+Add **one** of these to the end of the `ExecStart` line in `scorch-work.service`:
+
+| You want                                                      | Add                                  |
+| ------------------------------------------------------------- | ------------------------------------ |
+| Delete                                                        | `--delete --no-confirm`                     |
+| Edit messages to the marker, never delete                     | `--redact --no-confirm`                     |
+| Delete, and edit only messages the service refuses to delete  | `--delete --redact-on-failure --no-confirm` |
+| Edit, and delete only messages the service refuses to edit    | `--redact --delete-on-failure --no-confirm` |
+
+`--no-confirm` on its own changes nothing. Add `--max-messages COUNT` to stop with `plan_too_large`, without changes, if a run finds more than `COUNT` messages. A unit for `files --delete` or `reactions --remove` works the same way, with `--max-files` or `--max-reactions`. Read about [what redaction leaves behind](cli.md#redaction) before choosing it.
+
+Check and reload the unit, then turn the timer back on:
+
+```sh
+systemd-analyze --user verify ~/.config/systemd/user/scorch-work.service ~/.config/systemd/user/scorch-work.timer
+systemctl --user daemon-reload
+systemctl --user enable --now scorch-work.timer
+systemctl --user list-timers --all scorch-work.timer
+```
+
+**From now on every run makes changes without asking.** Each run builds a new plan; the preview you read is not saved or reused. Changing the saved channels, exclusions, credentials, or the dates in the unit changes what later runs do.
+
+## Watching, pausing, and failures
+
+Check the status and journal regularly. Read both the exit status and the report's `error`, `stopped`, and outcome fields; see [errors and exit codes](cli.md#errors-and-exit-codes).
+
+- **A failed run does not stop the timer.** Disable the timer while you investigate, so the next run does not act as an unattended retry.
+- **No sign-in from a service.** Expired or revoked credentials, a missing network, or permissions the service cannot confirm make a run fail. Sign in again in a terminal. A run that starts before the network is up fails too; the next activation tries again.
+- **Keep the directory writable.** Renewing credentials needs write access to `credentials.yaml` and to the configuration directory.
+- **Avoid `--verbose`.** In table output it writes message text into the journal; the JSON reports a service prints never contain it. Even those identify the account and channels by ID, and error messages may repeat a channel reference from your configuration, so protect the journal and any saved reports.
+- **Stopping the timer does not stop a running service.** `systemctl --user stop scorch-work.service` interrupts a run, but a change already sent may have happened, and the final report may be cut short. Nothing is rolled back; see [after a stopped run](troubleshooting.md#after-a-stopped-run) before running again.
+
+To pause, run `systemctl --user disable --now scorch-work.timer`. After editing a unit, run `systemctl --user daemon-reload`; after changing the schedule, also `systemctl --user restart scorch-work.timer` and check `list-timers`. A restarted timer may catch up or fire on wake as described above, so think about that before restarting one that makes changes.
+
+## Optional: run while logged out
+
+The user manager normally runs only while you are logged in. To keep it running after logout and start it at boot:
+
+```sh
+loginctl enable-linger
+```
+
+Some systems require an administrator for this. Lingering applies to **all** your user services, not only Scorch. It does not provide a network, unlock an encrypted home directory, or wake a sleeping machine. Undo it with `loginctl disable-linger`, after checking that no other service relies on it.
+
+For the details of scheduling and sessions, see [systemd.timer](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html) and [loginctl](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html).

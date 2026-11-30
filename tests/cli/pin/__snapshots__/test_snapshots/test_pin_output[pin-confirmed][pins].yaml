@@ -1,0 +1,10 @@
+version: 1
+workspaces:
+  fake:
+    work:
+      workspace_id: ws
+      include:
+        general: C1
+        C0123456789: C0123456789
+      exclude:
+        C9: C9

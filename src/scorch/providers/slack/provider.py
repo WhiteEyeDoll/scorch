@@ -1,0 +1,222 @@
+"""The Slack provider: the shared contract composed from the adapter's modules."""
+
+import asyncio
+from collections.abc import Sequence
+
+from slack_sdk.web.async_client import AsyncWebClient
+
+from scorch.errors import RefusedInputError
+from scorch.models import Record
+from scorch.providers.capabilities import ProviderCapability
+from scorch.providers.models import (
+    NO_HINTS,
+    Channel,
+    ChannelReference,
+    DateHints,
+    DeleteOutcome,
+    File,
+    FileScope,
+    Identity,
+    Limitation,
+    Message,
+    OpaqueId,
+    ProviderName,
+    Reaction,
+    RedactionOutcome,
+)
+from scorch.providers.slack import files, messages, reactions
+from scorch.providers.slack.catalog import Conversation
+from scorch.providers.slack.channel_resolution import (
+    resolve_channels,
+    resolve_literals,
+)
+from scorch.providers.slack.errors import adapter_error
+from scorch.providers.slack.identity import Emails, account_ids, get_identity
+from scorch.providers.slack.message_discovery import discover_messages
+from scorch.providers.slack.payloads import UserId
+from scorch.providers.slack.people import channel_labels
+from scorch.providers.slack.selectors import (
+    is_selector_list,
+    parse_selection,
+    parse_selector,
+)
+from scorch.providers.slack.session import Wait
+from scorch.providers.slack.validation import CHANNEL_ID, USER_ID
+
+
+class _Listing(Record):
+    """A listing's user and the conversations it reads."""
+
+    user_id: UserId
+    conversations: tuple[Conversation, ...]
+
+
+class SlackProvider:
+    """Provider-neutral operations on a caller-owned Slack SDK client.
+
+    Resolution binds the provider to the account ``auth.test`` verifies; every
+    later resolution and listing must be for that same account, and every
+    listing verifies it again, so a client whose credential changes cannot mix
+    two accounts' scopes. A listing reads only channels the latest resolution
+    returned.
+    """
+
+    name: ProviderName = "slack"
+    capabilities: frozenset[ProviderCapability] = frozenset(
+        {
+            "message_delete",
+            "message_redact",
+            "file_delete",
+            "reaction_delete",
+        }
+    )
+    limitations: tuple[Limitation, ...] = (files.HIDDEN_SHARES, reactions.SCAN_THREADS)
+
+    def __init__(self, client: AsyncWebClient, *, wait: Wait = asyncio.sleep):
+        """``wait`` sleeps between search attempts after Slack's index lags."""
+        self._client = client
+        self._wait = wait
+        # The account that resolved the channels below.
+        self._account: Identity | None = None
+        self._conversations: dict[str, Conversation] = {}
+        # Each account's email, looked up once for this provider's session.
+        self._emails: Emails = {}
+
+    async def get_identity(self) -> Identity:
+        return await get_identity(self._client, self._emails)
+
+    async def _bound_account(self) -> Identity:
+        """The account the credential acts as, which must be the bound one."""
+        current = await account_ids(self._client)
+        if self._account is not None and not current.same_account(self._account):
+            raise adapter_error("channel_identity_mismatch")
+        return current
+
+    async def resolve_channels(
+        self,
+        include: Sequence[ChannelReference],
+        *,
+        exclude: Sequence[ChannelReference] = (),
+    ) -> list[Channel]:
+        # Selectors are checked before any request.
+        selection = parse_selection(include, exclude)
+        current = await self._bound_account()
+        # Only the latest resolution's channels may be listed, so channels an
+        # earlier selection named, or one that failed, never leak into a later
+        # listing.
+        self._conversations = {}
+        resolved = await resolve_channels(
+            self._client, selection, team_id=current.workspace_id
+        )
+        self._account = current
+        self._conversations = {
+            conversation.id: conversation for conversation in resolved
+        }
+        return [conversation.channel() for conversation in resolved]
+
+    async def label_channels(self, channels: Sequence[Channel]) -> dict[OpaqueId, str]:
+        """Labels for the direct and group direct messages among ``channels``
+        that this provider resolved; see ``people.channel_labels``."""
+        if self._account is None:
+            return {}
+        resolved = [
+            self._conversations[channel.id]
+            for channel in channels
+            if channel.id in self._conversations
+        ]
+        return await channel_labels(self._client, resolved, me=self._account.user_id)
+
+    async def resolve_literals(
+        self, references: Sequence[ChannelReference]
+    ) -> list[Channel | None]:
+        if not is_selector_list(references):
+            raise RefusedInputError("Invalid Slack channel references to resolve.")
+        selectors = [parse_selector(reference) for reference in references]
+        current = await self._bound_account()
+        return await resolve_literals(
+            self._client, selectors, team_id=current.workspace_id
+        )
+
+    async def _listing(
+        self, identity: Identity, channels: Sequence[Channel]
+    ) -> _Listing:
+        """What a listing reads: the identity's user, verified as the account
+        the credential signs in as now, then each channel as the latest
+        resolution returned it. A listing without channels, such as one of
+        orphaned files, is verified the same way."""
+        user_id = USER_ID.require(identity.user_id)
+        conversations = tuple(self._resolved(channel) for channel in channels)
+        current = await self._bound_account()
+        if not identity.same_account(current):
+            raise adapter_error("channel_identity_mismatch")
+        return _Listing(user_id=user_id, conversations=conversations)
+
+    def _resolved(self, channel: Channel) -> Conversation:
+        """The channel as the latest resolution returned it."""
+        CHANNEL_ID.require(channel.id)
+        resolved = self._conversations.get(channel.id)
+        if resolved is None:
+            raise adapter_error("channel_not_resolved")
+        return resolved
+
+    async def list_messages(
+        self,
+        identity: Identity,
+        channels: Sequence[Channel],
+        *,
+        hints: DateHints = NO_HINTS,
+    ) -> list[Message]:
+        listing = await self._listing(identity, channels)
+        return await discover_messages(
+            self._client,
+            listing.user_id,
+            listing.conversations,
+            hints=hints,
+            wait=self._wait,
+        )
+
+    async def delete_message(self, message: Message) -> DeleteOutcome:
+        return await messages.delete_message(self._client, message)
+
+    async def redact_message(self, message: Message) -> RedactionOutcome:
+        return await messages.redact_message(self._client, message)
+
+    async def list_files(
+        self,
+        identity: Identity,
+        channels: Sequence[Channel],
+        *,
+        files_scope: FileScope,
+        hints: DateHints = NO_HINTS,
+    ) -> list[File]:
+        listing = await self._listing(identity, channels)
+        return await files.list_files(
+            self._client,
+            listing.user_id,
+            listing.conversations,
+            files_scope=files_scope,
+            hints=hints,
+        )
+
+    async def delete_file(self, file: File) -> DeleteOutcome:
+        return await files.delete_file(self._client, file)
+
+    async def list_reactions(
+        self,
+        identity: Identity,
+        channels: Sequence[Channel],
+        *,
+        hints: DateHints = NO_HINTS,
+        scan: bool = False,
+    ) -> list[Reaction]:
+        listing = await self._listing(identity, channels)
+        return await reactions.list_reactions(
+            self._client,
+            listing.user_id,
+            listing.conversations,
+            hints=hints,
+            scan=scan,
+        )
+
+    async def delete_reaction(self, reaction: Reaction) -> DeleteOutcome:
+        return await reactions.delete_reaction(self._client, reaction)

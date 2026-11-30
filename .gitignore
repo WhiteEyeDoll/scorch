@@ -1,0 +1,42 @@
+# Scorch's private files, should a configuration directory end up in the
+# checkout: the files, copies of them, and the temporary files of their
+# atomic writes.
+config.yaml
+config.yaml.*
+credentials.yaml
+credentials.yaml.*
+pins.yaml
+pins.yaml.*
+.scorch-*.yaml
+# The lock every write of those files holds.
+.lock
+# The live suite's marker, should its configuration directory be in the
+# checkout.
+.scorch-integration
+.env
+.env.*
+
+# Virtual environments; keep uv.lock trackable.
+.venv/
+.venv-*/
+
+# Python, test, tool, and build output. The release check writes to .cache/
+# and dist/.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+dist/
+
+# Editor backups and OS junk.
+*~
+.*.swp
+.DS_Store
+
+# Claude Code's local settings, plans, and worktrees.
+.claude/

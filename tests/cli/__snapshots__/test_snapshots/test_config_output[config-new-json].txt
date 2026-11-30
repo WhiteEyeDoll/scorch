@@ -1,0 +1,32 @@
+exit code: 0
+--- stdout ---
+{
+  "version": 1,
+  "provider": "fake",
+  "workspace": "work",
+  "status": "configured",
+  "include": [
+    "general",
+    "random"
+  ],
+  "exclude": [
+    "protected"
+  ],
+  "timeout": 12.0,
+  "credential_store": "auto",
+  "directory": "<tmp>/nested",
+  "next_step": "auth"
+}
+--- stderr ---
+--- config.yaml ---
+version: 1
+timeout: 12.0
+providers:
+  fake:
+    workspaces:
+      work:
+        include:
+        - general
+        - random
+        exclude:
+        - protected

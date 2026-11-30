@@ -1,0 +1,24 @@
+exit code: 0
+--- stdout ---
+
+╭─ 🔥 SCORCH · Signed in ──────────────────────────────────────────────────────╮
+│                                                                              │
+│  Configuration  fake/work                                                    │
+│  Workspace      team · ws                                                    │
+│  User           alice · me                                                   │
+│                                                                              │
+│  Directory      ~/nested                                                     │
+│  Credentials    OS keychain                                                  │
+│                                                                              │
+│  Next           Choose the channels to clean with 'scorch config'            │
+│                                                                              │
+╰─ Credentials saved locally · nothing in the chat service changed ────────────╯
+--- stderr ---
+Access token:
+Session cookie (optional):
+--- config.yaml ---
+version: 1
+providers:
+  fake:
+    workspaces:
+      work: {}

@@ -1,0 +1,75 @@
+# Using the Slack provider from Python
+
+[Slack](README.md) · [Python library](../../library.md) · [Slack provider design](design.md)
+
+The [library reference](../../library.md) covers the engine and the registry for every provider. This page adds what is particular to Slack: opening `SlackProvider` around your own SDK client, and what that client does.
+
+## Quick start
+
+`SlackProvider` wraps the official SDK's `AsyncWebClient`. `open_client` creates that client with Scorch's transport safeguards and closes it on exit; keep every provider call inside its context.
+
+```python
+import asyncio
+from datetime import UTC, datetime
+
+from scorch.cleanup import (
+    CleanupCancelledError,
+    CleanupStoppedError,
+    MessageCleanup,
+    TimeBounds,
+)
+from scorch.errors import ChatError
+from scorch.providers.slack import SlackProvider
+from scorch.providers.slack.session import open_client
+
+
+async def main(token: str, *, cookie: str | None = None, apply: bool = False) -> None:
+    try:
+        async with open_client(token, cookie=cookie, timeout=30) as client:
+            cleanup = MessageCleanup(SlackProvider(client))
+            plan = await cleanup.discover(
+                include=["set:public_channels"],
+                bounds=TimeBounds(end=datetime(2025, 1, 1, tzinfo=UTC)),
+                exclude=["archive-*"],
+            )
+            print(
+                plan.provider,
+                plan.identity.user_id,
+                plan.identity.workspace_id,
+                len(plan.messages),
+            )
+            if apply:  # Obtain explicit authorization in your application first.
+                result = await cleanup.apply(plan)
+                print(result.deleted, result.redacted)
+                print(result.already_gone, result.failed)
+    except CleanupCancelledError as error:
+        print("Cancelled; known partial results:", error.result)
+        raise  # Preserve task cancellation after recording the partial result.
+    except CleanupStoppedError as error:
+        print("Stopped; known partial results:", error.result)
+    except ChatError as error:
+        print(f"Chat cleanup failed: {error}")
+
+
+# Obtain credentials securely; never hardcode real ones.
+# Browser-session tokens require their matching raw d cookie.
+# asyncio.run(main(token, cookie=cookie))  # Preview only by default.
+```
+
+`SlackProvider` is not a context manager and never closes the client it was given. If you pass in an `AsyncWebClient` you created yourself, its transport settings and lifetime are yours, and the `open_client` safeguards described under [the SDK client](#the-sdk-client) do not apply.
+
+## The SDK client
+
+The adapter calls named `slack-sdk` methods (`auth_test`, `users_info`, `conversations_list`, `conversations_info`, `conversations_members`, `search_messages`, `conversations_history`, `conversations_replies`, `chat_delete`, `chat_update`, `files_list`, `files_info`, `files_delete`, `reactions_list`, `reactions_get`, `reactions_remove`) over the SDK's aiohttp transport. Slack Bolt is not needed.
+
+A client from `open_client` behaves as follows:
+
+- It retries only definitive HTTP 429 responses, at most three times, and only when `Retry-After` is a single valid value of at most 60 seconds. It never retries timeouts, server errors, or connection failures, so a change is never sent twice. `retries=False` disables even the 429 handling.
+- The timeout applies to each HTTP attempt; rate-limit waits add to the total.
+- It refuses redirects, keeps no cookies from responses, and sends only the configured `d` cookie.
+- The SDK's own logging is silenced, so tokens and message text never reach your debug logs.
+- It honours scheme-specific proxy variables and `NO_PROXY` but never reads `.netrc`; proxy credentials must be in the proxy URL.
+
+The identity comes from `auth_test` (user and workspace IDs, workspace name) and `users_info` (the email in `Identity.user`, `None` without the email scope or an email). Every `get_identity()` call verifies the account with `auth_test` again, but reads each account's email only once per provider, because the email labels the account and authorizes nothing. Every channel resolution verifies the account with `auth_test` and binds the provider to it; `list_messages`, `list_files`, and `list_reactions` refuse another identity, or a channel this provider did not resolve, before reading anything. Search targets are channel IDs, never names. After deletions, Slack's search index lags for about half a minute ([observed](behaviour.md)); discovery restarts an inconsistent search from the first page up to three times (after 10, 10, and 20 seconds) and reports each restart as a `search_retry` note. For several channels, discovery searches every conversation once and keeps the hits by channel ID, and lists the user's files once; when the first page shows more pages than there are channels, or more results than search returns, it searches or lists each channel instead.
+
+The desktop sign-in (`scorch.providers.slack.oauth`) uses the SDK's authorization URL generator, adds the PKCE parameters itself, and runs a local callback server. The SDK's token-exchange helpers require a client secret, so the exchange is a single `api_call("oauth.v2.access", ...)` without one and without retries. The [SDK integration notes](sdk-integration.md) give the reasons for each of these choices.

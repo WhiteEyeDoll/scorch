@@ -1,0 +1,11 @@
+exit code: 1
+--- stdout ---
+{
+  "version": 1,
+  "error": {
+    "code": "service_failed",
+    "message": "Message cleanup failed: The provider reported channel_not_found.",
+    "provider_code": "channel_not_found"
+  }
+}
+--- stderr ---

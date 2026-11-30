@@ -1,0 +1,223 @@
+from datetime import UTC, date, datetime
+from typing import Annotated, Literal, Self
+
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BeforeValidator,
+    Field,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
+
+from scorch.errors import SafeCode
+from scorch.models import Record, StringMap
+from scorch.values import DisplayText, has_controls, unique
+
+# A provider's registered name: also the key of its settings and records.
+PROVIDER_NAME_PATTERN = r"^[a-z][a-z0-9_-]{0,63}$"
+ProviderName = Annotated[str, Field(pattern=PROVIDER_NAME_PATTERN)]
+
+
+# A provider's credentials: what its factory receives, never empty. Never
+# shown: a record holding them declares the field with ``repr=False``.
+Credentials = Annotated[StringMap, Field(min_length=1)]
+
+
+def _checked_id(value: str) -> str:
+    if not value.strip() or has_controls(value):
+        raise ValueError(
+            "Identifiers must be nonempty and contain no control characters."
+        )
+    return value
+
+
+def _checked_reference(value: str) -> str:
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError("Channel references must be nonempty.")
+    return stripped
+
+
+def _utc_timestamp(value: datetime) -> datetime:
+    """An aware datetime in UTC; one that UTC cannot represent is invalid.
+
+    Strict mode still accepts datetime subclasses, which can redefine the
+    comparisons that date limits and a plan's order depend on, as a date
+    subclass can for date limits.
+    """
+    if type(value) is not datetime:
+        raise PydanticCustomError("datetime_type", "Timestamps must be datetimes.")
+    try:
+        return value.astimezone(UTC)
+    except OverflowError:
+        raise ValueError("Timestamp must be representable in UTC.") from None
+
+
+def _exact_date(value: object) -> object:
+    # Strict mode still accepts date subclasses, which can redefine the
+    # comparisons and arithmetic every date limit depends on.
+    if value is not None and type(value) is not date:
+        raise PydanticCustomError("date_type", "Date limits must be dates.")
+    return value
+
+
+# A provider's opaque identifier: nonempty, without control characters.
+OpaqueId = Annotated[str, AfterValidator(_checked_id)]
+# A timezone-aware instant, normalized to UTC; never a datetime subclass.
+UtcTimestamp = Annotated[AwareDatetime, AfterValidator(_utc_timestamp)]
+# A calendar day, as a plain date.
+Day = Annotated[date, BeforeValidator(_exact_date)]
+# A channel reference as typed or saved, before its provider parses it:
+# nonempty once the surrounding spaces it loses are removed.
+ChannelReference = Annotated[str, AfterValidator(_checked_reference)]
+
+
+class DateHints(Record):
+    """Calendar days a provider may filter discovery by; no limit means all dates.
+
+    Each limit excludes its own day, in UTC. A provider must not drop anything
+    created from midnight after ``after`` up to midnight starting ``before``;
+    returning more is fine, because cleanup enforces its exact bounds itself.
+    """
+
+    before: Day | None = None
+    after: Day | None = None
+
+
+# Hints without limits: discovery over every date.
+NO_HINTS = DateHints()
+
+
+class Identity(Record):
+    user_id: OpaqueId
+    workspace_id: OpaqueId
+    # Display labels for reports; None when the provider did not say.
+    user: str | None = None
+    workspace: str | None = None
+
+    def same_account(self, other: Identity) -> bool:
+        """Whether ``other`` is the same user in the same workspace.
+
+        Only the IDs bind an account; the display labels may differ.
+        """
+        return (self.user_id, self.workspace_id) == (other.user_id, other.workspace_id)
+
+
+type ChannelKind = Literal["public", "private", "direct", "group_direct"]
+
+
+# Which files a discovery covers: those whose every share is in the selected
+# channels, the user's files shared nowhere (orphaned, from the whole
+# workspace), or both.
+type FileScope = Literal["channels", "orphaned", "channels_and_orphaned"]
+
+
+class Channel(Record):
+    id: OpaqueId
+    name: str
+    # Display metadata for reports only: the cleanup engine and the CLI never
+    # branch on it for scope, eligibility, or how items are changed. None when
+    # the provider did not say.
+    kind: ChannelKind | None = None
+
+
+class Message(Record):
+    id: OpaqueId
+    channel_id: OpaqueId
+    author_id: OpaqueId
+    created_at: UtcTimestamp
+    # True for the user's own content, which Scorch may change; adapters must
+    # tell it explicitly apart from system events.
+    deletable: bool
+    # False where the platform refuses edits, such as Slack's archived channels;
+    # a redact-only plan leaves such messages out. True when not known.
+    editable: bool = True
+    # The content itself; empty for a message without text. Content, so it
+    # stays out of the record's repr.
+    text: str = Field(default="", repr=False)
+
+
+class File(Record):
+    """An upload of the user's; ``channel_ids`` are its shares (empty = orphaned).
+
+    The shares have no default: whether a file may be deleted depends on all
+    of them, so a provider states them, even when there are none.
+    """
+
+    id: OpaqueId
+    owner_id: OpaqueId
+    created_at: UtcTimestamp
+    channel_ids: Annotated[tuple[OpaqueId, ...], AfterValidator(unique)]
+    # Adapters must distinguish deletable uploads from placeholders or external refs.
+    deletable: bool
+    # The file type, None when the provider did not say.
+    file_type: str | None = None
+    size: int | None = Field(default=None, ge=0)
+    # Names and titles can be as private as message text; reports hide them by
+    # default, and so does the record's repr. None when the file has neither.
+    name: str | None = Field(default=None, repr=False)
+
+
+class Reaction(Record):
+    """One of the user's emoji reactions on a message; ``name`` is the shortcode.
+
+    Platforms do not expose when a reaction was added, so ``created_at`` is the
+    reacted message's creation time and is what date bounds apply to.
+    """
+
+    channel_id: OpaqueId
+    message_id: OpaqueId
+    user_id: OpaqueId
+    name: str = Field(min_length=1)
+    created_at: UtcTimestamp
+    # The reacted message's text can be as private as any message body; empty
+    # when the message has none. Kept out of the record's repr.
+    text: str = Field(default="", repr=False)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        if has_controls(value) or any(char.isspace() for char in value):
+            raise ValueError("Reaction names contain no whitespace or controls.")
+        return value
+
+
+# What a deletion or a redaction found: the item changed, or it was already
+# gone. A provider returns one; the engine reads anything else as uncertain.
+type DeleteOutcome = Literal["deleted", "already_gone"]
+type RedactionOutcome = Literal["redacted", "already_gone"]
+
+
+# What a cleanup cleans: its subject, which a limitation names.
+type SubjectName = Literal["messages", "files", "reactions"]
+
+# Which plans of its subjects a limitation applies to: all of them, or only
+# those whose items were found by scanning history instead of the platform's
+# index, which only reaction plans record (``scanned``).
+type LimitationCondition = Literal["always", "scanned"]
+
+
+class Limitation(Record):
+    """Something a provider cannot check or do, stated on every plan of its
+    subjects that has something to change and meets its ``condition``.
+
+    ``at_confirmation`` asks for it to be repeated wherever an application
+    asks for the change to be confirmed. The engine decides which plans meet
+    the condition; the provider only declares it.
+    """
+
+    code: SafeCode
+    message: DisplayText
+    subjects: Annotated[frozenset[SubjectName], Field(min_length=1)]
+    at_confirmation: bool = False
+    condition: LimitationCondition = "always"
+
+    @model_validator(mode="after")
+    def _scanned_plans_are_reaction_plans(self) -> Self:
+        # Another subject's plan never records a scan, so the warning would
+        # silently never show.
+        if self.condition == "scanned" and self.subjects != {"reactions"}:
+            raise ValueError("Only reaction plans record a scan.")
+        return self

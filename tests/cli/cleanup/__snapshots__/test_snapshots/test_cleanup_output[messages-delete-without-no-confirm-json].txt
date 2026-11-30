@@ -1,0 +1,10 @@
+exit code: 2
+--- stdout ---
+{
+  "version": 1,
+  "error": {
+    "code": "confirmation_required",
+    "message": "Message cleanup cannot ask you to type DELETE in JSON mode or without a terminal; review a preview, then use --delete --no-confirm. No changes were made."
+  }
+}
+--- stderr ---

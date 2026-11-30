@@ -1,0 +1,253 @@
+"""File-only rules: the scope rule, orphan mode, and files listed several times.
+
+What files share with messages and reactions is tested once per subject, with
+``@subjects``, in modules such as test_subjects.py, test_progress.py,
+test_provider_contract.py, and test_retention.py.
+"""
+
+from collections.abc import Iterable
+from datetime import UTC, datetime
+
+import pytest
+
+from scorch.cleanup import FileCleanup, FilePlan, FileScope, TimeBounds
+from scorch.errors import ChatError
+from scorch.providers.models import File
+from scorch.values import Choice
+from tests.support.fake import FAKE
+from tests.support.items import GENERAL, ME, OTHER, RANDOM, file
+from tests.support.providers import FileProvider, Listing
+
+
+def provider_of(files: Iterable[File] = ()) -> FileProvider:
+    return FileProvider(identity=ME, channels=(GENERAL, RANDOM, OTHER), files=files)
+
+
+async def test_only_files_shared_entirely_inside_the_scope_are_eligible():
+    provider = provider_of(
+        [
+            file("F1", "C1"),
+            file("F2", "C1", "C2"),
+            file("F3", "C1", "C3"),  # also in an unselected channel
+            file("F4", "C1", "C2"),  # C2 excluded below
+            file("F5", "C1", owner="someone"),
+            file("F6", "C1", deletable=False),
+            file("F7"),  # orphan: never part of a channel run
+        ]
+    )
+    plan = await FileCleanup(provider).discover(["C1", "C2"], exclude=["C2"])
+    assert [f.id for f in plan.files] == ["F1"]
+    assert [c.id for c in plan.channels] == ["C1"]
+    # F2, F3, and F4 each touch a channel outside the scope.
+    assert plan.shared_elsewhere == 3
+    assert plan.ineligible == 1
+    assert plan.files_scope == "channels"
+    assert provider.listings == [
+        Listing(operation="list_files", channel_ids=("C1",), files_scope="channels")
+    ]
+
+
+async def test_scope_is_judged_before_deletability_as_for_messages():
+    # An undeletable file outside the scope is counted for the scope, not as
+    # ineligible, so the counts mean the same for files and messages.
+    provider = provider_of(
+        [file("F1", "C1", "C3", deletable=False), file("F2", deletable=False)]
+    )
+    plan = await FileCleanup(provider).discover(["C1"])
+    assert (plan.shared_elsewhere, plan.ineligible) == (1, 0)
+    provider = provider_of(
+        [file("F1", "C1", deletable=False), file("F2", deletable=False)]
+    )
+    plan = await FileCleanup(provider).discover(files_scope="orphaned")
+    assert plan.files == ()
+    assert plan.ineligible == 1
+
+
+async def test_orphan_mode_takes_no_channels_and_keeps_only_shareless_files():
+    provider = provider_of([file("F1", "C1"), file("F2"), file("F3", owner="x")])
+    cleanup = FileCleanup(provider)
+    plan = await cleanup.discover(files_scope="orphaned")
+    assert [f.id for f in plan.files] == ["F2"]
+    assert plan.channels == ()
+    assert plan.files_scope == "orphaned"
+    assert provider.listings == [
+        Listing(operation="list_files", channel_ids=(), files_scope="orphaned")
+    ]
+    with pytest.raises(ChatError, match="no channel scope"):
+        await cleanup.discover(["C1"], files_scope="orphaned")
+
+
+@pytest.mark.parametrize("include", ["C1", [None], {"C1": True}])
+async def test_orphan_mode_checks_its_inclusions_before_refusing_them(include):
+    # Inclusions are checked as for every discovery, so an argument that is
+    # not even a list of references is refused as one.
+    provider = provider_of([file("F1")])
+    with pytest.raises(ChatError, match="Channel inclusions must be a sequence"):
+        await FileCleanup(provider).discover(include, files_scope="orphaned")
+    assert provider.log == []
+
+
+async def test_channels_and_orphaned_files_are_planned_together():
+    provider = provider_of(
+        [file("F1", "C1"), file("F2"), file("F3", "C1", "C3"), file("F4", "C3")]
+    )
+    plan = await FileCleanup(provider).discover(
+        ["C1"], files_scope="channels_and_orphaned"
+    )
+    # In scope or shared nowhere: planned. Also shared outside the scope:
+    # skipped, because deleting would remove it there too. Elsewhere only:
+    # not counted.
+    assert [file.id for file in plan.files] == ["F1", "F2"]
+    assert plan.shared_elsewhere == 1
+    assert plan.files_scope == "channels_and_orphaned"
+    # One list_files call serves both parts, so a provider can use one listing.
+    assert [
+        (listing.operation, listing.channel_ids, listing.files_scope)
+        for listing in provider.listings
+    ] == [
+        ("list_files", (), "channels_and_orphaned"),
+        ("list_files", ("C1",), "channels_and_orphaned"),
+    ]
+
+
+@pytest.mark.parametrize("files_scope", ["channels and orphaned", "", None, True])
+async def test_an_unknown_file_scope_is_refused_before_any_call(files_scope):
+    provider = provider_of([file("F1", "C1")])
+    with pytest.raises(ChatError, match="Unknown file scope") as caught:
+        await FileCleanup(provider).discover(["C1"], files_scope=files_scope)
+    assert provider.log == []
+    # The refusal offers every scope there is.
+    assert all(
+        scope in str(caught.value) for scope in Choice[FileScope](FileScope).values
+    )
+
+
+def test_a_file_plan_has_channels_unless_it_covers_orphaned_files_only():
+    with pytest.raises(
+        ValueError, match="channels unless it covers orphaned files only"
+    ):
+        FilePlan(
+            provider=FAKE,
+            identity=ME,
+            channels=(),
+            files_scope="channels",
+            files=(),
+        )
+    with pytest.raises(
+        ValueError, match="channels unless it covers orphaned files only"
+    ):
+        FilePlan(
+            provider=FAKE,
+            identity=ME,
+            channels=(GENERAL,),
+            files_scope="orphaned",
+            files=(),
+        )
+
+
+async def test_orphan_plans_reject_files_that_regained_a_share_and_vice_versa():
+    provider = provider_of([file("F1")])
+    plan = await FileCleanup(provider).discover(files_scope="orphaned")
+    shared = plan.model_copy(update={"files": (file("F1", "C1"),)})
+    with pytest.raises(ChatError, match="contains ineligible"):
+        await FileCleanup(provider).apply(shared)
+    scoped = await FileCleanup(provider_of([file("F2", "C1")])).discover(["C1"])
+    orphan_in_scope = scoped.model_copy(update={"files": (file("F2"),)})
+    with pytest.raises(ChatError, match="contains ineligible"):
+        await FileCleanup(provider).apply(orphan_in_scope)
+    assert provider.changes == []
+
+
+def versioned(listings: dict[str, list[File]]) -> FileProvider:
+    """A different snapshot of the same file through each channel's listing."""
+    provider = provider_of()
+    provider.file_versions = listings
+    return provider
+
+
+def either_order(first: File, second: File) -> list[FileProvider]:
+    """``first`` through C1 and ``second`` through C2, then the other way round."""
+    return [
+        versioned({"C1": [first], "C2": [second]}),
+        versioned({"C1": [second], "C2": [first]}),
+    ]
+
+
+async def test_identical_versions_of_a_file_are_planned_once():
+    provider = provider_of([file("F1", "C1", "C2"), file("F2", "C2")])
+    plan = await FileCleanup(provider).discover(["C1", "C2"])
+    assert [f.id for f in plan.files] == ["F1", "F2"]
+    assert (plan.ineligible, plan.shared_elsewhere) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "second",
+    [{"deletable": False}, {"day": 11}, {"owner": "someone"}],
+    ids=["not-deletable", "other-time", "other-owner"],
+)
+async def test_disagreeing_versions_of_a_file_never_favour_deletion(second):
+    # Versions are judged together, in either order: one that disagrees makes
+    # the file ineligible, counted once and never planned.
+    for provider in either_order(
+        file("F1", "C1", "C2"), file("F1", "C1", "C2", **second)
+    ):
+        plan = await FileCleanup(provider).discover(["C1", "C2"])
+        assert plan.files == ()
+        assert plan.ineligible == 1
+        assert plan.shared_elsewhere == 0
+
+
+async def test_shares_seen_in_any_version_count_for_the_scope_rule():
+    for provider in either_order(file("F1", "C1", "C2"), file("F1", "C1", "C2", "C3")):
+        plan = await FileCleanup(provider).discover(["C1", "C2"])
+        assert plan.files == ()
+        assert plan.shared_elsewhere == 1
+        assert plan.ineligible == 0
+
+
+async def test_skipped_files_are_counted_once_however_often_they_are_listed():
+    provider = provider_of(
+        [file("F1", "C1", "C2", "C3"), file("F2", "C1", "C2", deletable=False)]
+    )
+    plan = await FileCleanup(provider).discover(["C1", "C2"])
+    assert plan.files == ()
+    assert plan.shared_elsewhere == 1
+    assert plan.ineligible == 1
+    assert [listing.channel_ids for listing in provider.listings] == [("C1",), ("C2",)]
+
+
+async def test_skips_are_counted_only_inside_the_dates():
+    provider = provider_of(
+        [
+            file("F1", "C1", deletable=False, day=10),
+            file("F2", "C1", deletable=False, day=20),
+            file("F3", "C1", "C3", day=10),
+            file("F4", "C1", "C3", day=20),
+        ]
+    )
+    plan = await FileCleanup(provider).discover(
+        ["C1"], bounds=TimeBounds(end=datetime(2024, 1, 15, tzinfo=UTC))
+    )
+    assert (plan.ineligible, plan.shared_elsewhere) == (1, 1)
+
+
+# Ownership and the date bounds are rechecked for every subject in
+# test_subjects.py; these are the rules only files have.
+@pytest.mark.parametrize(
+    "tampered",
+    [
+        pytest.param(
+            {"files": (file("F1", "C1", deletable=False),)}, id="not-deletable"
+        ),
+        pytest.param({"files": (file("F1", "C1", "C3"),)}, id="shared-outside"),
+    ],
+)
+async def test_apply_rechecks_every_planned_file_before_any_deletion(tampered):
+    provider = provider_of([file("F1", "C1")])
+    plan = await FileCleanup(provider).discover(
+        ["C1"], bounds=TimeBounds(end=datetime(2024, 1, 15, tzinfo=UTC))
+    )
+    assert [item.id for item in plan.files] == ["F1"]
+    with pytest.raises(ChatError, match="contains ineligible"):
+        await FileCleanup(provider).apply(plan.model_copy(update=tampered))
+    assert provider.changes == []

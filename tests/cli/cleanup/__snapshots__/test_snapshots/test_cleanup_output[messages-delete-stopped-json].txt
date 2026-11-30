@@ -1,0 +1,41 @@
+exit code: 1
+--- stdout ---
+{
+  "version": 1,
+  "mode": "apply",
+  "subject": "messages",
+  "provider": "fake",
+  "identity": {
+    "user_id": "me",
+    "workspace_id": "ws"
+  },
+  "action": "delete",
+  "channels": [
+    {
+      "id": "C1",
+      "count": 2
+    }
+  ],
+  "eligible": 2,
+  "oldest": "2023-11-14T22:13:20+00:00",
+  "newest": "2023-11-14T22:13:20+00:00",
+  "result": {
+    "eligible": 2,
+    "deleted": 0,
+    "redacted": 0,
+    "already_gone": 0,
+    "failed": 1,
+    "unattempted": 1,
+    "failures": [
+      {
+        "kind": "message",
+        "code": "fatal_error",
+        "channel_id": "C1",
+        "message_id": "opaque:1/α"
+      }
+    ]
+  },
+  "stopped": true,
+  "duration_seconds": 0.0
+}
+--- stderr ---

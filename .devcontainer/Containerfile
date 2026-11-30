@@ -1,0 +1,12 @@
+# A development container for this checkout, built by hand or by an editor
+# with Dev Containers support. The base is a tag, not a digest, so each build
+# starts from Fedora 45's current security updates.
+FROM registry.fedoraproject.org/fedora:45
+
+RUN dnf install -y --setopt=install_weak_deps=False \
+    bash ca-certificates git python3 shadow-utils uv \
+    && dnf clean all \
+    && useradd --create-home --shell /bin/bash dev
+
+USER dev
+WORKDIR /home/dev

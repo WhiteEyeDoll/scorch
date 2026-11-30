@@ -1,0 +1,29 @@
+exit code: 0
+--- stdout ---
+
+╭─ 🔥 SCORCH · Workspace configured ───────────────────────────────────────────╮
+│                                                                              │
+│  Configuration  fake/work                                                    │
+│                                                                              │
+│  Include        general                                                      │
+│                 random                                                       │
+│  Exclude        protected                                                    │
+│  Timeout        12 seconds                                                   │
+│  Directory      ~/nested                                                     │
+│                                                                              │
+│  Next           Sign in with 'scorch auth'                                   │
+│                                                                              │
+╰─ Saved locally · nothing in the chat service changed ────────────────────────╯
+--- stderr ---
+--- config.yaml ---
+version: 1
+timeout: 12.0
+providers:
+  fake:
+    workspaces:
+      work:
+        include:
+        - general
+        - random
+        exclude:
+        - protected

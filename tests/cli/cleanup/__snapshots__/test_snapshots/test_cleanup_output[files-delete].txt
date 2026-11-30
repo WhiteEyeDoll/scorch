@@ -1,0 +1,40 @@
+exit code: 1
+--- stdout ---
+
+✗ Cleanup result ───────────────────────────────────────────────────────────────────────────────────
+
+Deleted 0 · Already gone 0 · Failed 1
+Processed 1 of 1 eligible
+Why they failed:
+  1 cant_delete_file
+Time taken: 0.00 seconds
+--- stderr ---
+Discovering your files…
+
+╭─ 🔥 SCORCH · Deletion plan ──────────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│  Configuration  fake/work                                                                        │
+│  Workspace      team · ws                                                                        │
+│  User           alice · me                                                                       │
+│                                                                                                  │
+│  Dates          All dates                                                                        │
+│  Include        C1                                                                               │
+│  Exclude        C9                                                                               │
+│                                                                                                  │
+│  Scope          1 eligible file in 1 channel · 2.0 KiB · uploaded 2023-11-14 – 2023-11-14        │
+│  Notes          1 of your files is not eligible (not deletable, or not fully described by the    │
+│                 service)                                                                         │
+│                 1 file is also shared outside the scope and was skipped                          │
+│                 Some shares are not reported; deleting a file removes it from them too           │
+│                                                                                                  │
+│  Action         Delete files; a deleted file disappears from every conversation it is shared     │
+│                 in. Some shares are not reported; deleting a file removes it from them too       │
+│                                                                                                  │
+╰─ ⚠ Permanent deletion · review this scope ───────────────────────────────────────────────────────╯
+
+# Channels
+╭────────────────────────────────────────────┬───────────────────┬─────────────────────────────────╮
+│ name                                       │ id                │                           count │
+├────────────────────────────────────────────┼───────────────────┼─────────────────────────────────┤
+│ general                                    │ C1                │                               1 │
+╰────────────────────────────────────────────┴───────────────────┴─────────────────────────────────╯

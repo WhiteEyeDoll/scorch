@@ -1,0 +1,34 @@
+exit code: 0
+--- stdout ---
+
+╭─ 🔥 SCORCH · Preview (no changes) ───────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│  Configuration  fake/work                                                                        │
+│  Workspace      team · ws                                                                        │
+│  User           alice · me                                                                       │
+│                                                                                                  │
+│  Dates          All dates                                                                        │
+│  Include        C1                                                                               │
+│  Exclude        C9                                                                               │
+│  Files          In these channels, and orphaned: your uploads with no remaining shares, from     │
+│                 the whole workspace                                                              │
+│                                                                                                  │
+│  Scope          2 eligible files · 1 in 1 channel · 1 orphaned · 4.0 KiB · uploaded 2023-11-14   │
+│                 – 2023-11-14                                                                     │
+│  Notes          1 of your files is not eligible (not deletable, or not fully described by the    │
+│                 service)                                                                         │
+│                 1 file is also shared outside the scope and was skipped                          │
+│                 Some shares are not reported; deleting a file removes it from them too           │
+│                                                                                                  │
+╰─ Read-only · nothing will be deleted ────────────────────────────────────────────────────────────╯
+
+# Channels
+╭────────────────────────────────────────────┬───────────────────┬─────────────────────────────────╮
+│ name                                       │ id                │                           count │
+├────────────────────────────────────────────┼───────────────────┼─────────────────────────────────┤
+│ general                                    │ C1                │                               1 │
+╰────────────────────────────────────────────┴───────────────────┴─────────────────────────────────╯
+
+Time taken: 0.00 seconds
+--- stderr ---
+Discovering your files…

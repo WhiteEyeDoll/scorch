@@ -1,0 +1,149 @@
+from datetime import UTC, date, datetime, timedelta, timezone
+
+import pytest
+from pydantic import ValidationError
+
+from scorch.providers.models import (
+    Channel,
+    DateHints,
+    File,
+    Identity,
+    Message,
+    Reaction,
+)
+
+
+@pytest.mark.parametrize(
+    ("other", "same"),
+    [
+        (Identity(user_id="U1", workspace_id="T1", user="a", workspace="b"), True),
+        (Identity(user_id="U2", workspace_id="T1"), False),
+        (Identity(user_id="U1", workspace_id="T2"), False),
+    ],
+    ids=["labels-differ", "other-user", "other-workspace"],
+)
+def test_an_account_is_its_user_and_workspace_ids(other, same):
+    identity = Identity(user_id="U1", workspace_id="T1")
+    assert identity.same_account(other) is same
+    assert other.same_account(identity) is same
+
+
+NOON = datetime(2026, 1, 2, 12, tzinfo=timezone(timedelta(hours=2)))
+RECORDS = {
+    Identity: {"user_id": "U1", "workspace_id": "T1"},
+    Channel: {"id": "C1", "name": "general"},
+    Message: {
+        "id": "1.0",
+        "channel_id": "C1",
+        "author_id": "U1",
+        "created_at": NOON,
+        "deletable": True,
+    },
+    File: {
+        "id": "F1",
+        "owner_id": "U1",
+        "created_at": NOON,
+        "channel_ids": (),
+        "deletable": True,
+    },
+    Reaction: {
+        "channel_id": "C1",
+        "message_id": "1.0",
+        "user_id": "U1",
+        "name": "wave",
+        "created_at": NOON,
+    },
+}
+ID_FIELDS = [
+    (model, field)
+    for model, fields in RECORDS.items()
+    for field in fields
+    if field == "id" or field.endswith("_id")
+]
+
+
+def test_every_declared_identifier_field_is_exercised():
+    # A new ID field must join RECORDS, where the test below checks its type.
+    declared = {
+        (model, name)
+        for model in RECORDS
+        for name in model.model_fields
+        if name == "id" or name.endswith("_id")
+    }
+    assert declared == set(ID_FIELDS)
+
+
+@pytest.mark.parametrize(("model", "field"), ID_FIELDS)
+@pytest.mark.parametrize("value", ["", "  ", "C\x00", "C\x7f", "C\n"])
+def test_identifiers_must_be_nonempty_without_controls(model, field, value):
+    with pytest.raises(ValidationError, match="Identifiers must be nonempty"):
+        model.model_validate(RECORDS[model] | {field: value})
+
+
+@pytest.mark.parametrize("value", ["", " ", "C\x07"])
+def test_file_share_ids_follow_the_identifier_rule(value):
+    with pytest.raises(ValidationError, match="Identifiers must be nonempty"):
+        File.model_validate(RECORDS[File] | {"channel_ids": ("C1", value)})
+
+
+def test_file_share_ids_are_deduplicated_in_order():
+    file = File.model_validate(RECORDS[File] | {"channel_ids": ("C2", "C1", "C2")})
+    assert file.channel_ids == ("C2", "C1")
+
+
+@pytest.mark.parametrize("model", [Message, File, Reaction])
+def test_timestamps_are_normalized_to_utc(model):
+    record = model.model_validate(RECORDS[model])
+    assert record.created_at == NOON
+    assert record.created_at.tzinfo is UTC
+
+
+class _Day(date):
+    pass
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2024-01-01 private-secret",
+        datetime(2024, 1, 1),  # noqa: DTZ001 - naive on purpose
+        _Day(2024, 1, 1),
+        True,
+        1,
+    ],
+)
+@pytest.mark.parametrize("limit", ["before", "after"])
+def test_date_hints_take_only_plain_dates_and_hide_the_input(limit, value):
+    with pytest.raises(ValidationError) as caught:
+        DateHints.model_validate({limit: value})
+    assert "private-secret" not in str(caught.value)
+
+
+@pytest.mark.parametrize("value", ["C\x9b", "C\x85"])
+def test_identifiers_refuse_c1_controls_too(value):
+    # C1 controls steer some terminals as their escaped C0 forms do.
+    with pytest.raises(ValidationError, match="Identifiers must be nonempty"):
+        Channel.model_validate(RECORDS[Channel] | {"id": value})
+
+
+class _Instant(datetime):
+    pass
+
+
+@pytest.mark.parametrize("model", [Message, File, Reaction])
+def test_timestamps_take_only_plain_datetimes(model):
+    # A subclass can redefine the comparisons date limits rely on, as a date
+    # subclass can for date hints.
+    instant = _Instant(2026, 1, 2, 12, tzinfo=UTC)
+    with pytest.raises(ValidationError, match="Timestamps must be datetimes"):
+        model.model_validate(RECORDS[model] | {"created_at": instant})
+
+
+@pytest.mark.parametrize(
+    ("model", "field"),
+    [(Message, "text"), (Reaction, "text"), (File, "name")],
+)
+def test_content_stays_out_of_a_records_repr(model, field):
+    record = model.model_validate(RECORDS[model] | {field: "PRIVATE_CONTENT"})
+    assert "PRIVATE_CONTENT" not in repr(record)
+    assert getattr(record, field) == "PRIVATE_CONTENT"

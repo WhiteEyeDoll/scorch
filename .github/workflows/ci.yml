@@ -1,0 +1,236 @@
+name: CI
+
+# Pull requests and the default branch. Tags are checked by the release
+# workflow, which calls this one; a push trigger for tags would check them
+# twice.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      distribution-digests:
+        description: >-
+          sha256sum lines for the archives in the python-distributions
+          artifact, as the build job wrote them.
+        value: ${{ jobs.build.outputs.digests }}
+  # Weekly, the audits alone: a new advisory can affect a lock file that has
+  # not changed, and a tag an action's lock entry records can move upstream.
+  schedule:
+    - cron: "29 4 * * 1"
+
+permissions: {}
+
+# A newer push to the same pull request or branch cancels the older run. Runs
+# on a tag, through the release workflow, always finish. The event is part of
+# the group, so the scheduled audit and a push to the default branch never
+# cancel each other.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  # The uv every job installs; Dependabot does not update it, so raise it by hand.
+  CI_UV_VERSION: "0.13.8"
+  # Release builds do not restore a cache another run wrote.
+  CI_UV_CACHE: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  # Every job but the audits waits for this one, so a scheduled run, which
+  # skips it, runs the audits alone.
+  quality:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: ${{ env.CI_UV_VERSION }}
+          python-version: "3.14"
+          enable-cache: ${{ env.CI_UV_CACHE }}
+      - name: Quality checks
+        run: uv run --locked python scripts/check_release.py --stage quality
+
+  tests:
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.14", "3.15"]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: ${{ env.CI_UV_VERSION }}
+          python-version: ${{ matrix.python }}
+          enable-cache: ${{ env.CI_UV_CACHE }}
+      - name: Tests with coverage
+        run: uv run --locked python scripts/check_release.py --stage tests
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: coverage-python-${{ matrix.python }}
+          path: coverage.xml
+          if-no-files-found: ignore
+
+  lowest-dependencies:
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: ${{ env.CI_UV_VERSION }}
+          python-version: "3.14"
+          enable-cache: ${{ env.CI_UV_CACHE }}
+          cache-suffix: lowest-direct
+      # Every direct dependency at the lowest version pyproject.toml allows.
+      # This relocks on purpose, so it cannot be --locked; --upgrade keeps
+      # uv.lock's versions from being preferred over the minimums.
+      - name: Tests at the minimum dependency versions
+        run: uv run --resolution lowest-direct --upgrade pytest --cov
+
+  # Builds the archives a release ships, and runs no project code: no
+  # environment sync and no tests, only uv's build of the checkout. The jobs
+  # that check the archives run project code and its dependencies, which could
+  # replace the uploaded artifact, so the release accepts only files that
+  # match the digests this job records.
+  build:
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      digests: ${{ steps.digests.outputs.digests }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: ${{ env.CI_UV_VERSION }}
+          python-version: "3.14"
+          enable-cache: ${{ env.CI_UV_CACHE }}
+      # The command of the release check's build stage (BUILD in
+      # scripts/check_release.py), run here without the project environment.
+      - name: Build the Python distributions
+        run: uv build --no-sources --out-dir dist/release-check
+      - name: Record their digests
+        id: digests
+        working-directory: dist/release-check
+        run: |
+          {
+            echo "digests<<DIGESTS_END"
+            sha256sum -- *.whl *.tar.gz
+            echo "DIGESTS_END"
+          } >> "$GITHUB_OUTPUT"
+      - name: Upload Python distributions
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: python-distributions
+          path: |
+            dist/release-check/*.whl
+            dist/release-check/*.tar.gz
+          if-no-files-found: error
+
+  # Checks the build job's archives where the release check's packages stage
+  # expects them, without building them again.
+  python-packages:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: ${{ env.CI_UV_VERSION }}
+          python-version: "3.14"
+          enable-cache: ${{ env.CI_UV_CACHE }}
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: python-distributions
+          path: dist/release-check
+      - name: Python package checks
+        run: uv run --locked python scripts/check_release.py --stage packages
+
+  # The Containerfile still builds, and the image starts without a network.
+  container:
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # Podman, as docs/packaging.md#container builds it, so .containerignore
+      # limits the build context.
+      - name: Build the image
+        run: podman build --file Containerfile --tag scorch-ci .
+      - name: Run the image without a network
+        run: podman run --rm --network=none scorch-ci --version
+
+  # Needs no other job, so the weekly schedule runs it.
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          version: ${{ env.CI_UV_VERSION }}
+          python-version: "3.14"
+          enable-cache: ${{ env.CI_UV_CACHE }}
+      - name: Locked runtime dependency audit
+        run: uv run --locked --group release python scripts/check_release.py --stage audit
+      - name: Upload dependency audit
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dependency-audit
+          path: .cache/release-check/dependency-audit.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  # Every action the workflows use, transitive ones included, has an entry in
+  # .github/workflows/actions.lock, and each locked commit is still the one its
+  # tag names. Needs no other job, so the weekly schedule runs it.
+  actions-lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/gh-actions-lock@verify/v0.5.1

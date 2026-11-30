@@ -1,0 +1,483 @@
+"""Builders for Slack adapter tests: SDK responses, payloads, and a mock client.
+
+Responses are the SDK's own ``AsyncSlackResponse``, so production validation
+sees what it would; a ``*_body`` builder gives local-server tests the same
+JSON. Bodies are deliberately untyped: tests also send what Slack never should.
+"""
+
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+from aiohttp.client_reqrep import ConnectionKey
+from slack_sdk.errors import SlackApiError
+from slack_sdk.web.async_client import AsyncWebClient
+from slack_sdk.web.async_slack_response import AsyncSlackResponse
+
+from scorch.providers.models import NO_HINTS, Channel, DateHints, Identity, Message
+from scorch.providers.slack.catalog import Conversation
+from scorch.providers.slack.channel_resolution import resolve_channels
+from scorch.providers.slack.identity import account_ids
+from scorch.providers.slack.message_discovery import discover_messages
+from scorch.providers.slack.provider import SlackProvider
+from scorch.providers.slack.scopes import USER_SCOPES
+from scorch.providers.slack.selectors import ConversationType, parse_selection
+from scorch.providers.values import REDACTION_TEXT
+from tests.support.builtins import ProviderProfile
+from tests.support.secrets import COOKIE, REFRESH_TOKEN, ROTATING_TOKEN, TOKEN
+
+FIRST = "1700000000.000001"
+SECOND = "1700000000.000002"
+THIRD = "1700000000.000003"
+IDENTITY = Identity(user_id="U123", workspace_id="T123")
+# IDENTITY with the labels ``mock_client`` reports for it.
+LABELLED_IDENTITY = Identity(
+    user_id="U123", workspace_id="T123", user="me@example.test", workspace="team"
+)
+CHANNEL = Channel(id="C123", name="general", kind="public")
+# The same channel as resolution hands it to discovery.
+CONVERSATION = Conversation(
+    id="C123", name="general", conversation_type="public_channel"
+)
+# The same channel as a listing or conversations.info states it: not archived.
+LISTED_CONVERSATION = Conversation(
+    id="C123", name="general", conversation_type="public_channel", archived=False
+)
+# The signed-in user's direct messages with U456.
+DIRECT_MESSAGE = Conversation(
+    id="D123", name="dm:U456", conversation_type="im", archived=False, peer="U456"
+)
+READ_SCOPES = "channels:read,groups:read,im:read,mpim:read"
+# What a browser session holds, and what conversations.list accepts.
+SESSION_SCOPES = "identify,read,post,client,apps"
+LISTING_ACCEPTS = "channels:read,groups:read,mpim:read,im:read,read"
+# The user scopes a Slack app grant holds, as ``oauth.v2.access`` lists them.
+SCOPE = ",".join(USER_SCOPES)
+# The connection aiohttp reports for a request to Slack's API host.
+CONNECTION_KEY = ConnectionKey(
+    host="slack.com",
+    port=443,
+    is_ssl=True,
+    ssl=True,
+    proxy=None,
+    proxy_auth=None,
+    proxy_headers_hash=None,
+    server_hostname=None,
+)
+
+
+def sdk_response(
+    data: Any, status: int = 200, *, headers: dict[str, str] | None = None
+) -> AsyncSlackResponse:
+    """The SDK's own response type, as a named SDK method returns it."""
+    return AsyncSlackResponse(
+        client=None,
+        http_verb="POST",
+        api_url="https://slack.com/api/test",
+        req_args={},
+        data=data,
+        headers=headers or {},
+        status_code=status,
+    )
+
+
+def api_error(code: Any = "internal_error", *, status: int = 200, ok: Any = False):
+    """The SDK's exception for a refused request, carrying credentials in its text."""
+    return SlackApiError(
+        f"Private SDK error {TOKEN} {COOKIE}",
+        sdk_response({"ok": ok, "error": code}, status=status),
+    )
+
+
+def auth_test_body(identity: Identity = IDENTITY, **changes: Any) -> dict[str, Any]:
+    """The JSON of an ``auth.test`` answer for ``identity``."""
+    return {
+        "ok": True,
+        "user_id": identity.user_id,
+        "team_id": identity.workspace_id,
+        "user": "me",
+        "team": "team",
+    } | changes
+
+
+def auth_test(identity: Identity = IDENTITY, **changes: Any) -> AsyncSlackResponse:
+    """An ``auth.test`` answer for ``identity``."""
+    return sdk_response(auth_test_body(identity, **changes))
+
+
+def users_info_body(
+    identity: Identity = IDENTITY, *, email: object = "me@example.test"
+) -> dict[str, Any]:
+    """The JSON of a ``users.info`` answer for ``identity``'s user."""
+    return {
+        "ok": True,
+        "user": {
+            "id": identity.user_id,
+            "team_id": identity.workspace_id,
+            "profile": {"email": email},
+        },
+    }
+
+
+def users_info(
+    identity: Identity = IDENTITY, *, email: object = "me@example.test"
+) -> AsyncSlackResponse:
+    """A ``users.info`` answer for ``identity``'s user, with ``email``."""
+    return sdk_response(users_info_body(identity, email=email))
+
+
+def conversation_row(
+    channel_id: str,
+    name: str | None = None,
+    kind: ConversationType = "public_channel",
+    **fields: object,
+) -> dict[str, object]:
+    """A ``conversations.list`` or ``conversations.info`` row with its type flags."""
+    if kind == "im":
+        # Use the documented sparse IM shape, not invented mandatory flags.
+        row: dict[str, object] = {"id": channel_id, "is_im": True, "user": "U456"}
+        if name is not None:
+            row["name"] = name
+    else:
+        row = {
+            "id": channel_id,
+            "name": name if name is not None else "general",
+            "is_im": False,
+            "is_mpim": kind == "mpim",
+            "is_private": kind in ("private_channel", "mpim"),
+            "is_archived": False,
+        }
+    row.update(fields)
+    return row
+
+
+def info_by_id(*rows: Mapping[str, object]) -> Callable[..., AsyncSlackResponse]:
+    """A ``conversations.info`` side effect answering with the requested row."""
+    by_id = {row["id"]: row for row in rows}
+    return lambda *, channel, **_: sdk_response({"ok": True, "channel": by_id[channel]})
+
+
+def catalog_request(cursor: str | None = None) -> dict[str, Any]:
+    """The ``conversations.list`` arguments of one page of a broad listing."""
+    return {
+        "types": "public_channel,private_channel",
+        "exclude_archived": False,
+        "limit": 200,
+        "cursor": cursor,
+        "team_id": "T123",
+    }
+
+
+def catalog_response(
+    rows: list[dict[str, object]],
+    *,
+    cursor: str = "",
+    scopes: str | None = READ_SCOPES,
+    accepted: str | None = None,
+    **fields: object,
+) -> AsyncSlackResponse:
+    """One ``conversations.list`` page; a None header value leaves the header out.
+
+    ``scopes`` is the credential's ``X-OAuth-Scopes``, and ``accepted`` the
+    method's ``X-Accepted-OAuth-Scopes``.
+    """
+    headers = {
+        name: value
+        for name, value in (
+            ("X-OAuth-Scopes", scopes),
+            ("X-Accepted-OAuth-Scopes", accepted),
+        )
+        if value is not None
+    }
+    return sdk_response(
+        {
+            "ok": True,
+            "channels": rows,
+            "response_metadata": {"next_cursor": cursor},
+            **fields,
+        },
+        headers=headers,
+    )
+
+
+def search_hit(ts: Any = FIRST, *, user="U123", channel="C123", **fields):
+    """One ``search.messages`` hit."""
+    return {"ts": ts, "user": user, "channel": {"id": channel}, **fields}
+
+
+def history_row(ts=FIRST, **fields):
+    """One ``conversations.history`` or ``conversations.replies`` row."""
+    return {"type": "message", "ts": ts, "user": "U123", "text": "post", **fields}
+
+
+def search_body(matches, *, total=None, page=1, pages=1, count=None):
+    """The JSON of one ``search.messages`` page; ``total`` defaults to its hits."""
+    total = len(matches) if total is None else total
+    paging = {"page": page, "pages": pages, "total": total}
+    if count is not None:
+        paging["count"] = count
+    return {
+        "ok": True,
+        "messages": {"matches": matches, "total": total, "paging": paging},
+    }
+
+
+def search_response(matches, *, total=None, page=1, pages=1, count=None):
+    return sdk_response(
+        search_body(matches, total=total, page=page, pages=pages, count=count)
+    )
+
+
+def history_response(rows, **fields):
+    return sdk_response({"ok": True, "messages": rows, **fields})
+
+
+def file_row(
+    identifier: str = "F1", shared_in: Sequence[str] = ("C123",), /, **fields: object
+) -> dict[str, object]:
+    """One ``files.list`` or ``files.info`` row, shared publicly in ``shared_in``.
+
+    Both are positional-only, so ``fields`` may name any other row field.
+    """
+    return {
+        "id": identifier,
+        "user": "U123",
+        "created": 1704110400,  # 2024-01-01T12:00:00Z
+        "mode": "snippet",
+        "filetype": "text",
+        "size": 35,
+        "name": "private-name.txt",
+        "title": "Private title",
+        "channels": list(shared_in),
+        "groups": [],
+        "ims": [],
+        "shares": {"public": {channel: [{"ts": "1.0"}] for channel in shared_in}},
+        **fields,
+    }
+
+
+def file_info(row: Mapping[str, object]) -> AsyncSlackResponse:
+    """``files.info`` answering with ``row``, such as one ``file_row`` built."""
+    return sdk_response({"ok": True, "file": row})
+
+
+def file_page_body(
+    files: list[dict[str, object]],
+    *,
+    total: int | None = None,
+    page: int = 1,
+    pages: int = 1,
+    count: int = 100,
+) -> dict[str, Any]:
+    """The JSON of one ``files.list`` page; ``total`` defaults to the files on it."""
+    total = len(files) if total is None else total
+    return {
+        "ok": True,
+        "files": files,
+        "paging": {"count": count, "total": total, "page": page, "pages": pages},
+    }
+
+
+def file_page(
+    files: list[dict[str, object]],
+    *,
+    total: int | None = None,
+    page: int = 1,
+    pages: int = 1,
+    count: int = 100,
+) -> AsyncSlackResponse:
+    """One ``files.list`` page, as ``file_page_body`` builds it."""
+    return sdk_response(
+        file_page_body(files, total=total, page=page, pages=pages, count=count)
+    )
+
+
+def redaction_request(channel: str = "C123", ts: str = FIRST) -> dict[str, Any]:
+    """The ``chat.update`` arguments that redact one message: the marker in
+    place of its text, its blocks and attachments cleared, nothing parsed."""
+    return {
+        "channel": channel,
+        "ts": ts,
+        "text": REDACTION_TEXT,
+        "blocks": [],
+        "attachments": [],
+        "parse": "none",
+        "link_names": False,
+    }
+
+
+def redaction_blocks(
+    text: str = REDACTION_TEXT, **fields: object
+) -> list[dict[str, object]]:
+    """Slack's canonical marker-only user-message formatting."""
+    return [
+        {
+            "type": "rich_text",
+            "block_id": "generated-marker-block",
+            "elements": [
+                {
+                    "type": "rich_text_section",
+                    "elements": [{"type": "text", "text": text}],
+                }
+            ],
+            **fields,
+        }
+    ]
+
+
+def message(
+    timestamp: str = FIRST,
+    *,
+    channel_id: str = "C123",
+    author_id: str = "U123",
+    deletable: bool = True,
+    text: str = "",
+) -> Message:
+    """The user's message at ``timestamp`` in #general, validated like any."""
+    return Message(
+        id=timestamp,
+        channel_id=channel_id,
+        author_id=author_id,
+        created_at=datetime(2023, 11, 14, 22, 13, 20, 1, tzinfo=UTC),
+        deletable=deletable,
+        text=text,
+    )
+
+
+def assert_no_conversation_read(client: AsyncMock) -> None:
+    """Nothing was listed, no conversation read, and no user looked up."""
+    client.conversations_list.assert_not_awaited()
+    client.conversations_info.assert_not_awaited()
+    client.users_info.assert_not_awaited()
+
+
+def mock_client() -> AsyncMock:
+    """A client whose named SDK methods answer for ``IDENTITY`` in ``#general``."""
+    client = AsyncMock(spec=AsyncWebClient)
+    client.token = TOKEN
+    client.headers = {"Cookie": f"d={COOKIE}"}
+    client.session = MagicMock()
+    client.session.closed = False
+    client.session.close = AsyncMock()
+    client.auth_test.return_value = auth_test()
+    client.users_info.return_value = users_info()
+
+    def info(*, channel):
+        if channel.startswith("D"):
+            row = conversation_row(channel, kind="im")
+        else:
+            name = "general" if channel == "C123" else channel.lower()
+            row = conversation_row(channel, name)
+        return sdk_response({"ok": True, "channel": row})
+
+    client.conversations_info.side_effect = info
+    client.conversations_list.return_value = catalog_response(
+        [conversation_row("C123", "general")]
+    )
+    client.search_messages.return_value = search_response([])
+    client.conversations_history.return_value = history_response([])
+    client.conversations_replies.return_value = history_response([])
+    client.chat_delete.side_effect = lambda *, channel, ts: sdk_response(
+        {"ok": True, "channel": channel, "ts": ts}
+    )
+    client.chat_update.side_effect = lambda **kwargs: sdk_response(
+        {
+            "ok": True,
+            "channel": kwargs["channel"],
+            "ts": kwargs["ts"],
+            "text": REDACTION_TEXT,
+        }
+    )
+    return client
+
+
+def discovery_client(matches=None, *, records=None) -> AsyncMock:
+    """A mock client whose search finds ``matches``, and history ``records``."""
+    client = mock_client()
+    matches = [search_hit()] if matches is None else matches
+    if records is None:
+        records = [
+            {
+                "type": "message",
+                **{key: value for key, value in raw.items() if key != "channel"},
+            }
+            for raw in matches
+            if raw["channel"]["id"] == "C123"
+        ]
+    client.search_messages.return_value = search_response(matches)
+    client.conversations_history.return_value = history_response(records)
+    return client
+
+
+def oauth_access_body() -> dict[str, Any]:
+    """The JSON of ``oauth.v2.access`` granting ``IDENTITY`` a non-rotating token."""
+    return {
+        "ok": True,
+        "team": {"id": "T123"},
+        "authed_user": {
+            "id": "U123",
+            "token_type": "user",
+            "access_token": TOKEN,
+            "scope": SCOPE,
+        },
+    }
+
+
+def rotated_access_body() -> dict[str, Any]:
+    """The JSON of ``oauth.v2.access`` renewing a rotating token."""
+    return {
+        "ok": True,
+        "token_type": "user",
+        "access_token": ROTATING_TOKEN,
+        "refresh_token": REFRESH_TOKEN,
+        "expires_in": 43200,
+    }
+
+
+class RecordedWaits:
+    """A wait that returns at once and records each delay it was asked for."""
+
+    def __init__(self) -> None:
+        self.delays: list[float] = []
+
+    async def __call__(self, delay: float) -> None:
+        self.delays.append(delay)
+
+
+class ObserverAbortError(Exception):
+    """A library caller's own exception, raised from its discovery callback."""
+
+
+async def discover(
+    client: AsyncWebClient,
+    channels: Sequence[Conversation] = (CONVERSATION,),
+    *,
+    hints: DateHints = NO_HINTS,
+    wait: RecordedWaits | None = None,
+) -> list[Message]:
+    """Discover ``IDENTITY``'s messages in ``channels`` without ever sleeping."""
+    return await discover_messages(
+        client, "U123", channels, hints=hints, wait=wait or RecordedWaits()
+    )
+
+
+async def resolve(
+    client: AsyncWebClient, include: Sequence[str], *, exclude: Sequence[str] = ()
+) -> list[Conversation]:
+    """Resolve as ``SlackProvider`` does, keeping the adapter's channel details.
+
+    Selectors are checked before any request, then ``auth.test`` names the
+    workspace whose channels are resolved.
+    """
+    selection = parse_selection(include, exclude)
+    signed_in = await account_ids(client)
+    return await resolve_channels(client, selection, team_id=signed_in.workspace_id)
+
+
+# What the shared suites need to know about Slack; see tests/support/builtins.py.
+PROFILE = ProviderProfile(
+    sdk_packages=("slack_sdk", "aiohttp"),
+    request_methods=("slack_sdk.web.async_client.AsyncWebClient.api_call",),
+    offline=lambda: SlackProvider(mock_client()),
+)

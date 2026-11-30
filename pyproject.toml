@@ -1,0 +1,258 @@
+[project]
+name = "scorch"
+version = "0.1.0"
+description = "Clean up your own chat messages"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Pauli Huttunen" }]
+keywords = ["slack", "chat", "cleanup", "privacy", "messages", "cli"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Communications :: Chat",
+    "Typing :: Typed",
+]
+requires-python = ">=3.14"
+# Each minimum is the lowest version the test suite passes with; CI's
+# lowest-dependencies job runs it at exactly those versions. Caps mark
+# dependencies whose next release may break what Scorch relies on.
+dependencies = [
+    # Capped below the next major: the transport tests check its middleware,
+    # trace, and error behaviour (docs/providers/slack/sdk-integration.md).
+    "aiohttp>=3.14.1,<4",
+    "keyring>=23.2.0",
+    # Capped below the next major: the Slack payload models read absent fields
+    # through pydantic.MISSING, which pydantic still marks as experimental.
+    "pydantic>=2.14.0,<3",
+    # Imported directly for its error types; the version pydantic 2.14.0 pins.
+    "pydantic-core>=2.50.0",
+    "pyyaml>=6.0.1",
+    # The output tests read terminal output back with Text.from_ansi, which
+    # drops newlines before 15.0.0.
+    "rich>=15.0.0",
+    # Capped below the next major: the transport tests check its retry, OAuth,
+    # and request behaviour (docs/providers/slack/sdk-integration.md).
+    "slack-sdk>=3.22.0,<4",
+    # Capped below the first release not checked: scorch.cli._click imports
+    # Typer's private vendored Click, which 0.26 introduced.
+    "typer>=0.26.8,<0.30",
+    # Imported directly for proxy URLs; the range aiohttp itself requires.
+    "yarl>=1.17.0,<2",
+]
+
+[project.urls]
+Homepage = "https://github.com/WhiteEyeDoll/scorch"
+Repository = "https://github.com/WhiteEyeDoll/scorch"
+Issues = "https://github.com/WhiteEyeDoll/scorch/issues"
+
+[project.scripts]
+scorch = "scorch.cli.main:app"
+
+[build-system]
+requires = ["uv_build>=0.9.28,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+# uv.lock pins the exact tool versions every check uses. The test tools'
+# minimums are the lowest the lowest-dependencies job passes with. Nothing runs
+# ruff, ty, pylint, codespell, or pip-audit at another version, and their
+# findings change between releases, so their minimums are the locked versions.
+dev = [
+    "codespell>=2.4.3",
+    # The release check reads Markdown links with it; Rich installs it too.
+    "markdown-it-py>=2.2.0",
+    "pylint>=4.1.4",
+    "pytest>=8.2.0",
+    "pytest-asyncio>=1.1.0",
+    "pytest-cov>=7.0.0",
+    "pytest-socket>=0.8.0",
+    "ruff>=0.17.5",
+    "syrupy>=5.0.0",
+    "ty>=0.0.102",
+]
+release = ["pip-audit>=2.10.1"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+required_plugins = ["pytest-asyncio", "pytest-cov", "pytest-socket", "syrupy"]
+addopts = "--strict-config --strict-markers --disable-socket --allow-hosts=127.0.0.1,::1 --allow-unix-socket"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+asyncio_default_test_loop_scope = "function"
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+branch = true
+# Scorch, its scripts, and the live suite's library modules and commands; the
+# live tests themselves run only against a real workspace, so they are not
+# measured.
+source = [
+    "src/scorch",
+    "scripts",
+    "integration.directory",
+    "integration.slack.create_test_data",
+    "integration.slack.seeding",
+    "integration.slack.target",
+]
+relative_files = true
+patch = ["subprocess"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+precision = 2
+fail_under = 95
+
+[tool.ruff]
+# The formatter's width; PEP 8 leaves the exact limit to the team.
+line-length = 88
+
+[tool.ruff.lint]
+# Whole families, so rules a ruff upgrade adds to them apply too and are
+# dealt with when they report something. Each rule left out is in `ignore`
+# with its reason.
+select = [
+    "F",     # Pyflakes: undefined names, unused imports and variables
+    "E",     # pycodestyle errors
+    "W",     # pycodestyle warnings
+    "N",     # pep8-naming: naming conventions
+    "I",     # isort: import order
+    "UP",    # pyupgrade: syntax of the supported Python version
+    "B",     # flake8-bugbear: likely bugs and design problems
+    "BLE",   # flake8-blind-except: catching Exception without a reason
+    "C4",    # flake8-comprehensions: needless comprehensions and calls
+    "C90",   # mccabe: cyclomatic complexity (max-complexity below)
+    "DTZ",   # flake8-datetimez: naive datetimes (docs/conventions.md)
+    "ERA",   # eradicate: commented-out code
+    "SIM",   # flake8-simplify: code that has a simpler form
+    "PERF",  # Perflint: performance anti-patterns
+    "EXE",   # flake8-executable: shebangs and executable bits agree
+    "FA",    # flake8-future-annotations: annotations the target Python needs
+    "FLY",   # flynt: static joins written as f-strings
+    "FURB",  # refurb: older idioms with a modern equivalent
+    "G",     # flake8-logging-format: eager formatting in log calls
+    "INT",   # flake8-gettext: formatting before a translation lookup
+    "ISC",   # flake8-implicit-str-concat: implicit string concatenation
+    "LOG",   # flake8-logging: misuse of the logging API
+    "PGH",   # pygrep-hooks: blanket noqa and type: ignore
+    "PIE",   # flake8-pie: needless statements and calls
+    "PL",    # Pylint: conventions, errors, refactors, and warnings
+    "PYI",   # flake8-pyi: typing style
+    "T10",   # flake8-debugger: leftover debugger calls
+    "TID",   # flake8-tidy-imports: banned APIs (below)
+    "YTT",   # flake8-2020: sys.version comparisons
+    "ASYNC", # flake8-async: blocking calls and lost checkpoints in async code
+    "RUF",   # Ruff's own rules, including RUF100 (unused noqa)
+    "TRY",   # tryceratops: exception handling
+    "PT",    # flake8-pytest-style: pytest usage
+    "S",     # flake8-bandit: security
+    "TC",    # flake8-type-checking: imports needed only for annotations
+    "PTH",   # flake8-use-pathlib: pathlib instead of os and os.path
+    "RET",   # flake8-return: return statements
+]
+# User-facing text and docstrings use typographic dashes and apostrophes.
+allowed-confusables = ["–", "’"]
+ignore = [
+    # Every timeout parameter is the per-request timeout handed down to the
+    # SDK, not the coroutine's own deadline that the rule assumes; waits that
+    # bound a coroutine, such as the sign-in approval, use asyncio.timeout().
+    "ASYNC109", # async function with a timeout parameter
+    # C901 already bounds a function's branches, its returns included.
+    "PLR0911", # too many return statements
+    # A ChatError's user-safe message is written where it is raised
+    # (docs/conventions.md#errors).
+    "TRY003", # long message passed to an exception
+    # pydantic models, Typer commands, and conforms() (inspect.signature)
+    # evaluate annotations at runtime, so an import moved under TYPE_CHECKING
+    # would fail with NameError, and only on the path that reads it.
+    "TC001", # first-party import only used in annotations
+    "TC002", # third-party import only used in annotations
+    "TC003", # standard-library import only used in annotations
+]
+
+# Exemptions for the code that needs them; src has none.
+[tool.ruff.lint.per-file-ignores]
+# Tests assert, compare with expected numbers, plant synthetic secrets as
+# privacy sentinels (docs/testing.md#privacy-sentinels), feed confusable
+# characters as tricky input, and run the CLI and scripts as subprocesses.
+"tests/**" = ["S101", "PLR2004", "S105", "RUF001", "RUF002", "S603", "S607"]
+# Pytest passes fixtures and parameters as arguments, so test modules skip
+# both argument limits; support builders take one keyword per field they set,
+# so they skip the total count but still take at most three positional ones.
+"tests/**/test_*.py" = ["PLR0913", "PLR0917"]
+"tests/support/*.py" = ["PLR0913"]
+# The live suite asserts and compares with expected numbers.
+"integration/**" = ["S101", "PLR2004"]
+# The release, install, and live-suite scripts run fixed commands.
+"scripts/**" = ["S603", "S607"]
+
+# The limits docs/conventions.md sets for every function.
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-positional-args = 3
+max-statements = 50
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"pydantic.dataclasses".msg = "Use a BaseModel; see docs/conventions.md#choosing-a-type."
+"typing.NamedTuple".msg = "Use a BaseModel; see docs/conventions.md#choosing-a-type."
+"typing.TypedDict".msg = "Parse into a BaseModel; see docs/conventions.md#choosing-a-type."
+"collections.namedtuple".msg = "Use a BaseModel; see docs/conventions.md#choosing-a-type."
+"dataclasses".msg = "A record is a BaseModel, a resource holder an ordinary class; see docs/conventions.md#choosing-a-type."
+"enum".msg = "A closed set of strings is a Literal read through Choice; see docs/conventions.md#choosing-a-type."
+"pydantic.SkipValidation".msg = "A field pydantic cannot validate belongs on an ordinary class; see docs/conventions.md#choosing-a-type."
+
+[tool.codespell]
+# The release check hands codespell every file Git does not ignore, dotfiles
+# such as .gitignore included; the lockfile is generated. A deliberate
+# misspelling in a test, such as a field name that must be refused, carries an
+# inline "codespell:ignore WORD" instead.
+check-hidden = true
+skip = "uv.lock"
+
+# Ruff has no duplicate-code check, so pylint runs that one check alone
+# (docs/conventions.md#duplication); ruff covers everything else.
+[tool.pylint.main]
+disable = ["all"]
+enable = ["duplicate-code"]
+
+[tool.pylint.reports]
+score = false
+
+# pylint's default length, the "few lines" past which a block is a copy.
+# Imports, signatures, docstrings, and comments repeat legitimately.
+[tool.pylint.similarities]
+min-similarity-lines = 4
+ignore-imports = true
+ignore-signatures = true
+ignore-docstrings = true
+ignore-comments = true
+
+[tool.uv.build-backend]
+# The source archive is for building and testing Scorch: the package, its
+# tests, and what those tests import or read. The build adds README.md,
+# LICENSE, and pyproject.toml itself.
+source-include = [
+    "SECURITY.md",
+    "uv.lock",
+    "tests/**",
+    "scripts/**",
+    "integration/**",
+    "assets/scorch.svg",
+    "docs/cli.md",
+    "docs/design/architecture.md",
+    "docs/library.md",
+    "docs/providers/slack/library.md",
+    "docs/providers/slack/live-tests.md",
+    "docs/providers/slack/sign-in.md",
+]

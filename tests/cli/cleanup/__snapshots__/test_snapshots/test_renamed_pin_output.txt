@@ -1,0 +1,29 @@
+exit code: 0
+--- stdout ---
+
+╭─ 🔥 SCORCH · Preview (no changes) ───────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│  Configuration  fake/work                                                                        │
+│  Workspace      team · ws                                                                        │
+│  User           alice · me                                                                       │
+│                                                                                                  │
+│  Dates          All dates                                                                        │
+│  Include        old-general · C1                                                                 │
+│                 C0123456789                                                                      │
+│                                                                                                  │
+│  Scope          2 eligible messages in 1 channel · sent 2023-11-14 – 2023-11-14                  │
+│  Notes          Pinned channel old-general is now named general; save the new name with config   │
+│                 --include, then run pin again                                                    │
+│                                                                                                  │
+╰─ Read-only · nothing will be deleted ────────────────────────────────────────────────────────────╯
+
+# Channels
+╭────────────────────────────────────────────────────────────────────────┬─────────┬───────────────╮
+│ name                                                                   │ id      │         count │
+├────────────────────────────────────────────────────────────────────────┼─────────┼───────────────┤
+│ general (pinned as old-general)                                        │ C1      │             2 │
+╰────────────────────────────────────────────────────────────────────────┴─────────┴───────────────╯
+
+Time taken: 0.00 seconds
+--- stderr ---
+Discovering eligible messages…

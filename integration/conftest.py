@@ -1,0 +1,65 @@
+"""Integration tests run against a real, disposable environment on explicit request.
+
+They are never part of ``uv run pytest``: ``testpaths`` excludes this directory
+and the socket guard is lifted only by ``scripts/integration_tests.py``. Each
+provider's live tests live in its own package beside its target, such as
+Slack's in ``integration/slack/``, and build their target from ``live_run``.
+Every test works in channels it creates itself under a per-run tag. The CLI
+runs against the suite's own configuration directory, never the user's (see
+``integration/directory.py``).
+"""
+
+import os
+import uuid
+from pathlib import Path
+
+import pytest
+
+from integration.directory import TAG, default_directory
+from integration.support import ACKNOWLEDGEMENT, LiveRun
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    group = parser.getgroup("integration")
+    group.addoption("--integration-workspace", help="Scorch workspace alias to test.")
+    group.addoption("--integration-tag", default=None, help="Channel name tag.")
+    group.addoption(
+        "--integration-config-dir",
+        default=None,
+        help="The suite's own configuration directory (see --init).",
+    )
+    group.addoption(
+        "--integration-setup-workspace",
+        default=None,
+        help="Alias of the same person that makes the suite's own provider calls.",
+    )
+    group.addoption(
+        "--integration-keep",
+        action="store_true",
+        help="Leave what the run created in place for inspection.",
+    )
+
+
+@pytest.fixture(scope="session")
+def live_run(request: pytest.FixtureRequest) -> LiveRun:
+    """The run the options describe, once its workspace is acknowledged disposable."""
+    alias = request.config.getoption("--integration-workspace")
+    if not alias:
+        pytest.skip("integration tests need --integration-workspace ALIAS")
+    if os.environ.get(ACKNOWLEDGEMENT) != "1":
+        pytest.fail(
+            f"Set {ACKNOWLEDGEMENT}=1 to confirm that the workspace behind "
+            f"{alias!r} is disposable; these tests create, edit and delete data."
+        )
+    tag = request.config.getoption("--integration-tag") or uuid.uuid4().hex[:6]
+    if not TAG.fullmatch(tag):
+        pytest.fail("--integration-tag must be 1-20 lowercase letters, digits, or '-'.")
+    setup = request.config.getoption("--integration-setup-workspace")
+    chosen = request.config.getoption("--integration-config-dir")
+    return LiveRun(
+        alias=alias,
+        tag=tag,
+        config_dir=Path(chosen) if chosen else default_directory(),
+        keep=request.config.getoption("--integration-keep"),
+        setup_alias=setup or None,
+    )

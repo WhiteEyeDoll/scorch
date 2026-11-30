@@ -1,0 +1,382 @@
+"""Slack reaction discovery and removal for the authenticated user.
+
+``reactions.list`` is the index of everything the user reacted to, but Slack
+refuses it for browser-session tokens (``not_allowed_token_type``). The
+fallback scans channel history and thread replies within the requested date
+window, where each message carries its reactions inline. Either way one
+discovery reads the platform afresh; nothing is cached across discoveries.
+"""
+
+from collections.abc import Sequence
+from typing import Annotated, Literal, Self
+
+from pydantic import (
+    MISSING,
+    Discriminator,
+    JsonValue,
+    StrictStr,
+    Tag,
+    model_validator,
+)
+from slack_sdk.web.async_client import AsyncWebClient
+
+from scorch.errors import ProviderError
+from scorch.providers.events import DiscoveryNote, notify_discovery_note
+from scorch.providers.models import (
+    NO_HINTS,
+    DateHints,
+    DeleteOutcome,
+    Limitation,
+    Reaction,
+)
+from scorch.providers.slack.boundary import DELETED, change, read
+from scorch.providers.slack.catalog import Conversation
+from scorch.providers.slack.errors import adapter_error
+from scorch.providers.slack.history import HistoryPage, HistoryWindow, history_pages
+from scorch.providers.slack.pages import (
+    CURSOR_CODES,
+    CURSOR_PAGE_SIZE,
+    CursorPage,
+    cursor_pages,
+    per_channel,
+)
+from scorch.providers.slack.payloads import (
+    Array,
+    ChannelId,
+    Count,
+    Malformed,
+    SlackPayload,
+    SlackTimestamp,
+    UserId,
+    accepted,
+    deferred,
+    essentials,
+)
+from scorch.providers.slack.scopes import REACTION_DISCOVERY
+from scorch.providers.slack.times import day_start, widened
+from scorch.providers.slack.validation import (
+    CHANNEL_ID,
+    check_target,
+    timestamp_instant,
+    valid_emoji_name,
+)
+
+# Items one reactions.list page asks for.
+_INDEX_PAGE_SIZE = 100
+
+
+# A scan reads replies only through the thread's first message, which history
+# returns only inside the date limits; the index has no such gap.
+SCAN_THREADS = Limitation(
+    code="scan_reaches_threads_in_window",
+    message=(
+        "Reactions on thread replies are found only in threads whose first "
+        "message is within the date limits"
+    ),
+    subjects=frozenset({"reactions"}),
+    condition="scanned",
+)
+
+
+class _ReactionEntry(SlackPayload):
+    # A malformed user list hides whether the reaction is ours, so it stops
+    # discovery.
+    users: Array[StrictStr]
+    # How many reacted. Slack may list fewer users than that, so a missing
+    # count would hide a list cut short.
+    count: Count
+    # Checked only when the reaction is ours to remove, so one odd reaction
+    # from someone else cannot block the rest.
+    name: JsonValue = None
+
+    @model_validator(mode="after")
+    def _count_covers_users(self) -> Self:
+        if self.count < len(self.users):
+            raise ValueError("More users than the reaction's count.")
+        return self
+
+    def hides(self, user_id: UserId) -> bool:
+        """Whether a cut-short user list may leave ``user_id`` out."""
+        return self.count > len(self.users) and user_id not in self.users
+
+
+class _MessageEssentials(SlackPayload):
+    ts: SlackTimestamp
+
+
+class _ReactedMessage(SlackPayload):
+    """A message with its reactions inline, from the index or a scan."""
+
+    ts: SlackTimestamp
+    text: StrictStr = ""
+    reactions: Array[_ReactionEntry] = ()
+    # Only pick thread parents for the scan; their types were never checked.
+    reply_count: JsonValue = 0
+    thread_ts: JsonValue | MISSING = MISSING
+
+
+# A message is checked when its reactions are collected: the index lists
+# messages in every channel, and a scan's thread replies include the parent.
+type _ReactedRow = Annotated[
+    _ReactedMessage | Malformed[_MessageEssentials],
+    deferred(
+        _ReactedMessage,
+        _MessageEssentials,
+        "invalid_message",
+        codes={"reactions": "invalid_reaction"},
+    ),
+]
+
+
+class _ScanPage(HistoryPage[_ReactedRow]):
+    pass
+
+
+class _IndexedMessage(SlackPayload):
+    type: Literal["message"]
+    channel: ChannelId
+    message: _ReactedRow
+
+
+class _OtherItem(SlackPayload):
+    """Reactions on files and file comments are outside message cleanup."""
+
+    type: StrictStr
+
+
+def _item_kind(value: object) -> str:
+    if isinstance(value, dict) and value.get("type") == "message":
+        return "message"
+    return "other"
+
+
+type _IndexItem = Annotated[
+    Annotated[_IndexedMessage, Tag("message")] | Annotated[_OtherItem, Tag("other")],
+    Discriminator(_item_kind),
+]
+
+
+class _IndexPage(CursorPage):
+    items: Array[_IndexItem]
+
+
+class _ReactionsOfMessage(SlackPayload):
+    """A ``reactions.get`` answer for one message, with every user listed."""
+
+    type: Literal["message"]
+    channel: ChannelId
+    message: _ReactedMessage
+
+
+def _hides(message: _ReactedMessage, user_id: UserId) -> bool:
+    return any(entry.hides(user_id) for entry in message.reactions)
+
+
+async def _complete(
+    client: AsyncWebClient,
+    message: _ReactedMessage,
+    *,
+    user_id: UserId,
+    channel_id: ChannelId,
+) -> _ReactedMessage:
+    """``message``, or its ``reactions.get`` re-read with every user listed when
+    a cut-short user list may leave out the user's reaction.
+
+    The re-read is as authoritative as the listing it replaces: one that names
+    another message, or is cut short itself, stops discovery.
+    """
+    if not _hides(message, user_id):
+        return message
+    answer = await read(
+        client.reactions_get(channel=channel_id, timestamp=message.ts, full=True),
+        _ReactionsOfMessage,
+        "invalid_reaction_list",
+        codes={"message.reactions": "invalid_reaction"},
+        scope=REACTION_DISCOVERY,
+    )
+    complete = answer.message
+    if (answer.channel, complete.ts) != (channel_id, message.ts) or _hides(
+        complete, user_id
+    ):
+        raise adapter_error("invalid_reaction_list")
+    return complete
+
+
+async def _reactions_on(
+    client: AsyncWebClient,
+    row: _ReactedMessage | Malformed[_MessageEssentials],
+    *,
+    user_id: UserId,
+    channel_id: ChannelId,
+) -> list[Reaction]:
+    message = await _complete(
+        client, accepted(row), user_id=user_id, channel_id=channel_id
+    )
+    found: list[Reaction] = []
+    for entry in message.reactions:
+        if user_id in entry.users:
+            name = entry.name
+            if not valid_emoji_name(name):
+                raise adapter_error("invalid_reaction")
+            found.append(
+                Reaction(
+                    channel_id=channel_id,
+                    message_id=message.ts,
+                    user_id=user_id,
+                    name=name,
+                    created_at=timestamp_instant(message.ts),
+                    text=message.text,
+                )
+            )
+    return found
+
+
+async def _index(
+    client: AsyncWebClient, user_id: UserId
+) -> tuple[_IndexedMessage, ...] | None:
+    """Messages the user reacted to; None when this token cannot ask."""
+
+    async def page(cursor: str | None) -> _IndexPage:
+        return await read(
+            client.reactions_list(
+                user=user_id, limit=_INDEX_PAGE_SIZE, full=True, cursor=cursor
+            ),
+            _IndexPage,
+            "invalid_reaction_list",
+            codes=CURSOR_CODES,
+            scope=REACTION_DISCOVERY,
+        )
+
+    index: list[_IndexedMessage] = []
+    try:
+        async for listed in cursor_pages(page):
+            index.extend(
+                item for item in listed.items if isinstance(item, _IndexedMessage)
+            )
+    except ProviderError as error:
+        # Browser-session tokens may not read the index; discovery scans instead.
+        if error.code != "not_allowed_token_type":
+            raise
+        return None
+    return tuple(index)
+
+
+async def _scan(
+    client: AsyncWebClient,
+    user_id: UserId,
+    conversation: Conversation,
+    *,
+    hints: DateHints,
+) -> list[Reaction]:
+    wide = widened(hints)
+    found: list[Reaction] = []
+    limited = False
+    window = HistoryWindow(
+        channel_id=conversation.id,
+        oldest=day_start(wide.after, as_message_ts=True),
+        latest=day_start(wide.before, as_message_ts=True),
+    )
+    async for page in history_pages(
+        client, window, _ScanPage, limit=CURSOR_PAGE_SIZE, purpose="reaction scanning"
+    ):
+        limited = limited or page.is_limited
+        for row in page.messages:
+            # A malformed row raises here, before its thread is considered.
+            found.extend(
+                await _reactions_on(
+                    client, row, user_id=user_id, channel_id=conversation.id
+                )
+            )
+            if not (
+                isinstance(row, _ReactedMessage)
+                and row.reply_count
+                and row.thread_ts == row.ts
+            ):
+                continue
+            thread = window.model_copy(update={"thread_ts": row.ts})
+            async for reply_page in history_pages(
+                client,
+                thread,
+                _ScanPage,
+                limit=CURSOR_PAGE_SIZE,
+                purpose="reaction scanning",
+            ):
+                limited = limited or reply_page.is_limited
+                for reply in reply_page.messages:
+                    if essentials(reply).ts != row.ts:
+                        found.extend(
+                            await _reactions_on(
+                                client,
+                                reply,
+                                user_id=user_id,
+                                channel_id=conversation.id,
+                            )
+                        )
+    if limited:
+        notify_discovery_note(
+            DiscoveryNote(kind="history_limited", channel_id=conversation.id)
+        )
+    return found
+
+
+async def list_reactions(
+    client: AsyncWebClient,
+    user_id: UserId,
+    conversations: Sequence[Conversation],
+    *,
+    hints: DateHints = NO_HINTS,
+    scan: bool = False,
+) -> list[Reaction]:
+    """Own reactions in the given channels, via the index when the token can use it.
+
+    The index is read once per call and never kept: a later discovery must see
+    reactions added or removed since, so it asks the platform again.
+    """
+    index = None if scan else await _index(client, user_id)
+    if index is None:
+        if hints == NO_HINTS:
+            raise adapter_error("reaction_scan_needs_dates")
+
+        async def scan_channel(conversation: Conversation) -> list[Reaction]:
+            notify_discovery_note(
+                DiscoveryNote(kind="reaction_scan", channel_id=conversation.id)
+            )
+            return await _scan(client, user_id, conversation, hints=hints)
+
+        return await per_channel(conversations, "scan", scan_channel)
+    found: list[Reaction] = []
+    for conversation in conversations:
+        for item in index:
+            if item.channel == conversation.id:
+                found.extend(
+                    await _reactions_on(
+                        client,
+                        item.message,
+                        user_id=user_id,
+                        channel_id=conversation.id,
+                    )
+                )
+    return found
+
+
+def _check_target(reaction: Reaction) -> None:
+    """Refuse, before any request, a reaction Scorch could not have found."""
+    check_target(
+        CHANNEL_ID, reaction.channel_id, reaction.user_id, timestamp=reaction.message_id
+    )
+    if not valid_emoji_name(reaction.name):
+        raise adapter_error("invalid_reaction")
+
+
+async def delete_reaction(client: AsyncWebClient, reaction: Reaction) -> DeleteOutcome:
+    """Remove one own reaction; reactions.remove acknowledges without an echo."""
+    _check_target(reaction)
+    applied = await change(
+        client.reactions_remove(
+            name=reaction.name,
+            channel=reaction.channel_id,
+            timestamp=reaction.message_id,
+        ),
+        "reaction_remove",
+    )
+    return DELETED[applied]

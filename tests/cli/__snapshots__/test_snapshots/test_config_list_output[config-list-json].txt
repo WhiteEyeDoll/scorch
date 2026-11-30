@@ -1,0 +1,61 @@
+exit code: 0
+--- stdout ---
+{
+  "version": 1,
+  "directory": "<tmp>/nested",
+  "workspaces": [
+    {
+      "provider": "fake",
+      "workspace": "work",
+      "include": [
+        "old-channel"
+      ],
+      "exclude": [
+        "protected"
+      ],
+      "credentials": {
+        "location": "file"
+      }
+    },
+    {
+      "provider": "fake",
+      "workspace": "personal",
+      "include": [
+        "personal"
+      ],
+      "credentials": {
+        "location": "file"
+      }
+    },
+    {
+      "provider": "uninstalled",
+      "workspace": "archive",
+      "include": [
+        "archive"
+      ],
+      "credentials": {
+        "location": "file"
+      }
+    }
+  ]
+}
+--- stderr ---
+--- config.yaml ---
+version: 1
+timeout: 14.0
+providers:
+  fake:
+    workspaces:
+      work:
+        include:
+        - old-channel
+        exclude:
+        - protected
+      personal:
+        include:
+        - personal
+  uninstalled:
+    workspaces:
+      archive:
+        include:
+        - archive

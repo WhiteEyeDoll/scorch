@@ -1,0 +1,169 @@
+# Architecture
+
+[Design overview](README.md) · [Cleanup execution](cleanup-execution.md) · [Providers](../providers/README.md)
+
+## Goals and non-goals
+
+Scorch finds and removes the signed-in user's own messages, files, and reactions in channels the user selected explicitly. It offers a Python API and a CLI built on it. Providers adapt each chat service; the cleanup engine and the CLI know nothing about any provider's identifiers, SDK, or error codes, and the engine nothing about the terminal.
+
+Scorch is not a workspace-erasure service, a backup or export tool, or a job system. Plans live in memory: they are neither saved as authorizations nor resumed later. Changes happen one at a time, and nothing is rolled back.
+
+## Dependency direction
+
+Arrows mean "uses".
+
+```mermaid
+flowchart TD
+    CLI[CLI commands and authentication] --> Engine[Cleanup engine]
+    CLI --> Registry[Provider registry and factories]
+    CLI --> Config[Configuration and credential stores]
+    CLI --> Presentation[Human rendering and JSON reports]
+    CLI --> Contracts[Shared provider contracts]
+    Engine --> Contracts
+    Registry --> Contracts
+    Registry --> Registration[Provider registration]
+    Registration --> Session[SDK session context]
+    Registration --> Adapter[Provider adapter]
+    Adapter --> Contracts
+    Adapter --> Domain[Provider identity, channels, discovery, validation]
+    Adapter --> SDK[The platform's official SDK]
+    Domain --> SDK
+    Session --> SDK
+```
+
+The registry is where providers are plugged in; the built-in ones are listed in `_BUILTINS`, Slack among them. Importing the cleanup API must not import any provider's composition, such as Slack's or `slack_sdk`, nor Rich, Typer, or the CLI; fresh-process tests in `tests/cleanup/test_architecture.py` enforce this. The CLI reaches providers only through the registry and the shared contracts, and never imports a provider's modules.
+
+## Modules
+
+Paths are under `src/scorch/`.
+
+| Path                                   | Owns                                                                                                                          | Does not own                                            |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `cleanup/`                             | Discovery, the shared eligibility rules, revalidation, message actions, progress, and partial outcomes for every subject      | Transport, configuration, prompts, rendering            |
+| `providers/base.py`, `capabilities.py`, `conformance.py`, `models.py`, `values.py` | `ChatProvider`, the capabilities and their operation protocols, the checks that a provider is what it declares, the shared models and outcomes, and the contract's other values: the timeout rule, the redaction marker, and the channel-reference check  | SDK response schemas, provider-specific syntax          |
+| `providers/events.py`                  | Context-local observers and the event records they carry: rate-limit waits, discovery notes and progress, and the debug trace's requests |                                                         |
+| `providers/registry.py`, `registration.py`, `sign_in.py`, `selector_help.py` | The process-wide registrations and the `Registration` record: factories, credential prompts, browser sign-in hooks and the grants they return, and channel-syntax help | Credential files, prompting, rendering, cleanup policy, the rules every provider shares |
+| `providers/<name>/`                    | One provider, such as Slack's `providers/slack/`: its channel syntax and resolution, identity, discovery and verification, changes, pagination, SDK calls, error translation, sign-in | Configuration, persistence, output, authorization |
+| `errors.py`, `models.py`, `values.py`  | `ChatError` and its subclasses; the shared `Record` base and its field types; the value rules records share: readable text, closed sets (`Choice`), deduplication |                                                         |
+| `cli/`                                 | Workspace selection, sign-in, credential stores and identity binding, confirmation, the event loop, reports, progress, help   | Provider transport, provider-specific branches             |
+
+Each provider's own modules are described in its design document, listed under [providers](../providers/README.md).
+
+Inside the CLI:
+
+| Module | Responsibility |
+| --- | --- |
+| `main.py`, `commands/`, `invocation.py` | The Typer application, the global options every command receives (`CliOptions`), and the setup commands; `commands/cleanup/` holds the three cleanup commands and their shared flow |
+| `parsers.py` | Option values parsed once and refused without repeating what was typed: dates, durations, timeouts, choices, and channel references |
+| `subjects.py` | Messages, files, and reactions described once each |
+| `config.py`, `credentials.py`, `pins.py` | The three files of the configuration directory, one module each; `config.py` also holds the private, atomic writes and YAML reads all three share |
+| `authentication.py` | Token renewal before a run, and refusing credentials that sign in as another account |
+| `codes.py`, `failures.py` | The error codes with their exit statuses, and the one mapping from a failure to a code and a message |
+| `debug.py` | The `--debug` trace: Scorch's own events and where an unexpected error happened, never what anyone wrote |
+| `reports.py`, `output.py`, `render/` | The report models and their builders, the one place a result is printed, and the table views: `render/widgets.py` holds the cells, panels, and tables they are built from, and `render/items.py` how each kind of item is shown |
+| `console.py`, `progress.py`, `theme.py` | The two consoles and prompts, the progress line and discovery's live notes, and the colours |
+| `wording.py` | Wording messages share: the commands they advise running, and counts with their nouns |
+| `provider_help.py` | A provider's channel-syntax help in `--help` |
+| `release.py` | The release names `--version` shows |
+| `_click.py` | The only import of Typer's bundled Click ([why](../development.md#typers-bundled-click)) |
+
+The console entry point is `scorch.cli.main:app`, and `scorch/__main__.py` provides `python -m scorch`. The live suite's runner, `scripts/integration_tests.py`, and its configuration directory, `integration/directory.py`, serve every provider; each provider's live target, seeding, tests, and test-data command live in its own package, such as Slack's `integration/slack/`.
+
+Two rules cross every layer:
+
+- Providers receive credentials from their factory and never look for them on disk. Display labels never authorize anything: workspace names and emails help the user review a plan, while the user and workspace IDs bind it.
+- A sanitized error may name the type of an underlying exception, as in Slack's `Could not connect to Slack (ClientConnectorError); check the network connection (request_failed).`, never its message, a response body, or a credential.
+
+## Operations and resource lifetime
+
+`ChatProvider` covers identity, channel resolution, message listing, and the capability declaration. Changes live in optional operation protocols, and the protocol has no `__aenter__`, `__aexit__`, or `close`. Resource lifetime belongs to the factory's context instead, which keeps the policy independent of connections and lets applications pass in their own SDK clients. Requiring lifecycle methods on every provider would only produce empty methods and blur who closes what.
+
+The path through the registry:
+
+1. `create_provider` checks the name and the timeout, which it owns for every provider, and calls the provider's synchronous factory with the timeout as a finite, positive float.
+2. The factory validates the credentials and returns an async context manager without opening anything.
+3. On entry, the context opens the provider's session and yields the provider. Only failures of the session itself are sanitized; the caller's exceptions pass through.
+4. The cleanup engine uses the provider inside the context.
+5. On exit, the context closes the session, also after a failure or a cancellation.
+
+[Slack's path](../providers/slack/design.md#opening-a-provider) follows these steps around the SDK's client.
+
+## Shared models and capabilities
+
+- IDs are opaque strings. Slack's timestamp-like message IDs mean something only inside the Slack adapter.
+- Times are timezone-aware and normalized to UTC; date limits are exclusive.
+- `Channel.kind` (`public`, `private`, `direct`, `group_direct`, or `None`) is for display only. Neither the engine nor the CLI branches on it.
+- Plans and progress snapshots are immutable, and a plan holds concrete channels, never channel references.
+- A provider declares what it cannot check or do as `Limitation` records; each plan carries those of its subject, and the CLI states them, never a provider's limitation of its own.
+- Each change is an optional protocol with a capability: `MessageDeleter` (`"message_delete"`), `MessageRedactor` (`"message_redact"`), `FileDeleter` (`"file_delete"`), and `ReactionDeleter` (`"reaction_delete"`). Capabilities exist only for changes, and Slack declares all four.
+- Before applying, the engine checks both the declaration and the interface for every operation the message action needs, fallback included; either missing refuses the operation up front. The registry refuses a provider that declares a change it does not implement as soon as the provider opens, and the CLI runs the engine's check before discovery when a change flag is given, so neither a preview nor a typed `DELETE` is wasted; both only refuse earlier, and the check before the first change stays. A declaration is a deliberate opt-in, so a method that only happens to exist, for example through inheritance, never makes a change. A capability says what the code supports, not what the credential or the workspace allows.
+- Reads need only their protocol, because they change nothing: `FileLister` and `ReactionLister` for discovery, `ChannelLabeler` for the table's labels, and `LiteralResolver` for the `pin` command and the report's `unpinned` note. A read-only provider declares no capabilities and can still preview every subject it lists; only the change is refused.
+- Runtime protocols check only that a method exists, so `conforms()` in `providers/conformance.py` also checks that each method is a coroutine function callable the way Scorch calls it. The registry refuses a provider whose core methods or reads do not conform when it opens, and the engine applies the same check to the core methods and the subject's read at discovery and to every change before the first one; a method that does not conform counts as missing. Annotations are left to the type checker, which compares the shared fakes through `tests/providers/test_conformance.py` and each built-in provider through its own tests, such as `tests/providers/slack/test_conformance.py`.
+- Rate-limit waits, discovery notes and progress, and traced requests reach the caller as records through the context-local observers in `providers/events.py`, so the CLI can show a countdown or a debug trace without the SDK knowing about Rich. A wait is never counted as progress.
+
+### Models
+
+The [coding conventions](../conventions.md#pydantic) give the rules for every model. How the shared ones apply them:
+
+- The provider models, plans, progress snapshots, failures, and results inherit `Record` from `scorch/models.py`: strict, frozen, refusing unknown fields, and hiding input in validation errors. Slack's response models inherit `SlackPayload`, which ignores fields Scorch does not read.
+- Field rules attach to types: identifiers are `OpaqueId`, provider timestamps and date limits `UtcTimestamp`, and channel references `ChannelReference`. The configuration, the CLI, and the engine check a list of references with the same type.
+- The three plans share the base `Plan`: the provider, the identity, the `ineligible` count, and the date limits, one `TimeBounds` record (`start` and `end`) validated as a whole.
+- A failure's `code` is sanitized on construction; anything but a short code becomes `unknown_error`.
+- The apply loop holds its `CleanupResult` and replaces it with each outcome; each `CleanupProgress` takes its counts, `processed` included, from that result.
+- Records that hold callables, such as each subject's description in `cleanup/_engine.py`, are models too. Objects that hold a live resource or mutable run state, such as an engine around its provider or the apply loop's tally, are ordinary classes.
+- `apply()` rebuilds every plan it receives through its model, so a plan built or copied without validation is still checked; see [revalidation](cleanup-execution.md#revalidation-before-the-first-change).
+
+## Channel selection belongs to the provider
+
+The engine passes the inclusion list and `exclude` to `resolve_channels(include, *, exclude=...)` unchanged. It checks only that both are sequences of nonempty strings, and always passes both. The provider parses both lists, returns the final channels after exclusions, and fails on an empty result instead of widening it. Shared code never interprets reference syntax.
+
+[Slack's resolution](../providers/slack/design.md#channel-resolution) shows how one provider divides this work.
+
+Channel references are inputs to discovery, never part of a plan. Because only concrete channels and items are frozen, a confirmation can never cover a channel that a set or pattern would match later; the next invocation discovers its own scope.
+
+Selector help is descriptive. `providers/selector_help.py` defines the records, and each provider supplies its own content (Slack's in `providers/slack/selector_help.py`): its syntax, its limits, and examples as channel references, never CLI options. The CLI adds what every provider shares, how exclusions combine with inclusions and which options pass them, and builds the example commands. The registry returns the records without calling factories or sign-in hooks; they neither parse references nor grant permissions.
+
+## Configuration and credentials
+
+An invocation selects one provider, one workspace alias, and explicit channels. Each alias has its own settings and credentials. The configuration directory holds three files, each with its own writers:
+
+| File               | Module               | Written by                                                    |
+| ------------------ | -------------------- | ------------------------------------------------------------- |
+| `config.yaml`      | `cli/config.py`      | `config`; `auth` adds a new workspace                      |
+| `credentials.yaml` | `cli/credentials.py` | `auth`, token renewal, and `config --credential-store`     |
+| `pins.yaml`        | `cli/pins.py`        | `pin`; `config` drops the pins of entries it removes       |
+
+The split keeps credentials and account-specific IDs out of a file users may share. Nothing is loaded on import; the CLI decides when to read and save. [Credentials and concurrent runs](cleanup-execution.md#credentials-and-concurrent-runs) covers how the credential and pin files are kept safe.
+
+The CLI assembles a run's channel lists without interpreting references:
+
+- `include` and `exclude` default to empty and are trimmed and deduplicated; `exclude` is the only place saved exclusions live.
+- `--include` on a cleanup command replaces the inclusion list for one run; `--exclude` adds to the saved exclusions, which no cleanup option can remove.
+- `config` edits both saved lists the same way, clearing, then removing, then adding. Flags carry one reference each; only the interactive prompt splits commas.
+- A pin maps an entry, exactly as written in `config.yaml`, to the channel ID it was verified as, together with the workspace ID. A run sends a pinned entry as its ID, so the provider never sees pins; a per-run `--include` is sent as typed, and saved exclusions are always pinned.
+- No name is stored in a pin: an entry that is neither the channel's ID nor its current name means the channel was renamed, and runs and `pin` ask for the entry to be corrected while the ID keeps the scope unchanged.
+- A pin for an entry no longer in its list, or pins from another workspace than the credentials sign in to, stop the run with `stale_pins`. Silently ignoring an exclusion's pin would let a renamed channel slip back into scope.
+
+Sign-in and token renewal are provider hooks; the CLI verifies the identity they produce and owns the persistence. `credentials.yaml` keeps one sign-in record per workspace: how it was made, the account IDs `get_identity()` confirmed, the token's expiry, and the provider's credentials, inline or in one OS keychain entry. The CLI's facts and the provider's credentials are separate fields, so a provider receives only its credentials. Providers mark secret fields in their registered `CredentialField` metadata, which controls only prompting.
+
+## Command flow and output
+
+The CLI owns the `asyncio.run` boundary.
+
+- `cli/subjects.py` describes messages, files, and reactions once each: their words, flags, cap option, the words for each message action, report fields, and engine calls. The commands, the plan report, the renderer, and the progress line read the same description, so no view words a subject on its own.
+- `cli/commands/cleanup/` holds the flow the three commands share, in `flow.py`. Each command checks only its own options; `request.py` resolves the date limits and refuses an unconfirmable change before any credential work, `prepare.py` selects the workspace, assembles the scope with the pins, and signs in, and `execution.py` runs discovery, the report, the cap, confirmation, and apply.
+- `cli/reports.py` holds a frozen model for every JSON document the CLI prints, and the builders that fill them from typed values. Field order is key order, each optional field says when it is left out, and models that can hold private data are never dumped wholesale. `cli/output.py` prints a result once, as JSON or as the table view from `cli/render/`, which reads the same models, so the two views cannot drift apart.
+- `cli/failures.py` is the one boundary between a command's failures and its output. The error code follows from the error's type and the provider's code, never from the command or the step where it surfaced; `cli/codes.py` defines each code with its exit status. Once the engine has announced its first change, a failure without recorded outcomes is `apply_incomplete`.
+- A run's report and outcomes live in a run state the command creates before entering the event loop, so they survive teardown and runner finalization. Whether apply has started lives there too, never in the report.
+- `cli/provider_help.py` adds a provider's channel-syntax help to `messages`, `files`, `reactions`, and `config --help` only for an explicit root `--provider NAME`. It never reads configuration or credentials, constructs a provider, or uses the network, and it builds the example commands itself; providers never supply command strings.
+
+Human mode shows the plan before confirmation, a transient progress line while working, and one result at the end. JSON mode prints one document and nothing else.
+
+## SOLID without a framework
+
+- Keep policy, transport, persistence, and presentation apart, because they change for different reasons.
+- Extend through registered factories and small capabilities, never provider-name branches in shared code.
+- Keep shared behaviour identical across providers: opaque IDs, UTC times, truthful outcomes, sanitized errors, and the same cancellation semantics.
+- Create concrete dependencies where they are needed, without service locators, parallel SDK layers, or class hierarchies for providers that do not exist.
+
+Typed interfaces, provider-neutral contract tests, CLI fakes, SDK-method tests, and fresh-process import checks enforce these boundaries. The goal is simpler code, not one class per responsibility or a file-size limit.

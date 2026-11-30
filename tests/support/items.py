@@ -1,0 +1,91 @@
+"""The one set of item builders, for the items engine tests plan, in one
+small synthetic workspace.
+
+Every item belongs to ``ME`` and is created at noon UTC on a day of January
+2024, unless a test asks otherwise: by ``day``, or at ``created_at``. The CLI
+and report suites build theirs here too, with their own workspace's values
+(``tests/support/cli_cleanup.py`` and ``tests/support/reports.py``).
+"""
+
+from datetime import UTC, datetime
+
+from scorch.providers.models import Channel, File, Identity, Message, Reaction
+
+ME = Identity(user_id="me", workspace_id="ws")
+# ME with the names the provider shows beside the IDs, for what a person reads.
+LABELLED_ME = Identity(
+    user_id=ME.user_id, workspace_id=ME.workspace_id, user="alice", workspace="team"
+)
+GENERAL = Channel(id="C1", name="general")
+RANDOM = Channel(id="C2", name="random")
+OTHER = Channel(id="C3", name="other")
+
+
+def noon(day: int) -> datetime:
+    return datetime(2024, 1, day, 12, tzinfo=UTC)
+
+
+def message(
+    identifier: str,
+    channel: str = "C1",
+    *,
+    author: str = "me",
+    deletable: bool = True,
+    editable: bool = True,
+    day: int = 10,
+    created_at: datetime | None = None,
+    text: str = "",
+) -> Message:
+    return Message(
+        id=identifier,
+        channel_id=channel,
+        author_id=author,
+        created_at=created_at or noon(day),
+        deletable=deletable,
+        editable=editable,
+        text=text,
+    )
+
+
+def file(
+    identifier: str,
+    *channels: str,
+    owner: str = "me",
+    deletable: bool = True,
+    day: int = 10,
+    created_at: datetime | None = None,
+    file_type: str = "text",
+    size: int | None = 3,
+    name: str | None = None,
+) -> File:
+    """A file shared in ``channels``; with none, an orphaned one."""
+    return File(
+        id=identifier,
+        owner_id=owner,
+        created_at=created_at or noon(day),
+        channel_ids=channels,
+        deletable=deletable,
+        file_type=file_type,
+        size=size,
+        name=name,
+    )
+
+
+def reaction(
+    message_id: str,
+    name: str = "fire",
+    *,
+    channel: str = "C1",
+    user: str = "me",
+    day: int = 10,
+    created_at: datetime | None = None,
+    text: str = "",
+) -> Reaction:
+    return Reaction(
+        channel_id=channel,
+        message_id=message_id,
+        user_id=user,
+        name=name,
+        created_at=created_at or noon(day),
+        text=text,
+    )

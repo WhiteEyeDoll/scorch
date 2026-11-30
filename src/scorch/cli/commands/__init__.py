@@ -1,0 +1,1 @@
+"""Scorch CLI commands."""

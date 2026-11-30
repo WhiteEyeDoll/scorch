@@ -1,0 +1,188 @@
+"""What the message, file, and reaction engines share, run once per subject.
+
+A refusal's own words, keyboard interrupts, the checks before the first
+change, and discovery's checks of its arguments and of the provider's
+interface. Progress, stops, and refused applies are in test_progress.py; each
+subject's own discovery rules stay in its module.
+"""
+
+from datetime import UTC, datetime
+
+import pytest
+
+from scorch.cleanup import CleanupCancelledError, TimeBounds
+from scorch.errors import ChatError, ProviderError
+from tests.support.items import GENERAL, ME, RANDOM
+from tests.support.providers import ALL_CAPABILITIES, FakeProvider, other_parameters
+from tests.support.subjects import SUBJECTS, by_name, changes, planned, subjects
+
+
+@subjects
+async def test_a_refusal_keeps_the_providers_own_words(subject):
+    provider, plan = await planned(subject)
+    provider.replies[subject.change("1")] = ProviderError(
+        "time_limit", outcome="refused", message="The time limit has passed."
+    )
+    provider.replies[subject.change("2")] = ProviderError("denied", outcome="refused")
+    result = await subject.engine(provider).apply(plan)
+    assert [(failure.code, failure.reason) for failure in result.failures] == [
+        ("time_limit", "The time limit has passed"),
+        ("denied", None),
+    ]
+    # Reported only when the provider gave any.
+    failures = result.model_dump(mode="json")["failures"]
+    assert failures[0]["reason"] == "The time limit has passed"
+    assert "reason" not in failures[1]
+
+
+@pytest.mark.parametrize("where", ["request", "observer"])
+@subjects
+async def test_a_keyboard_interrupt_ends_apply_like_cancellation(subject, where):
+    # A second Ctrl-C raises KeyboardInterrupt in whichever frame is running.
+    provider, plan = await planned(subject)
+
+    def observer(event):
+        if where == "observer" and event.status == "deleted":
+            raise KeyboardInterrupt
+
+    if where == "request":
+        provider.replies[subject.change("2")] = KeyboardInterrupt()
+    with pytest.raises(CleanupCancelledError) as caught:
+        await subject.engine(provider).apply(plan, on_progress=observer)
+    result = caught.value.result
+    if where == "request":
+        assert provider.changes == changes(subject, "1", "2")
+        assert (result.deleted, result.failed) == (1, 1)
+        assert result.failures == (subject.failure("2", "interrupted", True),)
+    else:
+        assert provider.changes == changes(subject, "1")
+        assert (result.deleted, result.failed) == (1, 0)
+
+
+@pytest.mark.parametrize(
+    "tampered",
+    [
+        pytest.param("not-own", id="not-own"),
+        pytest.param("after-upper-limit", id="after-upper-limit"),
+        pytest.param(
+            TimeBounds(end=datetime(2024, 1, 10, tzinfo=UTC)), id="narrowed-end"
+        ),
+        pytest.param(
+            TimeBounds(start=datetime(2024, 1, 11, tzinfo=UTC)), id="narrowed-start"
+        ),
+        pytest.param(
+            TimeBounds(end=datetime(2024, 1, 10, 12, tzinfo=UTC)),
+            id="end-is-exclusive",
+        ),
+        pytest.param(
+            TimeBounds(start=datetime(2024, 1, 10, 12, 0, 0, 1, tzinfo=UTC)),
+            id="start-just-after",
+        ),
+    ],
+)
+@subjects
+async def test_apply_rechecks_every_planned_item_before_any_change(subject, tampered):
+    provider, plan = await planned(subject, [10])
+    if tampered == "not-own":
+        update = {subject.items_field: (subject.item(10, "someone"),)}
+    elif tampered == "after-upper-limit":
+        update = {subject.items_field: (subject.item(20, "me"),)}
+    else:
+        update = {"bounds": tampered}
+    with pytest.raises(ChatError, match="contains ineligible"):
+        await subject.engine(provider).apply(plan.model_copy(update=update))
+    assert provider.changes == []
+
+
+@pytest.mark.parametrize(
+    "problem", ["undeclared", "missing", "uncallable", "mismatched"]
+)
+@subjects
+async def test_an_unusable_change_operation_is_refused_before_changes(subject, problem):
+    _, plan = await planned(subject, [1])
+    provider = subject.provider([1])
+    if problem == "undeclared":
+        # Implemented, but declared only for the other subjects.
+        provider.capabilities = ALL_CAPABILITIES - {subject.capability}
+    elif problem == "missing":
+        # Declared, but the protocol method is absent.
+        provider = FakeProvider(identity=ME, channels=(GENERAL, RANDOM))
+        provider.capabilities = frozenset({subject.capability})
+    elif problem == "mismatched":
+        # Written against another version of the protocol.
+        setattr(provider, subject.change("1").operation, other_parameters)
+    else:
+        setattr(provider, subject.change("1").operation, False)
+    with pytest.raises(ChatError, match=subject.refusal) as caught:
+        await subject.engine(provider).apply(plan)
+    assert type(caught.value) is ChatError
+    assert provider.log == []
+
+
+@subjects
+async def test_discovery_refuses_other_bounds_and_a_scope_that_resolves_to_nothing(
+    subject,
+):
+    provider = subject.provider([1])
+    engine = subject.engine(provider)
+    with pytest.raises(ChatError, match=r"^Cleanup bounds must be TimeBounds\.$"):
+        await engine.discover(["C1"], bounds={"end": datetime(2024, 1, 1, tzinfo=UTC)})
+    assert provider.log == []
+    with pytest.raises(ChatError, match="could be resolved"):
+        await engine.discover(["C9"])
+    assert provider.changes == []
+
+
+@pytest.mark.parametrize("listing", ["missing", "other-parameters"])
+@pytest.mark.parametrize(
+    "subject", [s for s in SUBJECTS if s.name != "message"], ids=by_name
+)
+async def test_discovery_needs_the_subjects_listing_protocol(subject, listing):
+    # Message listing is part of every provider; files and reactions are optional.
+    if listing == "missing":
+        provider = FakeProvider(identity=ME, channels=(GENERAL,))
+    else:
+        provider = subject.provider([1])
+        setattr(provider, f"list_{subject.items_field}", other_parameters)
+    with pytest.raises(ChatError, match=f"does not support {subject.name} discovery"):
+        await subject.engine(provider).discover(["C1"])
+    assert provider.log == []
+
+
+@pytest.mark.parametrize(
+    "method", ["get_identity", "resolve_channels", "list_messages"]
+)
+@subjects
+async def test_a_core_method_with_other_parameters_is_refused_before_any_call(
+    subject, method
+):
+    provider = subject.provider([1])
+    setattr(provider, method, other_parameters)
+    with pytest.raises(ChatError, match="does not support the ChatProvider interface"):
+        await subject.engine(provider).discover(["C1"])
+    assert provider.log == []
+
+
+def _unreadable_name(self: object) -> str:
+    raise RuntimeError("PRIVATE_DETAIL")
+
+
+@pytest.mark.parametrize("name", ["Not A Name", None, _unreadable_name])
+@pytest.mark.parametrize("step", ["discover", "apply"])
+@subjects
+async def test_a_provider_without_a_valid_name_is_refused_privately(
+    subject, step, name, monkeypatch
+):
+    # A plan is bound to the provider's name, so one that cannot be read
+    # binds nothing, and its reason never reaches the refusal.
+    provider, plan = await planned(subject, [1])
+    provider.log.clear()
+    if callable(name):
+        monkeypatch.setattr(type(provider), "name", property(name), raising=False)
+    else:
+        provider.name = name
+    engine = subject.engine(provider)
+    with pytest.raises(ChatError, match=r"^Invalid provider name\.$") as caught:
+        await (engine.discover(["C1"]) if step == "discover" else engine.apply(plan))
+    assert "PRIVATE_DETAIL" not in str(caught.value)
+    assert provider.log == []

@@ -1,0 +1,150 @@
+import asyncio
+from collections.abc import Callable
+
+import pytest
+from pydantic import ValidationError
+
+from scorch.providers.events import (
+    DiscoveryNote,
+    DiscoveryProgress,
+    RateLimitWait,
+    notify_discovery_note,
+    notify_rate_limit,
+    observe_discovery_notes,
+    observe_rate_limits,
+)
+
+ENDED = RateLimitWait()
+
+
+def waiting(seconds: int) -> RateLimitWait:
+    return RateLimitWait(seconds=seconds)
+
+
+def seconds_into(events: list[int | None]) -> Callable[[RateLimitWait], None]:
+    """An observer that records each wait's seconds, None when one ends."""
+    return lambda wait: events.append(wait.seconds)
+
+
+def note(kind, channel_id: str) -> DiscoveryNote:
+    return DiscoveryNote(kind=kind, channel_id=channel_id)
+
+
+def test_notifications_without_an_observer_are_noops():
+    notify_rate_limit(waiting(1))
+    notify_rate_limit(ENDED)
+    notify_discovery_note(note("stale_candidate", "C1"))
+    notify_discovery_note(note("history_limited", "C1"))
+
+
+def test_nested_scopes_replace_disable_and_restore_observers():
+    outer: list[int | None] = []
+    inner: list[int | None] = []
+    with observe_rate_limits(seconds_into(outer)):
+        notify_rate_limit(waiting(1))
+        with observe_rate_limits(seconds_into(inner)):
+            notify_rate_limit(waiting(2))
+            with observe_rate_limits(None):
+                notify_rate_limit(waiting(3))
+                notify_rate_limit(ENDED)
+            notify_rate_limit(ENDED)
+        notify_rate_limit(ENDED)
+    notify_rate_limit(waiting(4))
+    assert outer == [1, None]
+    assert inner == [2, None]
+
+
+@pytest.mark.parametrize("error", [ValueError, asyncio.CancelledError])
+def test_scope_restores_observer_after_an_error(error):
+    events: list[int | None] = []
+    with observe_rate_limits(seconds_into(events)):
+        with pytest.raises(error), observe_rate_limits(None):
+            raise error
+        notify_rate_limit(waiting(1))
+    assert events == [1]
+
+
+@pytest.mark.parametrize("wait", [waiting(0), waiting(60), ENDED])
+def test_callback_errors_propagate_and_scope_is_restored(wait):
+    events: list[int | None] = []
+    error = RuntimeError("observer failed")
+
+    def fail(value):
+        raise error
+
+    with observe_rate_limits(seconds_into(events)):
+        with pytest.raises(RuntimeError) as caught, observe_rate_limits(fail):
+            notify_rate_limit(wait)
+        assert caught.value is error
+        notify_rate_limit(ENDED)
+    assert events == [None]
+
+
+async def test_overlapping_task_scopes_are_isolated_and_inherit_parent_observer():
+    parent: list[int | None] = []
+    first: list[int | None] = []
+    second: list[int | None] = []
+    ready = asyncio.Event()
+    release = asyncio.Event()
+
+    async def worker(events):
+        notify_rate_limit(waiting(1))
+        with observe_rate_limits(seconds_into(events)):
+            notify_rate_limit(waiting(2))
+            ready.set()
+            await release.wait()
+            notify_rate_limit(ENDED)
+        notify_rate_limit(ENDED)
+
+    with observe_rate_limits(seconds_into(parent)):
+        first_task = asyncio.create_task(worker(first))
+        await ready.wait()
+        ready.clear()
+        second_task = asyncio.create_task(worker(second))
+        await ready.wait()
+        notify_rate_limit(waiting(3))
+        release.set()
+        await asyncio.gather(first_task, second_task)
+    notify_rate_limit(waiting(4))
+    assert parent == [1, 1, 3, None, None]
+    assert first == second == [2, None]
+
+
+def test_discovery_note_scopes_nest_and_restore_like_rate_limits():
+    outer: list[DiscoveryNote] = []
+    inner: list[DiscoveryNote] = []
+    with observe_discovery_notes(outer.append):
+        notify_discovery_note(note("stale_candidate", "C1"))
+        with observe_discovery_notes(inner.append):
+            notify_discovery_note(note("history_limited", "C2"))
+            with observe_discovery_notes(None):
+                notify_discovery_note(note("stale_candidate", "C3"))
+        with (
+            pytest.raises(ValueError, match="operation failed"),
+            observe_discovery_notes(None),
+        ):
+            raise ValueError("operation failed")
+        notify_discovery_note(note("history_limited", "C4"))
+    notify_discovery_note(note("stale_candidate", "C5"))
+    assert outer == [note("stale_candidate", "C1"), note("history_limited", "C4")]
+    assert inner == [note("history_limited", "C2")]
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        lambda: RateLimitWait(seconds=-1),
+        lambda: DiscoveryNote(kind="unknown", channel_id="C1"),  # ty: ignore[invalid-argument-type]
+        lambda: DiscoveryNote(kind="stale_candidate", channel_id="C1\n"),
+        lambda: DiscoveryProgress(step="search", unit="pages", done=3, total=2),
+    ],
+    ids=["negative-wait", "unknown-note", "control-in-channel", "done-past-total"],
+)
+def test_events_refuse_what_no_provider_could_report(event):
+    with pytest.raises(ValidationError):
+        event()
+
+
+def test_discovery_progress_may_reach_its_total():
+    done = DiscoveryProgress(step="confirm", unit="channels", done=2, total=2)
+    assert (done.done, done.total) == (2, 2)

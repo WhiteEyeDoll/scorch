@@ -1,0 +1,306 @@
+"""The plan view: the plan panel, the channel table, and the verbose item list."""
+
+from collections.abc import Mapping
+from datetime import datetime
+from types import MappingProxyType
+
+from rich.console import Console
+from rich.table import Table
+from rich.text import Text
+
+from scorch.cli.render.items import item_rows
+from scorch.cli.render.widgets import (
+    account_grid,
+    cell_text,
+    heading,
+    human_size,
+    lines_text,
+    print_panel,
+    print_table,
+    reference_lines,
+    renamed_note,
+)
+from scorch.cli.reports import CleanupReport
+from scorch.cli.subjects import Subject, subject_named, with_limitations
+from scorch.cli.theme import palette
+from scorch.cli.wording import counted, word
+from scorch.models import Record
+from scorch.providers.models import ChannelKind, OpaqueId
+from scorch.providers.values import REDACTION_TEXT
+
+_KIND_CELLS: Mapping[ChannelKind, str] = MappingProxyType(
+    {
+        "public": "public",
+        "private": "private",
+        "direct": "direct message",
+        "group_direct": "group direct message",
+    }
+)
+
+
+def _size_text(report: CleanupReport) -> str:
+    unknown = report.unknown_sizes
+    if unknown == report.eligible:
+        return "size unknown"
+    text = human_size(report.total_size)
+    if unknown:
+        text += f" (+{unknown:,} of unknown size)"
+    return text
+
+
+def _span_phrase(report: CleanupReport, verb: str) -> str:
+    """``sent 2026-01-03 – 2026-01-09``; always a range, even within one day."""
+    oldest, newest = report.oldest, report.newest
+    if oldest is None or newest is None:
+        return ""
+    return f"{verb} {oldest.date().isoformat()} – {newest.date().isoformat()}"
+
+
+def _channels_phrase(report: CleanupReport) -> str:
+    """Where the items are: " in X of Y channels", or " in Y channels" when
+    every channel discovery covered has some.
+
+    Orphaned files have no channel: they are counted apart, and a run of
+    orphaned files only names no channels.
+    """
+    if report.files_scope == "orphaned":
+        return ""
+    covered = len(report.channels)
+    noun = word(covered, "channel", "channels")
+    with_items = sum(1 for channel in report.channels if channel.count)
+    where = (
+        f"{with_items:,} of {covered:,} {noun}"
+        if 0 < with_items < covered
+        else f"{covered:,} {noun}"
+    )
+    if report.files_scope == "channels_and_orphaned":
+        orphaned = report.orphaned
+        return f" · {report.eligible - orphaned:,} in {where} · {orphaned:,} orphaned"
+    return f" in {where}"
+
+
+def _scope_suffix(report: CleanupReport, subject: Subject) -> str:
+    """After the eligible count: the reacted messages, the channels, the size,
+    and the date span."""
+    channels = _channels_phrase(report)
+    if not report.eligible:
+        return channels
+    span = _span_phrase(report, subject.span_verb)
+    if report.subject == "reactions":
+        messages = counted(report.reacted_messages, "message", "messages")
+        suffix = f" on {messages}{channels}"
+        return f"{suffix} · {span}" if span else suffix
+    parts = [_size_text(report)] if report.subject == "files" else []
+    if span:
+        parts.append(span)
+    return channels + "".join(f" · {part}" for part in parts)
+
+
+def _instant_text(instant: datetime) -> str:
+    """A UTC instant to the minute, or to the second when it has seconds."""
+    precision = "seconds" if instant.second else "minutes"
+    shown = instant.replace(tzinfo=None).isoformat(" ", timespec=precision)
+    return f"{shown} UTC"
+
+
+def _dates_text(report: CleanupReport) -> str:
+    """The effective UTC interval: from its start, up to its excluded end."""
+    parts: list[str] = []
+    if report.start:
+        parts.append(f"From {_instant_text(report.start)}")
+    if report.end:
+        retention = f"Older than {report.older_than} · " if report.older_than else ""
+        parts.append(f"{retention}Until {_instant_text(report.end)}")
+    elif parts:
+        parts.append("no upper limit")
+    return " · ".join(parts) if parts else "All dates"
+
+
+def _notes(report: CleanupReport, subject: Subject) -> list[str]:
+    """What the plan leaves out or cannot check, one note per line."""
+    # Every note is escaped when printed.
+    notes = [renamed_note(entry) for entry in report.renamed]
+    if report.unpinned:
+        notes.append(
+            "No pins are saved for this workspace; channel names were looked up as "
+            "written (run scorch pin)"
+        )
+    if report.ineligible:
+        count = report.ineligible
+        # The provider decides what cannot be changed; a listing that
+        # contradicted itself makes an item ineligible too.
+        notes.append(
+            f"{count:,} of your {subject.plural} {word(count, 'is', 'are')} "
+            f"not eligible ({subject.ineligible_reason})"
+        )
+    if report.shared_elsewhere:
+        count = report.shared_elsewhere
+        notes.append(
+            f"{counted(count, 'file is', 'files are')} also shared outside the "
+            f"scope and {word(count, 'was', 'were')} skipped"
+        )
+    if report.not_editable:
+        count = report.not_editable
+        notes.append(
+            f"{count:,} of your {word(count, 'message is', 'messages are')} where "
+            "the service refuses edits and left out; add --delete-on-failure to "
+            "delete them instead"
+        )
+    notes.extend(limitation.message for limitation in report.limitations)
+    if report.stale_candidates:
+        count = report.stale_candidates
+        notes.append(f"{counted(count, 'stale candidate', 'stale candidates')} dropped")
+    if report.history_limited:
+        notes.append("Older history is hidden by the service")
+    if report.scanned:
+        notes.append(
+            "Channel history was scanned within the date limits instead of "
+            "listing your reactions directly"
+        )
+    return notes
+
+
+def _add_request_rows(details: Table, report: CleanupReport) -> None:
+    """What was asked: the dates, inclusions, and exclusions."""
+    details.add_row("Dates", cell_text(_dates_text(report)))
+    if report.files_scope == "orphaned":
+        details.add_row(
+            "Files", Text("Orphaned · your uploads with no remaining shares")
+        )
+    elif report.include:
+        details.add_row("Include", reference_lines(report.include, report.pinned_by))
+    if report.exclude:
+        details.add_row("Exclude", reference_lines(report.exclude, report.pinned_by))
+    if report.files_scope == "channels_and_orphaned":
+        details.add_row(
+            "Files",
+            Text(
+                "In these channels, and orphaned: your uploads with no remaining "
+                "shares, from the whole workspace"
+            ),
+        )
+
+
+def _add_found_rows(details: Table, report: CleanupReport, subject: Subject) -> None:
+    """What was found: the scope, and notes on what it leaves out."""
+    scope = Text()
+    scope.append(f"{report.eligible:,}", style=palette().emphasis)
+    eligible = word(report.eligible, subject.singular, subject.plural)
+    scope.append(f" eligible {eligible}")
+    scope.append(_scope_suffix(report, subject))
+    details.add_row("Scope", scope)
+    notes = _notes(report, subject)
+    if notes:
+        details.add_row("Notes", lines_text(notes))
+
+
+def _add_action_rows(details: Table, report: CleanupReport, subject: Subject) -> None:
+    """What will be done; only an authorization plan states it.
+
+    A preview is read-only and implies neither deletion nor redaction.
+    """
+    words = subject.words(report.action)
+    details.add_row(
+        "Action", Text(with_limitations(words.summary, report.at_confirmation))
+    )
+    if words.redacts:
+        details.add_row("Marker", Text(REDACTION_TEXT))
+        details.add_row(
+            "Warning",
+            Text(
+                "Redaction edits content; it is not erasure. Original content "
+                "may remain in retained history, exports, uploads, or other "
+                "users’ quotes/replies.",
+                style=palette().warning,
+            ),
+        )
+
+
+def render_plan_panel(report: CleanupReport, console: Console) -> None:
+    """The plan panel: who and where, what was asked, what was found, and—on
+    authorization plans only—what will be done."""
+    subject = subject_named(report.subject)
+    words = subject.words(report.action)
+    preview = report.mode == "preview"
+    configuration = (
+        f"{report.provider}/{report.workspace}"
+        if report.workspace is not None
+        else report.provider
+    )
+    details = account_grid(configuration, report.identity)
+    details.add_row("", "")
+    _add_request_rows(details, report)
+    details.add_row("", "")
+    _add_found_rows(details, report, subject)
+    if not preview:
+        details.add_row("", "")
+        _add_action_rows(details, report, subject)
+    print_panel(
+        console,
+        details,
+        title=heading(
+            "Preview (no changes)" if preview else words.title,
+            palette().preview if preview else palette().apply,
+        ),
+        subtitle=words.preview if preview else words.warning,
+        subtitle_style=palette().preview if preview else palette().warning,
+    )
+
+
+class ChannelRow(Record):
+    """A channel in the channel table; ``type`` is a column only when the
+    provider gave any channel's kind."""
+
+    name: str
+    type: str | None = None
+    id: OpaqueId
+    count: int
+
+
+def _render_channels(report: CleanupReport, console: Console) -> None:
+    """The channels with something to change, one row each with its count.
+
+    A set can cover hundreds of channels, so the Scope row counts the others;
+    the JSON report lists every channel in scope.
+    """
+    listed = [channel for channel in report.channels if channel.count]
+    if report.files_scope == "orphaned" or not listed:
+        return
+    console.print()
+    console.print(Text("# Channels", style=palette().header))
+    typed = any(channel.kind is not None for channel in listed)
+    rows: list[ChannelRow] = []
+    for channel in listed:
+        name = channel.label or channel.name or channel.id
+        if typed:
+            kind = "unknown" if channel.kind is None else _KIND_CELLS[channel.kind]
+        rows.append(
+            ChannelRow(
+                name=name
+                if channel.renamed is None
+                else f"{name} (pinned as {channel.pinned_as})",
+                type=kind if typed else None,
+                id=channel.id,
+                count=channel.count,
+            )
+        )
+    print_table(console, rows)
+
+
+def _render_items(report: CleanupReport, console: Console) -> None:
+    """The verbose item list; a report holds only what its subject may show."""
+    console.print()
+    console.print(Text(subject_named(report.subject).heading, style=palette().header))
+    names = {
+        channel.id: channel.label or channel.name or channel.id
+        for channel in report.channels
+    }
+    print_table(console, item_rows(report, names), lines=True)
+
+
+def render_plan(report: CleanupReport, console: Console, *, verbose: bool) -> None:
+    """Plan panel and channel list; ``verbose`` adds the item list with content."""
+    render_plan_panel(report, console)
+    _render_channels(report, console)
+    if verbose:
+        _render_items(report, console)

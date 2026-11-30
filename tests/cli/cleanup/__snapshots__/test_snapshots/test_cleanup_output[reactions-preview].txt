@@ -1,0 +1,27 @@
+exit code: 0
+--- stdout ---
+
+╭─ 🔥 SCORCH · Preview (no changes) ───────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│  Configuration  fake/work                                                                        │
+│  Workspace      team · ws                                                                        │
+│  User           alice · me                                                                       │
+│                                                                                                  │
+│  Dates          All dates                                                                        │
+│  Include        C1                                                                               │
+│  Exclude        C9                                                                               │
+│                                                                                                  │
+│  Scope          2 eligible reactions on 1 message in 1 channel · sent 2023-11-14 – 2023-11-14    │
+│                                                                                                  │
+╰─ Read-only · nothing will be removed ────────────────────────────────────────────────────────────╯
+
+# Channels
+╭────────────────────────────────────────────┬───────────────────┬─────────────────────────────────╮
+│ name                                       │ id                │                           count │
+├────────────────────────────────────────────┼───────────────────┼─────────────────────────────────┤
+│ general                                    │ C1                │                               2 │
+╰────────────────────────────────────────────┴───────────────────┴─────────────────────────────────╯
+
+Time taken: 0.00 seconds
+--- stderr ---
+Discovering your reactions…

@@ -1,0 +1,48 @@
+exit code: 0
+--- stdout ---
+{
+  "version": 1,
+  "provider": "fake",
+  "workspace": "work",
+  "status": "pinned",
+  "identity": {
+    "user_id": "me",
+    "workspace_id": "ws",
+    "user": "alice",
+    "workspace": "team"
+  },
+  "pins": [
+    {
+      "list": "include",
+      "reference": "general",
+      "id": "C1",
+      "name": "general",
+      "result": "pinned"
+    },
+    {
+      "list": "include",
+      "reference": "project-*",
+      "result": "dynamic"
+    },
+    {
+      "list": "include",
+      "reference": "C0123456789",
+      "id": "C0123456789",
+      "name": "announcements",
+      "result": "pinned"
+    },
+    {
+      "list": "exclude",
+      "reference": "C9",
+      "id": "C9",
+      "name": "protected",
+      "result": "pinned"
+    },
+    {
+      "list": "exclude",
+      "reference": "set:archived",
+      "result": "dynamic"
+    }
+  ]
+}
+--- stderr ---

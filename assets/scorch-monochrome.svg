@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" color="#151e22" role="img" aria-labelledby="title description">
+  <title id="title">Scorch monochrome — dark</title>
+  <desc id="description">A solid flame and six separated hexagonal border panels, rendered in one dark color on a transparent background.</desc>
+  <defs>
+    <path id="panel-ring" d="M256 52.950417 431.846097 154.475209V357.524791L256 459.049583 80.153903 357.524791V154.475209Z"/>
+    <mask id="vertex-breaks" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="white"/>
+      <g fill="black">
+        <rect x="244" y="-7.049583" width="24" height="120"/>
+        <rect x="419.846097" y="94.475209" width="24" height="120" transform="rotate(60 431.846097 154.475209)"/>
+        <rect x="419.846097" y="297.524791" width="24" height="120" transform="rotate(120 431.846097 357.524791)"/>
+        <rect x="244" y="399.049583" width="24" height="120"/>
+        <rect x="68.153903" y="297.524791" width="24" height="120" transform="rotate(60 80.153903 357.524791)"/>
+        <rect x="68.153903" y="94.475209" width="24" height="120" transform="rotate(120 80.153903 154.475209)"/>
+      </g>
+    </mask>
+  </defs>
+  <g fill="none" stroke="currentColor" stroke-width="24" stroke-linejoin="miter" mask="url(#vertex-breaks)">
+    <use href="#panel-ring"/>
+  </g>
+  <path fill="currentColor" transform="translate(6.24 4.24) scale(.96)" d="M285 106C248 120 217 146 206 179c-9 26-2 46 6 65 7 17 3 30-10 31-15 1-21-14-16-38-21 22-32 46-32 71 0 48 41 88 95 92 55 4 105-40 110-94 6-54-19-99-61-135 6 18 2 31-10 31-18 0-29-23-27-45 1-19 11-37 24-51Z"/>
+</svg>

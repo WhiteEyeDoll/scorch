@@ -1,0 +1,33 @@
+exit code: 0
+--- stdout ---
+╭─────────────────────┬──────────────────────────────┬─────────────┬───────────╮
+│ configuration       │ credentials                  │ include     │ exclude   │
+├─────────────────────┼──────────────────────────────┼─────────────┼───────────┤
+│ fake/work           │ credentials.yaml in this     │ old-channel │ protected │
+│                     │ directory                    │             │           │
+│ fake/personal       │ credentials.yaml in this     │ personal    │ none      │
+│                     │ directory                    │             │           │
+│ uninstalled/archive │ credentials.yaml in this     │ archive     │ none      │
+│                     │ directory                    │             │           │
+╰─────────────────────┴──────────────────────────────┴─────────────┴───────────╯
+Saved in ~/nested · read-only, nothing changed.
+--- stderr ---
+--- config.yaml ---
+version: 1
+timeout: 14.0
+providers:
+  fake:
+    workspaces:
+      work:
+        include:
+        - old-channel
+        exclude:
+        - protected
+      personal:
+        include:
+        - personal
+  uninstalled:
+    workspaces:
+      archive:
+        include:
+        - archive

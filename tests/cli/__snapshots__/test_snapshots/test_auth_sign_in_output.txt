@@ -1,0 +1,25 @@
+exit code: 0
+--- stdout ---
+
+╭─ 🔥 SCORCH · Signed in ──────────────────────────────────────────────────────╮
+│                                                                              │
+│  Configuration  fake/work                                                    │
+│  Workspace      team · ws                                                    │
+│  User           alice · me                                                   │
+│                                                                              │
+│  Directory      ~/nested                                                     │
+│  Credentials    credentials.yaml in this directory                           │
+│                                                                              │
+╰─ Credentials saved locally · nothing in the chat service changed ────────────╯
+--- stderr ---
+Access token (Enter to keep existing):
+Session cookie (Enter to keep existing):
+--- config.yaml ---
+version: 1
+timeout: 14.0
+providers:
+  fake:
+    workspaces:
+      work:
+        include:
+        - old-channel

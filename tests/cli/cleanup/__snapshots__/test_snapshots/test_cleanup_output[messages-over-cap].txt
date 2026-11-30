@@ -1,0 +1,5 @@
+exit code: 1
+--- stdout ---
+--- stderr ---
+Discovering eligible messages…
+The plan has 2 eligible messages, more than --max-messages 1; no changes were made.

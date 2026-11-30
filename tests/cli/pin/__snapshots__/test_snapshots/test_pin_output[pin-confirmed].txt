@@ -1,0 +1,24 @@
+exit code: 0
+--- stdout ---
+Workspace fake/work pinned: 3 pinned · 0 unchanged · 2 dynamic kept · 0 dropped.
+--- stderr ---
+
+╭─ 🔥 SCORCH · Pin preview ────────────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│  Configuration  fake/work                                                                        │
+│  Workspace      team · ws                                                                        │
+│  User           alice · me                                                                       │
+│                                                                                                  │
+╰─ Writes pins.yaml only after you confirm · nothing in the chat service changes ──────────────────╯
+
+# Pins
+╭───────────────┬──────────────────────┬────────────────────────┬────────────────────┬─────────────╮
+│ list          │ reference            │ name                   │ id                 │ result      │
+├───────────────┼──────────────────────┼────────────────────────┼────────────────────┼─────────────┤
+│ include       │ general              │ general                │ C1                 │ pinned      │
+│ include       │ project-*            │                        │                    │ dynamic     │
+│ include       │ C0123456789          │ announcements          │ C0123456789        │ pinned      │
+│ exclude       │ C9                   │ protected              │ C9                 │ pinned      │
+│ exclude       │ set:archived         │                        │                    │ dynamic     │
+╰───────────────┴──────────────────────┴────────────────────────┴────────────────────┴─────────────╯
+Write these pins to pins.yaml? [y/N]: y

@@ -1,0 +1,1 @@
+"""Scorch's test suite."""

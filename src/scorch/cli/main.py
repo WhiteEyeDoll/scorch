@@ -1,0 +1,448 @@
+import os
+import sys
+from collections.abc import Generator, Mapping
+from contextlib import ExitStack, contextmanager
+from importlib.metadata import version as installed_version
+from pathlib import Path
+from typing import Annotated, Any, NoReturn
+
+import typer
+from typer.core import TyperGroup, TyperOption
+
+from scorch.cli._click import (
+    BadParameter,
+    Command,
+    NoArgsIsHelpError,
+    NoSuchOption,
+    ParameterSource,
+    UsageError,
+)
+from scorch.cli._click import Context as ClickContext
+from scorch.cli.codes import CliError
+from scorch.cli.commands.auth import auth
+from scorch.cli.commands.cleanup.files import files
+from scorch.cli.commands.cleanup.messages import messages
+from scorch.cli.commands.cleanup.reactions import reactions
+from scorch.cli.commands.config import config
+from scorch.cli.commands.pin import pin
+from scorch.cli.config import default_config_dir
+from scorch.cli.console import (
+    interactive,
+    quiet_error_console,
+    replacing_unencodable,
+    without_colour,
+)
+from scorch.cli.debug import to_error_console, to_file, tracing
+from scorch.cli.failures import coded_failure, report_error, report_failure
+from scorch.cli.invocation import CliOptions, OutputFormat, OutputMode, ScorchCommand
+from scorch.cli.parsers import (
+    OUTPUT_MODES,
+    THEME_MODES,
+    OptionError,
+    parse_config_dir,
+    parse_timeout,
+)
+from scorch.cli.provider_help import ProviderHelpCommand
+from scorch.cli.release import describe
+from scorch.cli.theme import ThemeMode, drawing_in
+from scorch.errors import RefusedInputError
+
+
+class MissingCommandError(UsageError):
+    """Root options were given, but no command."""
+
+
+class UnknownCommandError(UsageError):
+    """The command named is not one of Scorch's."""
+
+
+def resolve_output_format(mode: OutputMode) -> OutputFormat:
+    if mode == "auto":
+        return "table" if interactive() and sys.stdout.isatty() else "json"
+    return mode
+
+
+# Typer's tab-completion options: set up once, they would take a quarter of
+# --help at 80 columns. They still work, and docs/cli.md lists them.
+_COMPLETION = frozenset({"install_completion", "show_completion"})
+
+
+class RootGroup(TyperGroup):
+    """Sanitize parse failures in either mode, even before the root callback runs.
+
+    Click parses the root options only after the whole command line parsed,
+    so a parse error would come before any option is known. The output format
+    and colour flags are therefore read from the arguments first, by the flags
+    the root parameters declare, to report even that error in the right mode.
+    """
+
+    def main(self, *args: Any, **kwargs: Any) -> Any:
+        for parameter in self.params:
+            if parameter.name in _COMPLETION and isinstance(parameter, TyperOption):
+                parameter.hidden = True
+        with replacing_unencodable():
+            return super().main(*args, **kwargs)
+
+    def _root_options(self, ctx: ClickContext) -> dict[str, tuple[TyperOption, bool]]:
+        """Each root flag spelling, with its option and whether it switches it on.
+
+        Secondary spellings (--colour/--color) switch a flag off.
+        """
+        options: dict[str, tuple[TyperOption, bool]] = {}
+        for parameter in self.get_params(ctx):
+            if isinstance(parameter, TyperOption):
+                options.update(dict.fromkeys(parameter.opts, (parameter, True)))
+                options.update(
+                    dict.fromkeys(parameter.secondary_opts, (parameter, False))
+                )
+        return options
+
+    @staticmethod
+    def _mode_from_env(
+        ctx: ClickContext, root_options: Mapping[str, tuple[TyperOption, bool]]
+    ) -> OutputMode:
+        for parameter, _enabled in root_options.values():
+            if parameter.name == "output_format":
+                return OUTPUT_MODES.find(parameter.resolve_envvar_value(ctx)) or "auto"
+        return "auto"
+
+    def parse_args(self, ctx: ClickContext, args: list[str]) -> list[str]:
+        root_options = self._root_options(ctx)
+        # SCORCH_OUTPUT_FORMAT sets the mode unless a flag below overrides it.
+        mode = self._mode_from_env(ctx, root_options)
+        no_colour = False
+        index = 0
+        while index < len(args):
+            flag, separator, value = args[index].partition("=")
+            entry = root_options.get(flag)
+            if entry is None:
+                if flag == "--" or self.get_command(ctx, args[index]) is not None:
+                    break
+                index += 1
+                continue
+            parameter, enabled = entry
+            index += 1
+            if not parameter.is_flag and not separator:
+                value = args[index] if index < len(args) else ""
+                index += 1
+            if parameter.name == "output_format":
+                mode = OUTPUT_MODES.find(value) or "auto"
+            elif parameter.name == "no_colour":
+                no_colour = enabled
+        ctx.meta["output_format"] = resolve_output_format(mode)
+        ctx.meta["no_colour"] = no_colour
+        with without_colour(disabled=no_colour):
+            try:
+                remaining = super().parse_args(ctx, args)
+                self._refuse_empty_variables()
+            except NoArgsIsHelpError:
+                # The ordinary no-arguments help screen is intentionally human-readable.
+                raise
+            except UsageError as error:
+                self._report_usage_error(ctx, error)
+        return remaining
+
+    def _refuse_empty_variables(self) -> None:
+        """Refuse a Scorch variable that is set but empty, for every command.
+
+        Click reads an empty variable as unset, so ``SCORCH_OLDER_THAN=`` from
+        an unset shell variable would quietly run without a date limit. Root
+        help and --version answer before this check.
+        """
+        for command in (self, *self.commands.values()):
+            for parameter in command.params:
+                name = parameter.envvar
+                if (
+                    isinstance(parameter, TyperOption)
+                    and isinstance(name, str)
+                    and os.environ.get(name) == ""
+                ):
+                    error = OptionError(
+                        f"is empty in {name}; unset the variable or give a value."
+                    )
+                    error.param = parameter
+                    raise error
+
+    def resolve_command(
+        self, ctx: ClickContext, args: list[str]
+    ) -> tuple[str | None, Command | None, list[str]]:
+        if self.get_command(ctx, args[0]) is None and not args[0].startswith("-"):
+            raise UnknownCommandError("Unknown command.", ctx)
+        return super().resolve_command(ctx, args)
+
+    def invoke(self, ctx: ClickContext) -> Any:
+        with (
+            without_colour(disabled=ctx.meta.get("no_colour", False)),
+            quiet_error_console(enabled=ctx.meta.get("output_format") == "json"),
+        ):
+            try:
+                return super().invoke(ctx)
+            except UsageError as error:
+                self._report_usage_error(ctx, error)
+            except (CliError, RefusedInputError) as error:
+                # The last boundary: a refusal a command did not report itself,
+                # such as an unknown provider in help, still ends as a coded
+                # error, never a traceback. Both carry only safe messages.
+                report_failure(_invocation_of(ctx), coded_failure(error))
+
+    @staticmethod
+    def _report_usage_error(ctx: ClickContext, error: UsageError) -> NoReturn:
+        # Click's formatted errors can contain raw argument/credential values.
+        # Only Scorch's own value-free requirements, completed with the flag the
+        # failing parameter declares, may cross this boundary.
+        if isinstance(error, OptionError) and error.param and error.param.opts:
+            message = f"{_named(error)} {error.requirement}"
+        elif isinstance(error, BadParameter) and _variable_of(error) is not None:
+            message = f"{_named(error)} is not a valid value. Use --help for usage."
+        else:
+            message = _structural_message(ctx, error)
+        report_error(_invocation_of(ctx), "usage_error", message)
+
+
+def _invocation_of(ctx: ClickContext) -> CliOptions:
+    """The invocation's options, or the defaults when parsing never got that far."""
+    if isinstance(ctx.obj, CliOptions):
+        return ctx.obj
+    return CliOptions(
+        config_dir=default_config_dir(), output_format=ctx.meta["output_format"]
+    )
+
+
+def _variable_of(error: BadParameter) -> str | None:
+    """The environment variable the refused option's value came from, if any."""
+    parameter, failed = error.param, error.ctx
+    if parameter is None or failed is None or parameter.name is None:
+        return None
+    if failed.get_parameter_source(parameter.name) != ParameterSource.ENVIRONMENT:
+        return None
+    return parameter.envvar if isinstance(parameter.envvar, str) else None
+
+
+def _named(error: BadParameter) -> str:
+    """The refused option by its first flag, and the variable that gave the value
+    when one did, as in ``--timeout from SCORCH_TIMEOUT``."""
+    flag = error.param.opts[0] if error.param and error.param.opts else "An option"
+    variable = _variable_of(error)
+    return flag if variable is None else f"{flag} from {variable}"
+
+
+def _structural_message(ctx: ClickContext, error: UsageError) -> str:
+    """Describe a parse failure by its kind, never by the text that was typed.
+
+    Only names Scorch defines (its root flags and command names) are repeated.
+    """
+    failed = error.ctx or ctx
+    root = ctx.find_root()
+    if isinstance(error, NoSuchOption):
+        root_flags = {
+            flag
+            for parameter in root.command.get_params(root)
+            for flag in (*parameter.opts, *parameter.secondary_opts)
+        }
+        if failed is not root and error.option_name in root_flags:
+            return (
+                f"{error.option_name} is an option for scorch itself; put it before "
+                f"the command, as in: scorch {error.option_name} ... "
+                f"{failed.info_name}"
+            )
+        return "Unknown option. Use --help to list the options."
+    if isinstance(error, MissingCommandError):
+        return "Missing command. Use --help to list the commands."
+    if isinstance(error, UnknownCommandError):
+        return "Unknown command. Use --help to list the commands."
+    return "Invalid command or options. Use --help for usage."
+
+
+def _show_version(value: bool) -> None:
+    """Answer --version from the installed package metadata and the release name."""
+    if value:
+        typer.echo(describe(installed_version("scorch")))
+        raise typer.Exit()
+
+
+app = typer.Typer(
+    cls=RootGroup,
+    no_args_is_help=True,
+    # The root callback then runs without a command too, and refuses that.
+    invoke_without_command=True,
+    # Inherited by every command's context, so -h works everywhere.
+    context_settings={"help_option_names": ["-h", "--help"]},
+    pretty_exceptions_enable=False,
+)
+
+
+@app.callback()
+def main(  # noqa: PLR0913 - Typer declares one parameter per option.
+    ctx: typer.Context,
+    *,
+    config_dir: Annotated[
+        Path,
+        typer.Option(
+            "--config-dir",
+            envvar="SCORCH_CONFIG_DIR",
+            parser=parse_config_dir,
+            default_factory=default_config_dir,
+            metavar="DIR",
+            show_default=False,
+            help=(
+                "Directory holding config.yaml, credentials.yaml, and pins.yaml "
+                "(default: ~/.config/scorch, or $XDG_CONFIG_HOME/scorch when that "
+                "is an absolute path)."
+            ),
+        ),
+    ],
+    provider: Annotated[
+        str | None,
+        typer.Option(
+            envvar="SCORCH_PROVIDER",
+            metavar="NAME",
+            help=(
+                "Provider to use, by name; needed only when several are "
+                "configured, or before --help for its channel syntax."
+            ),
+        ),
+    ] = None,
+    workspace: Annotated[
+        str | None,
+        typer.Option(
+            envvar="SCORCH_WORKSPACE",
+            metavar="ALIAS",
+            help="Configured workspace to use, by its alias.",
+        ),
+    ] = None,
+    timeout: Annotated[
+        float | None,
+        typer.Option(
+            envvar="SCORCH_TIMEOUT",
+            parser=parse_timeout,
+            metavar="SECONDS",
+            help=(
+                "Request timeout in seconds for this run, overriding the saved timeout."
+            ),
+        ),
+    ] = None,
+    output_format: Annotated[
+        OutputMode,
+        typer.Option(
+            envvar="SCORCH_OUTPUT_FORMAT",
+            parser=OUTPUT_MODES.parse,
+            metavar=OUTPUT_MODES.metavar,
+            help=(
+                "Output style: table, json, or auto (table in a terminal, json when "
+                "piped or redirected)."
+            ),
+        ),
+    ] = "auto",
+    theme: Annotated[
+        ThemeMode | None,
+        typer.Option(
+            envvar="SCORCH_THEME",
+            parser=THEME_MODES.parse,
+            metavar=THEME_MODES.metavar,
+            help=(
+                "Colours for a dark or a light terminal background; auto (the "
+                "default) reads COLORFGBG, else keeps the terminal's own text "
+                "colour."
+            ),
+            show_default=False,
+        ),
+    ] = None,
+    # RootGroup scopes this before callbacks so eager help and parse errors honour it.
+    no_colour: Annotated[
+        bool,
+        typer.Option(
+            "--no-colour/--colour",
+            "--no-color/--color",
+            help=(
+                "Turn terminal colours off (NO_COLOR is also respected); --colour "
+                "returns to automatic detection."
+            ),
+            # The default is detection, which "[default: colour]" misstates.
+            show_default=False,
+        ),
+    ] = False,
+    debug: Annotated[
+        bool,
+        typer.Option(
+            "--debug",
+            envvar="SCORCH_DEBUG",
+            help=(
+                "Trace each request and where an unexpected error happened, on "
+                "standard error; never credentials, content, or names."
+            ),
+        ),
+    ] = False,
+    debug_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--debug-file",
+            envvar="SCORCH_DEBUG_FILE",
+            metavar="PATH",
+            help="Write the --debug trace to this file instead (owner-only).",
+        ),
+    ] = None,
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            callback=_show_version,
+            is_eager=True,
+            help="Show the installed version and exit.",
+        ),
+    ] = False,
+) -> None:
+    """Preview and, only when asked, delete your own messages, files, and reactions."""
+    ctx.obj = CliOptions(
+        config_dir=config_dir,
+        provider=provider,
+        workspace=workspace,
+        timeout=timeout,
+        output_format=resolve_output_format(output_format),
+        theme=theme,
+    )
+    if ctx.invoked_subcommand is None:
+        raise MissingCommandError("Missing command.", ctx)
+    # Help is drawn in this palette; the command reads config.yaml's theme.
+    ctx.with_resource(drawing_in(ctx.obj.given_palette()))
+    if debug or debug_file is not None:
+        ctx.with_resource(_debug_trace(ctx.obj, debug_file))
+
+
+@contextmanager
+def _debug_trace(invocation: CliOptions, path: Path | None) -> Generator[None]:
+    """Trace the invocation to ``path``, else to standard error in table mode."""
+    with ExitStack() as stack:
+        if path is not None:
+            try:
+                trace = stack.enter_context(to_file(path))
+            except OSError:
+                report_error(
+                    invocation,
+                    "invalid_options",
+                    "--debug-file must name a file you can create or overwrite, "
+                    "not a symbolic link.",
+                )
+        elif invocation.output_format == "json":
+            report_error(
+                invocation,
+                "invalid_options",
+                "--debug needs --debug-file in JSON mode, which writes nothing to "
+                "standard error.",
+            )
+        else:
+            trace = to_error_console()
+        stack.enter_context(tracing(trace))
+        yield
+
+
+# --help lists the commands in this order: setup in the order a new workspace
+# needs it, then the three cleanup commands.
+app.command("auth", cls=ScorchCommand)(auth)
+app.command("config", cls=ProviderHelpCommand)(config)
+app.command("pin", cls=ScorchCommand)(pin)
+app.command("messages", cls=ProviderHelpCommand)(messages)
+app.command("files", cls=ProviderHelpCommand)(files)
+app.command("reactions", cls=ProviderHelpCommand)(reactions)
+
+if __name__ == "__main__":
+    app()

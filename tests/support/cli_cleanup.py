@@ -1,0 +1,572 @@
+"""The cleanup commands' test workspace: files on disk and a fake service.
+
+The CLI tests run the real commands against a configuration directory under
+the test's temporary directory and against the engine tests' fake provider,
+registered as ``fake`` (``tests/support/fake.py``). Its factory checks the
+credentials it is given before handing the provider out, as a real factory's
+local checks do.
+"""
+
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Mapping,
+    Sequence,
+)
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from datetime import UTC, datetime
+from fnmatch import fnmatchcase
+from pathlib import Path
+from typing import Literal, overload
+
+import pytest
+import yaml
+from rich.console import Console
+from typer.testing import Result
+
+from scorch.cli.pins import WorkspacePins, load_pins
+from scorch.models import Record
+from scorch.providers import registry
+from scorch.providers.base import ChatProvider
+from scorch.providers.events import ObserverFailure
+from scorch.providers.models import (
+    Channel,
+    ChannelReference,
+    DeleteOutcome,
+    File,
+    Limitation,
+    Message,
+    ProviderName,
+    Reaction,
+)
+from scorch.providers.registration import Registration
+from tests.support import items
+from tests.support.cli_harness import CliHarness, forbid_provider_requests, use_consoles
+from tests.support.fake import FAKE, check_credentials, register_fake
+from tests.support.items import GENERAL, LABELLED_ME
+from tests.support.providers import (
+    Call,
+    FakeProvider,
+    FileDeleting,
+    FileListing,
+    Item,
+    LiteralResolving,
+    MessageDeleting,
+    MessageRedacting,
+    ReactionListing,
+    ReactionRemoving,
+    deletion,
+    file_deletion,
+    reaction_removal,
+)
+from tests.support.secrets import (
+    COOKIE,
+    MESSAGE_TEXT,
+    OTHER_TOKEN,
+    PRIVATE_FILE_NAME,
+    REACTED_TEXT,
+    TOKEN,
+)
+from tests.support.setup import selection_of
+
+CREATED_AT = datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC)
+# Relative to the temporary directory each CLI test runs in.
+CONFIG_DIR = Path("xdg/scorch")
+CONFIG_PATH = CONFIG_DIR / "config.yaml"
+CREDENTIALS_PATH = CONFIG_DIR / "credentials.yaml"
+PINS_PATH = CONFIG_DIR / "pins.yaml"
+
+PROTECTED = Channel(id="C9", name="protected")
+# How the pinning fake resolves each reference; None marks a dynamic entry.
+RESOLUTION: Mapping[str, Channel | None] = {
+    "room/general": GENERAL,
+    "general": GENERAL,
+    "C1": GENERAL,
+    "C0123456789": Channel(id="C0123456789", name="announcements"),
+    "C9": PROTECTED,
+    "project-*": None,
+    "set:archived": None,
+}
+
+
+# A limitation like a platform's hidden file shares, so the CLI's file plans
+# show a declared one at the plan, in JSON, and where deletion is confirmed.
+UNREPORTED_SHARES = Limitation(
+    code="unreported_shares",
+    message="Some shares are not reported; deleting a file removes it from them too",
+    subjects=frozenset({"files"}),
+    at_confirmation=True,
+)
+
+
+class CleanupProvider(
+    MessageDeleting, FileListing, FileDeleting, ReactionListing, ReactionRemoving
+):
+    """Deletes messages and files and removes reactions, and declares
+    ``UNREPORTED_SHARES``."""
+
+    limitations: tuple[Limitation, ...] = (UNREPORTED_SHARES,)
+
+
+class ExpandingSelectors(FakeProvider):
+    """Resolves selectors as a platform would, for tests of selector handling.
+
+    ``set:public_channels`` selects every channel and a ``*`` pattern matches
+    channel names; any other reference is an ID or a name. Exclusions are
+    read the same way and subtracted. Calls are recorded as by ``FakeProvider``.
+    """
+
+    async def resolve_channels(
+        self,
+        include: Sequence[ChannelReference],
+        *,
+        exclude: Sequence[ChannelReference],
+    ) -> list[Channel]:
+        # Records the call and raises ``resolution_error``; its literal-only
+        # answer is replaced below.
+        await super().resolve_channels(include, exclude=exclude)
+        return [
+            channel
+            for channel in self.channels
+            if _selects(channel, include) and not _selects(channel, exclude)
+        ]
+
+
+def _selects(channel: Channel, references: Iterable[str]) -> bool:
+    return any(
+        reference in ("set:public_channels", channel.id)
+        or fnmatchcase(channel.name, reference)
+        for reference in references
+    )
+
+
+class RedactingCleanupProvider(CleanupProvider, MessageRedacting):
+    """The cleanup fake that can also redact messages."""
+
+
+class PinningProvider(CleanupProvider, LiteralResolving):
+    """The cleanup fake that can also pin channel references."""
+
+
+def message(
+    index: int | str,
+    *,
+    text: str = MESSAGE_TEXT,
+    channel: str = "C1",
+    created_at: datetime = CREATED_AT,
+) -> Message:
+    """Alice's message ``opaque:<index>/α`` in general."""
+    return items.message(
+        f"opaque:{index}/α",
+        channel,
+        author=LABELLED_ME.user_id,
+        created_at=created_at,
+        text=text,
+    )
+
+
+def file(
+    identifier: str,
+    *channels: str,
+    deletable: bool = True,
+    day: int = 14,
+    name: str = PRIVATE_FILE_NAME,
+    created_at: datetime | None = None,
+) -> File:
+    """One of Alice's PDF uploads, shared in ``channels`` (none: orphaned).
+
+    It was uploaded on November ``day``, 2023, unless ``created_at`` says when.
+    """
+    return items.file(
+        identifier,
+        *channels,
+        owner=LABELLED_ME.user_id,
+        deletable=deletable,
+        created_at=created_at or datetime(2023, 11, day, 22, 13, 20, tzinfo=UTC),
+        file_type="pdf",
+        size=2048,
+        name=name,
+    )
+
+
+def reaction(
+    message_id: str,
+    name: str = "fire",
+    *,
+    channel: str = "C1",
+    text: str = REACTED_TEXT,
+    created_at: datetime = CREATED_AT,
+) -> Reaction:
+    """Alice's ``name`` reaction on a message in ``channel``."""
+    return items.reaction(
+        message_id,
+        name,
+        channel=channel,
+        user=LABELLED_ME.user_id,
+        created_at=created_at,
+        text=text,
+    )
+
+
+class CommandSubject(Record):
+    """One cleanup command, for the tests of behaviour all three share.
+
+    Its items are Alice's, in general (C1), keyed by a short name: a
+    message's or file's ID, the reacted message's ID.
+    """
+
+    name: Literal["messages", "files", "reactions"]
+    # The flag that makes a change, the cap option, and its variable.
+    change_flag: str
+    cap_flag: str
+    cap_envvar: str
+    # The label of the result's count of changed items, as the table shows it.
+    done_label: str
+
+    def item(
+        self, key: str, created_at: datetime = CREATED_AT, *, channel: str = "C1"
+    ) -> Item:
+        """An eligible item of this subject in ``channel``, made at ``created_at``."""
+        if self.name == "messages":
+            return message(key, created_at=created_at, channel=channel)
+        if self.name == "files":
+            return file(key, channel, created_at=created_at)
+        return reaction(key, created_at=created_at, channel=channel)
+
+    def stock(self, provider: FakeProvider, items: Iterable[Item]) -> None:
+        """Make ``items`` the provider's whole history of this subject."""
+        items = list(items)
+        if self.name == "messages":
+            provider.messages = [item for item in items if isinstance(item, Message)]
+        elif self.name == "files":
+            provider.files = [item for item in items if isinstance(item, File)]
+        else:
+            provider.reactions = [item for item in items if isinstance(item, Reaction)]
+
+    def stock_keys(self, provider: FakeProvider, *keys: str) -> list[Item]:
+        """Stock one item per key, created at ``CREATED_AT``; returns them."""
+        items = [self.item(key) for key in keys]
+        self.stock(provider, items)
+        return items
+
+    def change_of(self, item: Item) -> Call:
+        """The provider call that changes ``item``; a key for ``replies``."""
+        match item:
+            case Message():
+                return deletion(item.id)
+            case File():
+                return file_deletion(item.id)
+            case Reaction():
+                return reaction_removal(item.message_id, item.name)
+
+    def key(self, item: Item) -> str:
+        """The ID the report and the provider's calls name ``item`` by."""
+        return item.message_id if isinstance(item, Reaction) else item.id
+
+    def planned_ids(self, document: Mapping[str, object]) -> list[str]:
+        """The item IDs a JSON plan lists; messages are listed with --verbose."""
+        entries = document[self.name]
+        assert isinstance(entries, list)
+        field = "id" if self.name == "files" else "message_id"
+        return [entry[field] for entry in entries]
+
+
+COMMANDS = (
+    CommandSubject(
+        name="messages",
+        change_flag="--delete",
+        cap_flag="--max-messages",
+        cap_envvar="SCORCH_MAX_MESSAGES",
+        done_label="Deleted",
+    ),
+    CommandSubject(
+        name="files",
+        change_flag="--delete",
+        cap_flag="--max-files",
+        cap_envvar="SCORCH_MAX_FILES",
+        done_label="Deleted",
+    ),
+    CommandSubject(
+        name="reactions",
+        change_flag="--remove",
+        cap_flag="--max-reactions",
+        cap_envvar="SCORCH_MAX_REACTIONS",
+        done_label="Removed",
+    ),
+)
+# Runs a test once per cleanup command, as its ``command`` argument.
+every_command = pytest.mark.parametrize(
+    "command", COMMANDS, ids=[command.name for command in COMMANDS]
+)
+
+
+def changed(provider: FakeProvider) -> list[str | None]:
+    """The IDs of the items the provider was asked to change, in order."""
+    return [call.target for call in provider.changes]
+
+
+def apply_change(
+    cli: CliHarness,
+    command: CommandSubject,
+    *flags: str,
+    output_format: str | None = None,
+) -> Result:
+    """Run ``command``'s change with ``--no-confirm``, so nothing prompts."""
+    return cli.run(
+        command.name,
+        command.change_flag,
+        "--no-confirm",
+        *flags,
+        output_format=output_format,
+    )
+
+
+async def observer_failed() -> DeleteOutcome:
+    """A reply whose rate-limit observer failed before the request was sent."""
+    raise ObserverFailure(ValueError(f"{TOKEN} {MESSAGE_TEXT}"))
+
+
+@overload
+def workspace_provider() -> CleanupProvider: ...
+@overload
+def workspace_provider[P: CleanupProvider](kind: type[P]) -> P: ...
+def workspace_provider(
+    kind: type[CleanupProvider] = CleanupProvider,
+) -> CleanupProvider:
+    """Alice's workspace: general with two of her messages."""
+    provider = kind(
+        identity=LABELLED_ME, channels=(GENERAL,), messages=(message(1), message(2))
+    )
+    provider.resolution = dict(RESOLUTION)
+    return provider
+
+
+def _protect_c9(provider: CleanupProvider) -> None:
+    provider.channels.append(PROTECTED)
+    merge_workspace_settings(include=["C1"], exclude=["C9"])
+
+
+def add_files(provider: CleanupProvider) -> None:
+    """Four files in scope C1 with C9 protected: one shared into C9, one not
+    deletable, one orphaned."""
+    provider.files = [
+        file("F1", "C1"),
+        file("F2", "C1", "C9"),
+        file("F3", "C1", deletable=False),
+        file("F4"),
+    ]
+    _protect_c9(provider)
+
+
+def add_reactions(provider: CleanupProvider) -> None:
+    """Two reactions on one message in scope C1, one in protected channel C9."""
+    provider.reactions = [
+        reaction("1.0"),
+        reaction("1.0", "tada"),
+        reaction("2.0", channel="C9"),
+    ]
+    _protect_c9(provider)
+
+
+class FactoryCall(Record):
+    """What the CLI built one provider with."""
+
+    credentials: Mapping[str, str]
+    timeout: float
+
+
+type FactoryCheck = Callable[[Mapping[str, str], float], object]
+
+
+class Served[P: ChatProvider]:
+    """A fake provider handed out by a registered factory, and what the CLI did
+    with it.
+
+    Every factory call runs ``check``, standing in for a factory's local
+    checks, is recorded in ``calls``, and hands out ``provider`` in a context
+    of its own; ``opened`` and ``closed`` count those contexts. ``on_exit``
+    runs as a context closes, after it counted; it may raise, as a failed
+    teardown does.
+    """
+
+    def __init__(self, provider: P, *, check: FactoryCheck | None = None) -> None:
+        self.provider = provider
+        self.calls: list[FactoryCall] = []
+        self.opened = 0
+        self.closed = 0
+        self.on_exit: Callable[[], Awaitable[None]] | None = None
+        self._check = check
+
+    def factory(
+        self, credentials: Mapping[str, str], timeout: float
+    ) -> AbstractAsyncContextManager[ChatProvider]:
+        if self._check is not None:
+            self._check(credentials, timeout)
+        self.calls.append(FactoryCall(credentials=credentials, timeout=timeout))
+        return self._context()
+
+    @asynccontextmanager
+    async def _context(self) -> AsyncGenerator[ChatProvider]:
+        self.opened += 1
+        try:
+            yield self.provider
+        finally:
+            self.closed += 1
+            if self.on_exit is not None:
+                await self.on_exit()
+
+
+def serve[P: ChatProvider](provider: P) -> Served[P]:
+    """Register ``provider`` as ``fake``, behind the fake's credential checks;
+    only inside ``isolated_registry``."""
+    served = Served(provider, check=check_credentials)
+    register_fake(served.factory)
+    return served
+
+
+def serve_as[P: FakeProvider](
+    name: ProviderName, provider: P, *, check: FactoryCheck | None = None
+) -> Served[P]:
+    """Register ``provider`` as a provider of its own, named ``name``, with
+    no metadata and only ``check``; only inside ``isolated_registry``."""
+    provider.name = name
+    served = Served(provider, check=check)
+    registry.register_provider(Registration(name=name, factory=served.factory))
+    return served
+
+
+def update_yaml(path: Path, update: Callable[[dict], None]) -> None:
+    """Change a YAML file's data in place, writing it privately."""
+    data = (
+        yaml.safe_load(path.read_text(encoding="utf-8"))
+        if path.exists()
+        else {"version": 1}
+    )
+    update(data)
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    # Scorch refuses a credentials file others can read; write it as auth does.
+    path.chmod(0o600)
+
+
+_UNSET = object()
+
+
+def merge_workspace_settings(
+    *,
+    provider: str = FAKE,
+    workspace: str = "work",
+    credentials: object = _UNSET,
+    account: Mapping[str, str] | None = None,
+    method: str = "manual",
+    **settings: object,
+) -> None:
+    """Update config.yaml settings; ``credentials`` goes to credentials.yaml.
+
+    ``credentials`` are the provider's own values, written as a file-store
+    sign-in as is, malformed ones included; ``account`` is its recorded IDs.
+    """
+
+    def update(data: dict) -> None:
+        workspaces = data.setdefault("providers", {}).setdefault(
+            provider, {"workspaces": {}}
+        )["workspaces"]
+        workspaces.setdefault(workspace, {}).update(settings)
+
+    update_yaml(CONFIG_PATH, update)
+    if credentials is not _UNSET:
+        sign_in: dict[str, object] = {"method": method, "credentials": credentials}
+        if account is not None:
+            sign_in["account"] = dict(account)
+        _write_record(provider, workspace, {"store": "file", "sign_in": sign_in})
+
+
+def _write_record(provider: str, workspace: str, record: Mapping[str, object]) -> None:
+    """Write one raw credential record into credentials.yaml."""
+
+    def update(data: dict) -> None:
+        data.setdefault("workspaces", {}).setdefault(provider, {})[workspace] = dict(
+            record
+        )
+
+    update_yaml(CREDENTIALS_PATH, update)
+
+
+def write_pins(
+    include: Mapping[str, str] | None = None,
+    exclude: Mapping[str, str] | None = None,
+    *,
+    workspace_id: str = LABELLED_ME.workspace_id,
+    provider: str = FAKE,
+    workspace: str = "work",
+) -> None:
+    """Write one workspace's pins.yaml record: reference -> channel ID per list."""
+
+    def update(data: dict) -> None:
+        data.setdefault("workspaces", {}).setdefault(provider, {})[workspace] = {
+            "workspace_id": workspace_id,
+            "include": dict(include or {}),
+            "exclude": dict(exclude or {}),
+        }
+
+    update_yaml(PINS_PATH, update)
+
+
+def write_cleanup_config() -> None:
+    """Two signed-in workspaces of the fake: ``work`` (general) and ``personal``."""
+    CONFIG_DIR.mkdir(parents=True)
+    update_yaml(CONFIG_PATH, lambda data: data.update(timeout=30))
+    merge_workspace_settings(
+        credentials={"token": TOKEN, "cookie": COOKIE},
+        include=["room/general", "C0123456789", "general", "room/general"],
+    )
+    merge_workspace_settings(
+        workspace="personal",
+        credentials={"token": OTHER_TOKEN},
+        include=["private-room"],
+    )
+
+
+def saved_pins(workspace: str = "work") -> WorkspacePins | None:
+    """One workspace's pins.yaml record; None without one."""
+    return load_pins(CONFIG_DIR, selection_of(CONFIG_DIR, FAKE, workspace))
+
+
+@pytest.fixture
+def workspace_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CliHarness:
+    """The CLI in a temporary directory holding ``write_cleanup_config``'s files.
+
+    Output goes to 80-column consoles without colour unless a run sets a width.
+    """
+    # Rich captures COLUMNS at construction, independently of CliRunner's width.
+    monkeypatch.setenv("COLUMNS", "80")
+    output = Console(width=80, force_terminal=False, color_system=None)
+    errors = Console(
+        stderr=True,
+        width=80,
+        force_terminal=False,
+        color_system=None,
+        markup=False,
+        highlight=False,
+    )
+    use_consoles(monkeypatch, output=output, errors=errors)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    write_cleanup_config()
+    return CliHarness(monkeypatch, consoles=(output, errors))
+
+
+# The cleanup and pin suites' conftests take these and ``workspace_cli``, and
+# each defines the ``provider`` fixture ``served`` registers.
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    forbid_provider_requests(monkeypatch, "CLI tests must not send network requests")
+
+
+@pytest.fixture
+def served(
+    isolated_registry: None, provider: CleanupProvider
+) -> Served[CleanupProvider]:
+    """The suite's ``provider`` fixture registered as ``fake``."""
+    return serve(provider)

@@ -1,0 +1,275 @@
+"""What every change does with Slack's answer: messages, files, and reactions alike.
+
+Each subject is one row of ``SUBJECTS``: the provider operation, the SDK
+method it sends once, and the targets it must refuse before sending anything.
+Behaviour specific to one subject (the redaction echo, the file re-read)
+stays in that subject's own module.
+"""
+
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+
+from scorch.errors import ProviderError
+from scorch.models import Record
+from scorch.providers.models import (
+    File,
+    Reaction,
+)
+from scorch.providers.slack.errors import MUTATIONS, Mutation, adapter_error
+from scorch.providers.slack.provider import SlackProvider
+from tests.support.secrets import assert_sanitized
+from tests.support.slack import (
+    FIRST,
+    api_error,
+    file_info,
+    file_row,
+    message,
+    mock_client,
+    redaction_request,
+    sdk_response,
+)
+
+CREATED = datetime(2024, 1, 1, 12, tzinfo=UTC)
+
+
+# The targets each change is given. They are validated like any record, so a
+# target a test refuses is malformed only by Slack's own rules.
+def file(*, id: str = "F1", owner_id: str = "U123", deletable: bool = True) -> File:
+    return File(
+        id=id,
+        owner_id=owner_id,
+        created_at=CREATED,
+        channel_ids=(),
+        deletable=deletable,
+    )
+
+
+def reaction(
+    *,
+    channel_id: str = "C123",
+    message_id: str = FIRST,
+    user_id: str = "U123",
+    name: str = "fire",
+) -> Reaction:
+    return Reaction(
+        channel_id=channel_id,
+        message_id=message_id,
+        user_id=user_id,
+        name=name,
+        created_at=datetime.fromtimestamp(float(FIRST), UTC),
+    )
+
+
+def _file_unchanged(client: AsyncMock) -> None:
+    # The re-read before deleting: the planned file, shared nowhere.
+    client.files_info.return_value = file_info(file_row("F1", (), shares={}))
+
+
+class Subject(Record):
+    """One kind of change, as the provider exposes it."""
+
+    operation: str
+    mutation: Mutation
+    sdk_method: str
+    target: Callable[..., Any]
+    sent: Mapping[str, object]
+    changed: object
+    gone: object
+    # Targets refused before any request, as changes to ``target``.
+    refused: tuple[dict[str, Any], ...]
+    prepare: Callable[[AsyncMock], None] | None = None
+
+
+_MESSAGE_REFUSALS = (
+    {"timestamp": "1e9"},
+    {"timestamp": "0.000000"},
+    {"timestamp": "1.1234567"},
+    {"timestamp": "9999999999999999999999.000001"},
+    {"channel_id": "C123 "},
+    {"author_id": "B123"},
+    {"deletable": False},
+)
+SUBJECTS = {
+    "message_delete": Subject(
+        operation="delete_message",
+        mutation="delete",
+        sdk_method="chat_delete",
+        target=message,
+        sent={"channel": "C123", "ts": FIRST},
+        changed="deleted",
+        gone="already_gone",
+        refused=_MESSAGE_REFUSALS,
+    ),
+    "message_redact": Subject(
+        operation="redact_message",
+        mutation="edit",
+        sdk_method="chat_update",
+        target=message,
+        sent=redaction_request(),
+        changed="redacted",
+        gone="already_gone",
+        refused=_MESSAGE_REFUSALS,
+    ),
+    "file_delete": Subject(
+        operation="delete_file",
+        mutation="file_delete",
+        sdk_method="files_delete",
+        target=file,
+        sent={"file": "F1"},
+        changed="deleted",
+        gone="already_gone",
+        refused=(
+            {"id": "not-a-file"},
+            {"id": "f1"},
+            {"owner_id": "B123"},
+            {"deletable": False},
+        ),
+        prepare=_file_unchanged,
+    ),
+    "reaction_delete": Subject(
+        operation="delete_reaction",
+        mutation="reaction_remove",
+        sdk_method="reactions_remove",
+        target=reaction,
+        sent={"name": "fire", "channel": "C123", "timestamp": FIRST},
+        changed="deleted",
+        gone="already_gone",
+        refused=(
+            {"channel_id": "not-a-channel"},
+            {"message_id": "1e9"},
+            {"user_id": "B123"},
+            {"name": "fire:face"},
+        ),
+    ),
+}
+
+
+@pytest.fixture(params=list(SUBJECTS))
+def subject(request) -> Subject:
+    return SUBJECTS[request.param]
+
+
+def client_for(subject: Subject, answer: object = None) -> AsyncMock:
+    """A client whose change method answers ``answer``: ok when None, or raises."""
+    client = mock_client()
+    if subject.prepare is not None:
+        subject.prepare(client)
+    method = getattr(client, subject.sdk_method)
+    method.side_effect = None
+    if answer is None:
+        if subject.mutation == "edit":
+            # The redaction answer echoes its target; see test_redaction.
+            method.side_effect = mock_client().chat_update.side_effect
+        elif subject.mutation == "delete":
+            method.side_effect = mock_client().chat_delete.side_effect
+        else:
+            method.return_value = sdk_response({"ok": True})
+    elif isinstance(answer, BaseException):
+        method.side_effect = answer
+    else:
+        method.return_value = answer
+    return client
+
+
+async def apply(subject: Subject, client: AsyncMock, **changes: Any) -> object:
+    provider = SlackProvider(client)
+    return await getattr(provider, subject.operation)(subject.target(**changes))
+
+
+async def test_an_acknowledged_change_is_sent_once_and_reported(subject):
+    client = client_for(subject)
+    assert await apply(subject, client) == subject.changed
+    getattr(client, subject.sdk_method).assert_awaited_once_with(**subject.sent)
+
+
+async def test_every_gone_answer_is_already_gone(subject):
+    for code in MUTATIONS[subject.mutation].gone:
+        client = client_for(subject, api_error(code))
+        assert await apply(subject, client) == subject.gone
+
+
+async def test_a_missing_scope_stops_with_the_scope_to_add(subject):
+    client = client_for(subject, api_error("missing_scope"))
+    with pytest.raises(ProviderError) as caught:
+        await apply(subject, client)
+    # Still a stopping missing_scope error, so cleanup records that code.
+    assert caught.value.code == "missing_scope"
+    assert caught.value.outcome == "stopped"
+    assert caught.value.fallback is None
+    scopes = MUTATIONS[subject.mutation].scope.scopes
+    assert all(name in str(caught.value) for name in scopes)
+    assert_sanitized(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        (TimeoutError("private"), "request_failed"),
+        (RuntimeError("private"), "request_failed"),
+        (api_error("internal_error", status=500), "http_error"),
+        (sdk_response({"ok": False, "error": "message_not_found"}), "invalid_response"),
+        (sdk_response({"ok": "true"}), "invalid_response"),
+        (adapter_error("slack_redirect_rejected"), "slack_redirect_rejected"),
+    ],
+    ids=["timeout", "unexpected", "http_500", "unraised_refusal", "not_ok", "redirect"],
+)
+async def test_a_change_without_a_definitive_answer_is_uncertain_and_not_resent(
+    subject, answer, code
+):
+    client = client_for(subject, answer)
+    with pytest.raises(ProviderError) as caught:
+        await apply(subject, client)
+    assert caught.value.code == code
+    assert caught.value.outcome == "uncertain"
+    assert caught.value.fallback is None
+    getattr(client, subject.sdk_method).assert_awaited_once()
+    assert_sanitized(caught.value, "private")
+
+
+async def test_a_rate_limit_refusal_with_conflicting_waits_is_not_uncertain(subject):
+    client = client_for(subject, adapter_error("slack_ambiguous_retry_after"))
+    with pytest.raises(ProviderError) as caught:
+        await apply(subject, client)
+    assert caught.value.code == "slack_ambiguous_retry_after"
+    assert caught.value.outcome == "stopped"
+    getattr(client, subject.sdk_method).assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("code", "uncertain"),
+    [
+        # Turned away before Slack attempted the change, so nothing changed.
+        ("ratelimited", False),
+        ("not_in_channel", False),
+        ("invalid_auth", False),
+        # Slack's method reference: part of the operation may have succeeded.
+        ("internal_error", True),
+        ("fatal_error", True),
+        # No evidence either way.
+        ("request_timeout", True),
+        ("future_slack_error", True),
+        ("confidential_codename", True),
+    ],
+)
+async def test_an_unclassified_refusal_stops_without_fallback(subject, code, uncertain):
+    client = client_for(subject, api_error(code))
+    with pytest.raises(ProviderError) as caught:
+        await apply(subject, client)
+    assert caught.value.code == code
+    assert caught.value.outcome == ("uncertain" if uncertain else "stopped")
+    assert caught.value.fallback is None
+    getattr(client, subject.sdk_method).assert_awaited_once()
+    assert_sanitized(caught.value)
+
+
+async def test_a_malformed_target_is_refused_before_any_request(subject):
+    for changes in subject.refused:
+        client = client_for(subject)
+        with pytest.raises(ProviderError) as caught:
+            await apply(subject, client, **changes)
+        assert caught.value.outcome == "stopped"
+        assert client.mock_calls == []

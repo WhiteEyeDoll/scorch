@@ -1,0 +1,14 @@
+exit code: 2
+--- stdout ---
+--- stderr ---
+Credential entry requires an interactive terminal; use auth --check to verify
+credentials already saved.
+--- config.yaml ---
+version: 1
+timeout: 14.0
+providers:
+  fake:
+    workspaces:
+      work:
+        include:
+        - old-channel

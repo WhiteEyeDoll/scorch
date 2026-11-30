@@ -1,0 +1,298 @@
+"""Message discovery: search finds candidates, and history and replies
+confirm each one as the user's own message before it can be changed."""
+
+import asyncio
+from collections.abc import Collection, Iterable, MutableMapping, Sequence
+from collections.abc import Set as AbstractSet
+from decimal import Decimal
+
+from slack_sdk.web.async_client import AsyncWebClient
+
+from scorch.errors import ProviderError
+from scorch.providers.events import DiscoveryNote, notify_discovery_note
+from scorch.providers.models import NO_HINTS, DateHints, Message
+from scorch.providers.slack.catalog import Conversation
+from scorch.providers.slack.errors import adapter_error
+from scorch.providers.slack.history import (
+    HistoryMessage,
+    HistoryRead,
+    HistoryWindow,
+    read_targets,
+)
+from scorch.providers.slack.pages import per_channel
+from scorch.providers.slack.payloads import ChannelId, SlackTimestamp, UserId
+from scorch.providers.slack.search import (
+    own_hits,
+    search_query,
+    settled_search,
+    workspace_candidates,
+)
+from scorch.providers.slack.session import Wait
+from scorch.providers.slack.validation import timestamp_instant, user_content
+
+# When one span read across all hits runs out of pages, hits further apart
+# than this get reads of their own: a busy channel can hold thousands of
+# messages per day, so one read across the gap could cost more pages than
+# reading each hit exactly.
+_CLUSTER_GAP = Decimal(86400)
+
+
+def _clusters(targets: Collection[SlackTimestamp]) -> list[list[SlackTimestamp]]:
+    """Group candidate timestamps that are close in time, oldest first."""
+    ordered = sorted(targets, key=Decimal)
+    groups: list[list[SlackTimestamp]] = [[ordered[0]]]
+    for timestamp in ordered[1:]:
+        if Decimal(timestamp) - Decimal(groups[-1][-1]) > _CLUSTER_GAP:
+            groups.append([])
+        groups[-1].append(timestamp)
+    return groups
+
+
+async def _read_candidates(
+    client: AsyncWebClient, channel_id: ChannelId, targets: AbstractSet[SlackTimestamp]
+) -> HistoryRead:
+    """History records for the candidates, and whether history is limited.
+
+    Hits first share one span read across all of them, given at most one page
+    per hit: in a quiet channel that finishes well within its pages. Hits years
+    apart in a busy channel would make it page through the whole history, so
+    when the budget runs out, the hits it did not reach fall back to clusters:
+    hits within a day of each other share a span read on the same budget, and
+    isolated hits, or hits a cluster did not reach, are read exactly. A single
+    cluster is the first span itself and goes straight to exact reads. The
+    cost stays within about three pages per hit, two when the hits form one
+    cluster, and at most one page per hit more than the clusters alone.
+    """
+    found: dict[SlackTimestamp, HistoryMessage] = {}
+    limited = False
+
+    async def unreached(group: Sequence[SlackTimestamp]) -> set[SlackTimestamp]:
+        """Read one sorted span of hits; the hits it did not settle."""
+        nonlocal limited
+        span = await read_targets(
+            client,
+            HistoryWindow(channel_id=channel_id, oldest=group[0], latest=group[-1]),
+            set(group),
+            page_budget=len(group),
+        )
+        settled = span.by_timestamp()
+        found.update(settled)
+        limited = limited or span.limited
+        # Absent hits a read settled go to the replies check.
+        return set(span.unsettled)
+
+    missing = set(targets)
+    if len(targets) > 1:
+        missing = await unreached(sorted(targets, key=Decimal))
+        if missing and len(_clusters(targets)) > 1:
+            remaining: set[SlackTimestamp] = set()
+            for group in _clusters(missing):
+                remaining |= await unreached(group) if len(group) > 1 else set(group)
+            missing = remaining
+    for timestamp in sorted(missing, key=Decimal):
+        exact = await read_targets(
+            client,
+            HistoryWindow(channel_id=channel_id, oldest=timestamp, latest=timestamp),
+            {timestamp},
+        )
+        found.update(exact.by_timestamp())
+        limited = limited or exact.limited
+    return HistoryRead(messages=tuple(found.values()), limited=limited)
+
+
+async def _thread_read(
+    client: AsyncWebClient,
+    channel_id: ChannelId,
+    timestamp: SlackTimestamp,
+    *,
+    limited: bool,
+) -> HistoryRead:
+    """An exact replies read of one candidate that history did not return."""
+    try:
+        return await read_targets(
+            client,
+            HistoryWindow(
+                channel_id=channel_id,
+                oldest=timestamp,
+                latest=timestamp,
+                thread_ts=timestamp,
+            ),
+            {timestamp},
+        )
+    except ProviderError as error:
+        # Slack answers thread_not_found for a deleted top-level message
+        # (docs/providers/slack/behaviour.md). After a complete history read
+        # without hidden history, that is the stale case.
+        if error.code != "thread_not_found":
+            raise
+        if limited:
+            # Hidden-by-cap and deleted are indistinguishable here.
+            raise adapter_error("message_metadata_unverified") from None
+        return HistoryRead(messages=(), limited=False)
+
+
+async def _confirm_in_threads(
+    client: AsyncWebClient,
+    channel_id: ChannelId,
+    missing: Iterable[SlackTimestamp],
+    *,
+    found: MutableMapping[SlackTimestamp, HistoryMessage],
+    limited: bool,
+) -> set[SlackTimestamp]:
+    """Read candidates history did not return as thread replies; the stale ones.
+
+    What a replies read finds is added to ``found``. A candidate neither read
+    returns is stale only when no history was hidden; otherwise it cannot be
+    verified and discovery fails.
+    """
+    stale: set[SlackTimestamp] = set()
+    for timestamp in missing:
+        if timestamp in found:
+            continue
+        # An exact replies read may find a thread reply absent from history.
+        # Neither a refusal nor missing metadata is evidence of eligibility.
+        replies = await _thread_read(client, channel_id, timestamp, limited=limited)
+        if replies.limited and not limited:
+            limited = True
+            notify_discovery_note(
+                DiscoveryNote(kind="history_limited", channel_id=channel_id)
+            )
+        reply = replies.by_timestamp().get(timestamp)
+        if reply is None:
+            if limited:
+                # Hidden-by-cap and deleted are indistinguishable here.
+                raise adapter_error("message_metadata_unverified")
+            # Both authoritative reads succeeded without the message: a
+            # stale candidate. Dropping it attempts nothing.
+            notify_discovery_note(
+                DiscoveryNote(kind="stale_candidate", channel_id=channel_id)
+            )
+            stale.add(timestamp)
+            continue
+        found[timestamp] = reply
+    return stale
+
+
+def _message(
+    row: HistoryMessage, *, conversation: Conversation, user_id: UserId
+) -> Message:
+    """A verified own message, from its authoritative metadata."""
+    return Message(
+        id=row.ts,
+        channel_id=conversation.id,
+        author_id=user_id,
+        created_at=timestamp_instant(row.ts),
+        text=row.text,
+        deletable=user_content(
+            message_type=row.type,
+            subtype=row.subtype,
+            hidden=row.hidden,
+            bot_id=row.bot_id,
+        ),
+        # Slack refuses edits in archived channels (is_inactive); unknown counts
+        # as editable, and a refusal is then recorded as a failure.
+        editable=conversation.archived is not True,
+    )
+
+
+async def discover_messages(
+    client: AsyncWebClient,
+    user_id: UserId,
+    conversations: Sequence[Conversation],
+    *,
+    hints: DateHints = NO_HINTS,
+    wait: Wait = asyncio.sleep,
+) -> list[Message]:
+    """Search is only a candidate index; history/replies establish eligibility.
+
+    ``wait`` sleeps between search attempts; see ``search.settled_search``.
+    Progress is reported per page of a search across every channel, then per
+    channel confirmed, or per channel searched.
+    """
+    hits_by_channel = await workspace_candidates(
+        client, user_id, conversations, hints=hints, wait=wait
+    )
+    if hits_by_channel is None:
+        return await _search_each(
+            client, user_id, conversations, hints=hints, wait=wait
+        )
+    # Only the channels with hits are read; their count is the confirm step's.
+    with_hits = [
+        conversation
+        for conversation in conversations
+        if conversation.id in hits_by_channel
+    ]
+    return await per_channel(
+        with_hits,
+        "confirm",
+        lambda conversation: _verified(
+            client,
+            user_id,
+            conversation,
+            candidates=hits_by_channel[conversation.id],
+        ),
+    )
+
+
+async def _search_each(
+    client: AsyncWebClient,
+    user_id: UserId,
+    conversations: Sequence[Conversation],
+    *,
+    hints: DateHints,
+    wait: Wait,
+) -> list[Message]:
+    """Search each channel, confirming its hits before the next."""
+
+    async def search(conversation: Conversation) -> list[Message]:
+        matches = await settled_search(
+            client,
+            search_query(user_id, conversation, hints),
+            channel_id=conversation.id,
+            wait=wait,
+        )
+        hits = own_hits(matches, user_id, {conversation.id})
+        return await _verified(
+            client, user_id, conversation, candidates=hits.get(conversation.id, [])
+        )
+
+    return await per_channel(conversations, "search", search)
+
+
+async def _verified(
+    client: AsyncWebClient,
+    user_id: UserId,
+    conversation: Conversation,
+    *,
+    candidates: Sequence[SlackTimestamp],
+) -> list[Message]:
+    """The candidates history and replies confirm as the user's, in order.
+
+    A candidate the reads show gone, or written by someone else or by no one,
+    is a stale candidate: counted, never changed.
+    """
+    if not candidates:
+        return []
+    history_read = await _read_candidates(client, conversation.id, set(candidates))
+    if history_read.limited:
+        notify_discovery_note(
+            DiscoveryNote(kind="history_limited", channel_id=conversation.id)
+        )
+    found = history_read.by_timestamp()
+    stale = await _confirm_in_threads(
+        client, conversation.id, candidates, found=found, limited=history_read.limited
+    )
+    verified: list[Message] = []
+    for timestamp in candidates:
+        if timestamp in stale:
+            continue
+        row = found[timestamp]
+        if row.user != user_id:
+            # Search named the user as the author; the authoritative row
+            # disagrees, so the hit is as stale as one that is gone.
+            notify_discovery_note(
+                DiscoveryNote(kind="stale_candidate", channel_id=conversation.id)
+            )
+            continue
+        verified.append(_message(row, conversation=conversation, user_id=user_id))
+    return verified

@@ -1,0 +1,23 @@
+exit code: 0
+--- stdout ---
+
+╭─ 🔥 SCORCH · Sign-in verified ───────────────────────────────────────────────╮
+│                                                                              │
+│  Configuration  fake/work                                                    │
+│  Workspace      team · ws                                                    │
+│  User           alice · me                                                   │
+│                                                                              │
+│  Directory      ~/nested                                                     │
+│  Credentials    credentials.yaml in this directory                           │
+│                                                                              │
+╰─ Read-only · nothing changed ────────────────────────────────────────────────╯
+--- stderr ---
+--- config.yaml ---
+version: 1
+timeout: 14.0
+providers:
+  fake:
+    workspaces:
+      work:
+        include:
+        - old-channel

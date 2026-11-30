@@ -1,0 +1,31 @@
+# Cleaning up in Slack
+
+[Slack](README.md) · [Channel syntax](channels.md) · [Troubleshooting](troubleshooting.md) · [CLI reference](../../cli.md)
+
+What Slack adds to the commands in the [CLI reference](../../cli.md), which describes them for every provider.
+
+## Messages
+
+- Slack does not tell members a workspace's time limits for editing or deleting messages, so a preview cannot know them. They show in the result's failure breakdown, as `message_too_old` or `edit_window_closed`.
+- Slack deletes your messages in archived channels but refuses to edit them (`is_inactive`), so a `--redact` plan leaves them out and counts them as `not_editable`. Add `--delete-on-failure` to delete them instead.
+
+## Files
+
+- Slack reports a file's shares in private channels and direct messages only where you are a member. A share in a private conversation you are not a member of, such as one you have left, is missing without a sign: a file shared only there looks orphaned, and a file shared there and in your channels looks shared only in your channels. Every file plan with something to delete says so, as the CLI reference describes.
+- Slack lists an upload whose messages are gone the same way as one never shared ([observed](behaviour.md)), so `--orphaned` finds both.
+- Slack lists a new upload only after about half a minute, so a preview right after uploading can miss it.
+- A Slack app needs the `files:read` and `files:write` permissions.
+
+## Reactions
+
+- Slack does not record when a reaction was added, so date limits apply to the time of the message reacted to.
+- Scorch reads Slack's index of your reactions. Browser-session credentials cannot use it, so with them Scorch scans the channels' history, as `--scan` does, which needs a date limit; a wide set such as `set:public_channels` can then take a long time.
+- A Slack app needs the `reactions:read` and `reactions:write` permissions.
+
+## Limits
+
+- Slack's search can lag and can miss messages, so an empty preview does not prove nothing is left. Right after deletions it returns inconsistent pages for about half a minute; Scorch retries three times, after 10, 10, and 20 seconds, then stops with `incomplete_listing`, `invalid_pagination`, or `listing_changed`. Nothing changes before discovery completes.
+- Slack's search returns at most about 10,000 results. Scorch stops with `search_result_limit` rather than work from a cut-off list; narrow the channels or the dates.
+- Free Slack workspaces hide older history. The plan then reports `history_limited`, and only visible messages can qualify.
+- Looking up channel names reads the workspace's channel list 200 entries at a time. IDs and pins are faster in large workspaces.
+- Slack deletes your messages in archived channels but refuses to edit them.

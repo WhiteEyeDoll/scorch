@@ -1,0 +1,53 @@
+"""A command's result on standard output: one JSON document, or its table view."""
+
+import json
+
+from pydantic import BaseModel
+
+from scorch.cli import console as consoles
+from scorch.cli.invocation import OutputFormat
+from scorch.cli.render.cleanup import render_cleanup
+from scorch.cli.render.pins import render_pins
+from scorch.cli.render.setup import render_setup, render_workspaces
+from scorch.cli.reports import CleanupReport, PinReport, SetupReport, WorkspaceList
+
+
+def emit_json(document: BaseModel) -> None:
+    """Print a report as one line of ASCII JSON, keys in model field order.
+
+    Rich must not wrap, highlight, or interpret the line: it is a single
+    document for machines, and non-ASCII text is escaped by the encoder.
+    """
+    consoles.console.print(
+        json.dumps(document.model_dump(mode="json"), ensure_ascii=True),
+        soft_wrap=True,
+        markup=False,
+        highlight=False,
+        emoji=False,
+    )
+
+
+def emit(
+    report: CleanupReport | SetupReport | PinReport | WorkspaceList,
+    output_format: OutputFormat,
+    *,
+    verbose: bool = False,
+) -> None:
+    """Print a command's result: JSON, or the view of its kind of report.
+
+    ``verbose`` lists a cleanup report's items and failures in the table view;
+    the JSON document holds what the report holds.
+    """
+    if output_format == "json":
+        emit_json(report)
+        return
+    console = consoles.console
+    match report:
+        case CleanupReport():
+            render_cleanup(report, console, verbose=verbose)
+        case SetupReport():
+            render_setup(report, console)
+        case PinReport():
+            render_pins(report, console)
+        case WorkspaceList():
+            render_workspaces(report, console)

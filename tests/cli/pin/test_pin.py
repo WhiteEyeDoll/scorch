@@ -4,6 +4,12 @@ import pytest
 
 from scorch.cli.pins import WorkspacePins
 from scorch.errors import ProviderError
+from scorch.providers.events import (
+    DiscoveryProgress,
+    RateLimitWait,
+    notify_discovery_progress,
+    notify_rate_limit,
+)
 from scorch.providers.models import Channel
 from tests.support.cli_cleanup import (
     CONFIG_DIR,
@@ -16,7 +22,7 @@ from tests.support.cli_cleanup import (
     workspace_provider,
     write_pins,
 )
-from tests.support.cli_harness import json_output
+from tests.support.cli_harness import TtyStream, json_output
 from tests.support.fake import FAKE
 from tests.support.items import GENERAL, LABELLED_ME
 from tests.support.secrets import (
@@ -185,6 +191,59 @@ def test_pin_drops_pins_the_lists_no_longer_have(workspace_cli, served):
     assert json_output(result)["status"] == "pinned"
     assert pin_results(result) == [("general", "unchanged"), ("safe", "dropped")]
     assert saved_pins() == pins({"general": "C1"})
+
+
+def test_both_lists_are_looked_up_in_one_call(workspace_cli, served, provider):
+    merge_workspace_settings(include=["general", "project-*"], exclude=["C9"])
+    result = run_json(workspace_cli, "pin", "--no-confirm")
+    assert result.exit_code == 0, result.output
+    # A provider that lists channels to find a name lists them once.
+    assert provider.pin_calls == [("general", "project-*", "C9")]
+    assert pin_results(result) == [
+        ("general", "pinned"),
+        ("project-*", "dynamic"),
+        ("C9", "pinned"),
+    ]
+
+
+def _slow_lookup(terminal: TtyStream, screens: list[str]):
+    """A lookup that lists pages and waits on a rate limit, noting the screen."""
+
+    async def reply(references: list[str]) -> list[Channel | None]:
+        notify_discovery_progress(
+            DiscoveryProgress(step="channels", unit="pages", done=7)
+        )
+        screens.append(terminal.screen())
+        notify_rate_limit(RateLimitWait(seconds=3))
+        screens.append(terminal.screen())
+        notify_rate_limit(RateLimitWait())
+        return [GENERAL]
+
+    return reply
+
+
+def test_a_long_lookup_shows_its_pages_and_waits_on_a_terminal(
+    workspace_cli, served, provider, tty_errors
+):
+    merge_workspace_settings(include=["general"])
+    screens: list[str] = []
+    provider.pin_reply = _slow_lookup(tty_errors, screens)
+    result = workspace_cli.run("pin", "--no-confirm", output_format="table")
+    assert result.exit_code == 0, result.output
+    listing, waiting = screens
+    assert "Listing the workspace's channels to find the selected ones" in listing
+    assert "7 pages" in listing
+    assert "Too many requests · waiting 3s" in waiting
+    assert "Too many requests" not in result.stdout
+    assert_private(result)
+
+
+def test_a_json_pin_shows_no_progress(workspace_cli, served, provider, tty_errors):
+    merge_workspace_settings(include=["general"])
+    provider.pin_reply = _slow_lookup(tty_errors, [])
+    result = run_json(workspace_cli, "pin", "--no-confirm")
+    assert result.exit_code == 0, result.output
+    assert tty_errors.getvalue() == ""
 
 
 def test_pin_starts_over_for_pins_from_another_workspace(

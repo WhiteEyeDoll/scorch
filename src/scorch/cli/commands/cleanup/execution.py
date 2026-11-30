@@ -8,6 +8,7 @@ cannot discard what apply already produced.
 import asyncio
 from collections.abc import Coroutine, Mapping, Sequence
 from contextlib import nullcontext
+from functools import partial
 
 import typer
 from rich.text import Text
@@ -31,7 +32,12 @@ from scorch.cli.failures import (
     CONNECTION_CLOSE_FAILED,
     trace_if_unexpected,
 )
-from scorch.cli.progress import ChangeDisplay, DiscoveryDisplay, LiveNotes
+from scorch.cli.progress import (
+    ChangeDisplay,
+    LiveNotes,
+    discovery_label,
+    discovery_shown,
+)
 from scorch.cli.render.plan import render_plan
 from scorch.cli.reports import (
     CleanupReport,
@@ -45,10 +51,7 @@ from scorch.errors import ChatError
 from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import ChannelLabeler, LiteralResolver
 from scorch.providers.conformance import conforms
-from scorch.providers.events import (
-    observe_discovery_progress,
-    observe_rate_limits,
-)
+from scorch.providers.events import observe_rate_limits
 from scorch.providers.models import Channel, OpaqueId
 
 # What apply raises once it has recorded the known outcomes on the error.
@@ -220,15 +223,8 @@ async def _discover_and_apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
             # A provider that cannot make this change is refused before
             # discovery and the DELETE prompt; apply() checks again.
             subject.check_changes(provider, request.discovery)
-        display = (
-            nullcontext(None)
-            if machine
-            else DiscoveryDisplay(subject=subject, console=console)
-        )
-        with (
-            display as shown,
-            observe_rate_limits(None if shown is None else shown.rate_limited),
-            observe_discovery_progress(None if shown is None else shown.progress),
+        with discovery_shown(
+            partial(discovery_label, subject), None if machine else console
         ):
             plan = await subject.discover(
                 provider,

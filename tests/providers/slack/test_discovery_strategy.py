@@ -57,6 +57,13 @@ def channels_done(
     ]
 
 
+def candidates_done(total: int) -> list[DiscoveryProgress]:
+    return [
+        DiscoveryProgress(step="confirm", unit="candidates", done=done, total=total)
+        for done in range(1, total + 1)
+    ]
+
+
 def history_by_channel(rows: dict[str, list[dict]]):
     return lambda *, channel, **kwargs: history_response(rows.get(channel, []))
 
@@ -98,10 +105,11 @@ async def test_several_channels_are_searched_once_and_hits_kept_by_channel():
         call.kwargs["channel"] for call in client.conversations_history.await_args_list
     ]
     assert sorted(read) == ["C123", "C456"]
-    # One page of search, then the two channels with hits are confirmed.
+    # One page of search, then the candidates of both channels are confirmed
+    # as one count.
     assert progress == [
         DiscoveryProgress(step="search", unit="pages", done=1, total=1),
-        *channels_done(2, "confirm"),
+        *candidates_done(2),
     ]
 
 
@@ -150,8 +158,10 @@ async def test_each_channel_is_searched_when_that_takes_fewer_requests(first_pag
         "from:<@U123> in:<#C123>",
         "from:<@U123> in:<#C456>",
     ]
-    # The abandoned search reports no pages.
-    assert progress == channels_done(2)
+    # The abandoned search reports no pages; each channel's candidates are
+    # confirmed before the channel counts as searched.
+    first, second = channels_done(2)
+    assert progress == [*candidates_done(1), first, *candidates_done(1), second]
 
 
 async def test_a_single_channel_is_searched_with_its_own_scope():
@@ -161,7 +171,20 @@ async def test_a_single_channel_is_searched_with_its_own_scope():
     found, progress = await discover_with_progress(client, [CONVERSATION])
     assert [item.id for item in found] == [FIRST]
     assert queries(client) == ["from:<@U123> in:<#C123>"]
-    assert progress == channels_done(1)
+    assert progress == [*candidates_done(1), *channels_done(1)]
+
+
+async def test_a_candidate_that_is_gone_still_counts_as_confirmed():
+    # Two hits, one no longer in history or in a thread: the count reaches
+    # its total, so a long confirmation never stops short of it.
+    client = mock_client()
+    client.search_messages.return_value = search_response(
+        [search_hit(FIRST), search_hit(SECOND)]
+    )
+    client.conversations_history.return_value = history_response([history_row(FIRST)])
+    found, progress = await discover_with_progress(client, [CONVERSATION])
+    assert [item.id for item in found] == [FIRST]
+    assert progress == [*candidates_done(2), *channels_done(1)]
 
 
 async def test_an_inconsistent_workspace_search_is_restarted_without_a_channel():

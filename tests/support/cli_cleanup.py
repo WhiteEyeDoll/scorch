@@ -43,7 +43,12 @@ from scorch.providers.models import (
 )
 from scorch.providers.registration import Registration
 from tests.support import items
-from tests.support.cli_harness import CliHarness, forbid_provider_requests, use_consoles
+from tests.support.cli_harness import (
+    CliHarness,
+    TtyStream,
+    forbid_provider_requests,
+    use_consoles,
+)
 from tests.support.fake import FAKE, check_credentials, register_fake
 from tests.support.items import GENERAL, LABELLED_ME
 from tests.support.providers import (
@@ -559,6 +564,20 @@ def workspace_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CliHarness
 
 # The cleanup and pin suites' conftests take these and ``workspace_cli``, and
 # each defines the ``provider`` fixture ``served`` registers.
+@pytest.fixture
+def tty_errors(
+    workspace_cli: CliHarness, xterm_environment: None, monkeypatch: pytest.MonkeyPatch
+) -> TtyStream:
+    """Standard error as a 120-column terminal, where the progress line is drawn.
+
+    The plan and the prompt go there too; read it with ``Text.from_ansi``.
+    """
+    stream = TtyStream()
+    errors = Console(file=stream, force_terminal=True, color_system=None, width=120)
+    use_consoles(monkeypatch, errors=errors)
+    return stream
+
+
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     forbid_provider_requests(monkeypatch, "CLI tests must not send network requests")

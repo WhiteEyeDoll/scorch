@@ -2,6 +2,7 @@ import pytest
 
 from scorch.errors import ProviderError
 from scorch.providers.events import observe_discovery_notes
+from scorch.providers.slack.history import HistoryWindow, read_targets
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
     FIRST,
@@ -12,6 +13,7 @@ from tests.support.slack import (
     discovery_client,
     history_response,
     history_row,
+    mock_client,
     search_hit,
 )
 
@@ -163,6 +165,53 @@ async def test_history_cursor_pagination_preserves_candidate_order_and_exact_bou
         "cursor": "page2=",
     }
     client.conversations_replies.assert_not_awaited()
+
+
+async def test_a_read_with_more_targets_than_a_listing_has_pages_gives_up():
+    # One target on every page. The first pages cross most of the window, so
+    # the read stays on course, and 2000 targets wait within its oldest
+    # second: only the bound on a cursor listing stops it. It reports what it
+    # did not reach, to be read another way, instead of failing as runaway
+    # pagination.
+    oldest = [f"1700000000.{index:06d}" for index in range(1, 2001)]
+    newest_first = ["1701000000.000001", "1700500000.000001", *reversed(oldest)]
+
+    async def history(*, cursor, **request):
+        start = int(cursor or 0)
+        return history_response(
+            [history_row(newest_first[start])],
+            response_metadata={"next_cursor": str(start + 1)},
+        )
+
+    client = mock_client()
+    client.conversations_history.side_effect = history
+    read = await read_targets(
+        client,
+        HistoryWindow(channel_id="C123", oldest=oldest[0], latest=newest_first[0]),
+        set(newest_first),
+        page_budget=len(newest_first),
+    )
+    assert client.conversations_history.await_count == 1000
+    assert len(read.messages) == 1000
+    assert read.unsettled == frozenset(oldest[:1002])
+
+
+async def test_an_empty_page_does_not_end_a_shared_read():
+    # Slack may send a page without rows before the rest: it says nothing
+    # about how far the read has come, so the read goes on.
+    client = mock_client()
+    client.conversations_history.side_effect = [
+        history_response([], response_metadata={"next_cursor": "more="}),
+        history_response([history_row(SECOND), history_row(FIRST)]),
+    ]
+    read = await read_targets(
+        client,
+        HistoryWindow(channel_id="C123", oldest=FIRST, latest=SECOND),
+        {FIRST, SECOND},
+        page_budget=2,
+    )
+    assert sorted(read.by_timestamp()) == [FIRST, SECOND]
+    assert read.unsettled == frozenset()
 
 
 @pytest.mark.parametrize(

@@ -2,14 +2,28 @@
 confirm each one as the user's own message before it can be changed."""
 
 import asyncio
-from collections.abc import Collection, Iterable, MutableMapping, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    MutableMapping,
+    Sequence,
+)
 from collections.abc import Set as AbstractSet
 from decimal import Decimal
+from functools import partial
+from typing import Protocol
 
 from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
-from scorch.providers.events import DiscoveryNote, notify_discovery_note
+from scorch.providers.events import (
+    DiscoveryNote,
+    DiscoveryProgress,
+    notify_discovery_note,
+    notify_discovery_progress,
+)
 from scorch.providers.models import NO_HINTS, DateHints, Message
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.errors import adapter_error
@@ -48,20 +62,52 @@ def _clusters(targets: Collection[SlackTimestamp]) -> list[list[SlackTimestamp]]
     return groups
 
 
+class _Read(Protocol):
+    """One authoritative read of a confirm step: ``read_targets`` for its
+    client, counting the candidates it finds."""
+
+    def __call__(
+        self,
+        window: HistoryWindow,
+        targets: AbstractSet[SlackTimestamp],
+        *,
+        page_budget: int | None = None,
+    ) -> Awaitable[HistoryRead]: ...
+
+
+def _confirming(total: int) -> Callable[[int], None]:
+    """A count of the candidates one confirm step has settled, out of
+    ``total``; each advance is reported as discovery progress."""
+    done = 0
+
+    def settled(count: int) -> None:
+        nonlocal done
+        if count:
+            done += count
+            notify_discovery_progress(
+                DiscoveryProgress(
+                    step="confirm", unit="candidates", done=done, total=total
+                )
+            )
+
+    return settled
+
+
 async def _read_candidates(
-    client: AsyncWebClient, channel_id: ChannelId, targets: AbstractSet[SlackTimestamp]
+    read: _Read, channel_id: ChannelId, targets: AbstractSet[SlackTimestamp]
 ) -> HistoryRead:
     """History records for the candidates, and whether history is limited.
 
     Hits first share one span read across all of them, given at most one page
     per hit: in a quiet channel that finishes well within its pages. Hits years
     apart in a busy channel would make it page through the whole history, so
-    when the budget runs out, the hits it did not reach fall back to clusters:
-    hits within a day of each other share a span read on the same budget, and
-    isolated hits, or hits a cluster did not reach, are read exactly. A single
-    cluster is the first span itself and goes straight to exact reads. The
-    cost stays within about three pages per hit, two when the hits form one
-    cluster, and at most one page per hit more than the clusters alone.
+    the read is given up as soon as it is on course to take more pages than it
+    has hits, and the hits it did not reach fall back to clusters: hits within
+    a day of each other share a span read on the same terms, and isolated
+    hits, or hits a cluster did not reach, are read exactly. A single cluster
+    is the first span itself and goes straight to exact reads. In a busy
+    channel the cost is therefore about one page per hit, and it never passes
+    about three.
     """
     found: dict[SlackTimestamp, HistoryMessage] = {}
     limited = False
@@ -69,8 +115,7 @@ async def _read_candidates(
     async def unreached(group: Sequence[SlackTimestamp]) -> set[SlackTimestamp]:
         """Read one sorted span of hits; the hits it did not settle."""
         nonlocal limited
-        span = await read_targets(
-            client,
+        span = await read(
             HistoryWindow(channel_id=channel_id, oldest=group[0], latest=group[-1]),
             set(group),
             page_budget=len(group),
@@ -90,8 +135,7 @@ async def _read_candidates(
                 remaining |= await unreached(group) if len(group) > 1 else set(group)
             missing = remaining
     for timestamp in sorted(missing, key=Decimal):
-        exact = await read_targets(
-            client,
+        exact = await read(
             HistoryWindow(channel_id=channel_id, oldest=timestamp, latest=timestamp),
             {timestamp},
         )
@@ -101,7 +145,7 @@ async def _read_candidates(
 
 
 async def _thread_read(
-    client: AsyncWebClient,
+    read: _Read,
     channel_id: ChannelId,
     timestamp: SlackTimestamp,
     *,
@@ -109,8 +153,7 @@ async def _thread_read(
 ) -> HistoryRead:
     """An exact replies read of one candidate that history did not return."""
     try:
-        return await read_targets(
-            client,
+        return await read(
             HistoryWindow(
                 channel_id=channel_id,
                 oldest=timestamp,
@@ -132,7 +175,7 @@ async def _thread_read(
 
 
 async def _confirm_in_threads(
-    client: AsyncWebClient,
+    read: _Read,
     channel_id: ChannelId,
     missing: Iterable[SlackTimestamp],
     *,
@@ -151,7 +194,7 @@ async def _confirm_in_threads(
             continue
         # An exact replies read may find a thread reply absent from history.
         # Neither a refusal nor missing metadata is evidence of eligibility.
-        replies = await _thread_read(client, channel_id, timestamp, limited=limited)
+        replies = await _thread_read(read, channel_id, timestamp, limited=limited)
         if replies.limited and not limited:
             limited = True
             notify_discovery_note(
@@ -206,8 +249,9 @@ async def discover_messages(
     """Search is only a candidate index; history/replies establish eligibility.
 
     ``wait`` sleeps between search attempts; see ``search.settled_search``.
-    Progress is reported per page of a search across every channel, then per
-    channel confirmed, or per channel searched.
+    Progress is reported per page of a search across every channel, or per
+    channel searched, and per candidate confirmed: across every channel after
+    a search that covered them all, within each channel otherwise.
     """
     hits_by_channel = await workspace_candidates(
         client, user_id, conversations, hints=hints, wait=wait
@@ -222,16 +266,21 @@ async def discover_messages(
         for conversation in conversations
         if conversation.id in hits_by_channel
     ]
-    return await per_channel(
-        with_hits,
-        "confirm",
-        lambda conversation: _verified(
-            client,
-            user_id,
-            conversation,
-            candidates=hits_by_channel[conversation.id],
-        ),
+    settled = _confirming(
+        sum(len(hits_by_channel[conversation.id]) for conversation in with_hits)
     )
+    verified: list[Message] = []
+    for conversation in with_hits:
+        verified.extend(
+            await _verified(
+                client,
+                user_id,
+                conversation,
+                candidates=hits_by_channel[conversation.id],
+                settled=settled,
+            )
+        )
+    return verified
 
 
 async def _search_each(
@@ -251,9 +300,15 @@ async def _search_each(
             channel_id=conversation.id,
             wait=wait,
         )
-        hits = own_hits(matches, user_id, {conversation.id})
+        candidates = own_hits(matches, user_id, {conversation.id}).get(
+            conversation.id, []
+        )
         return await _verified(
-            client, user_id, conversation, candidates=hits.get(conversation.id, [])
+            client,
+            user_id,
+            conversation,
+            candidates=candidates,
+            settled=_confirming(len(candidates)),
         )
 
     return await per_channel(conversations, "search", search)
@@ -265,23 +320,27 @@ async def _verified(
     conversation: Conversation,
     *,
     candidates: Sequence[SlackTimestamp],
+    settled: Callable[[int], None],
 ) -> list[Message]:
     """The candidates history and replies confirm as the user's, in order.
 
     A candidate the reads show gone, or written by someone else or by no one,
-    is a stale candidate: counted, never changed.
+    is a stale candidate: counted, never changed. ``settled`` receives the
+    number of candidates each read found, and at the end the number gone.
     """
     if not candidates:
         return []
-    history_read = await _read_candidates(client, conversation.id, set(candidates))
+    read = partial(read_targets, client, on_found=settled)
+    history_read = await _read_candidates(read, conversation.id, set(candidates))
     if history_read.limited:
         notify_discovery_note(
             DiscoveryNote(kind="history_limited", channel_id=conversation.id)
         )
     found = history_read.by_timestamp()
     stale = await _confirm_in_threads(
-        client, conversation.id, candidates, found=found, limited=history_read.limited
+        read, conversation.id, candidates, found=found, limited=history_read.limited
     )
+    settled(len(stale))
     verified: list[Message] = []
     for timestamp in candidates:
         if timestamp in stale:

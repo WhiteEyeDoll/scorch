@@ -6,6 +6,7 @@ from contextlib import AbstractAsyncContextManager
 from typing import Annotated
 
 import typer
+from rich.console import Console
 
 from scorch.cli import console as consoles
 from scorch.cli.authentication import signed_in_provider_context
@@ -31,6 +32,7 @@ from scorch.cli.pins import (
     load_pins,
     save_pins,
 )
+from scorch.cli.progress import channel_listing_label, discovery_shown
 from scorch.cli.render.pins import render_pin_preview
 from scorch.cli.reports import PinEntry, PinReport, pin_report
 from scorch.models import Record
@@ -56,9 +58,15 @@ async def _resolve(
     provider_context: AbstractAsyncContextManager[ChatProvider],
     settings: WorkspaceConfig,
     existing: WorkspacePins | None,
+    *,
+    console: Console | None,
 ) -> Resolution:
-    """Resolve every configured literal; existing pins are verified by their ID."""
-    entries: list[PinEntry] = []
+    """Resolve every configured literal; existing pins are verified by their ID.
+
+    Both lists share one lookup, so a provider that lists the workspace's
+    channels to find a name lists them once. ``console`` shows the lookup's
+    progress and rate-limit waits; None shows nothing.
+    """
     async with provider_context as provider:
         if not conforms(provider, LiteralResolver):
             raise CliError(
@@ -72,70 +80,85 @@ async def _resolve(
             if existing is not None and existing.workspace_id == identity.workspace_id
             else None
         )
+        previous: dict[ListName, dict[str, str]] = {
+            list_name: dict(current.of(list_name)) if current is not None else {}
+            for list_name in LISTS
+        }
+        references = [
+            (list_name, reference)
+            for list_name in LISTS
+            for reference in configured(settings, list_name)
+        ]
+        with discovery_shown(channel_listing_label, console):
+            resolved = await _lookup(
+                provider,
+                [
+                    previous[list_name].get(reference, reference)
+                    for list_name, reference in references
+                ],
+            )
+    resolved_entries = [
+        _entry(list_name, reference, channel, previous=previous[list_name])
+        for (list_name, reference), channel in zip(references, resolved, strict=True)
+    ]
+    entries: list[PinEntry] = []
+    for list_name in LISTS:
+        entries.extend(entry for entry in resolved_entries if entry.list == list_name)
+        # What _entry did not take is no longer configured.
+        entries.extend(_dropped(list_name, previous[list_name]))
+    if existing is not None and current is None:
         for list_name in LISTS:
-            previous = dict(current.of(list_name)) if current is not None else {}
-            references = configured(settings, list_name)
-            if references:
-                entries.extend(
-                    await _resolve_list(
-                        provider, list_name, references, previous=previous
-                    )
-                )
-            # What _resolve_list did not take is no longer configured.
-            entries.extend(_dropped(list_name, previous))
-        if existing is not None and current is None:
-            for list_name in LISTS:
-                entries.extend(_dropped(list_name, existing.of(list_name)))
+            entries.extend(_dropped(list_name, existing.of(list_name)))
     return Resolution(
         identity=identity, entries=tuple(entries), recorded=current is not None
     )
 
 
-async def _resolve_list(
-    provider: LiteralResolver,
-    list_name: ListName,
-    references: Sequence[str],
-    *,
-    previous: MutableMapping[str, str],
-) -> list[PinEntry]:
-    """Resolve one list's references, taking each one's pin out of ``previous``."""
-    lookups = [previous.get(reference, reference) for reference in references]
+async def _lookup(
+    provider: LiteralResolver, lookups: Sequence[str]
+) -> list[Channel | None]:
+    """What each lookup names, in order; nothing is asked without lookups."""
+    if not lookups:
+        return []
     resolved = await provider.resolve_literals(lookups)
     # The protocol's types are not checked at runtime: refuse anything else.
-    if len(resolved) != len(references) or not all(
+    if len(resolved) != len(lookups) or not all(
         channel is None or isinstance(channel, Channel) for channel in resolved
     ):
         raise CliError(
             "The provider returned an invalid pin resolution.",
             code="invalid_provider_data",
         )
-    entries = []
-    for reference, channel in zip(references, resolved, strict=True):
-        old = previous.pop(reference, None)
-        if old is not None and (channel is None or channel.id != old):
-            # A pin's ID is the scope, and an ID names one conversation: one
-            # that resolves as a set or pattern, or to another conversation,
-            # is never silently dropped or adopted.
-            raise CliError(
-                "A pinned ID did not resolve to its own conversation; no pins "
-                "were written.",
-                code="invalid_provider_data",
-            )
-        if channel is None:
-            entries.append(
-                PinEntry(list=list_name, reference=reference, result="dynamic")
-            )
-            continue
-        entries.append(
-            PinEntry(
-                list=list_name,
-                reference=reference,
-                id=channel.id,
-                name=channel.name,
-                result="pinned" if old is None else "unchanged",
-            )
+    return resolved
+
+
+def _entry(
+    list_name: ListName,
+    reference: str,
+    channel: Channel | None,
+    *,
+    previous: MutableMapping[str, str],
+) -> PinEntry:
+    """One reference's result, taking its pin out of ``previous``."""
+    old = previous.pop(reference, None)
+    if old is not None and (channel is None or channel.id != old):
+        # A pin's ID is the scope, and an ID names one conversation: one
+        # that resolves as a set or pattern, or to another conversation,
+        # is never silently dropped or adopted.
+        raise CliError(
+            "A pinned ID did not resolve to its own conversation; no pins "
+            "were written.",
+            code="invalid_provider_data",
         )
-    return entries
+    if channel is None:
+        return PinEntry(list=list_name, reference=reference, result="dynamic")
+    return PinEntry(
+        list=list_name,
+        reference=reference,
+        id=channel.id,
+        name=channel.name,
+        result="pinned" if old is None else "unchanged",
+    )
 
 
 def _dropped(list_name: ListName, pins: Mapping[str, str]) -> list[PinEntry]:
@@ -215,7 +238,14 @@ def _pin(invocation: CliOptions, *, skip_confirmation: bool) -> PinReport:
     provider_context = signed_in_provider_context(
         selection, invocation.config_dir, invocation.request_timeout(selection)
     )
-    resolution = asyncio.run(_resolve(provider_context, selection.settings, existing))
+    resolution = asyncio.run(
+        _resolve(
+            provider_context,
+            selection.settings,
+            existing,
+            console=None if machine else consoles.error_console,
+        )
+    )
     # Recording a workspace without literal entries still matters: it tells
     # later runs that pin has checked this workspace's lists.
     pending = not resolution.recorded or any(

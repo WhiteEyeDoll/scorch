@@ -145,6 +145,8 @@ def test_events_refuse_what_no_provider_could_report(event):
         event()
 
 
-def test_discovery_progress_may_reach_its_total():
-    done = DiscoveryProgress(step="confirm", unit="channels", done=2, total=2)
+def test_discovery_progress_may_reach_its_total_or_have_none():
+    done = DiscoveryProgress(step="confirm", unit="candidates", done=2, total=2)
     assert (done.done, done.total) == (2, 2)
+    # A listing that only names its next page has no total to pass.
+    assert DiscoveryProgress(step="channels", unit="pages", done=7).total is None

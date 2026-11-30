@@ -110,6 +110,23 @@ Slack's provider relies on four behaviours that no live test confirms. Each shou
 - **One channel per name.** A lookup of names alone stops at the page that finds them, which rests on Slack refusing a name another channel has (`name_taken`). Slack was observed to refuse the name of a public, a private, and an archived channel alike, but channels shared from another workspace were not tried, and no live test repeats the observation.
 - **How long an app sign-in lasts.** The 30 days come from Slack's documentation. The live suite renews a token but cannot wait a month, so record what a sign-in older than that does.
 
+## Warning when the account can delete other people's messages
+
+A service may let an administrator's credentials delete what other people wrote, as Slack does for a workspace's admins and owners. For an ordinary member the service refuses such a change itself; for an administrator, confirming every candidate as the person's own is the only thing between a wrong search hit and someone else's message. Scorch should say so before it changes anything:
+
+- A provider reports the fact with the identity it verifies, such as Slack's `is_admin` and `is_owner` from `users.info`; it stays unknown where the service does not say, and the engine and the CLI never ask a service themselves.
+- The plan and the `DELETE` prompt then carry a warning, and the JSON report a field, in the way a provider's limitations are stated today. A run without a terminal is not stopped by it.
+- Open questions: whether a browser session and a Slack app report the role alike; whether workspace settings that let members delete others' messages exist and can be read; and whether an administrator should confirm once more or only be warned.
+- Any later choice to skip confirming candidates for ordinary members depends on this fact, and must never apply to an account that has, or may have, these rights.
+
+## Larger pages for Slack's channel list
+
+Slack's channel list is read 200 channels at a time, as Slack recommends, and Slack accepts up to just under 1000. In the disposable workspace one request for 1000 returned all 720 channels where four pages of 200 were needed, the first of them short ([observed behaviour](docs/providers/slack/behaviour.md#messages-and-channels)). Larger pages would cut the requests of a set, a pattern, or a name far down the list to about a fifth. Before changing the size, test it:
+
+- In a workspace with several thousand channels: that larger pages return the same channels, stay full, and are not answered more slowly, with a timeout, or with more rate-limit waits than the smaller ones; and with a browser session as well as a Slack app.
+- That every page still carries the permission evidence a broad listing requires.
+- Then give the channel list a page size of its own, apart from the member, history, and reaction listings that share the present one, with the bound on rows per page that goes with it, and record the result in the behaviour table.
+
 ## The second interrupt's known gaps
 
 [Cancellation and teardown](docs/design/cleanup-execution.md#cancellation-and-teardown) lists two narrow gaps. A second Ctrl-C that lands between a provider call returning and its outcome being counted reports that item as unattempted rather than unknown, and such an interrupt never adds `connection_close_failed` to the report. Close both, or show why they cannot be closed and say so in the troubleshooting guide.

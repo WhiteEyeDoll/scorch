@@ -8,7 +8,11 @@ import pytest
 
 from scorch.errors import ProviderError
 from scorch.providers.slack.oauth_callback import MAX_CONNECTIONS, CallbackListener
-from tests.providers.slack.oauth.support import BrowserFlow, invalid_requests
+from tests.providers.slack.oauth.support import (
+    BrowserFlow,
+    closed_unanswered,
+    invalid_requests,
+)
 from tests.support.secrets import (
     AUTHORIZATION_CODE,
     CLIENT_SECRET,
@@ -65,7 +69,7 @@ async def test_authorization_timeout_closes_listener_and_pending_slow_request(
     )
     with pytest.raises(ProviderError, match="oauth_authorization_timeout"):
         await task
-    assert await stalled == b""
+    assert await closed_unanswered(stalled)
     assert not flow.api_requests
     flow.assert_closed()
 
@@ -82,7 +86,7 @@ async def test_cancel_closes_listener_and_open_connections(monkeypatch):
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert await stalled == b""
+    assert await closed_unanswered(stalled)
     assert not flow.api_requests
     flow.assert_closed()
 

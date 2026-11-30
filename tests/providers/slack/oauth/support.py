@@ -77,6 +77,18 @@ async def visit(
         await writer.wait_closed()
 
 
+async def closed_unanswered(stalled: asyncio.Task[bytes]) -> bool:
+    """Whether the listener closed a stalled connection without answering it.
+
+    The connection ends cleanly when the listener had read what was sent, and
+    is reset when those bytes were still unread, which depends on timing.
+    """
+    try:
+        return await stalled == b""
+    except ConnectionResetError:
+        return True
+
+
 class BrowserFlow:
     """A browser that follows the approval link to the real loopback listener.
 

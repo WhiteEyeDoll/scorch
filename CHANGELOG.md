@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1 (Surtsey), unreleased
+## v0.1.1 (Surtsey), unreleased
 
 Fixes for large and long-lived workspaces ([#4](https://github.com/WhiteEyeDoll/scorch/issues/4)).
 
@@ -11,7 +11,7 @@ Fixes for large and long-lived workspaces ([#4](https://github.com/WhiteEyeDoll/
 - The progress line now counts the pages of the channel list and the messages confirmed, so a long discovery no longer shows only rate-limit waits.
 - Library: `DiscoveryProgress` has a new step, `channels`, and a new unit, `candidates`, and its `total` is `None` when the service does not say how many there are.
 
-## 0.1.0 (Surtsey), 2026-11-30
+## v0.1.0 (Surtsey), 2026-11-30
 
 The first release.
 

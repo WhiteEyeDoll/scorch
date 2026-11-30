@@ -107,7 +107,7 @@ Slack's provider relies on four behaviours that no live test confirms. Each shou
 
 - **Hidden history on a free plan.** [Verifying search hits](docs/providers/slack/design.md#verifying-search-hits) assumes Slack marks even an exact single-timestamp read of hidden history with `is_limited`. The test workspace is on a paid plan, so this was never observed. If Slack does not mark it, a hidden message is reported as gone from search instead of stopping the run.
 - **One search for several channels.** Discovery across several channels uses one search without `in:`. That it finds what the per-channel searches would was observed for two channels, and the code says it is not verified live. Add a live test, then make the code and the document agree.
-- **One channel per name.** A lookup of names alone stops at the page that finds them, which rests on Slack refusing a name another channel has (`name_taken`). Slack's documentation does not say that this covers private, archived, and shared channels; check that no listing of a real workspace names two channels alike.
+- **One channel per name.** A lookup of names alone stops at the page that finds them, which rests on Slack refusing a name another channel has (`name_taken`). Slack's documentation does not say that this covers private, archived, and shared channels. One listing of some 700 channels named no two alike; try to create a channel under the name of a private and of an archived one, and add a live test.
 - **How long an app sign-in lasts.** The 30 days come from Slack's documentation. The live suite renews a token but cannot wait a month, so record what a sign-in older than that does.
 
 ## The second interrupt's known gaps

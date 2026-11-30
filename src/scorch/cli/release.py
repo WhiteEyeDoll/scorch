@@ -17,6 +17,6 @@ def release_name(version: str) -> str | None:
 
 
 def describe(version: str) -> str:
-    """``scorch 0.1.0 (Surtsey)``, or without the name for an unnamed build."""
+    """``scorch v0.1.0 (Surtsey)``, or without the name for an unnamed build."""
     name = release_name(version)
-    return f"scorch {version}" if name is None else f"scorch {version} ({name})"
+    return f"scorch v{version}" if name is None else f"scorch v{version} ({name})"

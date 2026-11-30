@@ -27,7 +27,7 @@ From a checkout, run `uv tool install --python 3.14 .` instead; from a downloade
 
 uv installs Python 3.14 when needed and keeps Scorch in its own environment. If `scorch` is not found afterwards, run `uv tool update-shell` and open a new shell. The tool environment provides the command only; to import the library, install it into your project's environment instead.
 
-To install a tagged version, add `@TAG` to the address, such as `git+https://github.com/WhiteEyeDoll/scorch.git@v0.1.0`. To install a release's prebuilt wheel, which needs no Git, give its address instead, such as `https://github.com/WhiteEyeDoll/scorch/releases/download/v0.1.0/scorch-0.1.0-py3-none-any.whl`, or [verify](#verify-a-release) the downloaded wheel and install the file. [Update or remove](#update-or-remove) explains how each kind of install is updated.
+To install a tagged version, add `@TAG` to the address, such as `git+https://github.com/WhiteEyeDoll/scorch.git@v0.1.1`. To install a release's prebuilt wheel, which needs no Git, give its address instead, such as `https://github.com/WhiteEyeDoll/scorch/releases/download/v0.1.1/scorch-0.1.1-py3-none-any.whl`, or [verify](#verify-a-release) the downloaded wheel and install the file. [Update or remove](#update-or-remove) explains how each kind of install is updated.
 
 ## Install the command with pipx
 
@@ -67,7 +67,7 @@ Updating replaces the command and the library only. The [configuration directory
 | Installed with                                   | Update                                                                                                   |
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | `uv tool install` from the latest commit         | `uv tool upgrade scorch` fetches the newest commit                                                       |
-| `uv tool install` from a tag (`@v0.1.0`)         | Run `uv tool install` again with the new tag; `uv tool upgrade` keeps the installed tag                  |
+| `uv tool install` from a tag (`@v0.1.1`)         | Run `uv tool install` again with the new tag; `uv tool upgrade` keeps the installed tag                  |
 | `uv tool install` from a release wheel's address | Run `uv tool install` again with the new release's wheel; `uv tool upgrade` keeps the installed version  |
 | `uv tool install` from a checkout or a wheel     | Update the checkout or build the new wheel, then run the same `uv tool install` with `--force`           |
 | pipx                                             | `pipx install --force` with the new wheel                                                                |

@@ -31,7 +31,7 @@ from scorch.providers.slack.payloads import SlackPayload
 from scorch.providers.slack.validation import token_shaped
 
 # Cursor pages one listing may take before it is treated as runaway pagination.
-_CURSOR_PAGE_LIMIT = 1000
+CURSOR_PAGE_LIMIT = 1000
 # Slack's numbered listings (search, files) return at most 100 pages of 100.
 NUMBERED_PAGE_LIMIT = 100
 PAGE_SIZE_LIMIT = 100
@@ -88,7 +88,7 @@ async def cursor_pages[Page: CursorPage](
     """
     cursor: str | None = None
     seen: set[str] = set()
-    for _ in range(_CURSOR_PAGE_LIMIT):
+    for _ in range(CURSOR_PAGE_LIMIT):
         page = await fetch(cursor)
         cursor = page.next_cursor()
         if cursor is not None:

@@ -587,8 +587,9 @@ async def test_hits_in_a_quiet_channel_share_one_span_read():
 
 async def test_a_busy_channel_falls_back_to_clusters_and_exact_reads():
     # Hits years apart, separated by thousands of other messages: the span
-    # gives up after one page per hit. A cluster of two hits a minute apart
-    # shares one read; the isolated old hit is read exactly.
+    # is given up once it is on course to take more than one page per hit. A
+    # cluster of two hits a minute apart shares one read; the isolated old hit
+    # is read exactly.
     old, middle, beside, recent = (
         _ts(1500000000),
         _ts(1600000000),
@@ -611,7 +612,7 @@ async def test_a_busy_channel_falls_back_to_clusters_and_exact_reads():
     found = await discover(client)
     assert sorted(message.id for message in found) == [old, middle, beside, recent]
     assert _reads(client) == [
-        *[(old, recent)] * 4,
+        *[(old, recent)] * 2,
         (middle, beside),
         (old, old),
     ]
@@ -626,12 +627,13 @@ async def test_hits_years_apart_are_read_exactly_after_the_span_gives_up():
     _channel_history(client, rows)
     found = await discover(client)
     assert sorted(message.id for message in found) == [old, middle, recent]
-    assert _reads(client) == [*[(old, recent)] * 3, (old, old), (middle, middle)]
+    assert _reads(client) == [*[(old, recent)] * 2, (old, old), (middle, middle)]
 
 
 async def test_worst_case_reads_stay_within_three_pages_per_hit():
-    # Every strategy runs out: the span finds only the newest hit, and each
-    # dense cluster gives up too before its hits are read exactly.
+    # Every strategy runs out: the span finds only the newest hit before it
+    # is given up, and the dense cluster spends its pages before its hits are
+    # read exactly.
     first, second = _ts(1500000000), _ts(1500000600)
     third, fourth = _ts(1600000000), _ts(1600000600)
     hits = [first, second, third, fourth]
@@ -643,7 +645,7 @@ async def test_worst_case_reads_stay_within_three_pages_per_hit():
     found = await discover(client)
     assert sorted(message.id for message in found) == hits
     assert _reads(client) == [
-        *[(first, fourth)] * 4,
+        (first, fourth),
         *[(first, second)] * 2,
         (first, first),
         (third, third),
@@ -671,14 +673,15 @@ async def test_history_reads_stay_within_three_pages_per_hit(seed):
 
 async def test_close_hits_share_one_read_that_gives_up_early_on_a_dense_span():
     # Two hits an hour apart, separated by pages of other people's messages:
-    # the span read stops after one page per hit, then reads the rest exactly.
+    # the first page shows the span would take more than a page per hit, so
+    # the read stops there and the rest is read exactly.
     first, second = _ts(1700000000), _ts(1700003600)
     client = discovery_client([search_hit(first), search_hit(second)])
     rows = [history_row(first), history_row(second), *_filler(1700000001, 300, step=10)]
     _channel_history(client, rows)
     found = await discover(client)
     assert sorted(message.id for message in found) == [first, second]
-    assert _reads(client) == [(first, second), (first, second), (first, first)]
+    assert _reads(client) == [(first, second), (first, first)]
 
 
 @pytest.mark.parametrize(

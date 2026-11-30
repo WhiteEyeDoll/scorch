@@ -10,6 +10,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
 from scorch.models import Record
+from scorch.providers.events import DiscoveryProgress, notify_discovery_progress
 from scorch.providers.models import Channel, ChannelKind
 from scorch.providers.slack.boundary import ok_response, read
 from scorch.providers.slack.errors import AdapterCode, adapter_error, scope_refusal
@@ -278,10 +279,17 @@ async def enumerate_conversations(
     """Exhaust every cursor of the workspace's conversations of ``types``.
 
     With ``names``, the listing is a literal-only lookup: it adds only the
-    rows with those names and needs no proof of scopes. Without, it is a broad
-    expansion: every row is checked and added, and each page must prove the
-    read scopes of every listed type, so a category Slack filtered out by
-    permission is never taken for an empty one.
+    rows with those names, needs no proof of scopes, and stops after the page
+    on which the last of them was found, so a name is ambiguous only among
+    the pages read. Slack refuses to create or rename a channel to a name
+    that is taken (``name_taken``), and a workspace can hold far more channels
+    than a lookup of a few names should read. Without ``names``, it is a
+    broad expansion: every page is read, every row is checked and added, and
+    each page must prove the read scopes of every listed type, so a category
+    Slack filtered out by permission is never taken for an empty one.
+
+    Each page read is reported as discovery progress; Slack does not say how
+    many there are.
     """
     required = tuple(_READ_SCOPES[kind] for kind in types)
     scope = Scope(scopes=required, purpose=_LISTING_PURPOSE)
@@ -307,6 +315,8 @@ async def enumerate_conversations(
             raise adapter_error("incomplete_channel_list")
         return listed
 
+    unseen = None if names is None else set(names)
+    pages = 0
     async for listed in cursor_pages(page):
         for row in listed.channels:
             name = essentials(row).name
@@ -316,3 +326,11 @@ async def enumerate_conversations(
             if conversation.conversation_type not in types:
                 raise adapter_error("invalid_channel_type")
             add_conversation(catalog, conversation)
+            if unseen is not None:
+                unseen.discard(conversation.name)
+        pages += 1
+        notify_discovery_progress(
+            DiscoveryProgress(step="channels", unit="pages", done=pages)
+        )
+        if unseen is not None and not unseen:
+            return

@@ -1,8 +1,9 @@
 """Reading a conversation's history, or a thread's replies, page by page,
 and finding given messages in it as the authoritative record of them."""
 
-from collections.abc import AsyncGenerator, Mapping, MutableMapping
+from collections.abc import AsyncGenerator, Callable, Mapping, MutableMapping
 from collections.abc import Set as AbstractSet
+from decimal import Decimal
 from types import MappingProxyType
 from typing import Annotated
 
@@ -12,7 +13,12 @@ from slack_sdk.web.async_client import AsyncWebClient
 from scorch.models import Record
 from scorch.providers.slack.boundary import read
 from scorch.providers.slack.errors import AdapterCode, adapter_error
-from scorch.providers.slack.pages import CURSOR_CODES, CursorPage, cursor_pages
+from scorch.providers.slack.pages import (
+    CURSOR_CODES,
+    CURSOR_PAGE_LIMIT,
+    CursorPage,
+    cursor_pages,
+)
 from scorch.providers.slack.payloads import (
     Array,
     ChannelId,
@@ -191,19 +197,46 @@ def _collect_targets(
         found[row_essentials.ts] = accepted(row)
 
 
+def _on_course(
+    window: HistoryWindow, page: _VerificationPage, *, pages_read: int, budget: int
+) -> bool:
+    """Whether a budgeted read looks like finishing within its budget.
+
+    Slack returns history newest first, so the pages read cover the window
+    from its newest end down to the oldest row received. At that rate the
+    whole window takes ``pages_read`` times the window over the part covered.
+    A window whose bounds are open, or a page without rows, says nothing.
+    This decides only what a read costs, never what it finds: what a read
+    given up did not settle is read another way.
+    """
+    if window.oldest is None or window.latest is None or not page.messages:
+        return True
+    latest = Decimal(window.latest)
+    covered = latest - min(Decimal(essentials(row).ts) for row in page.messages)
+    return covered <= 0 or pages_read * (latest - Decimal(window.oldest)) <= (
+        budget * covered
+    )
+
+
 async def read_targets(
     client: AsyncWebClient,
     window: HistoryWindow,
     targets: AbstractSet[SlackTimestamp],
     *,
     page_budget: int | None = None,
+    on_found: Callable[[int], None] | None = None,
 ) -> HistoryRead:
     """The target rows in ``window``, as history or replies report them.
 
-    With ``page_budget``, the read gives up after that many pages and reports
-    the targets it did not settle; without it, the read goes to the end, and
-    one that cannot is an error.
+    With ``page_budget``, the read gives up after that many pages, or as soon
+    as it is on course to take more (``_on_course``), and reports the targets
+    it did not settle; without it, the read goes to the end, and one that
+    cannot is an error. A budget never reaches the bound on a cursor listing,
+    so a read that runs out of pages is given up rather than refused as
+    runaway pagination. ``on_found`` receives the number of targets each page
+    added.
     """
+    budget = None if page_budget is None else min(page_budget, CURSOR_PAGE_LIMIT)
     found: dict[SlackTimestamp, HistoryMessage] = {}
     limited = False
     finished = False
@@ -219,9 +252,18 @@ async def read_targets(
         # Free workspaces at the message cap: older history is hidden, but
         # every candidate that is visible is still verified individually.
         limited = limited or page.is_limited
+        before = len(found)
         _collect_targets(page, window.channel_id, targets, found=found)
+        if on_found is not None and len(found) > before:
+            on_found(len(found) - before)
         finished = targets <= found.keys() or not page.has_next_page
-        if finished or pages_read == page_budget:
+        if finished or (
+            budget is not None
+            and (
+                pages_read == budget
+                or not _on_course(window, page, pages_read=pages_read, budget=budget)
+            )
+        ):
             break
     return HistoryRead(
         messages=tuple(found.values()),

@@ -27,7 +27,7 @@ An application can instead hand its own client to `SlackProvider`. It then owns 
 ## Channel resolution
 
 - `selectors.py` parses both lists before any request into literal names and IDs, sets, and `*` patterns.
-- `catalog.py` lists conversations, checks the permission evidence on every page and the workspace, and classifies each conversation from its metadata. Broad listings include archived and unjoined channels and follow every cursor, even after short or empty pages.
+- `catalog.py` lists conversations, checks the permission evidence on every page and the workspace, and classifies each conversation from its metadata. Broad listings include archived and unjoined channels and follow every cursor, even after short or empty pages; a lookup of names alone stops at the page that finds the last of them ([enumeration](sdk-integration.md#enumeration)).
 - `channel_resolution.py` matches every reference against channel IDs, subtracts the union of exclusion matches from the union of inclusion matches, and sorts the result by `(name, id)`. Exclusions win whatever their order or spelling. Unknown or ambiguous names, inclusion sets or patterns that match nothing, and an empty result all fail; exclusion sets and patterns may match nothing.
 - `provider.py` binds the provider to the account `auth.test` verified on its first resolution, and refuses any other before reading. Every listing calls `auth.test` again and refuses an identity that is not the account signed in now, also a listing without channels such as one of orphaned files, and it reads only channels the latest resolution returned.
 
@@ -37,9 +37,9 @@ Group direct messages are conversations like the others: selected by their set o
 
 For Slack, search only proposes candidates. `conversations.history`, and `conversations.replies` where needed, confirm each one's author, type, and timestamp:
 
-- All candidates in a channel first share one history read from the oldest to the newest, which may take at most one page per candidate. Many own messages spread over months in a quiet channel therefore cost one paginated read, not a read each.
-- If that read runs out of pages, the candidates it did not reach fall back: those within a day of each other share a read on the same budget, and the rest, with any a shared read did not reach, are read exactly (`oldest` = `latest` = the timestamp). A single candidate is read exactly at once.
-- Verification therefore stays within about three pages per candidate, two when the candidates lie within a day of each other, instead of walking a busy channel's whole history.
+- All candidates in a channel first share one history read from the oldest to the newest, which may take at most one page per candidate and is given up as soon as it is on course to take more. Many own messages spread over months in a quiet channel therefore cost one paginated read, not a read each.
+- A shared read is also given up at the bound on a cursor listing, so more than a thousand candidates in one channel never fail as runaway pagination. The candidates a read given up did not reach fall back: those within a day of each other share a read on the same terms, and the rest, with any a shared read did not reach, are read exactly (`oldest` = `latest` = the timestamp). A single candidate is read exactly at once.
+- Verification therefore takes about one page per candidate in a busy channel, one more for a thread reply, and never more than about three, instead of walking a busy channel's whole history.
 - System events, hidden records, bot posts, and unknown subtypes do not qualify.
 - A candidate that both a complete history read and an exact replies read show to be gone is a stale candidate: dropped, counted in `stale_candidates`, and never attempted. So is one whose history or replies row names another author, or none. Slack answers the replies read for a deleted top-level message with `thread_not_found`, which counts as gone only when the history read was complete and not limited.
 - A candidate that cannot be confirmed, or any sign of truncated pagination, stops discovery instead of producing a plan that only looks complete. Search returns at most about 10,000 results; a larger scope must be narrowed.

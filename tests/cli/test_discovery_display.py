@@ -1,16 +1,23 @@
-"""The transient discovery display: pages or channels done, and rate-limit waits.
+"""The transient discovery display: pages, channels, or candidates done, and
+rate-limit waits.
 
 Providers report progress through ``observe_discovery_progress``; the display
 draws it only on a terminal. A search retry across every channel names none.
 """
 
 import threading
+from functools import partial
 from io import StringIO
 
 from rich.console import Console
 from rich.text import Text
 
-from scorch.cli.progress import DiscoveryDisplay, LiveNotes, discovery_label
+from scorch.cli.progress import (
+    DiscoveryDisplay,
+    LiveNotes,
+    channel_listing_label,
+    discovery_label,
+)
 from scorch.cli.subjects import FILES, MESSAGES, REACTIONS
 from scorch.cli.theme import LIGHT, drawing_in
 from scorch.providers.events import DiscoveryNote, DiscoveryProgress, RateLimitWait
@@ -23,7 +30,8 @@ def display(*, terminal: bool) -> tuple[DiscoveryDisplay, StringIO]:
     console = Console(
         file=stream, force_terminal=terminal, color_system=None, width=120
     )
-    return DiscoveryDisplay(subject=MESSAGES, console=console), stream
+    label = partial(discovery_label, MESSAGES)
+    return DiscoveryDisplay(label=label, console=console), stream
 
 
 def frame(shown: DiscoveryDisplay) -> str:
@@ -32,7 +40,7 @@ def frame(shown: DiscoveryDisplay) -> str:
     return console.export_text()
 
 
-def test_pages_then_channels_are_counted_each_from_the_start():
+def test_pages_then_candidates_are_counted_each_from_the_start():
     shown, _ = display(terminal=True)
     with shown:
         shown.progress(DiscoveryProgress(step="search", unit="pages", done=3, total=12))
@@ -40,12 +48,24 @@ def test_pages_then_channels_are_counted_each_from_the_start():
         assert "Searching for your messages in all selected channels at once" in text
         assert "3/12 pages" in text
         shown.progress(
-            DiscoveryProgress(step="confirm", unit="channels", done=37, total=912)
+            DiscoveryProgress(step="confirm", unit="candidates", done=37, total=912)
         )
         text = frame(shown)
         assert "Confirming your messages against channel history" in text
-        assert "37/912 channels" in text
+        assert "37/912 candidates" in text
         assert "pages" not in text
+
+
+def test_a_listing_without_a_total_counts_what_is_done_alone():
+    shown, _ = display(terminal=True)
+    with shown:
+        shown.progress(DiscoveryProgress(step="search", unit="pages", done=3, total=12))
+        # A total an earlier step had does not stay with one that has none.
+        shown.progress(DiscoveryProgress(step="channels", unit="pages", done=7))
+        text = frame(shown)
+        assert "Listing the workspace's channels to find the selected ones" in text
+        assert "7 pages" in text
+        assert "/" not in text
 
 
 def test_frames_drawn_from_another_thread_keep_the_invocations_palette():
@@ -114,4 +134,8 @@ def test_each_step_is_named_in_the_subjects_words():
     )
     assert discovery_label(REACTIONS, "scan", "channels") == (
         "Reading channel history for your reactions"
+    )
+    # Listing channels reads the same for every subject, and without one.
+    assert discovery_label(FILES, "channels", "pages") == (
+        channel_listing_label("channels", "pages")
     )

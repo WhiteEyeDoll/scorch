@@ -1,7 +1,8 @@
 """Transient stderr progress displays for discovery and for applying changes,
 and the live notes discovery prints while it runs."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
+from contextlib import contextmanager, nullcontext
 from math import ceil
 from time import monotonic
 from types import MappingProxyType, TracebackType
@@ -38,6 +39,8 @@ from scorch.providers.events import (
     DiscoveryStep,
     DiscoveryUnit,
     RateLimitWait,
+    observe_discovery_progress,
+    observe_rate_limits,
 )
 
 # The labels of the statuses whose words depend neither on the subject nor,
@@ -349,9 +352,22 @@ class ChangeDisplay:
             self._display.close()
 
 
+# What a step is doing, given its unit, as the display words it.
+type StepLabel = Callable[[DiscoveryStep, DiscoveryUnit], str]
+
+_CHANNEL_LISTING = "Listing the workspace's channels to find the selected ones"
+
+
+def channel_listing_label(step: DiscoveryStep, unit: DiscoveryUnit) -> str:
+    """The label of a command that only resolves channels, whatever the step."""
+    return _CHANNEL_LISTING
+
+
 def discovery_label(subject: Subject, step: DiscoveryStep, unit: DiscoveryUnit) -> str:
     """What a discovery step is doing, in the subject's words."""
     noun = subject.plural
+    if step == "channels":
+        return _CHANNEL_LISTING
     if step == "confirm":
         return f"Confirming your {noun} against channel history"
     if step == "scan":
@@ -362,10 +378,12 @@ def discovery_label(subject: Subject, step: DiscoveryStep, unit: DiscoveryUnit) 
 
 
 class _UnitCountColumn(MofNCompleteColumn):
-    """``done/total`` followed by what is counted."""
+    """``done/total``, or ``done`` alone without a total, then what is counted."""
 
     def render(self, task: Task) -> Text:
         count = super().render(task)
+        if task.total is None:
+            count = Text(str(int(task.completed)), style=count.style)
         unit = task.fields.get("unit")
         if unit:
             count.append(f" {unit}", style=palette().muted)
@@ -380,8 +398,8 @@ class DiscoveryDisplay:
     Redirected and dumb terminals receive nothing.
     """
 
-    def __init__(self, *, subject: Subject, console: Console) -> None:
-        self._subject = subject
+    def __init__(self, *, label: StepLabel, console: Console) -> None:
+        self._label = label
         self._step: tuple[DiscoveryStep, DiscoveryUnit] | None = None
         self._retry_at: float | None = None
         self._display = _Display(
@@ -408,13 +426,13 @@ class DiscoveryDisplay:
         step = (event.step, event.unit)
         if step != self._step:
             self._step = step
-            self._display.reset(
-                self._task_id,
-                description=f"▶ {discovery_label(self._subject, *step)}",
+            # A new task, not a reset one: Rich cannot take a total away, and
+            # a step may have none.
+            self._display.remove_task(self._task_id)
+            self._task_id = self._display.add_task(
+                f"▶ {self._label(*step)}", total=event.total, unit=event.unit
             )
-        self._display.update(
-            self._task_id, total=event.total, completed=event.done, unit=event.unit
-        )
+        self._display.update(self._task_id, total=event.total, completed=event.done)
         self._display.show()
 
     def rate_limited(self, wait: RateLimitWait) -> None:
@@ -429,6 +447,23 @@ class DiscoveryDisplay:
         traceback: TracebackType | None,
     ) -> None:
         self._display.close()
+
+
+@contextmanager
+def discovery_shown(label: StepLabel, console: Console | None) -> Generator[None]:
+    """Show a provider's discovery progress and rate-limit waits on ``console``
+    while the block runs; with None, as in JSON mode, nothing observes them."""
+    display = (
+        nullcontext(None)
+        if console is None
+        else DiscoveryDisplay(label=label, console=console)
+    )
+    with (
+        display as shown,
+        observe_rate_limits(None if shown is None else shown.rate_limited),
+        observe_discovery_progress(None if shown is None else shown.progress),
+    ):
+        yield
 
 
 class LiveNotes:

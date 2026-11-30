@@ -17,7 +17,7 @@ These forms work in `include`, `exclude`, `--include`, and `--exclude`. `scorch 
 
 Resolving names and sets in Slack:
 
-- Names are matched against Slack's current list of public and private channels, which Scorch has to read page by page. Large workspaces resolve faster with IDs or [pins](../../configuration.md#pinned-channels).
+- Names are matched against Slack's current list of public and private channels, which Scorch reads page by page until every name is found. A name far down a large workspace's list, or one that does not exist, costs most or all of the list; IDs and [pins](../../configuration.md#pinned-channels) need no list at all.
 - `set:archived` stops the run with `archived_state_unknown` if Slack lists a channel without saying whether it is archived.
 
 ## Sets and patterns take longer
@@ -28,7 +28,7 @@ A set or pattern can cover hundreds of channels, including archived ones and one
 - A reaction scan, used with a browser session or `--scan`, reads the history of every selected channel, so it grows with the number of channels and the length of the date range.
 - Every run first lists the workspace's channels to expand the set or pattern; names and IDs on their own need far less.
 
-While it works, a progress line counts the pages or channels done and shows Slack's rate-limit waits. To keep runs short, name the channels you mean, use a shorter date range, or exclude what you do not need, such as `set:archived`.
+While it works, a progress line counts the pages, channels, or messages done and shows Slack's rate-limit waits. To keep runs short, name the channels you mean, use a shorter date range, or exclude what you do not need, such as `set:archived`.
 
 ## Sets and patterns need confirmed permissions
 

@@ -1,6 +1,7 @@
 import pytest
 
 from scorch.errors import ProviderError
+from scorch.providers.events import DiscoveryProgress, observe_discovery_progress
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.errors import MESSAGES
 from tests.support.secrets import assert_sanitized
@@ -458,23 +459,46 @@ async def test_short_empty_and_duplicate_pages_are_exhausted_with_stable_paramet
     ]
 
 
-@pytest.mark.parametrize("broad", [False, True])
 @pytest.mark.parametrize("negative", [False, True])
-async def test_ambiguous_literal_names_fail_across_pages(broad, negative):
+async def test_ambiguous_literal_names_fail_across_pages_of_a_broad_listing(negative):
     client = mock_client()
     client.conversations_list.side_effect = [
         catalog_response([conversation_row("C123", "duplicate")], cursor="next"),
         catalog_response([conversation_row("C456", "duplicate")]),
     ]
-    requested = ["set:public_channels"] if broad else []
-    if negative:
-        if not broad:
-            requested.append("C789")
-    else:
-        requested.append("duplicate")
+    requested = ["set:public_channels"] + ([] if negative else ["duplicate"])
     with pytest.raises(ProviderError, match="ambiguous_channel"):
         await resolve(client, requested, exclude=["duplicate"] if negative else ())
     assert client.conversations_list.await_count == 2
+
+
+async def test_a_name_lookup_stops_at_the_page_that_finds_its_last_name():
+    client = mock_client()
+    client.conversations_list.side_effect = [
+        catalog_response([conversation_row("C123", "general")], cursor="next"),
+        catalog_response([conversation_row("C456", "other")], cursor="more"),
+        # Never read: both lists' names were found on the pages before.
+        catalog_response([conversation_row("C789", "general")]),
+    ]
+    found = await resolve(client, ["general"], exclude=["other"])
+    assert [conversation.id for conversation in found] == ["C123"]
+    assert client.conversations_list.await_count == 2
+
+
+async def test_a_listing_reports_each_page_without_a_total():
+    client = mock_client()
+    client.conversations_list.side_effect = [
+        catalog_response([conversation_row("C123", "general")], cursor="next"),
+        catalog_response([], cursor="more"),
+        catalog_response([]),
+    ]
+    reported: list[DiscoveryProgress] = []
+    with observe_discovery_progress(reported.append):
+        await resolve(client, ["set:public_channels"])
+    assert reported == [
+        DiscoveryProgress(step="channels", unit="pages", done=page)
+        for page in (1, 2, 3)
+    ]
 
 
 async def test_final_sort_uses_name_then_canonical_id_not_api_order():

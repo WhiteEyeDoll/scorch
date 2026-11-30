@@ -54,27 +54,32 @@ class RateLimitWait(Record):
     seconds: int | None = Field(default=None, ge=0)
 
 
-# What a discovery is doing: searching or listing for candidates, confirming
-# candidates by reading the channels that have them, or scanning channel
-# history because no search or index can find the items.
-type DiscoveryStep = Literal["search", "confirm", "scan"]
-# What it counts: the pages of one search or listing that covers every
-# selected channel at once, or channels.
-type DiscoveryUnit = Literal["pages", "channels"]
+# What a discovery is doing: listing the workspace's channels to find the
+# selected ones, searching or listing for candidates, confirming candidates by
+# authoritative reads, or scanning channel history because no search or index
+# can find the items.
+type DiscoveryStep = Literal["channels", "search", "confirm", "scan"]
+# What it counts: the pages of one listing or search that covers every
+# selected channel at once, channels, or candidates.
+type DiscoveryUnit = Literal["pages", "channels", "candidates"]
 
 
 class DiscoveryProgress(Record):
     """How far a provider's discovery has come: ``done`` of ``total`` units of
-    one step. A provider may report a step more than once as it goes."""
+    one step. A provider may report a step more than once as it goes.
+
+    ``total`` is None when the platform does not say how many there are, as
+    for a listing that only names its next page.
+    """
 
     step: DiscoveryStep
     unit: DiscoveryUnit
     done: int = Field(ge=0)
-    total: int = Field(ge=1)
+    total: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def _within_total(self) -> Self:
-        if self.done > self.total:
+        if self.total is not None and self.done > self.total:
             raise ValueError("Discovery progress cannot pass its total.")
         return self
 

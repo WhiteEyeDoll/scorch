@@ -28,10 +28,12 @@ from scorch.cli.config import (
 )
 from scorch.cli.console import escape_controls, read_answer
 from scorch.cli.credentials import (
+    KEYCHAIN_SERVICE,
     credential_location,
     load_sign_in,
     save_sign_in,
     store_of,
+    unreachable_entry,
 )
 from scorch.cli.failures import Activity, guarded, report_error
 from scorch.cli.invocation import CliOptions
@@ -66,15 +68,21 @@ def _move_credentials(
     warning = None
     with directory_lock(config_dir):
         saved = credential_location(config_dir, selection) is not None
+        # Read before the save, which drops the record's locator.
+        unreachable = unreachable_entry(config_dir, selection)
         sign_in = load_sign_in(config_dir, selection, missing_ok=True)
         if sign_in is None and saved:
-            warning = CodedMessage(
-                code="credentials_unavailable",
-                message=(
-                    "No saved credentials could be read from the previous "
-                    f"credential store; {SIGN_IN_AGAIN}."
-                ),
+            message = (
+                "No saved credentials could be read from the previous "
+                f"credential store; {SIGN_IN_AGAIN}."
             )
+            if unreachable is not None:
+                message += (
+                    " The OS keychain entry it was in (service "
+                    f"'{KEYCHAIN_SERVICE}', account '{unreachable}') could not be "
+                    "deleted from here; delete it where that keychain is."
+                )
+            warning = CodedMessage(code="credentials_unavailable", message=message)
         save_sign_in(config_dir, selection, sign_in, preference=store)
     return warning
 

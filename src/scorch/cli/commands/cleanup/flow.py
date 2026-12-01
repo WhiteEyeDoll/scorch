@@ -1,10 +1,13 @@
 """Everything a cleanup command does after checking its own options."""
 
+import sys
+from contextlib import suppress
 from time import perf_counter
 
 import typer
 
 from scorch.cleanup import FilePlan, MessagePlan, ReactionPlan
+from scorch.cli.codes import EXIT_STATUS
 from scorch.cli.commands.cleanup.execution import RunState, run_captured, run_cleanup
 from scorch.cli.commands.cleanup.prepare import prepare
 from scorch.cli.commands.cleanup.request import (
@@ -15,7 +18,25 @@ from scorch.cli.commands.cleanup.request import (
 from scorch.cli.failures import Activity, guarded
 from scorch.cli.invocation import CliOptions
 from scorch.cli.output import emit
+from scorch.cli.render.cleanup import unprinted
+from scorch.cli.reports import CleanupReport
 from scorch.cli.subjects import CleanupSubject
+
+
+def _print(report: CleanupReport, invocation: CliOptions, *, verbose: bool) -> None:
+    """Print the report; when the stream fails, put its counts on standard error.
+
+    The outcomes are known exactly, so a full disk or a closed pipe must not
+    turn them into "unknown". A failure on standard error too leaves the exit
+    status to say it.
+    """
+    try:
+        emit(report, invocation.output_format, verbose=verbose)
+    except OSError:
+        with suppress(OSError):
+            sys.stderr.write(f"{unprinted(report)}\n")
+            sys.stderr.flush()
+        raise typer.Exit(EXIT_STATUS["output_failed"]) from None
 
 
 def run_cleanup_command[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
@@ -59,7 +80,7 @@ def run_cleanup_command[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
     guarded(
         invocation,
         activity,
-        lambda: emit(report, invocation.output_format, verbose=options.verbose),
+        lambda: _print(report, invocation, verbose=options.verbose),
         changed_noun=changed_noun,
     )
     if report.stopped or report.interrupted or report.error is not None:

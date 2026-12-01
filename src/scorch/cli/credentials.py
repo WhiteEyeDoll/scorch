@@ -350,6 +350,18 @@ def credential_location(
     return "file" if record.sign_in is not None else None
 
 
+def unreachable_entry(config_dir: Path, selection: WorkspaceSelection) -> str | None:
+    """The keychain entry the record names when no keychain is usable here, so
+    it can be neither read nor deleted; None otherwise.
+
+    The locator is random and names no secret, so a warning may show it.
+    """
+    record = _record(config_dir, selection)
+    if record is None or record.locator is None or keychain_backend() is not None:
+        return None
+    return record.locator
+
+
 def recorded_account(
     config_dir: Path, selection: WorkspaceSelection
 ) -> RecordedAccount | None:

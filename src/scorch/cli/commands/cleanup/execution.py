@@ -127,6 +127,8 @@ def _context(
         exclude=discovery.exclude if discovery.include and discovery.exclude else None,
         pinned_by=request.pinned_by,
         pinned=request.pinned,
+        unpinned=request.unpinned,
+        typed=request.typed,
         can_pin=conforms(provider, LiteralResolver),
         older_than=(
             None if options.dates.older_than is None else options.dates.older_than.text

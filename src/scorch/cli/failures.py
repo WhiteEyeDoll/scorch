@@ -10,6 +10,7 @@ its text can carry credentials or private data.
 
 import asyncio
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from types import MappingProxyType
 from typing import NoReturn
 
@@ -247,10 +248,12 @@ def report_failure(output_format: OutputFormat, failure: Failure) -> NoReturn:
     Only the output format is needed, so a failure is reported even before the
     invocation's options could be resolved.
     """
-    if output_format == "json":
-        emit_json(ErrorDocument(error=failure))
-    else:
-        consoles.error_console.print(Text(escape_controls(failure.message)))
+    # A stream that cannot be written leaves the exit status to say it.
+    with suppress(OSError):
+        if output_format == "json":
+            emit_json(ErrorDocument(error=failure))
+        else:
+            consoles.error_console.print(Text(escape_controls(failure.message)))
     raise typer.Exit(EXIT_STATUS[failure.code]) from None
 
 

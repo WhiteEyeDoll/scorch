@@ -110,7 +110,7 @@ Scorch looks up saved channel names on every run, so a channel renamed to a save
 scorch --workspace work pin
 ```
 
-It shows the proposed pins and writes them after you confirm. Without a terminal, or in JSON mode, it writes only with `--no-confirm`. Sets and patterns stay dynamic. A saved name that matches no channel, or more than one, stops `pin` without writing. From then on, a run sends each pinned entry as its channel ID, so renames do not change what it touches, and Scorch need not list the workspace's channels to find it. `pins.yaml` maps each saved entry, exactly as written in `config.yaml`, to its channel ID:
+It shows the proposed pins and writes them after you confirm. Without a terminal, or in JSON mode, it writes only with `--no-confirm`. Sets and patterns stay dynamic, and `pin` records them as such. A saved name that matches no channel, or more than one, stops `pin` without writing. From then on, a run sends each pinned entry as its channel ID, so renames do not change what it touches, and Scorch need not list the workspace's channels to find it. `pins.yaml` maps each saved entry, exactly as written in `config.yaml`, to its channel ID:
 
 ```yaml
 version: 1
@@ -122,9 +122,12 @@ workspaces:
         general: C0123456789
       exclude:
         protected: C0987654321
+      dynamic:
+        include: [project-*]
+        exclude: []
 ```
 
-When `config` removes entries, it removes their pins too and says how many in its summary; that needs no sign-in, because it can only unpin. Run `pin` again after adding entries: it verifies existing pins by ID, pins new entries, and drops pins for entries removed by hand. If a pinned ID now points at a different channel, it stops without writing.
+When `config` removes entries, it removes their pins too and says how many in its summary; that needs no sign-in, because it can only unpin. An entry saved after `pin` ran has no pin, and a run looks it up by name; the plan names it as looked up by name, not pinned, and so does every `--include` entry, which is never pinned. A `pins.yaml` written before `dynamic` existed names sets and patterns that way too, until `pin` runs again. Run `pin` again after adding entries: it verifies existing pins by ID, pins new entries, and drops pins for entries removed by hand. If a pinned ID now points at a different channel, it stops without writing.
 
 ### When a pinned channel is renamed
 
@@ -197,7 +200,7 @@ When the record says `keychain` but no keychain is available, for example over S
 
 `auth` records which user and workspace the credential belongs to. If the credential later signs in as someone else, every command stops with `identity_mismatch`. Sign in to the recorded account with `auth`, or run `auth --reset` if the workspace alias should switch to the new account.
 
-To remove a workspace's sign-in, delete its record from `credentials.yaml` and, for the keychain, the `scorch` entry the record names. Remove the workspace from `config.yaml` too if you no longer use it.
+To remove a workspace's sign-in, delete its record from `credentials.yaml` and, for the keychain, the `scorch` entry the record names. If `config --credential-store` could not reach the keychain to delete the old entry, the record no longer names it, but the `credentials_unavailable` warning did: delete the entry with that account name, under the service `scorch`, on the machine where that keychain is. Remove the workspace from `config.yaml` too if you no longer use it.
 
 ## Protecting the files
 

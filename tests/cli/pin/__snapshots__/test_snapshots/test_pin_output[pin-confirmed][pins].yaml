@@ -8,3 +8,8 @@ workspaces:
         C0123456789: C0123456789
       exclude:
         C9: C9
+      dynamic:
+        include:
+        - project-*
+        exclude:
+        - set:archived

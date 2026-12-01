@@ -3,6 +3,7 @@
 ## v0.1.2 (Surtsey), unreleased
 
 - **Breaking:** every `messages`, `files`, and `reactions` run, a preview too, must name its dates: `--older-than`, `--before`, or `--after`, or the new `--all-dates` for every date. A run with neither stops with `invalid_dates` before signing in. Before, leaving the limits out meant every date, so an unattended run whose `SCORCH_OLDER_THAN` went missing covered your whole history. `--all-dates` has no variable, for the same reason. Add `--all-dates` to scripts and timers that relied on the old default.
+- A cleanup report that cannot be printed, on a full disk or a closed pipe, no longer says the outcomes are unknown, or ends in a traceback or a silent exit: one line on standard error gives the exact counts, with the new code `output_failed` and exit status `1`.
 - SIGTERM and SIGHUP stop a cleanup run as Ctrl-C does: the report with the known outcomes is still printed, in JSON too, marked `interrupted`, with exit status `1`. Before, `systemctl stop`, a container shutdown, or a closed SSH session ended the process at once with no report. At the `DELETE` prompt, either counts as no answer. A SIGHUP that `nohup` ignores stays ignored.
 - Reactions: the progress line counts the pages of your reaction list while Scorch reads it, and the messages a scan of channel history has read, so a long reaction discovery no longer shows only rate-limit waits. A scan no longer counts channels.
 - Library: `DiscoveryProgress` has a new unit, `messages`, which a scan of channel history counts, with no `total`.
@@ -10,9 +11,12 @@
 - Slack: an HTTP 429 whose body cannot be read is reported as `ratelimited`, a refusal that changed nothing, instead of `invalid_response` with an unknown outcome.
 - Slack sign-in: a browser with many cookies for `localhost` no longer makes the sign-in time out, because the local listener now reads requests of up to 64 KiB instead of 8 KiB. A redirect is accepted even when the browser closes the connection before the answer.
 - Slack sign-in: when the browser's redirect never reaches Scorch, the error code is now `oauth_callback_timeout` (it was `oauth_authorization_timeout`), and the message suggests `auth --no-browser`. `oauth_authorization_timeout` now means only a pasted address that came too late.
+- `config --credential-store` on a machine without a usable keychain now names, in its `credentials_unavailable` warning, the keychain entry it could not delete, so you can delete it where that keychain is.
 - `config --credential-store` reads `pins.yaml` before it moves any credentials, so an unreadable pins file no longer leaves the credentials moved while the command reports a failure.
 - An account without a home directory gets an `invalid_configuration` error naming `--config-dir` instead of a traceback, and `config --show` prints the directory in full there. `--version` prints `scorch (version unknown)` when Scorch runs from a source tree that was never installed.
+- `pin` also records which saved entries are sets or patterns, in a new `dynamic` section of `pins.yaml`. A run's plan then names any saved name added after `pin` ran, and any `--include` entry, as looked up by name, not pinned, and JSON `unpinned` is `true` for those runs too. Until `pin` runs again, an older `pins.yaml` names sets and patterns that way as well.
 - The date options' help says what they date: `reactions --older-than` dates the message you reacted to, not the reaction.
+- Library: `SlackProvider` refuses to change a message, file, or reaction of another user than the signed-in account, with `item_owner_mismatch`, before sending anything. The engine already refused such a plan; this also covers a direct call.
 - Library: the engine rebuilds every provider answer (the identity, the resolved channels, and the listed items) as the shared record, and refuses one of another type with a `ChatError` instead of a raw error. Before the first change, it compares the account through the plan's own identity, so an `Identity` subclass cannot vouch for itself. `FailureMeaning` has a new value, `callback_not_received`.
 
 ## v0.1.1 (Surtsey), 2026-12-01

@@ -4,6 +4,7 @@ Codes depend on what failed and on whether a change may have happened, never
 on the command: the same failure is checked in every command that can meet it.
 """
 
+import errno
 import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -95,6 +96,10 @@ def _escape_mid_change(provider: PinningProvider) -> None:
     provider.replies[deletion("opaque:1/α")] = escape
 
 
+def _unprintable(*args: object, **kwargs: object) -> None:
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
 async def _closing_fails() -> None:
     raise RuntimeError(TOKEN)
 
@@ -106,6 +111,9 @@ class Case(Record):
     # Closing the provider fails after the outcomes were recorded, so the code
     # arrives as the report's error, beside the outcomes it keeps.
     closing_fails: bool = False
+    # The report cannot be printed, so the code arrives on standard error,
+    # with the outcomes, as one line.
+    printing_fails: bool = False
 
 
 DELETE = ("messages", "--delete", "--no-confirm")
@@ -147,6 +155,7 @@ CASES: dict[ErrorCode, Case] = {
     "cancelled": Case(args=("messages",), setup=_resolution_fails(KeyboardInterrupt())),
     "apply_incomplete": Case(args=DELETE, setup=_escape_mid_change),
     "connection_close_failed": Case(args=DELETE, closing_fails=True),
+    "output_failed": Case(args=DELETE, printing_fails=True),
 }
 
 
@@ -166,19 +175,29 @@ def test_each_code_is_reached_through_a_command(
     served: Served,
     provider: PinningProvider,
     code: ErrorCode,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = CASES[code]
     case.setup(provider)
     if case.closing_fails:
         served.on_exit = _closing_fails
+    if case.printing_fails:
+        monkeypatch.setattr("scorch.cli.commands.cleanup.flow.emit", _unprintable)
     result = workspace_cli.run(*case.args, output_format="json")
-    if case.closing_fails:
-        report = json_output(result)
-        assert report["result"]["deleted"] > 0, report
-        error = report["error"]
+    if case.printing_fails:
+        assert result.stdout == ""
+        assert f"({code})" in result.stderr
     else:
-        error = _error(result)
-    assert (error["code"], error.get("provider_code")) == (code, case.provider_code)
+        if case.closing_fails:
+            report = json_output(result)
+            assert report["result"]["deleted"] > 0, report
+            error = report["error"]
+        else:
+            error = _error(result)
+        assert (error["code"], error.get("provider_code")) == (
+            code,
+            case.provider_code,
+        )
     assert result.exit_code == EXIT_STATUS[code]
     assert_private(result)
 

@@ -2,7 +2,7 @@
 
 import pytest
 
-from scorch.cli.pins import WorkspacePins
+from scorch.cli.pins import DynamicReferences, WorkspacePins
 from scorch.errors import ProviderError
 from scorch.providers.events import (
     DiscoveryProgress,
@@ -33,13 +33,18 @@ from tests.support.setup import saved_files, saved_settings
 
 
 def pins(
-    include: dict[str, str] | None = None, exclude: dict[str, str] | None = None
+    include: dict[str, str] | None = None,
+    exclude: dict[str, str] | None = None,
+    *,
+    dynamic: DynamicReferences | None = None,
 ) -> WorkspacePins:
-    """The pins.yaml record a run should leave for the signed-in workspace."""
+    """The pins.yaml record ``pin`` should leave for the signed-in workspace,
+    with the sets and patterns it found in ``dynamic``."""
     return WorkspacePins(
         workspace_id=LABELLED_ME.workspace_id,
         include=include or {},
         exclude=exclude or {},
+        dynamic=dynamic or DynamicReferences(),
     )
 
 
@@ -83,7 +88,9 @@ def test_a_confirmed_pin_writes_pins_and_never_touches_config(
     assert result.exit_code == 0, result.output
     assert CONFIG_PATH.read_bytes() == config_before
     assert saved_pins() == pins(
-        {"general": "C1", "C0123456789": "C0123456789"}, {"C9": "C9"}
+        {"general": "C1", "C0123456789": "C0123456789"},
+        {"C9": "C9"},
+        dynamic=DynamicReferences(include=("project-*",), exclude=("set:archived",)),
     )
     assert PINS_PATH.stat().st_mode & 0o777 == 0o600
     assert "pinned: 3 pinned · 0 unchanged · 2 dynamic kept · 0 dropped" in (
@@ -128,7 +135,10 @@ def test_json_pin_writes_only_with_no_confirm(workspace_cli, served, skip_confir
         },
         {"list": "exclude", "reference": "project-*", "result": "dynamic"},
     ]
-    assert saved_pins() == (pins({"general": "C1"}) if skip_confirmation else None)
+    expected = pins(
+        {"general": "C1"}, dynamic=DynamicReferences(exclude=("project-*",))
+    )
+    assert saved_pins() == (expected if skip_confirmation else None)
     assert_private(result)
 
 
@@ -304,7 +314,9 @@ def test_pinning_only_dynamic_entries_records_the_workspace(workspace_cli, serve
     result = run_json(workspace_cli, "pin", "--no-confirm")
     assert result.exit_code == 0, result.output
     assert json_output(result)["status"] == "pinned"
-    assert saved_pins() == pins()
+    assert saved_pins() == pins(
+        dynamic=DynamicReferences(include=("project-*",), exclude=("set:archived",))
+    )
     result = run_json(workspace_cli, "messages")
     # Nothing is left to pin, so the run does not say there are no pins.
     assert "unpinned" not in json_output(result)

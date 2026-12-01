@@ -134,7 +134,7 @@ Labels for the plan's table come after discovery, in table mode only, and only f
 
 ### Identity binding
 
-The first resolution binds `SlackProvider` to the user and workspace IDs `auth.test` verifies. Every later resolution or pin lookup verifies the account again and is refused (`channel_identity_mismatch`) before any listing if it changed, and discovery compares the engine's identity with the bound one before any search or history request. This keeps resolution and discovery in one identity when an embedding application supplies a client whose token can change. Names and profile labels are never binding values.
+The first resolution binds `SlackProvider` to the user and workspace IDs `auth.test` verifies. Every later resolution or pin lookup verifies the account again and is refused (`channel_identity_mismatch`) before any listing if it changed, and discovery compares the engine's identity with the bound one before any search or history request. This keeps resolution and discovery in one identity when an embedding application supplies a client whose token can change. A change is refused (`item_owner_mismatch`) before any request when its message, file, or reaction belongs to another user than the bound account; a provider that no read or identity request has bound learns the account with one `auth.test` first. The engine's identity check before the first change stays authoritative: this one keeps a direct library call, or an engine regression, from deleting someone else's item, which a token with admin rights could. Names and profile labels are never binding values.
 
 ### Group direct messages
 

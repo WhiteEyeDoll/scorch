@@ -119,6 +119,10 @@ class RunRequest(Record):
     pinned_by: ReadOnlyMap[OpaqueId, ChannelReference]
     # Whether pins.yaml has a record for this workspace, even an empty one.
     pinned: bool
+    # With a record: saved names sent as written, saved after ``pin`` ran, and
+    # the --include override, never pinned.
+    unpinned: tuple[ChannelReference, ...] = ()
+    typed: tuple[ChannelReference, ...] = ()
 
 
 _NO_TIME_BETWEEN = (

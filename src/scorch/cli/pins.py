@@ -12,14 +12,17 @@ saved reference to be corrected with ``config`` and pinned again, but keep
 using the ID meanwhile.
 
 A missing file or a missing pin is fine: that reference resolves by name, as
-written. A pin for a reference no longer in its list, or pins recorded for
-another workspace, are stale and stop the run until ``pin`` is run again.
+written. ``pin`` also records the references it found to be sets or patterns,
+which no pin can hold, so a run can tell them from a name saved after ``pin``
+ran: the plan names such a name, and every ``--include`` override, as looked
+up as written. A pin for a reference no longer in its list, or pins recorded
+for another workspace, are stale and stop the run until ``pin`` is run again.
 """
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field
 
@@ -33,7 +36,7 @@ from scorch.cli.config import (
     load_yaml_model,
     write_private_yaml,
 )
-from scorch.models import ReadOnlyMap, Record, empty_map
+from scorch.models import OMIT_NONE, ReadOnlyMap, Record, empty_map
 from scorch.providers.models import ChannelReference, OpaqueId
 from scorch.values import unique
 
@@ -50,15 +53,41 @@ _INVALID_FILE = (
 )
 
 
+class DynamicReferences(ConfigModel):
+    """The saved references ``pin`` found to be sets or patterns, per list."""
+
+    include: tuple[ChannelReference, ...] = ()
+    exclude: tuple[ChannelReference, ...] = ()
+
+    def of(self, list_name: ListName) -> tuple[ChannelReference, ...]:
+        return self.include if list_name == "include" else self.exclude
+
+
 class WorkspacePins(ConfigModel):
     """One workspace's pins: for each list, a saved reference and its channel ID."""
 
     workspace_id: OpaqueId
     include: ReadOnlyMap[ChannelReference, OpaqueId] = Field(default_factory=empty_map)
     exclude: ReadOnlyMap[ChannelReference, OpaqueId] = Field(default_factory=empty_map)
+    # None in a record written before pins recorded them: every reference
+    # without a pin is then noted, until ``pin`` runs again.
+    dynamic: Annotated[DynamicReferences | None, OMIT_NONE] = None
 
     def of(self, list_name: ListName) -> Mapping[ChannelReference, OpaqueId]:
         return self.include if list_name == "include" else self.exclude
+
+    def unpinned(
+        self, list_name: ListName, references: Sequence[ChannelReference]
+    ) -> tuple[ChannelReference, ...]:
+        """Those of ``references`` that are neither pinned nor recorded as
+        sets or patterns: names saved after ``pin`` ran, looked up as written."""
+        dynamic = () if self.dynamic is None else self.dynamic.of(list_name)
+        pinned = self.of(list_name)
+        return tuple(
+            reference
+            for reference in references
+            if reference not in pinned and reference not in dynamic
+        )
 
 
 class _PinsFile(WorkspaceFile[WorkspacePins]):
@@ -111,8 +140,19 @@ def drop_unconfigured(
             }
             for list_name in LISTS
         }
+        dynamic = pins.dynamic
+        if dynamic is not None:
+            recorded = dynamic
+
+            def still(list_name: ListName) -> tuple[ChannelReference, ...]:
+                saved = configured(settings, list_name)
+                return tuple(ref for ref in recorded.of(list_name) if ref in saved)
+
+            dynamic = DynamicReferences(
+                include=still("include"), exclude=still("exclude")
+            )
         dropped = sum(len(pins.of(name)) - len(kept[name]) for name in LISTS)
-        if dropped:
+        if dropped or dynamic != pins.dynamic:
             save_pins(
                 config_dir,
                 selection,
@@ -120,6 +160,7 @@ def drop_unconfigured(
                     workspace_id=pins.workspace_id,
                     include=kept["include"],
                     exclude=kept["exclude"],
+                    dynamic=dynamic,
                 ),
             )
         return dropped
@@ -143,6 +184,10 @@ class SentReferences(Record):
     # Channel ID -> the saved reference that pinned it.
     pinned_by: ReadOnlyMap[OpaqueId, ChannelReference]
     workspace_id: OpaqueId | None
+    # With a pins record: saved names sent as written because they were saved
+    # after ``pin`` ran, and the --include override, which is never pinned.
+    unpinned: tuple[ChannelReference, ...] = ()
+    typed: tuple[ChannelReference, ...] = ()
 
 
 def configured(
@@ -200,6 +245,7 @@ def apply_pins(
                 used.setdefault(channel_id, reference)
         return unique(sent)
 
+    saved_include = settings.include if include is None else ()
     return SentReferences(
         include=send("include", settings.include)
         if include is None
@@ -207,4 +253,11 @@ def apply_pins(
         exclude=send("exclude", settings.exclude),
         pinned_by=used,
         workspace_id=pins.workspace_id,
+        unpinned=unique(
+            [
+                *pins.unpinned("include", saved_include),
+                *pins.unpinned("exclude", settings.exclude),
+            ]
+        ),
+        typed=() if include is None else tuple(include),
     )

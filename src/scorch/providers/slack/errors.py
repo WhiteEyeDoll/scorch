@@ -184,6 +184,7 @@ type SlackOnlyCode = Literal[
     "invalid_update_response",
     "invalid_user_id",
     "invalid_workspace",
+    "item_owner_mismatch",
     "message_metadata_unverified",
     "oauth_authorization_denied",
     "oauth_authorization_timeout",
@@ -287,6 +288,9 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         ),
         "invalid_user_id": "A user ID is malformed",
         "invalid_workspace": "Slack returned workspace details Scorch could not verify",
+        "item_owner_mismatch": (
+            "The item belongs to another Slack user than the one signed in"
+        ),
         "listing_changed": "Slack's listing changed between its pages; run again",
         "message_metadata_unverified": (
             "A search hit could not be confirmed, because the workspace hides older "
@@ -458,6 +462,7 @@ _MEANINGS: Mapping[str, FailureMeaning] = MappingProxyType(
         "reaction_scan_needs_dates": "dates_required",
         "channel_scopes_unverified": "app_sign_in_required",
         "channel_identity_mismatch": "other_account",
+        "item_owner_mismatch": "other_account",
         "oauth_identity_mismatch": "sign_in_other_account",
     }
 )

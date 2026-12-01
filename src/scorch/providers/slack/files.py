@@ -39,7 +39,12 @@ from scorch.providers.slack.payloads import (
 )
 from scorch.providers.slack.scopes import FILE_DISCOVERY
 from scorch.providers.slack.times import day_start, widened
-from scorch.providers.slack.validation import FILE_ID, check_target
+from scorch.providers.slack.validation import (
+    FILE_ID,
+    AccountUser,
+    check_owner,
+    check_target,
+)
 from scorch.values import unique
 
 # Placeholders for deleted files and references to externally hosted files are
@@ -321,9 +326,12 @@ def _check_target(file: File) -> None:
         raise adapter_error("file_not_deletable")
 
 
-async def delete_file(client: AsyncWebClient, file: File) -> DeleteOutcome:
+async def delete_file(
+    client: AsyncWebClient, file: File, *, account_user: AccountUser
+) -> DeleteOutcome:
     """Delete one own file; files.delete acknowledges without echoing the target."""
     _check_target(file)
+    await check_owner(file.owner_id, account_user)
     if not await _still_present(client, file):
         return "already_gone"
     applied = await change(client.files_delete(file=file.id), "file_delete")

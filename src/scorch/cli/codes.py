@@ -42,6 +42,8 @@ type ErrorCode = Literal[
     # Closing the provider failed or was interrupted after the outcomes were
     # recorded; the report keeps them.
     "connection_close_failed",
+    # The report could not be printed; its counts went to standard error.
+    "output_failed",
 ]
 
 # Status 2: the command, its options, or the local configuration must change.
@@ -65,6 +67,7 @@ EXIT_STATUS: Mapping[ErrorCode, int] = MappingProxyType(
         "cancelled": 1,
         "apply_incomplete": 1,
         "connection_close_failed": 1,
+        "output_failed": 1,
     }
 )
 

@@ -1,6 +1,7 @@
 import pytest
 
 from scorch.errors import ProviderError
+from scorch.providers.models import Identity
 from scorch.providers.slack.provider import SlackProvider
 from scorch.providers.slack.validation import USER_CONTENT_SUBTYPES
 from scorch.providers.values import REDACTION_TEXT
@@ -8,6 +9,7 @@ from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
     FIRST,
     api_error,
+    auth_test,
     message,
     mock_client,
     redaction_blocks,
@@ -37,6 +39,10 @@ def updated_response(**changes):
 async def test_redaction_clears_blocks_and_attachments_with_exact_target(channel, user):
     timestamp = "0001700000000.000001"
     client = mock_client()
+    # The message is the signed-in user's, whatever form their ID takes.
+    client.auth_test.return_value = auth_test(
+        Identity(user_id=user, workspace_id="T123")
+    )
     result = await SlackProvider(client).redact_message(
         message(timestamp, channel_id=channel, author_id=user, text=SOURCE)
     )

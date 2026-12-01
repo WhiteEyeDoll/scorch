@@ -5,16 +5,25 @@ goes to stdout, once. JSON mode prints one document and nothing else. The
 exact layouts are in test_snapshots.
 """
 
+import errno
+import io
+
 import pytest
+import typer
 from rich.text import Text
 
+from scorch.cli import console
+from scorch.cli.failures import report_error
 from scorch.cli.main import app
 from scorch.errors import ProviderError
 from scorch.providers.models import Channel
 from tests.support.cli_cleanup import (
     CONFIG_PATH,
     CREATED_AT,
+    CommandSubject,
     Served,
+    apply_change,
+    every_command,
     merge_workspace_settings,
 )
 from tests.support.cli_harness import Terminal, json_output
@@ -209,3 +218,57 @@ def test_the_module_entry_point_prints_help(github_actions):
     plain_help = Text.from_ansi(result.stdout).plain
     assert "messages" in plain_help
     assert "--provider" in plain_help
+
+
+def _unprintable(*args: object, **kwargs: object) -> None:
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+@every_command
+@pytest.mark.parametrize("output_format", ["table", "json"])
+def test_a_report_that_cannot_be_printed_leaves_its_counts_on_stderr(
+    *, workspace_cli, served: Served, provider, command: CommandSubject, output_format
+):
+    items = command.stock_keys(provider, "K1", "K2", "K3")
+    provider.replies[command.change_of(items[2])] = ProviderError(
+        "denied", outcome="refused"
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("scorch.cli.commands.cleanup.flow.emit", _unprintable)
+        result = apply_change(workspace_cli, command, output_format=output_format)
+    assert result.exit_code == 1, result.output
+    assert result.stdout == ""
+    # The counts are exact, not "unknown": only the output failed.
+    assert "output_failed" in result.stderr
+    assert f"{command.done_label} 2" in result.stderr
+    assert "Failed 1" in result.stderr
+    assert "unknown" not in result.stderr
+
+
+@pytest.mark.parametrize("output_format", ["table", "json"])
+def test_an_error_that_cannot_be_printed_still_exits_with_its_status(
+    capsys, output_format
+):
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("scorch.cli.failures.emit_json", _unprintable)
+        patch.setattr(
+            "scorch.cli.console.error_console.print", _unprintable, raising=True
+        )
+        with pytest.raises(typer.Exit) as caught:
+            report_error(output_format, "invalid_dates", "No dates.")
+    assert caught.value.exit_code == 2
+
+
+class _ClosedPipe(io.StringIO):
+    def write(self, text: str) -> int:
+        raise BrokenPipeError
+
+    def flush(self) -> None:
+        raise BrokenPipeError
+
+
+def test_a_closed_pipe_is_an_os_error_not_a_silent_exit():
+    # Rich's default exits at once; the counts must still get their chance.
+    closed = type(console.console)(file=_ClosedPipe())
+    with pytest.raises(BrokenPipeError):
+        closed.print("report")

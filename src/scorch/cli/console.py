@@ -11,11 +11,29 @@ from io import TextIOWrapper
 import typer
 from rich.console import Console
 
+
 # The two consoles every command writes to: results on standard output,
 # everything said on the way on standard error. Modules look them up here
 # when they print, so one replacement redirects all output.
-console = Console()
-error_console = Console(stderr=True, markup=False, highlight=False)
+class _Console(Console):
+    """A Rich console that reports a closed pipe as the ``OSError`` it is.
+
+    Rich's default exits at once and silently; the caller may still have
+    something to say on the other stream, such as a run's counts.
+    """
+
+    def on_broken_pipe(self) -> None:
+        self.quiet = True
+        if self.file is sys.stdout:
+            # As Rich does: nothing more reaches the closed pipe, so Python's
+            # final flush cannot fail on it.
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+        raise BrokenPipeError
+
+
+console = _Console()
+error_console = _Console(stderr=True, markup=False, highlight=False)
 
 
 @contextmanager

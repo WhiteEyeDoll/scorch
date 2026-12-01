@@ -120,7 +120,17 @@ def _notes(report: CleanupReport, subject: Subject) -> list[str]:
     """What the plan leaves out or cannot check, one note per line."""
     # Every note is escaped when printed.
     notes = [renamed_note(entry) for entry in report.renamed]
-    if report.unpinned:
+    if report.unpinned_references:
+        notes.append(
+            f"Looked up by name, not pinned: {', '.join(report.unpinned_references)} "
+            "(saved after scorch pin ran; run it again)"
+        )
+    if report.typed_references:
+        notes.append(
+            "--include entries are looked up as written, not pinned: "
+            f"{', '.join(report.typed_references)}"
+        )
+    if report.unpinned and not (report.unpinned_references or report.typed_references):
         notes.append(
             "No pins are saved for this workspace; channel names were looked up as "
             "written (run scorch pin)"

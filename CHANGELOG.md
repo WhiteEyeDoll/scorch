@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.2 (Surtsey), unreleased
+
+- Reactions: the progress line counts the pages of your reaction list while Scorch reads it, and the messages a scan of channel history has read, so a long reaction discovery no longer shows only rate-limit waits. A scan no longer counts channels.
+- Library: `DiscoveryProgress` has a new unit, `messages`, which a scan of channel history counts, with no `total`.
+
 ## v0.1.1 (Surtsey), 2026-12-01
 
 Fixes for large and long-lived workspaces ([#4](https://github.com/WhiteEyeDoll/scorch/issues/4)).

@@ -470,7 +470,7 @@ class LiveNotes:
     """Live status for long-running discovery choices; other notes land on the plan.
 
     One instance serves one discovery: a reaction scan is announced once, and
-    the progress line then counts its channels.
+    the progress line then counts the messages it reads.
     """
 
     def __init__(self, console: Console) -> None:

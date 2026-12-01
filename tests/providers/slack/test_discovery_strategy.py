@@ -266,9 +266,25 @@ async def test_each_channel_is_listed_when_the_users_files_take_more_pages():
     assert progress == channels_done(2)
 
 
-async def test_a_reaction_scan_reports_each_channel():
+async def test_a_reaction_scan_counts_the_messages_it_reads_across_channels():
     client = mock_client()
-    client.conversations_history.return_value = history_response([])
+    client.conversations_history.side_effect = history_by_channel(
+        {
+            "C123": [
+                history_row(FIRST, reply_count=2, thread_ts=FIRST),
+                history_row(SECOND),
+            ],
+            "C456": [history_row(THIRD)],
+        }
+    )
+    # The replies repeat the thread's first message, which is not counted twice.
+    client.conversations_replies.return_value = history_response(
+        [
+            history_row(FIRST, reply_count=2, thread_ts=FIRST),
+            history_row("1700000004.000000", thread_ts=FIRST),
+            history_row("1700000005.000000", thread_ts=FIRST),
+        ]
+    )
     progress: list[DiscoveryProgress] = []
     with observe_discovery_progress(progress.append):
         found = await list_reactions(
@@ -279,7 +295,9 @@ async def test_a_reaction_scan_reports_each_channel():
             scan=True,
         )
     assert found == []
-    assert progress == channels_done(2, "scan")
+    assert progress == [
+        DiscoveryProgress(step="scan", unit="messages", done=done) for done in (2, 4, 5)
+    ]
 
 
 async def test_channels_and_orphans_share_one_listing_of_the_users_files():

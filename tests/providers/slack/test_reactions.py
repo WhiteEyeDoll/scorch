@@ -5,7 +5,11 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from scorch.errors import ProviderError
-from scorch.providers.events import observe_discovery_notes
+from scorch.providers.events import (
+    DiscoveryProgress,
+    observe_discovery_notes,
+    observe_discovery_progress,
+)
 from scorch.providers.models import (
     DateHints,
     Reaction,
@@ -104,7 +108,11 @@ async def test_index_is_read_once_per_discovery_and_filtered_to_channels_and_use
         ),
     ]
     notes = []
-    with observe_discovery_notes(lambda note: notes.append(note.kind)):
+    progress: list[DiscoveryProgress] = []
+    with (
+        observe_discovery_notes(lambda note: notes.append(note.kind)),
+        observe_discovery_progress(progress.append),
+    ):
         found = await list_reactions(
             client,
             "U123",
@@ -121,6 +129,10 @@ async def test_index_is_read_once_per_discovery_and_filtered_to_channels_and_use
         expected(SECOND, "fire", channel="C777"),
     ]
     assert notes == []
+    # The index never says how many pages it has.
+    assert progress == [
+        DiscoveryProgress(step="search", unit="pages", done=done) for done in (1, 2)
+    ]
     # Two pages of one index read serve both channels.
     assert client.reactions_list.await_count == 2
     first, second = client.reactions_list.await_args_list

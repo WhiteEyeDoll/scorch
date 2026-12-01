@@ -7,7 +7,7 @@ window, where each message carries its reactions inline. Either way one
 discovery reads the platform afresh; nothing is cached across discoveries.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -21,7 +21,12 @@ from pydantic import (
 from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
-from scorch.providers.events import DiscoveryNote, notify_discovery_note
+from scorch.providers.events import (
+    DiscoveryNote,
+    DiscoveryProgress,
+    notify_discovery_note,
+    notify_discovery_progress,
+)
 from scorch.providers.models import (
     NO_HINTS,
     DateHints,
@@ -38,7 +43,6 @@ from scorch.providers.slack.pages import (
     CURSOR_PAGE_SIZE,
     CursorPage,
     cursor_pages,
-    per_channel,
 )
 from scorch.providers.slack.payloads import (
     Array,
@@ -248,10 +252,17 @@ async def _index(
         )
 
     index: list[_IndexedMessage] = []
+    pages = 0
     try:
         async for listed in cursor_pages(page):
             index.extend(
                 item for item in listed.items if isinstance(item, _IndexedMessage)
+            )
+            pages += 1
+            # The index covers every channel at once and never says how many
+            # pages it has.
+            notify_discovery_progress(
+                DiscoveryProgress(step="search", unit="pages", done=pages)
             )
     except ProviderError as error:
         # Browser-session tokens may not read the index; discovery scans instead.
@@ -267,7 +278,11 @@ async def _scan(
     conversation: Conversation,
     *,
     hints: DateHints,
+    on_read: Callable[[int], None],
 ) -> list[Reaction]:
+    """Own reactions in ``conversation``'s history and threads within the
+    limits; ``on_read`` receives how many messages each page held once they
+    are checked, a thread's replies without its first message."""
     wide = widened(hints)
     found: list[Reaction] = []
     limited = False
@@ -302,8 +317,10 @@ async def _scan(
                 purpose="reaction scanning",
             ):
                 limited = limited or reply_page.is_limited
+                replies = 0
                 for reply in reply_page.messages:
                     if essentials(reply).ts != row.ts:
+                        replies += 1
                         found.extend(
                             await _reactions_on(
                                 client,
@@ -312,6 +329,8 @@ async def _scan(
                                 channel_id=conversation.id,
                             )
                         )
+                on_read(replies)
+        on_read(len(page.messages))
     if limited:
         notify_discovery_note(
             DiscoveryNote(kind="history_limited", channel_id=conversation.id)
@@ -337,13 +356,26 @@ async def list_reactions(
         if hints == NO_HINTS:
             raise adapter_error("reaction_scan_needs_dates")
 
-        async def scan_channel(conversation: Conversation) -> list[Reaction]:
+        # A scan reads everyone's messages, so one busy channel can take long:
+        # the progress counts the messages read across every channel.
+        read = 0
+
+        def count(messages: int) -> None:
+            nonlocal read
+            read += messages
+            notify_discovery_progress(
+                DiscoveryProgress(step="scan", unit="messages", done=read)
+            )
+
+        scanned: list[Reaction] = []
+        for conversation in conversations:
             notify_discovery_note(
                 DiscoveryNote(kind="reaction_scan", channel_id=conversation.id)
             )
-            return await _scan(client, user_id, conversation, hints=hints)
-
-        return await per_channel(conversations, "scan", scan_channel)
+            scanned.extend(
+                await _scan(client, user_id, conversation, hints=hints, on_read=count)
+            )
+        return scanned
     found: list[Reaction] = []
     for conversation in conversations:
         for item in index:

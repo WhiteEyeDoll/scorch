@@ -60,8 +60,9 @@ class RateLimitWait(Record):
 # can find the items.
 type DiscoveryStep = Literal["channels", "search", "confirm", "scan"]
 # What it counts: the pages of one listing or search that covers every
-# selected channel at once, channels, or candidates.
-type DiscoveryUnit = Literal["pages", "channels", "candidates"]
+# selected channel at once, channels, candidates, or the messages a scan has
+# read.
+type DiscoveryUnit = Literal["pages", "channels", "candidates", "messages"]
 
 
 class DiscoveryProgress(Record):

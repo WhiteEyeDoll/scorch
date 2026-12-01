@@ -288,7 +288,6 @@ async def list_files(
         return [file for file in every if wanted(file)]
     return await per_channel(
         conversations,
-        "search",
         lambda conversation: _list(
             client, user_id, channel_id=conversation.id, hints=hints
         ),

@@ -277,6 +277,12 @@ RESOLUTION_FAILURES = [
         "oauth_callback_unavailable",
         "then run 'scorch auth' again.",
     ),
+    (
+        ProviderError("oauth_callback_timeout", meaning="callback_not_received"),
+        "authentication_failed",
+        "oauth_callback_timeout",
+        "run 'scorch auth --no-browser' and paste the address instead.",
+    ),
 ]
 
 

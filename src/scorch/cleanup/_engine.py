@@ -33,7 +33,12 @@ from scorch.cleanup._execution import (
     execute,
     first_step,
 )
-from scorch.cleanup._validation import DiscoveryArguments, revalidated
+from scorch.cleanup._validation import (
+    DiscoveryArguments,
+    provided,
+    provided_all,
+    revalidated,
+)
 from scorch.cleanup.models import (
     CleanupProgress,
     CleanupResult,
@@ -139,6 +144,8 @@ class SubjectRules[Item: (Message, File, Reaction), PlanT: Plan](Record):
 
     noun: ItemNoun
     name: SubjectName
+    # The record a provider lists; each listed item is rebuilt as one.
+    item: type[Item]
     plan: type[PlanT]
     items: Callable[[PlanT], tuple[Item, ...]]
     # Identifies an item: every listed version of one item has the same key,
@@ -313,7 +320,7 @@ class Cleanup[Item: (Message, File, Reaction), PlanT: Plan](ABC):
         scope = await self._scope(arguments)
         notes = DiscoveryNotes(on_note)
         with observe_discovery_notes(notes) if rules.collects_notes else nullcontext():
-            listed = await listing(scope)
+            listed = provided_all(await listing(scope), rules.item, noun=rules.noun)
         plan = draft(
             provider=scope.provider,
             identity=scope.identity,
@@ -336,16 +343,21 @@ class Cleanup[Item: (Message, File, Reaction), PlanT: Plan](ABC):
         limitations = self._declared()
         channels: tuple[Channel, ...] = ()
         if arguments.include:
-            resolved = await self.provider.resolve_channels(
-                list(arguments.include), exclude=list(arguments.exclude)
+            channels = provided_all(
+                await self.provider.resolve_channels(
+                    list(arguments.include), exclude=list(arguments.exclude)
+                ),
+                Channel,
+                noun="channel",
             )
-            if not resolved:
+            if not channels:
                 raise ChatError("None of the included channels could be resolved.")
-            channels = tuple(resolved)
         return Scope(
             provider=provider,
             channels=channels,
-            identity=await self.provider.get_identity(),
+            identity=provided(
+                await self.provider.get_identity(), Identity, noun="identity"
+            ),
             limitations=limitations,
         )
 
@@ -372,8 +384,11 @@ class Cleanup[Item: (Message, File, Reaction), PlanT: Plan](ABC):
                 f"{rules.label.capitalize()} contains ineligible {rules.noun}s."
             )
         first = first_step(self.provider, self._changes(snapshot))
-        identity = await self.provider.get_identity()
-        if not identity.same_account(snapshot.identity):
+        identity = provided(
+            await self.provider.get_identity(), Identity, noun="identity"
+        )
+        # Asked of the plan's own rebuilt identity, never of the provider's.
+        if not snapshot.identity.same_account(identity):
             raise PlanIdentityError(
                 f"{rules.label.capitalize()} belongs to a different user or workspace."
             )

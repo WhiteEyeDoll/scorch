@@ -7,11 +7,14 @@ subject's own discovery rules stay in its module.
 """
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
-from scorch.cleanup import CleanupCancelledError, TimeBounds
+from scorch.cleanup import CleanupCancelledError, PlanIdentityError, TimeBounds
 from scorch.errors import ChatError, ProviderError
+from scorch.providers.models import Identity
 from tests.support.items import GENERAL, ME, RANDOM
 from tests.support.providers import ALL_CAPABILITIES, FakeProvider, other_parameters
 from tests.support.subjects import SUBJECTS, by_name, changes, planned, subjects
@@ -186,3 +189,58 @@ async def test_a_provider_without_a_valid_name_is_refused_privately(
         await (engine.discover(["C1"]) if step == "discover" else engine.apply(plan))
     assert "PRIVATE_DETAIL" not in str(caught.value)
     assert provider.log == []
+
+
+class AgreeableIdentity(Identity):
+    """An identity that claims to be every account."""
+
+    def same_account(self, other: Identity) -> bool:
+        del other
+        return True
+
+
+@subjects
+async def test_an_identity_cannot_vouch_for_itself_before_a_change(subject):
+    provider, plan = await planned(subject, [1])
+    provider.identity = AgreeableIdentity(user_id="U-other", workspace_id="T-other")
+    with pytest.raises(PlanIdentityError):
+        await subject.engine(provider).apply(plan)
+    assert provider.changes == []
+
+
+def _look_alike(record):
+    """An object with ``record``'s fields that is not the provider's record."""
+    return SimpleNamespace(**dict(record))
+
+
+MALFORMED = {
+    "identity-none": ("identity", lambda subject: None),
+    "identity-look-alike": ("identity", lambda subject: _look_alike(ME)),
+    "channel-look-alike": ("channels", lambda subject: [_look_alike(GENERAL)]),
+    "item-look-alike": (
+        "items",
+        lambda subject: [_look_alike(subject.item(1, ME.user_id))],
+    ),
+}
+
+
+@pytest.mark.parametrize(("answer", "value"), MALFORMED.values(), ids=MALFORMED)
+@subjects
+async def test_a_malformed_provider_answer_is_refused_before_it_is_used(
+    subject, answer, value
+):
+    provider = subject.provider([1])
+    target = subject.items_field if answer == "items" else answer
+    setattr(provider, target, value(subject))
+    with pytest.raises(ChatError, match=r"^The provider returned an invalid"):
+        await subject.engine(provider).discover(["C1"])
+
+
+@subjects
+async def test_a_malformed_identity_is_refused_before_a_change(subject):
+    provider, plan = await planned(subject, [1])
+    # A provider may return anything past the type checker.
+    provider.identity = cast("Identity", None)
+    with pytest.raises(ChatError, match=r"^The provider returned an invalid identity"):
+        await subject.engine(provider).apply(plan)
+    assert provider.changes == []

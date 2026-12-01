@@ -50,7 +50,9 @@ Before the first change, the engine refuses anything but its own plan type, rebu
 - the plan belongs to this provider, and states exactly the limitations the provider declares now for the plan's subject whose condition the plan meets (a `scanned` one only on a reaction plan that records a scan), so a copy that dropped one, or a provider whose declaration changed, cannot confirm a change without its warning;
 - every item is in a planned channel, by the planned user, eligible, and inside the limits, and no item appears twice; discovery and apply judge items with the same rules, so a plan holds exactly the items its own rules admit;
 - every operation the plan's action needs is declared and implemented through its interface, checked in the order the action uses them;
-- the signed-in user and workspace still match the plan.
+- the signed-in user and workspace still match the plan, compared by the plan's own rebuilt identity, never by the object the provider returns.
+
+Every answer a provider gives the engine, its identity, its resolved channels, and its listed items, is rebuilt as exactly the shared record, so an answer of another type is refused with a `ChatError` before it is used, and a subclass cannot bring behaviour of its own, such as an identity that claims every account.
 
 Capabilities must be a `frozenset` of `ProviderCapability` values, each read through `Choice` as the exact string Scorch defines; anything else makes the declaration invalid. The selected operations are looked up, checked to be callable as their protocols say (`conforms()`: a coroutine function accepting the protocol's parameters), and kept for the run. Anything missing or inconsistent fails with a sanitized error before the identity check, before progress, and even for an empty plan; a method without the declaration never counts.
 

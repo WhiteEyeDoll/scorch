@@ -23,7 +23,10 @@ from scorch.providers.slack.errors import adapter_error
 from scorch.providers.slack.validation import token_shaped
 from scorch.values import has_controls
 
-HEADER_LIMIT = 8192
+# A browser sends every cookie it holds for localhost with the callback, so
+# the header may be far larger than the redirect; past this the connection is
+# closed unanswered, like any other unreadable request.
+HEADER_LIMIT = 64 * 1024
 MAX_CONNECTIONS = 16
 _BODY = b"Return to the application to continue.\n"
 
@@ -118,7 +121,7 @@ class _Answer(Record):
 def _callback_result(request: bytes, *, path: str, host: str, state: str) -> _Answer:
     """Parse a single bounded HTTP header; invalid traffic cannot finish OAuth."""
     try:
-        if len(request) > HEADER_LIMIT or not request.endswith(b"\r\n\r\n"):
+        if not request.endswith(b"\r\n\r\n"):
             return _Answer(status=400)
         lines = request[:-4].decode("ascii").split("\r\n")
         method, target, version = lines[0].split(" ")
@@ -222,10 +225,12 @@ class CallbackListener:
                 answer = _callback_result(
                     request, path=self.path, host=self.host, state=self._state
                 )
-                writer.write(_response(answer.status))
-                await writer.drain()
+                # Accepted before answering: a browser that closes the
+                # connection early has still delivered the redirect.
                 if answer.redirect is not None and not self.result.done():
                     self.result.set_result(answer.redirect)
+                writer.write(_response(answer.status))
+                await writer.drain()
         except (
             OSError,
             ValueError,

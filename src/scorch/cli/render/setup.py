@@ -58,7 +58,8 @@ def _shown_path(path: Path) -> str:
     """A local path, with the home directory shortened to ~."""
     try:
         return "~/" + str(path.relative_to(Path.home()))
-    except ValueError:
+    # ValueError: outside the home directory; RuntimeError: there is none.
+    except ValueError, RuntimeError:
         return str(path)
 
 

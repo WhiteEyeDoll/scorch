@@ -4,6 +4,14 @@
 
 - Reactions: the progress line counts the pages of your reaction list while Scorch reads it, and the messages a scan of channel history has read, so a long reaction discovery no longer shows only rate-limit waits. A scan no longer counts channels.
 - Library: `DiscoveryProgress` has a new unit, `messages`, which a scan of channel history counts, with no `total`.
+- Slack: a reaction scan no longer stops with `invalid_message` on someone else's message whose text Slack sends in an unexpected form; only messages you reacted to need readable text.
+- Slack: an HTTP 429 whose body cannot be read is reported as `ratelimited`, a refusal that changed nothing, instead of `invalid_response` with an unknown outcome.
+- Slack sign-in: a browser with many cookies for `localhost` no longer makes the sign-in time out, because the local listener now reads requests of up to 64 KiB instead of 8 KiB. A redirect is accepted even when the browser closes the connection before the answer.
+- Slack sign-in: when the browser's redirect never reaches Scorch, the error code is now `oauth_callback_timeout` (it was `oauth_authorization_timeout`), and the message suggests `auth --no-browser`. `oauth_authorization_timeout` now means only a pasted address that came too late.
+- `config --credential-store` reads `pins.yaml` before it moves any credentials, so an unreadable pins file no longer leaves the credentials moved while the command reports a failure.
+- An account without a home directory gets an `invalid_configuration` error naming `--config-dir` instead of a traceback, and `config --show` prints the directory in full there. `--version` prints `scorch (version unknown)` when Scorch runs from a source tree that was never installed.
+- The date options' help says what they date: `reactions --older-than` dates the message you reacted to, not the reaction.
+- Library: the engine rebuilds every provider answer (the identity, the resolved channels, and the listed items) as the shared record, and refuses one of another type with a `ChatError` instead of a raw error. Before the first change, it compares the account through the plan's own identity, so an `Identity` subclass cannot vouch for itself. `FailureMeaning` has a new value, `callback_not_received`.
 
 ## v0.1.1 (Surtsey), 2026-12-01
 

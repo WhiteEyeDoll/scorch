@@ -227,15 +227,6 @@ def _commit(
         include=edits.include,
         exclude=edits.exclude,
     )
-    warning = (
-        None
-        if edits.credential_store is None
-        else _move_credentials(invocation.config_dir, selection, edits.credential_store)
-    )
-    # Read before config.yaml changes: an unreadable or exposed credentials
-    # or pins file must stop the command, not surface after the save.
-    store = store_of(invocation.config_dir, selection)
-    load_pins(invocation.config_dir, selection)
     # Only an explicit config --timeout is saved; the root --timeout is for
     # one run, and no prompt asks, so the default stays out of the file.
     saved = upsert_workspace(
@@ -245,6 +236,17 @@ def _commit(
         settings=settings,
         timeout=edits.timeout,
     )
+    # Read before anything is written: an unreadable or exposed pins file
+    # must stop the command before credentials move or config.yaml changes.
+    load_pins(invocation.config_dir, selection)
+    warning = (
+        None
+        if edits.credential_store is None
+        else _move_credentials(invocation.config_dir, selection, edits.credential_store)
+    )
+    # Read before config.yaml changes, so an unreadable or exposed credentials
+    # file stops the command instead of surfacing after the save.
+    store = store_of(invocation.config_dir, selection)
     # A run that changes nothing leaves the file as it is, comments and all.
     if saved != latest:
         save_config(path, saved)
@@ -405,12 +407,14 @@ def config(  # noqa: PLR0913 - Typer declares one parameter per option.
     )
     if show and list_saved:
         report_error(
-            invocation, "invalid_options", "--show and --list cannot be combined."
+            invocation.output_format,
+            "invalid_options",
+            "--show and --list cannot be combined.",
         )
     if show or list_saved:
         if changing:
             report_error(
-                invocation,
+                invocation.output_format,
                 "invalid_options",
                 f"{'--show' if show else '--list'} cannot be combined with options "
                 "that change the configuration.",

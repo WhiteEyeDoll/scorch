@@ -113,6 +113,7 @@ _SCANNED: frozenset[LimitationCondition] = frozenset({"always", "scanned"})
 _REACTIONS = SubjectRules[Reaction, ReactionPlan](
     noun="reaction",
     name="reactions",
+    item=Reaction,
     plan=ReactionPlan,
     items=lambda plan: plan.reactions,
     key=_key,

@@ -1,6 +1,6 @@
 """``--version`` answers from package metadata and the release name, nothing else."""
 
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 
 import pytest
 
@@ -19,3 +19,16 @@ def test_version_is_offline_and_needs_no_configuration(
     assert result.stdout == f"{describe(version('scorch'))}\n"
     assert result.stderr == ""
     assert not absent.exists()
+
+
+def test_version_of_an_uninstalled_source_tree_says_it_is_unknown(
+    tmp_path, monkeypatch
+):
+    def uninstalled(name: str) -> str:
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr("scorch.cli.main.installed_version", uninstalled)
+    cli = ConfigDirCli(monkeypatch, config_dir=tmp_path)
+    result = cli.invoke(["--version"])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "scorch (version unknown)\n"

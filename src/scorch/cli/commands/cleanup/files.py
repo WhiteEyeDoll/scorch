@@ -1,5 +1,6 @@
 """Preview and delete the user's own uploaded files, by channel scope or orphaned."""
 
+from datetime import datetime
 from typing import Annotated
 
 import typer
@@ -8,17 +9,17 @@ from scorch.cli.commands.cleanup.flow import run_cleanup_command
 from scorch.cli.commands.cleanup.request import cleanup_options
 from scorch.cli.commands.options import (
     CONFIRMED,
-    After,
-    Before,
     ExtraExclusions,
     Inclusions,
-    OlderThan,
     SkipConfirmation,
     cap_option,
+    date_option,
+    older_than_option,
     verbose_option,
 )
 from scorch.cli.failures import report_error
 from scorch.cli.invocation import CliOptions
+from scorch.cli.parsers import Duration
 from scorch.cli.subjects import FILES
 from scorch.providers.models import FileScope
 
@@ -48,9 +49,9 @@ def files(  # noqa: PLR0913 - Typer declares one parameter per option.
             ),
         ),
     ] = False,
-    before: Before = None,
-    after: After = None,
-    older_than: OlderThan = None,
+    before: Annotated[datetime | None, date_option(FILES, "before")] = None,
+    after: Annotated[datetime | None, date_option(FILES, "after")] = None,
+    older_than: Annotated[Duration | None, older_than_option(FILES)] = None,
     delete: Annotated[
         bool,
         typer.Option(
@@ -66,21 +67,21 @@ def files(  # noqa: PLR0913 - Typer declares one parameter per option.
     invocation: CliOptions = ctx.obj
     if orphaned and with_orphaned:
         report_error(
-            invocation,
+            invocation.output_format,
             "invalid_options",
             "--orphaned selects only share-less files and --with-orphaned adds them "
             "to the chosen channels' files; choose one.",
         )
     if orphaned and include is not None:
         report_error(
-            invocation,
+            invocation.output_format,
             "invalid_options",
             "--orphaned selects share-less files and cannot be combined with "
             "--include.",
         )
     if orphaned and exclude is not None:
         report_error(
-            invocation,
+            invocation.output_format,
             "invalid_options",
             "--orphaned selects files that are shared nowhere, so --exclude "
             "cannot protect anything; leave it out.",

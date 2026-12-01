@@ -86,6 +86,8 @@ async def test_real_sdk_file_deletion_sends_the_id_once_and_reads_the_outcome(
         ({"ok": False, "error": "invalid_auth"}, 200, "invalid_auth", True),
         ({"ok": False, "error": "internal_error"}, 500, "http_error", True),
         ({"ok": True, "private": "detail"}, 302, "slack_redirect_rejected", True),
+        # A 429 changed nothing whatever its body; the SDK cannot parse this one.
+        (BODY, 429, "ratelimited", True),
     ],
 )
 async def test_real_sdk_file_deletion_failures_stop_or_continue_without_replay(
@@ -97,6 +99,10 @@ async def test_real_sdk_file_deletion_failures_stop_or_continue_without_replay(
         paths.append(request.path)
         if request.path == "/api/files.info":
             return web.json_response(UNCHANGED)
+        if isinstance(body, str):
+            return web.Response(
+                text=body, status=status, content_type="application/json"
+            )
         headers = {"Location": "/api/elsewhere"} if status == 302 else {}
         return web.json_response(body, status=status, headers=headers)
 

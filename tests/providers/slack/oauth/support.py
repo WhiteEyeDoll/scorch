@@ -10,6 +10,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.providers.sign_in import Grant
 from scorch.providers.slack import oauth, oauth_tokens
+from scorch.providers.slack.oauth_callback import HEADER_LIMIT
 from tests.support.secrets import AUTHORIZATION_CODE, CLIENT_SECRET, COOKIE, TOKEN
 from tests.support.slack import IDENTITY, SCOPE, oauth_access_body, sdk_response
 
@@ -221,6 +222,6 @@ def invalid_requests(flow):
         flow.request(f"state={state}&code={AUTHORIZATION_CODE}&" + "x=y&" * 40 + "z=w"),
         b"invalid request\r\n\r\n",
         b"GET / HTTP/1.1\r\n",  # EOF before a complete header
-        flow.request(extra=b"X-Huge: " + b"x" * 9000 + b"\r\n"),
+        flow.request(extra=b"X-Huge: " + b"x" * (HEADER_LIMIT + 1) + b"\r\n"),
         flow.request(),
     ]

@@ -504,7 +504,9 @@ def _check_flags(
     for conflicting, flags in conflicts:
         if conflicting:
             report_error(
-                invocation, "invalid_options", f"{flags} cannot be used together."
+                invocation.output_format,
+                "invalid_options",
+                f"{flags} cannot be used together.",
             )
 
 
@@ -561,7 +563,7 @@ def auth(
         return
     if invocation.output_format == "json":
         report_error(
-            invocation,
+            invocation.output_format,
             "interactive_auth_required",
             "JSON authentication requires --check; use --output-format table "
             "in an interactive terminal to enter credentials or open a browser.",

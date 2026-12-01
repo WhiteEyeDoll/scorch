@@ -1,5 +1,6 @@
 """Preview and remove the user's own emoji reactions within the channel scope."""
 
+from datetime import datetime
 from typing import Annotated
 
 import typer
@@ -8,16 +9,16 @@ from scorch.cli.commands.cleanup.flow import run_cleanup_command
 from scorch.cli.commands.cleanup.request import cleanup_options
 from scorch.cli.commands.options import (
     CONFIRMED,
-    After,
-    Before,
     ExtraExclusions,
     Inclusions,
-    OlderThan,
     SkipConfirmation,
     cap_option,
+    date_option,
+    older_than_option,
     verbose_option,
 )
 from scorch.cli.invocation import CliOptions
+from scorch.cli.parsers import Duration
 from scorch.cli.subjects import REACTIONS
 
 
@@ -36,9 +37,9 @@ def reactions(  # noqa: PLR0913 - Typer declares one parameter per option.
             ),
         ),
     ] = False,
-    before: Before = None,
-    after: After = None,
-    older_than: OlderThan = None,
+    before: Annotated[datetime | None, date_option(REACTIONS, "before")] = None,
+    after: Annotated[datetime | None, date_option(REACTIONS, "after")] = None,
+    older_than: Annotated[Duration | None, older_than_option(REACTIONS)] = None,
     remove: Annotated[
         bool,
         typer.Option(

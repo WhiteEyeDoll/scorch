@@ -1,5 +1,6 @@
 """Preview, delete, or redact the user's own messages in the selected channels."""
 
+from datetime import datetime
 from typing import Annotated
 
 import typer
@@ -9,17 +10,17 @@ from scorch.cli.commands.cleanup.flow import run_cleanup_command
 from scorch.cli.commands.cleanup.request import cleanup_options
 from scorch.cli.commands.options import (
     CONFIRMED,
-    After,
-    Before,
     ExtraExclusions,
     Inclusions,
-    OlderThan,
     SkipConfirmation,
     cap_option,
+    date_option,
+    older_than_option,
     verbose_option,
 )
 from scorch.cli.failures import report_error
 from scorch.cli.invocation import CliOptions
+from scorch.cli.parsers import Duration
 from scorch.cli.subjects import MESSAGES
 
 
@@ -47,7 +48,7 @@ def _action(
             "--delete or --redact-on-failure."
         )
     if message is not None:
-        report_error(invocation, "invalid_options", message)
+        report_error(invocation.output_format, "invalid_options", message)
     if delete_on_failure:
         return "redact_or_delete"
     if redact:
@@ -60,9 +61,9 @@ def messages(  # noqa: PLR0913 - Typer declares one parameter per option.
     *,
     include: Inclusions = None,
     exclude: ExtraExclusions = None,
-    before: Before = None,
-    after: After = None,
-    older_than: OlderThan = None,
+    before: Annotated[datetime | None, date_option(MESSAGES, "before")] = None,
+    after: Annotated[datetime | None, date_option(MESSAGES, "after")] = None,
+    older_than: Annotated[Duration | None, older_than_option(MESSAGES)] = None,
     delete: Annotated[
         bool,
         typer.Option(

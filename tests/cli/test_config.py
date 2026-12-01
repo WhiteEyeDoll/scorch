@@ -442,17 +442,20 @@ def test_config_credential_store_moves_saved_credentials_locally(
 
 
 @pytest.mark.parametrize(
-    ("channels", "edit"),
+    ("channels", "edit", "pins"),
     [
-        (None, ["--remove-include", "not-saved"]),
-        ([], []),
+        (None, ["--remove-include", "not-saved"], None),
+        ([], [], None),
+        (None, [], "version: 1\nworkspaces: [\n"),
     ],
-    ids=["unknown-removal", "no-inclusions"],
+    ids=["unknown-removal", "no-inclusions", "malformed-pins"],
 )
 def test_a_refused_edit_leaves_the_credential_store_untouched(
-    *, cli, served, fake_keychain, channels, edit
+    *, cli, served, fake_keychain, channels, edit, pins
 ):
     seed_workspace(cli.config_dir, include=channels)
+    if pins is not None:
+        (cli.config_dir / "pins.yaml").write_text(pins, encoding="utf-8")
     before = saved_files(cli.config_dir)
     result = cli.run(
         "config", "--credential-store", "keychain", *edit, output_format="json"

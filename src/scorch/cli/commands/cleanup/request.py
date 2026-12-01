@@ -124,7 +124,7 @@ def _end(invocation: CliOptions, dates: DateOptions) -> datetime | None:
         return dates.older_than.before(datetime.now(UTC))
     except OverflowError:
         report_error(
-            invocation,
+            invocation.output_format,
             "invalid_dates",
             "Older-than cutoff is outside the supported date range.",
         )
@@ -134,7 +134,7 @@ def time_bounds(invocation: CliOptions, dates: DateOptions) -> TimeBounds:
     """Check the date options together and fix the rolling cutoff once."""
     if dates.before is not None and dates.older_than is not None:
         report_error(
-            invocation,
+            invocation.output_format,
             "invalid_dates",
             "--before and --older-than are mutually exclusive.",
         )
@@ -146,7 +146,7 @@ def time_bounds(invocation: CliOptions, dates: DateOptions) -> TimeBounds:
         # defect, which the command's error boundary reports as one.
         if error.errors()[0]["type"] != "no_time_between":
             raise
-        report_error(invocation, "invalid_dates", _NO_TIME_BETWEEN)
+        report_error(invocation.output_format, "invalid_dates", _NO_TIME_BETWEEN)
 
 
 def require_confirmable(
@@ -164,7 +164,7 @@ def require_confirmable(
     ):
         flags = subject.words(options.action).flags
         report_error(
-            invocation,
+            invocation.output_format,
             "confirmation_required",
             f"{subject.label} cannot ask you to type DELETE in JSON mode or without "
             f"a terminal; review a preview, then use {flags} --no-confirm. No "

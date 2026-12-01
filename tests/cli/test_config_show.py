@@ -90,13 +90,17 @@ def test_show_never_creates_a_workspace(cli, served):
     assert not cli.config_dir.exists() or not any(cli.config_dir.iterdir())
 
 
-@pytest.mark.parametrize("inside_home", [True, False])
+@pytest.mark.parametrize("inside_home", [True, False, None])
 def test_show_names_the_directory_with_home_shortened(
-    *, cli, served, monkeypatch, tmp_path, inside_home
+    *, cli, served, monkeypatch, tmp_path, inside_home, request
 ):
     seed_workspace(cli.config_dir)
-    home = cli.config_dir.parent if inside_home else tmp_path / "elsewhere"
-    monkeypatch.setenv("HOME", str(home))
+    if inside_home is None:
+        # Without a home directory the whole path is shown.
+        request.getfixturevalue("homeless")
+    else:
+        home = cli.config_dir.parent if inside_home else tmp_path / "elsewhere"
+        monkeypatch.setenv("HOME", str(home))
     result = cli.run("config", "--show", output_format="table")
     assert result.exit_code == 0, result.output
     shown = f"~/{cli.config_dir.name}" if inside_home else str(cli.config_dir)

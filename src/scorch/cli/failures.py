@@ -21,7 +21,7 @@ from scorch.cli import console as consoles
 from scorch.cli.codes import EXIT_STATUS, CliError, ErrorCode
 from scorch.cli.console import escape_controls
 from scorch.cli.debug import trace_unexpected
-from scorch.cli.invocation import CliOptions
+from scorch.cli.invocation import CliOptions, OutputFormat
 from scorch.cli.output import emit_json
 from scorch.cli.reports import CodedMessage, ErrorDocument
 from scorch.cli.wording import SIGN_IN_AGAIN, sentence
@@ -92,6 +92,14 @@ _ADVICE: Mapping[FailureMeaning, _Advice] = MappingProxyType(
             hint=(
                 "Free the port, or register another localhost redirect URI in the "
                 "app, then run 'scorch auth' again."
+            ),
+        ),
+        "callback_not_received": _Advice(
+            code="authentication_failed",
+            hint=(
+                "Run 'scorch auth' again. If the browser showed an error after you "
+                "approved, run 'scorch auth --no-browser' and paste the address "
+                "instead."
             ),
         ),
         "dates_required": _Advice(
@@ -217,7 +225,7 @@ def trace_if_unexpected(error: BaseException) -> None:
 
 
 def report_error(
-    invocation: CliOptions,
+    output_format: OutputFormat,
     code: ErrorCode,
     message: str,
     *,
@@ -228,14 +236,18 @@ def report_error(
     ``provider_code`` is the provider's own error code, for JSON readers.
     """
     report_failure(
-        invocation,
+        output_format,
         Failure(code=code, message=message, provider_code=provider_code),
     )
 
 
-def report_failure(invocation: CliOptions, failure: Failure) -> NoReturn:
-    """Print ``failure`` and exit with its code's status."""
-    if invocation.output_format == "json":
+def report_failure(output_format: OutputFormat, failure: Failure) -> NoReturn:
+    """Print ``failure`` and exit with its code's status.
+
+    Only the output format is needed, so a failure is reported even before the
+    invocation's options could be resolved.
+    """
+    if output_format == "json":
         emit_json(ErrorDocument(error=failure))
     else:
         consoles.error_console.print(Text(escape_controls(failure.message)))
@@ -268,5 +280,6 @@ def guarded[T](
     except BaseException as error:  # noqa: BLE001
         trace_if_unexpected(error)
         report_failure(
-            invocation, failure_of(error, activity, changed_noun=changed_noun())
+            invocation.output_format,
+            failure_of(error, activity, changed_noun=changed_noun()),
         )

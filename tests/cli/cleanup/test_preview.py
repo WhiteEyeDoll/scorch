@@ -98,6 +98,20 @@ def test_help_documents_the_change_flag_and_its_confirmation(workspace_cli, comm
     assert "type DELETE" in unwrapped(plain)
 
 
+# What each command's date limits apply to: a reaction is dated by its message.
+DATED = {"messages": "messages", "files": "files", "reactions": "reactions on messages"}
+
+
+@every_command
+def test_date_help_names_what_the_limits_date(workspace_cli, command):
+    result = workspace_cli.invoke([command.name, "--help"])
+    plain = unwrapped(Text.from_ansi(result.stdout).plain)
+    dated = DATED[command.name]
+    assert f"Only {dated} older than this" in plain
+    assert f"Only {dated} from before this UTC date" in plain
+    assert f"Only {dated} from after this UTC date" in plain
+
+
 def test_messages_help_says_delete_and_redact_exclude_each_other(workspace_cli):
     result = workspace_cli.invoke(["messages", "--help"])
     assert result.exit_code == 0, result.output

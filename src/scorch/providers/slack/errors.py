@@ -187,6 +187,7 @@ type SlackOnlyCode = Literal[
     "message_metadata_unverified",
     "oauth_authorization_denied",
     "oauth_authorization_timeout",
+    "oauth_callback_timeout",
     "oauth_callback_unavailable",
     "oauth_identity_mismatch",
     "oauth_invalid_identity",
@@ -294,7 +295,10 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "message_not_changeable": "The message is not one Scorch may change",
         "missing_scope": "The Slack app lacks a permission this needs",
         "oauth_authorization_denied": "The browser sign-in was cancelled or denied",
-        "oauth_authorization_timeout": "The browser sign-in was not completed in time",
+        "oauth_authorization_timeout": "The sign-in was not completed in time",
+        "oauth_callback_timeout": (
+            "The browser sign-in did not return to this computer in time"
+        ),
         "oauth_callback_unavailable": (
             "The local sign-in callback port is busy; free it or register another "
             "localhost redirect URL"
@@ -450,6 +454,7 @@ _MEANINGS: Mapping[str, FailureMeaning] = MappingProxyType(
             "setup_required",
         ),
         "oauth_callback_unavailable": "callback_unavailable",
+        "oauth_callback_timeout": "callback_not_received",
         "reaction_scan_needs_dates": "dates_required",
         "channel_scopes_unverified": "app_sign_in_required",
         "channel_identity_mismatch": "other_account",

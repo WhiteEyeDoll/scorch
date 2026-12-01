@@ -311,7 +311,7 @@ async def _search_each(
             settled=_confirming(len(candidates)),
         )
 
-    return await per_channel(conversations, "search", search)
+    return await per_channel(conversations, search)
 
 
 async def _verified(

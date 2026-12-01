@@ -23,7 +23,6 @@ from scorch.errors import ChatError
 from scorch.models import Record
 from scorch.providers.events import (
     DiscoveryProgress,
-    DiscoveryStep,
     notify_discovery_progress,
 )
 from scorch.providers.slack.errors import AdapterCode, adapter_error
@@ -225,17 +224,16 @@ async def combined_listing[Listing](
 
 async def per_channel[Place, Item](
     channels: Sequence[Place],
-    step: DiscoveryStep,
     read: Callable[[Place], Awaitable[Iterable[Item]]],
 ) -> list[Item]:
     """What ``read`` finds in each channel, in order; each channel read is
-    reported as discovery progress of ``step``."""
+    reported as discovery progress of the search step."""
     found: list[Item] = []
     for done, channel in enumerate(channels, 1):
         found.extend(await read(channel))
         notify_discovery_progress(
             DiscoveryProgress(
-                step=step, unit="channels", done=done, total=len(channels)
+                step="search", unit="channels", done=done, total=len(channels)
             )
         )
     return found

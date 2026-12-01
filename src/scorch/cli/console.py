@@ -1,3 +1,4 @@
+import asyncio
 import os
 import signal
 import sys
@@ -124,23 +125,64 @@ def read_answer(label: str, *, default: str = "", secret: bool = False) -> str:
         )
 
 
+# What a service manager's stop and a closed terminal send. A run treats both
+# as Ctrl-C, so one that is stopped still reports what it changed.
+TERMINATIONS = tuple(
+    getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)
+)
+
+
+@contextmanager
+def terminations_cancel() -> Generator[None]:
+    """While inside, SIGTERM and SIGHUP cancel the current task, as asyncio's
+    runner does on Ctrl-C; outside a task they keep their default action.
+
+    A signal someone set to be ignored, as ``nohup`` does with SIGHUP, or
+    given a handler of their own, keeps it. Where the loop cannot handle
+    signals, such as outside the main thread, they keep their default action.
+    """
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    installed: list[signal.Signals] = []
+    for sent in TERMINATIONS:
+        if task is None or signal.getsignal(sent) != signal.SIG_DFL:
+            continue
+        try:
+            loop.add_signal_handler(sent, task.cancel)
+        except NotImplementedError, RuntimeError, ValueError:
+            continue
+        installed.append(sent)
+    try:
+        yield
+    finally:
+        for sent in installed:
+            loop.remove_signal_handler(sent)
+
+
 @contextmanager
 def _interruptible() -> Generator[None]:
-    """Let Ctrl-C interrupt a blocking prompt, even inside ``asyncio.run``.
+    """Let Ctrl-C, or a termination, interrupt a blocking prompt, even inside
+    ``asyncio.run``.
 
-    The runner's SIGINT handler only cancels the main task, which a thread
-    blocked in ``input()`` never notices: the first Ctrl-C would do nothing
-    visible until Enter. Python's default handler raises in the prompt instead.
+    The runner's SIGINT handler, and ``terminations_cancel``'s, only cancel
+    the main task, which a thread blocked in ``input()`` never notices: the
+    first Ctrl-C would do nothing visible until Enter, and a stop would wait
+    for an answer. Python's default handler raises in the prompt instead.
     """
     if threading.current_thread() is not threading.main_thread():
         yield
         return
-    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    previous = {
+        sent: signal.signal(sent, signal.default_int_handler)
+        for sent in (signal.SIGINT, *TERMINATIONS)
+        if sent == signal.SIGINT or signal.getsignal(sent) != signal.SIG_IGN
+    }
     try:
         yield
     finally:
-        if previous is not None:
-            signal.signal(signal.SIGINT, previous)
+        for sent, handler in previous.items():
+            if handler is not None:
+                signal.signal(sent, handler)
 
 
 def read_confirmation(label: str) -> str:

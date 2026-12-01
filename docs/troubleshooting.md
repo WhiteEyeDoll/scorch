@@ -67,7 +67,7 @@ The codes above mean the same for every provider; each provider's troubleshootin
 
 ## After a stopped run
 
-A run can stop in the middle: you pressed Ctrl-C, the network failed, the service refused a request, or a rate limit ran out. Scorch then prints what it knows and exits with status `1`.
+A run can stop in the middle: you pressed Ctrl-C, a service manager stopped it or the terminal closed (SIGTERM or SIGHUP, which Scorch handles like Ctrl-C), the network failed, the service refused a request, or a rate limit ran out. Scorch then prints what it knows and exits with status `1`.
 
 1. Read the result. `Deleted` (`Removed` for reactions), `Redacted`, `Already gone`, and `Failed` are counts of outcomes Scorch saw. Items it never reached are not listed as failed.
 2. Treat an uncertain failure as unknown. The result warns about requests with an unknown outcome, and Scorch never sends such a request again.

@@ -26,7 +26,7 @@ from scorch.cli import console as consoles
 from scorch.cli.codes import CliError
 from scorch.cli.commands.cleanup.prepare import PreparedRun
 from scorch.cli.commands.cleanup.request import RunRequest
-from scorch.cli.console import read_confirmation
+from scorch.cli.console import read_confirmation, terminations_cancel
 from scorch.cli.failures import (
     CANCELLATIONS,
     CONNECTION_CLOSE_FAILED,
@@ -335,6 +335,13 @@ async def run_cleanup[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
     await _settled(state, teardown_failed=teardown_failed)
 
 
+async def _terminable(operation: Coroutine[object, object, None]) -> None:
+    """``operation``, cancelled by SIGTERM or SIGHUP as by Ctrl-C, so a run
+    that is stopped keeps its known outcomes and reports them."""
+    with terminations_cancel():
+        await operation
+
+
 def run_captured(
     operation: Coroutine[object, object, None], state: RunState
 ) -> CleanupReport:
@@ -346,7 +353,7 @@ def run_captured(
     teardown failure. Anything else arriving here with outcomes recorded is.
     """
     try:
-        asyncio.run(operation)
+        asyncio.run(_terminable(operation))
     # Uncertain-outcome boundary, as in run_cleanup.
     except BaseException as error:
         recorded = state.recorded()

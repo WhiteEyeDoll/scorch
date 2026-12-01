@@ -372,7 +372,7 @@ Every preview and run of `messages`, `files`, and `reactions` prints one plan ob
 | `files`                                                | With `--verbose` only: each file's `id`, `created_at`, `file_type` and `size` (each left out when unknown), and `channel_ids`; never the file name                                       |
 | `reactions`                                            | With `--verbose` only: each reaction's `channel_id`, `message_id`, and `message_created_at`, the time of the reacted message; never the emoji or the message's text                      |
 | `result`                                               | After a change: the outcomes, see below                                                                                                                         |
-| `stopped`, `interrupted`                               | `stopped` is `true` when the run left items unattempted, and only then; `interrupted` is `true` when you interrupted the run, even on its last item               |
+| `stopped`, `interrupted`                               | `stopped` is `true` when the run left items unattempted, and only then; `interrupted` is `true` when you interrupted the run, even on its last item, by Ctrl-C, SIGTERM, or SIGHUP              |
 | `error`                                                | Next to a `result`, only when closing the connection failed afterwards (`connection_close_failed`); the outcomes stay as recorded                             |
 | `duration_seconds`                                     | The time the command took, including sign-in and waiting for your confirmation                                                                                  |
 

@@ -26,6 +26,7 @@ from scorch.cli.invocation import CliOptions
 from scorch.cli.output import emit
 from scorch.cli.pins import (
     LISTS,
+    DynamicReferences,
     ListName,
     WorkspacePins,
     configured,
@@ -184,7 +185,8 @@ def _require_lists(settings: WorkspaceConfig, existing: WorkspacePins | None) ->
 
 
 def _pins(resolution: Resolution) -> WorkspacePins:
-    """The pins to save: every resolved literal that is not being dropped."""
+    """The pins to save: every resolved literal that is not being dropped,
+    and the references found to be sets or patterns."""
 
     def pinned(list_name: ListName) -> dict[str, str]:
         return {
@@ -195,10 +197,20 @@ def _pins(resolution: Resolution) -> WorkspacePins:
             and entry.id is not None
         }
 
+    def dynamic(list_name: ListName) -> tuple[str, ...]:
+        return tuple(
+            entry.reference
+            for entry in resolution.entries
+            if entry.list == list_name and entry.result == "dynamic"
+        )
+
     return WorkspacePins(
         workspace_id=resolution.identity.workspace_id,
         include=pinned("include"),
         exclude=pinned("exclude"),
+        dynamic=DynamicReferences(
+            include=dynamic("include"), exclude=dynamic("exclude")
+        ),
     )
 
 

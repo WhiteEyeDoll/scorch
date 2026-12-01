@@ -18,6 +18,7 @@ from tests.support.slack import (
     file_row,
     mock_client,
     sdk_response,
+    signed_in_user,
 )
 
 
@@ -175,7 +176,9 @@ FILE_READS = {
         client, "U123", [CONVERSATION], files_scope="channels"
     ),
     # The re-read right before a deletion.
-    "files_info": lambda client: delete_file(client, PLANNED),
+    "files_info": lambda client: delete_file(
+        client, PLANNED, account_user=signed_in_user
+    ),
 }
 
 
@@ -212,7 +215,7 @@ async def test_a_file_that_changed_since_the_plan_is_not_deleted(current):
     client = mock_client()
     client.files_info.return_value = file_info(current)
     with pytest.raises(ProviderError, match="file_changed") as caught:
-        await delete_file(client, PLANNED)
+        await delete_file(client, PLANNED, account_user=signed_in_user)
     assert caught.value.outcome == "refused"  # nothing changed; the run continues
     client.files_info.assert_awaited_once_with(file="F1")
     client.files_delete.assert_not_awaited()
@@ -226,7 +229,7 @@ async def test_a_re_read_that_disagrees_on_identity_stops(current):
     client = mock_client()
     client.files_info.return_value = file_info(current)
     with pytest.raises(ProviderError, match="invalid_file") as caught:
-        await delete_file(client, PLANNED)
+        await delete_file(client, PLANNED, account_user=signed_in_user)
     assert caught.value.outcome != "refused"
     client.files_delete.assert_not_awaited()
 
@@ -234,19 +237,22 @@ async def test_a_re_read_that_disagrees_on_identity_stops(current):
 async def test_a_file_gone_before_deletion_is_already_gone_and_fewer_shares_are_fine():
     client = mock_client()
     client.files_info.side_effect = api_error("file_not_found")
-    assert await delete_file(client, PLANNED) == "already_gone"
+    assert (
+        await delete_file(client, PLANNED, account_user=signed_in_user)
+        == "already_gone"
+    )
     client.files_delete.assert_not_awaited()
     client.files_info.side_effect = None
     client.files_info.return_value = file_info(file_row(channels=[], shares={}))
     client.files_delete.return_value = sdk_response({"ok": True})
-    assert await delete_file(client, PLANNED) == "deleted"
+    assert await delete_file(client, PLANNED, account_user=signed_in_user) == "deleted"
 
 
 async def test_a_failed_re_read_stops_before_deleting():
     client = mock_client()
     client.files_info.side_effect = RuntimeError("private detail")
     with pytest.raises(ProviderError, match="request_failed") as caught:
-        await delete_file(client, PLANNED)
+        await delete_file(client, PLANNED, account_user=signed_in_user)
     assert caught.value.outcome != "refused"
     assert_sanitized(caught.value)
     client.files_delete.assert_not_awaited()

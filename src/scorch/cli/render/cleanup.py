@@ -63,6 +63,23 @@ def _failure_breakdown(result: CleanupResult) -> Table | None:
     return breakdown
 
 
+def unprinted(report: CleanupReport) -> str:
+    """One plain line for a report that could not be printed: the outcomes,
+    exact as recorded, or that nothing changed."""
+    result = report.result
+    lead = "The report could not be printed (output_failed)."
+    if result is None:
+        return f"{lead} Nothing was changed."
+    subject = subject_named(report.subject)
+    outcomes = outcome_text(
+        result,
+        subject.words(report.action),
+        deleted_label=subject.done_label,
+        final=True,
+    ).plain
+    return f"{lead} {outcomes} · {result.unattempted:,} not attempted"
+
+
 def _render_result(
     report: CleanupReport, result: CleanupResult, console: Console
 ) -> None:

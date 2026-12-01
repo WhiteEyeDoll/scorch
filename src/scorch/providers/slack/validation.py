@@ -1,6 +1,7 @@
 """Slack's identifier, name, timestamp, and content rules, shared by every module."""
 
 import re
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TypeGuard
@@ -149,6 +150,22 @@ def check_target(
     USER_ID.require(owner)
     if timestamp is not None:
         timestamp_instant(timestamp)
+
+
+# The user a change's target must belong to, asked only once the target's own
+# checks pass: the signed-in account's, which may take a request to learn.
+type AccountUser = Callable[[], Awaitable[str]]
+
+
+async def check_owner(owner: str, account_user: AccountUser) -> None:
+    """Refuse, before any change request, an item another user owns.
+
+    The engine compares the plan's account before the first change and stays
+    authoritative; this keeps a direct library call, or an engine regression,
+    from changing someone else's item, which a token with admin rights could.
+    """
+    if owner != await account_user():
+        raise adapter_error("item_owner_mismatch")
 
 
 def user_content(

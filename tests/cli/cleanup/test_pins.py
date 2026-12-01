@@ -5,6 +5,7 @@ stop a run before discovery.
 """
 
 import pytest
+import yaml
 
 from tests.support.cli_cleanup import (
     PINS_PATH,
@@ -217,3 +218,69 @@ def test_runs_go_on_after_config_removes_a_pinned_entry(
     assert provider.resolutions == [
         Resolution(include=("C1", "C0123456789"), exclude=())
     ]
+
+
+def _plan_notes(workspace_cli, *args: str) -> str:
+    result = workspace_cli.run("messages", *args, terminal_width=200)
+    assert result.exit_code == 0, result.output
+    return " ".join(result.stdout.split())
+
+
+@can_pin
+@pytest.mark.parametrize("added_to", ["include", "exclude"])
+def test_a_name_saved_after_pin_is_named_as_looked_up_by_name(
+    workspace_cli, served, added_to
+):
+    # pin ran before "random" was saved; it recorded the pattern as dynamic.
+    include = ["general", "project-*"]
+    exclude = ["safe"]
+    (include if added_to == "include" else exclude).append("random")
+    merge_workspace_settings(include=include, exclude=exclude)
+    write_pins({"general": "C1"}, {"safe": "C9"}, dynamic={"include": ["project-*"]})
+    result = workspace_cli.run("messages", output_format="json")
+    assert result.exit_code == 0, result.output
+    # JSON says so, without the selectors as typed.
+    assert json_output(result)["unpinned"] is True
+    assert "random" not in result.stdout
+    notes = _plan_notes(workspace_cli)
+    assert "Looked up by name, not pinned: random (saved after scorch pin" in notes
+    assert "No pins are saved" not in notes
+
+
+@can_pin
+def test_an_include_override_is_named_as_looked_up_as_written(workspace_cli, served):
+    merge_workspace_settings(include=["general"], exclude=["safe"])
+    write_pins({"general": "C1"}, {"safe": "C9"}, dynamic={})
+    result = workspace_cli.run("messages", "--include", "general", output_format="json")
+    assert result.exit_code == 0, result.output
+    assert json_output(result)["unpinned"] is True
+    notes = _plan_notes(workspace_cli, "--include", "general")
+    assert "--include entries are looked up as written, not pinned: general" in notes
+    assert "Looked up by name" not in notes
+
+
+@can_pin
+def test_an_older_pins_record_notes_every_reference_without_a_pin(
+    workspace_cli, served
+):
+    # Written before pins recorded sets and patterns, so they cannot be told
+    # apart from names saved later, until pin runs again.
+    merge_workspace_settings(include=["general", "project-*"], exclude=["safe"])
+    write_pins({"general": "C1"}, {"safe": "C9"})
+    notes = _plan_notes(workspace_cli)
+    assert "Looked up by name, not pinned: project-*" in notes
+
+
+def test_config_forgets_a_recorded_pattern_it_removes(workspace_cli, served):
+    merge_workspace_settings(include=["general", "project-*"], exclude=["set:x"])
+    write_pins(
+        {"general": "C1"},
+        dynamic={"include": ["project-*"], "exclude": ["set:x"]},
+    )
+    configured = workspace_cli.run(
+        "config", "--remove-include", "project-*", output_format="json"
+    )
+    assert configured.exit_code == 0, configured.output
+    recorded = yaml.safe_load(PINS_PATH.read_text(encoding="utf-8"))
+    dynamic = recorded["workspaces"]["fake"]["work"]["dynamic"]
+    assert dynamic == {"include": [], "exclude": ["set:x"]}

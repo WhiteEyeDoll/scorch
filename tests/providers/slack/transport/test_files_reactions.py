@@ -10,7 +10,12 @@ from scorch.providers.models import File, Reaction
 from scorch.providers.slack import files as slack_files
 from scorch.providers.slack import session as slack_session
 from scorch.providers.slack.provider import SlackProvider
-from tests.providers.slack.transport.support import BODY, request_params, server
+from tests.providers.slack.transport.support import (
+    BODY,
+    request_params,
+    server,
+    signed_in,
+)
 from tests.support.secrets import COOKIE, TOKEN, assert_sanitized
 from tests.support.slack import CONVERSATION, file_page_body, file_row
 
@@ -69,7 +74,7 @@ async def test_real_sdk_file_deletion_sends_the_id_once_and_reads_the_outcome(
         return web.json_response(body)
 
     async with (
-        server(handler) as base_url,
+        server(signed_in(handler)) as base_url,
         slack_session.open_client(TOKEN, cookie=COOKIE) as client,
     ):
         client.base_url = base_url
@@ -107,7 +112,7 @@ async def test_real_sdk_file_deletion_failures_stop_or_continue_without_replay(
         return web.json_response(body, status=status, headers=headers)
 
     async with (
-        server(handler) as base_url,
+        server(signed_in(handler)) as base_url,
         slack_session.open_client(TOKEN, cookie=COOKIE) as client,
     ):
         client.base_url = base_url
@@ -137,7 +142,7 @@ async def test_real_sdk_reaction_removal_names_the_exact_target(body, outcome):
         return web.json_response(body)
 
     async with (
-        server(handler) as base_url,
+        server(signed_in(handler)) as base_url,
         slack_session.open_client(TOKEN, cookie=COOKIE) as client,
     ):
         client.base_url = base_url
@@ -161,7 +166,7 @@ async def test_real_sdk_reaction_removal_failure_is_sanitized_and_not_replayed()
         )
 
     async with (
-        server(handler) as base_url,
+        server(signed_in(handler)) as base_url,
         slack_session.open_client(TOKEN, cookie=COOKIE) as client,
     ):
         client.base_url = base_url

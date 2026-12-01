@@ -505,15 +505,21 @@ def write_pins(
     workspace_id: str = LABELLED_ME.workspace_id,
     provider: str = FAKE,
     workspace: str = "work",
+    dynamic: Mapping[str, Sequence[str]] | None = None,
 ) -> None:
-    """Write one workspace's pins.yaml record: reference -> channel ID per list."""
+    """Write one workspace's pins.yaml record: reference -> channel ID per list,
+    and, unless ``dynamic`` is None as in an older file, the references ``pin``
+    found to be sets or patterns."""
 
     def update(data: dict) -> None:
-        data.setdefault("workspaces", {}).setdefault(provider, {})[workspace] = {
+        record = {
             "workspace_id": workspace_id,
             "include": dict(include or {}),
             "exclude": dict(exclude or {}),
         }
+        if dynamic is not None:
+            record["dynamic"] = {key: list(value) for key, value in dynamic.items()}
+        data.setdefault("workspaces", {}).setdefault(provider, {})[workspace] = record
 
     update_yaml(PINS_PATH, update)
 

@@ -150,6 +150,10 @@ Slack's channel list is read 200 channels at a time, as Slack recommends, and Sl
 
 A Ctrl-C while a provider waits out a rate limit inside a change, or while it re-reads an item just before changing it, is recorded as a change whose outcome is unknown, although nothing was sent. The run still stops safely, but the report counts an item as possibly changed that was never touched. The provider could tell the engine that nothing of the change has been sent yet, for example through the rate-limit events it already reports, so the engine records such an interrupt as unattempted. It changes how outcomes are kept (safety contract 7), so it needs the maintainer's decision first.
 
+## Keychain entries left behind
+
+`config --credential-store` on a machine where the keychain is out of reach, such as over SSH without D-Bus, cannot delete the old entry, and the record it rewrites no longer names it; the warning names it instead, for deleting by hand. Keep such locators in `credentials.yaml` and delete them the next time a keychain is usable, which needs a field in the credentials file format and care that a locator still in use by another record is never deleted.
+
 ## macOS and FreeBSD
 
 The README lists both as [untested](README.md#os-support). Run the test suite and a first cleanup on each, fix what differs, and then either call the platform supported or say what does not work. The keychain, private file writes and locks, and terminal handling are where platforms differ most. A macOS job in CI keeps it working afterwards; FreeBSD needs a virtual machine or runs by hand.

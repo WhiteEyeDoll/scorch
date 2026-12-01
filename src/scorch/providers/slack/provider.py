@@ -83,7 +83,19 @@ class SlackProvider:
         self._emails: Emails = {}
 
     async def get_identity(self) -> Identity:
-        return await get_identity(self._client, self._emails)
+        identity = await get_identity(self._client, self._emails)
+        # The account a change must belong to, when no read has bound one;
+        # the engine asks for it right before the first change.
+        if self._account is None:
+            self._account = identity
+        return identity
+
+    async def _account_user(self) -> str:
+        """The user a change's target must belong to: the bound account's,
+        binding it with one ``auth.test`` when no read has yet."""
+        if self._account is None:
+            self._account = await self._bound_account()
+        return self._account.user_id
 
     async def _bound_account(self) -> Identity:
         """The account the credential acts as, which must be the bound one."""
@@ -149,6 +161,7 @@ class SlackProvider:
         current = await self._bound_account()
         if not identity.same_account(current):
             raise adapter_error("channel_identity_mismatch")
+        self._account = current
         return _Listing(user_id=user_id, conversations=conversations)
 
     def _resolved(self, channel: Channel) -> Conversation:
@@ -176,10 +189,14 @@ class SlackProvider:
         )
 
     async def delete_message(self, message: Message) -> DeleteOutcome:
-        return await messages.delete_message(self._client, message)
+        return await messages.delete_message(
+            self._client, message, account_user=self._account_user
+        )
 
     async def redact_message(self, message: Message) -> RedactionOutcome:
-        return await messages.redact_message(self._client, message)
+        return await messages.redact_message(
+            self._client, message, account_user=self._account_user
+        )
 
     async def list_files(
         self,
@@ -199,7 +216,9 @@ class SlackProvider:
         )
 
     async def delete_file(self, file: File) -> DeleteOutcome:
-        return await files.delete_file(self._client, file)
+        return await files.delete_file(
+            self._client, file, account_user=self._account_user
+        )
 
     async def list_reactions(
         self,
@@ -219,4 +238,6 @@ class SlackProvider:
         )
 
     async def delete_reaction(self, reaction: Reaction) -> DeleteOutcome:
-        return await reactions.delete_reaction(self._client, reaction)
+        return await reactions.delete_reaction(
+            self._client, reaction, account_user=self._account_user
+        )

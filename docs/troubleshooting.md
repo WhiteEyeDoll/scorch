@@ -76,6 +76,10 @@ A run can stop in the middle: you pressed Ctrl-C, a service manager stopped it o
 
 There is no undo and no rollback. A successful run does not prove that no copy exists elsewhere: exports, retention systems, and other people's quotes are outside Scorch's reach.
 
+### `output_failed`
+
+The run finished or stopped, but its report could not be printed: the disk is full, or the pipe or file it went to was closed. Scorch then writes one line to standard error with the outcomes, which are exact, and exits with status `1`. Free the space or fix the redirection before the next run; preview again to see what is left.
+
 ### A second Ctrl-C, or `connection_close_failed`
 
 Ctrl-C stops the run and reports the known outcomes. A second Ctrl-C is handled the same way, but one that lands while Scorch is shutting down can cut the report short, so check the exit status as well. If the report cannot list the outcomes, it says that some changes may already have completed. A failure while Scorch closes its connection afterwards adds an `error` with code `connection_close_failed` to the report, and exits with status `1`; the outcomes it lists are still correct. `stopped: true` appears only when items were left unattempted, so a run that reached every item shows its normal result and a warning about the connection. Check the service directly if the report is incomplete.

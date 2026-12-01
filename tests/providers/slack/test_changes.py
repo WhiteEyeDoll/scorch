@@ -81,6 +81,8 @@ class Subject(Record):
     gone: object
     # Targets refused before any request, as changes to ``target``.
     refused: tuple[dict[str, Any], ...]
+    # The target's field naming the user it belongs to.
+    owner: str
     prepare: Callable[[AsyncMock], None] | None = None
 
 
@@ -103,6 +105,7 @@ SUBJECTS = {
         changed="deleted",
         gone="already_gone",
         refused=_MESSAGE_REFUSALS,
+        owner="author_id",
     ),
     "message_redact": Subject(
         operation="redact_message",
@@ -113,6 +116,7 @@ SUBJECTS = {
         changed="redacted",
         gone="already_gone",
         refused=_MESSAGE_REFUSALS,
+        owner="author_id",
     ),
     "file_delete": Subject(
         operation="delete_file",
@@ -128,6 +132,7 @@ SUBJECTS = {
             {"owner_id": "B123"},
             {"deletable": False},
         ),
+        owner="owner_id",
         prepare=_file_unchanged,
     ),
     "reaction_delete": Subject(
@@ -144,6 +149,7 @@ SUBJECTS = {
             {"user_id": "B123"},
             {"name": "fire:face"},
         ),
+        owner="user_id",
     ),
 }
 
@@ -273,3 +279,27 @@ async def test_a_malformed_target_is_refused_before_any_request(subject):
             await apply(subject, client, **changes)
         assert caught.value.outcome == "stopped"
         assert client.mock_calls == []
+
+
+async def test_another_users_item_is_refused_before_any_change(subject):
+    # A token with admin rights could change it, so the provider checks the
+    # owner itself, against the account the credential signs in as.
+    client = client_for(subject)
+    with pytest.raises(ProviderError) as caught:
+        await apply(subject, client, **{subject.owner: "U999"})
+    assert caught.value.code == "item_owner_mismatch"
+    assert caught.value.outcome == "stopped"
+    assert caught.value.meaning == "other_account"
+    assert [call[0] for call in client.mock_calls] == ["auth_test"]
+
+
+async def test_a_bound_provider_checks_the_owner_without_asking_again(subject):
+    client = client_for(subject)
+    provider = SlackProvider(client)
+    await provider.resolve_channels(["C123"])
+    client.reset_mock()
+    with pytest.raises(ProviderError, match="item_owner_mismatch"):
+        await getattr(provider, subject.operation)(
+            subject.target(**{subject.owner: "U999"})
+        )
+    assert client.mock_calls == []

@@ -11,7 +11,7 @@ from scorch.providers.events import RequestTrace, observe_requests
 from scorch.providers.models import DeleteOutcome
 from scorch.providers.slack import SlackProvider
 from scorch.providers.slack import session as slack_session
-from tests.providers.slack.transport.support import BODY, server
+from tests.providers.slack.transport.support import BODY, server, signed_in
 from tests.support.secrets import COOKIE, TOKEN
 from tests.support.slack import RecordedWaits, message
 
@@ -146,7 +146,10 @@ def _unbuildable(**fields: object) -> RequestTrace:
 
 
 async def _deleted(handler) -> DeleteOutcome:
-    async with server(handler) as base_url, slack_session.open_client() as client:
+    async with (
+        server(signed_in(handler)) as base_url,
+        slack_session.open_client() as client,
+    ):
         client.base_url = base_url
         return await SlackProvider(client).delete_message(_MESSAGE)
 

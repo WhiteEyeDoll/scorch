@@ -78,5 +78,7 @@ def prepare(
         ),
         pinned_by=applied.pinned_by,
         pinned=applied.workspace_id is not None,
+        unpinned=applied.unpinned,
+        typed=applied.typed,
     )
     return PreparedRun(request, provider_context)

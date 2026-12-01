@@ -397,7 +397,12 @@ class CleanupReport(Record):
         PlainSerializer(_renamed_ids, return_type=tuple[RenamedId, ...]),
         OMIT_FALSY,
     ] = ()
+    # Whether names were looked up as written where a pin could hold them: no
+    # pins record, or names saved after ``pin`` ran, or an --include override.
     unpinned: Annotated[bool, OMIT_FALSY] = False
+    # Which, for the table only: selectors as typed never reach JSON.
+    unpinned_references: Annotated[tuple[ChannelReference, ...], _TABLE_ONLY] = ()
+    typed_references: Annotated[tuple[ChannelReference, ...], _TABLE_ONLY] = ()
     eligible: int
     oldest: Annotated[IsoTimestamp | None, OMIT_NONE] = None
     newest: Annotated[IsoTimestamp | None, OMIT_NONE] = None
@@ -474,6 +479,10 @@ class PlanContext(Record):
     pinned_by: ReadOnlyMap[OpaqueId, ChannelReference]
     # Whether pins.yaml has a record for this workspace, even an empty one.
     pinned: bool
+    # With a record: saved names sent as written, saved after ``pin`` ran, and
+    # the --include override, never pinned.
+    unpinned: tuple[ChannelReference, ...] = ()
+    typed: tuple[ChannelReference, ...] = ()
     # Whether the provider can pin, so a missing record is worth a note.
     can_pin: bool
     older_than: str | None
@@ -621,8 +630,9 @@ def plan_report(
 ) -> CleanupReport:
     """The report of a discovered plan, before anything is applied.
 
-    A run whose provider can pin but that has no pins saved is marked
-    ``unpinned``: its names were looked up as written.
+    A run whose provider can pin is marked ``unpinned`` when names were looked
+    up as written: it has no pins saved, or names saved after ``pin`` ran, or
+    an --include override.
     """
     channels = _channel_entries(
         plan.channels,
@@ -656,7 +666,11 @@ def plan_report(
             if channel_id in referenced
         },
         renamed=_renamed(channels),
-        unpinned=bool(referenced) and not context.pinned and context.can_pin,
+        unpinned=context.can_pin
+        and bool(referenced)
+        and (not context.pinned or bool(context.unpinned or context.typed)),
+        unpinned_references=context.unpinned if context.can_pin else (),
+        typed_references=context.typed if context.can_pin else (),
         eligible=len(created_times),
         oldest=min(created_times, default=None),
         newest=max(created_times, default=None),

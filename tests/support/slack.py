@@ -352,6 +352,11 @@ def assert_no_conversation_read(client: AsyncMock) -> None:
     client.users_info.assert_not_awaited()
 
 
+async def signed_in_user() -> str:
+    """The user ``mock_client`` signs in as, for a change made without a provider."""
+    return IDENTITY.user_id
+
+
 def mock_client() -> AsyncMock:
     """A client whose named SDK methods answer for ``IDENTITY`` in ``#general``."""
     client = AsyncMock(spec=AsyncWebClient)

@@ -2,6 +2,8 @@ from contextlib import asynccontextmanager
 
 from aiohttp import web
 
+from tests.support.slack import auth_test_body
+
 # Client deadline for deliberate-failure tests: generous enough for loaded CI
 # runners, short enough to keep the suite fast.
 CLIENT_TIMEOUT = 0.25
@@ -15,6 +17,19 @@ async def request_params(request: web.Request) -> dict:
     else:
         body = dict(await request.post())
     return dict(request.query) | body
+
+
+def signed_in(handler):
+    """``handler`` behind an ``auth.test`` that answers for ``IDENTITY``: a
+    provider learns the account its changes must belong to that way when no
+    read has told it, and the test's handler sees only the other requests."""
+
+    async def answer(request: web.Request) -> web.StreamResponse:
+        if request.path == "/api/auth.test":
+            return web.json_response(auth_test_body())
+        return await handler(request)
+
+    return answer
 
 
 @asynccontextmanager

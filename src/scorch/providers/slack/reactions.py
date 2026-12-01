@@ -60,6 +60,8 @@ from scorch.providers.slack.scopes import REACTION_DISCOVERY
 from scorch.providers.slack.times import day_start, widened
 from scorch.providers.slack.validation import (
     CHANNEL_ID,
+    AccountUser,
+    check_owner,
     check_target,
     timestamp_instant,
     valid_emoji_name,
@@ -404,9 +406,12 @@ def _check_target(reaction: Reaction) -> None:
         raise adapter_error("invalid_reaction")
 
 
-async def delete_reaction(client: AsyncWebClient, reaction: Reaction) -> DeleteOutcome:
+async def delete_reaction(
+    client: AsyncWebClient, reaction: Reaction, *, account_user: AccountUser
+) -> DeleteOutcome:
     """Remove one own reaction; reactions.remove acknowledges without an echo."""
     _check_target(reaction)
+    await check_owner(reaction.user_id, account_user)
     applied = await change(
         client.reactions_remove(
             name=reaction.name,

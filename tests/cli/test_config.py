@@ -518,6 +518,7 @@ def test_config_json_reports_an_unreadable_previous_store_as_a_warning(
     cli, served, fake_keychain
 ):
     seed_workspace(cli.config_dir, store="keychain")
+    ((service, locator),) = fake_keychain.entries
     fake_keychain.available = False
     result = cli.invoke(
         ["--output-format", "json", "config", "--credential-store", "file"]
@@ -528,6 +529,11 @@ def test_config_json_reports_an_unreadable_previous_store_as_a_warning(
     assert data["credential_store"] == "file"
     assert data["warning"]["code"] == "credentials_unavailable"
     assert "run 'scorch auth'" in data["warning"]["message"]
+    # The record no longer names the entry, so the warning does, to delete it
+    # where that keychain is.
+    assert locator not in credentials_path(cli.config_dir).read_text(encoding="utf-8")
+    assert f"'{service}'" in data["warning"]["message"]
+    assert f"'{locator}'" in data["warning"]["message"]
     assert_private(result)
 
 

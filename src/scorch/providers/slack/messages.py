@@ -7,7 +7,13 @@ from scorch.providers.models import DeleteOutcome, Message, RedactionOutcome
 from scorch.providers.slack.boundary import DELETED, REDACTED, Echo, change
 from scorch.providers.slack.errors import adapter_error
 from scorch.providers.slack.payloads import SlackPayload, differs
-from scorch.providers.slack.validation import CHANNEL_ID, check_target, user_content
+from scorch.providers.slack.validation import (
+    CHANNEL_ID,
+    AccountUser,
+    check_owner,
+    check_target,
+    user_content,
+)
 from scorch.providers.values import REDACTION_TEXT
 
 # The longest block_id Slack accepts.
@@ -133,8 +139,11 @@ def _answer_confirms_redaction(answer: _Updated, message: Message) -> bool:
     )
 
 
-async def delete_message(client: AsyncWebClient, message: Message) -> DeleteOutcome:
+async def delete_message(
+    client: AsyncWebClient, message: Message, *, account_user: AccountUser
+) -> DeleteOutcome:
     _check_target(message)
+    await check_owner(message.author_id, account_user)
     applied = await change(
         client.chat_delete(channel=message.channel_id, ts=message.id),
         "delete",
@@ -149,9 +158,12 @@ async def delete_message(client: AsyncWebClient, message: Message) -> DeleteOutc
     return DELETED[applied]
 
 
-async def redact_message(client: AsyncWebClient, message: Message) -> RedactionOutcome:
+async def redact_message(
+    client: AsyncWebClient, message: Message, *, account_user: AccountUser
+) -> RedactionOutcome:
     """Clear visible content; this does not erase files or retained copies."""
     _check_target(message)
+    await check_owner(message.author_id, account_user)
     applied = await change(
         client.chat_update(
             channel=message.channel_id,

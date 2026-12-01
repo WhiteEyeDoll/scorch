@@ -36,6 +36,15 @@ class DateOptions(Record):
     before: UtcTimestamp | None = None
     after: UtcTimestamp | None = None
     older_than: Duration | None = None
+    # --all-dates: no limit, chosen explicitly.
+    all_dates: bool = False
+
+    @property
+    def limited(self) -> bool:
+        """Whether any date limit was given."""
+        return any(
+            limit is not None for limit in (self.before, self.after, self.older_than)
+        )
 
 
 class CleanupOptions(Record):
@@ -83,7 +92,10 @@ def cleanup_options(
             exclude=option_references(given["exclude"], flag="--exclude"),
         ),
         dates=DateOptions(
-            before=given["before"], after=given["after"], older_than=given["older_than"]
+            before=given["before"],
+            after=given["after"],
+            older_than=given["older_than"],
+            all_dates=given["all_dates"],
         ),
         cap=given["cap"],
         mode="apply" if change else "preview",
@@ -130,8 +142,27 @@ def _end(invocation: CliOptions, dates: DateOptions) -> datetime | None:
         )
 
 
+_DATES_REQUIRED = (
+    "Choose the dates: give --older-than, --before, or --after, or --all-dates "
+    "to cover every date."
+)
+
+
 def time_bounds(invocation: CliOptions, dates: DateOptions) -> TimeBounds:
-    """Check the date options together and fix the rolling cutoff once."""
+    """Check the date options together and fix the rolling cutoff once.
+
+    Every run, a preview too, names its dates: a limit, or --all-dates, which
+    no environment variable can give, so an unattended run whose limit went
+    missing stops instead of covering every date.
+    """
+    if dates.all_dates == dates.limited:
+        report_error(
+            invocation.output_format,
+            "invalid_dates",
+            "--all-dates cannot be combined with a date limit."
+            if dates.all_dates
+            else _DATES_REQUIRED,
+        )
     if dates.before is not None and dates.older_than is not None:
         report_error(
             invocation.output_format,

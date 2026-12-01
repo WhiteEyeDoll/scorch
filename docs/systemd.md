@@ -53,13 +53,15 @@ UMask=0077
 Restart=no
 ```
 
-- The workspace and the date limits can also come from `Environment=` lines, which keeps `ExecStart` short; the action flags must stay in `ExecStart` (see [environment variables](cli.md#environment-variables)):
+- Keep the date limit in `ExecStart`, where it stays with the command. The directory, the workspace, and the output format can come from `Environment=` lines instead, which keeps `ExecStart` short; the action flags must stay in `ExecStart` (see [environment variables](cli.md#environment-variables)):
 
   ```ini
   Environment=SCORCH_CONFIG_DIR=%h/.config/scorch SCORCH_PROVIDER=slack SCORCH_WORKSPACE=work
-  Environment=SCORCH_OUTPUT_FORMAT=json SCORCH_OLDER_THAN=30d
-  ExecStart=%h/.local/bin/scorch messages
+  Environment=SCORCH_OUTPUT_FORMAT=json
+  ExecStart=%h/.local/bin/scorch messages --older-than 30d
   ```
+
+- Every run must name its dates, so if a limit you keep in `SCORCH_OLDER_THAN` goes missing, the run stops with `invalid_dates` instead of covering every date. `--all-dates` has no variable: a unit that really means every date says so in `ExecStart`.
 
 - `%h` is your home directory. `ExecStart` is not run by a shell: `~`, shell scripts, and command substitution do not work, and your shell's startup files are not read. Quote any argument with spaces using systemd's quoting rules.
 - `--output-format json` is what a run without a terminal picks anyway; writing it out makes the report format explicit.

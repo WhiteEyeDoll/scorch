@@ -2,6 +2,7 @@
 
 ## v0.1.2 (Surtsey), unreleased
 
+- **Breaking:** every `messages`, `files`, and `reactions` run, a preview too, must name its dates: `--older-than`, `--before`, or `--after`, or the new `--all-dates` for every date. A run with neither stops with `invalid_dates` before signing in. Before, leaving the limits out meant every date, so an unattended run whose `SCORCH_OLDER_THAN` went missing covered your whole history. `--all-dates` has no variable, for the same reason. Add `--all-dates` to scripts and timers that relied on the old default.
 - Reactions: the progress line counts the pages of your reaction list while Scorch reads it, and the messages a scan of channel history has read, so a long reaction discovery no longer shows only rate-limit waits. A scan no longer counts channels.
 - Library: `DiscoveryProgress` has a new unit, `messages`, which a scan of channel history counts, with no `total`.
 - Slack: a reaction scan no longer stops with `invalid_message` on someone else's message whose text Slack sends in an unexpected form; only messages you reacted to need readable text.

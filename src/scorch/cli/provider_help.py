@@ -44,7 +44,8 @@ def _example_command(
     ):
         for reference in references:
             command += f" {option}={shlex.quote(reference)}"
-    return command
+    # Every run names its dates; an example shows the cautious choice.
+    return f"{command} --older-than 30d"
 
 
 def render_selector_help(

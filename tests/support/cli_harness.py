@@ -104,12 +104,28 @@ def use_consoles(
         monkeypatch.setattr(console, "error_console", errors)
 
 
+_CLEANUP_COMMANDS = frozenset({"messages", "files", "reactions"})
+_DATE_OPTIONS = ("--before", "--after", "--older-than", "--all-dates")
+_DATE_VARIABLES = ("SCORCH_BEFORE", "SCORCH_AFTER", "SCORCH_OLDER_THAN")
+
+
+def _names_dates(args: Sequence[str], env: Mapping[str, str] | None) -> bool:
+    """Whether a run's arguments or environment choose its dates."""
+    given = {**os.environ, **(env or {})}
+    return any(arg.startswith(_DATE_OPTIONS) for arg in args) or any(
+        name in given for name in _DATE_VARIABLES
+    )
+
+
 class CliHarness:
     """Run the Typer app synchronously after a fixture's global options.
 
     Unless the arguments choose ``--output-format``, every run uses
     ``default_output_format``, so table tests never depend on terminal
     detection; output-mode tests pass ``None`` to exercise detection itself.
+    A cleanup command that names no dates, in its arguments or the
+    environment, gets ``--all-dates``, which every such run needs; tests of
+    that requirement pass ``all_dates=False``.
     The terminal width comes from ``COLUMNS`` unless a run sets its own, and is
     applied to the given consoles and to ``COLUMNS`` for that run only.
     ``checks`` are invariants every run must keep, such as privacy.
@@ -140,10 +156,14 @@ class CliHarness:
         input: str | None = None,
         terminal_width: int | None = None,
         env: Mapping[str, str] | None = None,
+        all_dates: bool = True,
     ) -> Result:
-        """Run with exactly these arguments after the fixture's global options."""
+        """Run with these arguments after the fixture's global options, and
+        ``--all-dates`` as the class says."""
 
         arguments = [*self._global_args, *args]
+        if all_dates and _CLEANUP_COMMANDS & set(args) and not _names_dates(args, env):
+            arguments.append("--all-dates")
         if self._default_output_format is not None and not any(
             argument.startswith("--output-format") for argument in arguments
         ):
@@ -173,6 +193,7 @@ class CliHarness:
         input: str | None = None,
         terminal_width: int | None = None,
         env: Mapping[str, str] | None = None,
+        all_dates: bool = True,
     ) -> Result:
         """Run a command for ``workspace``, in ``output_format`` when given."""
         selection = ["--workspace", workspace] if workspace is not None else []
@@ -182,6 +203,7 @@ class CliHarness:
             input=input,
             terminal_width=terminal_width,
             env=env,
+            all_dates=all_dates,
         )
 
 

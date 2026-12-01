@@ -273,6 +273,10 @@ async def test_a_reaction_note_callback_exception_reaches_the_caller_unchanged()
         # Without a count, a cut-short user list cannot be told apart.
         (history_response([cut_short(FIRST, ["U123"], None)]), "invalid_reaction"),
         (history_response([cut_short(FIRST, ["U123", "U9"], 1)]), "invalid_reaction"),
+        (
+            history_response([message(FIRST, ("fire", ["U123"]), text=None)]),
+            "invalid_message",
+        ),
         (history_response([{"type": "message", "ts": "bad"}]), "invalid_message"),
         (history_response(["not a message"]), "invalid_message"),
         # The page around the rows is checked as strictly.
@@ -327,14 +331,22 @@ async def test_a_full_replies_page_may_repeat_the_parent_beyond_the_limit(
             await scan
 
 
-async def test_another_users_odd_reaction_does_not_block_discovery():
+async def test_another_users_odd_reaction_or_message_does_not_block_discovery():
     client = mock_client()
     client.conversations_history.return_value = history_response(
         [
             message(
                 FIRST, ("Weird Name!", ["U999"]), (None, ["U998"]), ("fire", ["U123"])
-            )
+            ),
+            # Text is read only from a message the user reacted to; this one's
+            # thread is still scanned.
+            message(
+                SECOND, ("eyes", ["U999"]), text=None, reply_count=1, thread_ts=SECOND
+            ),
         ]
+    )
+    client.conversations_replies.return_value = history_response(
+        [message(THIRD, ("eyes", ["U123"]), thread_ts=SECOND)]
     )
     found = await list_reactions(
         client,
@@ -343,7 +355,7 @@ async def test_another_users_odd_reaction_does_not_block_discovery():
         hints=DateHints(before=date(2024, 1, 10)),
         scan=True,
     )
-    assert found == [expected(FIRST, "fire")]
+    assert found == [expected(FIRST, "fire"), expected(THIRD, "eyes")]
 
 
 def _indexed(client, raw):

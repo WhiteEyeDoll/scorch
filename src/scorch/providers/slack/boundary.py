@@ -91,6 +91,21 @@ def _refused_code(response: object) -> str | None:
     return safe_code(refused.data.get("error"))
 
 
+def _status(response: object) -> int | None:
+    """The HTTP status of the response a ``SlackApiError`` carries.
+
+    The SDK raises with its own response, or with aiohttp's when a body
+    labelled JSON does not parse (slack_sdk 3.46.0, ``async_internal_utils``).
+    """
+    if isinstance(response, AsyncSlackResponse):
+        status = response.status_code
+    elif isinstance(response, aiohttp.ClientResponse):
+        status = response.status
+    else:
+        return None
+    return status if type(status) is int else None
+
+
 def _sanitized_failure(error: Exception, mutation: Mutation | None) -> ProviderError:
     """A sanitized error for a failed request; for a change, judged by its rules.
 
@@ -107,14 +122,11 @@ def _sanitized_failure(error: Exception, mutation: Mutation | None) -> ProviderE
     if not isinstance(error, SlackApiError):
         return transport_failure(error, outcome=unanswered)
     response = error.response
+    if _status(response) == HTTPStatus.TOO_MANY_REQUESTS:
+        # Refused before Slack acted on it, whatever the body says.
+        return adapter_error("ratelimited")
     if not isinstance(response, AsyncSlackResponse):
         return adapter_error("invalid_response", outcome=unanswered)
-    if (
-        type(response.status_code) is int
-        and response.status_code == HTTPStatus.TOO_MANY_REQUESTS
-    ):
-        # Refused before Slack acted on it.
-        return adapter_error("ratelimited")
     code = _refused_code(response)
     if code is None:
         return adapter_error("http_error", outcome=unanswered)

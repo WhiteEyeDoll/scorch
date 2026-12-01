@@ -5,15 +5,12 @@ they combine with. The cap and ``--verbose`` take their names and help from
 the command's subject.
 """
 
-from collections.abc import Callable
-from datetime import datetime
 from typing import Annotated, Literal
 
 import typer
 from typer.models import OptionInfo
 
 from scorch.cli.parsers import (
-    Duration,
     parse_after,
     parse_count,
     parse_instant,
@@ -46,34 +43,34 @@ ExtraExclusions = Annotated[
 ]
 
 
-def _date_limit(
-    side: Literal["before", "after"], parser: Callable[[str], datetime]
-) -> OptionInfo:
-    """``--before`` or ``--after``: a date or time that ``parser`` reads."""
+def date_option(subject: Subject, side: Literal["before", "after"]) -> OptionInfo:
+    """``--before`` or ``--after`` for the subject: a date or a time."""
     return typer.Option(
         envvar=f"SCORCH_{side.upper()}",
-        parser=parser,
+        parser=parse_instant if side == "before" else parse_after,
         metavar="DATE|TIME",
         help=(
-            f"Only items from {side} this UTC date, or this time "
+            f"Only {subject.dated} from {side} this UTC date, or this time "
             "(YYYY-MM-DDTHH:MM[:SS], UTC unless it ends in an offset); the "
             "date or time itself is not included."
         ),
     )
 
 
-Before = Annotated[datetime | None, _date_limit("before", parse_instant)]
-After = Annotated[datetime | None, _date_limit("after", parse_after)]
-OlderThan = Annotated[
-    Duration | None,
-    typer.Option(
+def older_than_option(subject: Subject) -> OptionInfo:
+    """``--older-than`` for the subject: a duration back from now."""
+    return typer.Option(
         "--older-than",
         envvar="SCORCH_OLDER_THAN",
         parser=parse_older_than,
         metavar="DURATION",
-        help="Only items older than this, for example 24h, 30d, 4w, 6m, or 1y.",
-    ),
-]
+        help=(
+            f"Only {subject.dated} older than this, for example 24h, 30d, 4w, "
+            "6m, or 1y."
+        ),
+    )
+
+
 SkipConfirmation = Annotated[
     bool,
     typer.Option("--no-confirm", help="Skip the DELETE confirmation."),

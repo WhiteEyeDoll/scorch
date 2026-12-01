@@ -9,6 +9,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from scorch.cli.codes import EXIT_STATUS
 from scorch.cli.config import (
     ConfigError,
     ScorchConfig,
@@ -22,6 +23,7 @@ from scorch.cli.config import (
     upsert_workspace,
 )
 from scorch.cli.pins import WorkspacePins, load_pins, save_pins
+from tests.support.cli_harness import CliHarness, json_output
 from tests.support.fake import FAKE
 from tests.support.secrets import TOKEN, assert_sanitized
 
@@ -517,6 +519,29 @@ def test_upsert_rejects_malformed_models_without_warnings_or_secret_output(
     assert_sanitized(caught.value)
     captured = capsys.readouterr()
     assert TOKEN not in captured.out + captured.err
+
+
+@pytest.mark.usefixtures("homeless")
+def test_without_a_home_directory_there_is_no_default():
+    with pytest.raises(ConfigError, match="--config-dir"):
+        default_config_dir()
+
+
+@pytest.mark.usefixtures("homeless")
+@pytest.mark.parametrize("output_format", ["table", "json"])
+def test_a_command_without_a_home_directory_is_refused_with_a_code(
+    monkeypatch, output_format
+):
+    monkeypatch.delenv("SCORCH_CONFIG_DIR", raising=False)
+    result = CliHarness(monkeypatch).invoke(
+        ["--output-format", output_format, "config", "--show"]
+    )
+    assert result.exit_code == EXIT_STATUS["invalid_configuration"]
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    if output_format == "json":
+        assert json_output(result)["error"]["code"] == "invalid_configuration"
+    else:
+        assert "--config-dir" in result.stderr
 
 
 def test_xdg_default_is_evaluated_without_creating_directories(tmp_path, monkeypatch):

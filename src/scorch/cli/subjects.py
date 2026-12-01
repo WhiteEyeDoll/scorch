@@ -102,6 +102,8 @@ class Subject(Record):
     # The verbose item table's heading, and the verb of the plan's date span.
     heading: str
     span_verb: str
+    # What the date options' help says the limits date, such as "files".
+    dated: str
     # The status line while discovery runs, and its progress line's step that
     # finds the items, before "channel by channel".
     discovering: str
@@ -175,6 +177,7 @@ MESSAGES = CleanupSubject[MessagePlan](
     doing_label="Deleting",
     heading="✉ Messages",
     span_verb="sent",
+    dated="messages",
     discovering="Discovering eligible messages…",
     search_phrase="Searching for your messages",
     ineligible_reason=_SYSTEM_OR_HIDDEN,
@@ -270,6 +273,7 @@ FILES = CleanupSubject[FilePlan](
     doing_label="Deleting",
     heading="🗎 Files",
     span_verb="uploaded",
+    dated="files",
     discovering="Discovering your files…",
     search_phrase="Listing your files",
     ineligible_reason="not deletable, or not fully described by the service",
@@ -322,6 +326,9 @@ REACTIONS = CleanupSubject[ReactionPlan](
     doing_label="Removing",
     heading="☺ Reactions",
     span_verb="sent",
+    # The limits are the reacted message's date: Slack's reaction records,
+    # for one, carry no time of their own.
+    dated="reactions on messages",
     discovering="Discovering your reactions…",
     search_phrase="Searching for your reactions",
     ineligible_reason=_SYSTEM_OR_HIDDEN,

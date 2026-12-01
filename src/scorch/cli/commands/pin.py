@@ -295,7 +295,7 @@ def pin(
         and not interactive()
     ):
         report_error(
-            invocation,
+            invocation.output_format,
             "confirmation_required",
             "pin asks before writing pins.yaml and needs a terminal for that; "
             "add --no-confirm after reviewing a preview with --output-format json.",

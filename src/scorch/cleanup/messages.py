@@ -134,6 +134,7 @@ def _failure(message: Message, cause: FailureCause) -> MessageFailure:
 _MESSAGES = SubjectRules[Message, MessagePlan](
     noun="message",
     name="messages",
+    item=Message,
     plan=MessagePlan,
     items=lambda plan: plan.messages,
     key=_key,

@@ -134,6 +134,7 @@ def _failure(file: File, cause: FailureCause) -> FileFailure:
 _FILES = SubjectRules[File, FilePlan](
     noun="file",
     name="files",
+    item=File,
     plan=FilePlan,
     items=lambda plan: plan.files,
     key=_key,

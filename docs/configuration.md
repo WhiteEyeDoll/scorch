@@ -6,7 +6,7 @@ Scorch keeps one set of settings per workspace, the channels to clean and the ch
 
 ## The configuration directory
 
-Scorch keeps three files in one directory: `$XDG_CONFIG_HOME/scorch/` when that variable holds an absolute path, otherwise `~/.config/scorch/`. Pass `--config-dir DIR` before the command, or set `SCORCH_CONFIG_DIR`, to use another directory; a relative path counts from the current directory. `--help` never reads it.
+Scorch keeps three files in one directory: `$XDG_CONFIG_HOME/scorch/` when that variable holds an absolute path, otherwise `~/.config/scorch/`. Pass `--config-dir DIR` before the command, or set `SCORCH_CONFIG_DIR`, to use another directory; a relative path counts from the current directory. An account without a home directory, as in some containers, has no default: Scorch refuses with `invalid_configuration` until you give one. `--help` never reads it.
 
 | File               | Written by                                      | Holds                                                                  | Share it?                       |
 | ------------------ | ----------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------- |

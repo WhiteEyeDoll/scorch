@@ -208,7 +208,7 @@ async def authorize(
             async with asyncio.timeout(authorization_timeout):
                 redirect = await callback.result
         except TimeoutError:
-            raise adapter_error("oauth_authorization_timeout") from None
+            raise adapter_error("oauth_callback_timeout") from None
     # The listener is closed before the code is exchanged.
     if redirect.denied or redirect.code is None:
         raise adapter_error("oauth_authorization_denied")

@@ -112,7 +112,9 @@ class _ReactedMessage(SlackPayload):
     """A message with its reactions inline, from the index or a scan."""
 
     ts: SlackTimestamp
-    text: StrictStr = ""
+    # Checked only on a message with the user's reaction, so another user's
+    # odd message in a scanned span cannot block the rest.
+    text: JsonValue = ""
     reactions: Array[_ReactionEntry] = ()
     # Only pick thread parents for the scan; their types were never checked.
     reply_count: JsonValue = 0
@@ -222,6 +224,8 @@ async def _reactions_on(
             name = entry.name
             if not valid_emoji_name(name):
                 raise adapter_error("invalid_reaction")
+            if not isinstance(message.text, str):
+                raise adapter_error("invalid_message")
             found.append(
                 Reaction(
                     channel_id=channel_id,

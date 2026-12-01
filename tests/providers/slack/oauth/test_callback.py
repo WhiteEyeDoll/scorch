@@ -67,10 +67,24 @@ async def test_authorization_timeout_closes_listener_and_pending_slow_request(
     stalled = asyncio.create_task(
         flow.send(b"GET /oauth/callback HTTP/1.1\r\n", eof=False)
     )
-    with pytest.raises(ProviderError, match="oauth_authorization_timeout"):
+    with pytest.raises(ProviderError, match="oauth_callback_timeout"):
         await task
     assert await closed_unanswered(stalled)
     assert not flow.api_requests
+    flow.assert_closed()
+
+
+async def test_a_callback_with_a_browsers_many_localhost_cookies_completes(
+    monkeypatch,
+):
+    # Every cookie a browser holds for localhost rides along on the callback.
+    cookies = "; ".join(f"cookie{number}={'x' * 100}" for number in range(300))
+    flow = BrowserFlow(
+        monkeypatch, lambda f: [f.request(extra=f"Cookie: {cookies}\r\n".encode())]
+    )
+    result = await flow.authorize(authorization_timeout=5)
+    assert result.credentials["token"] == TOKEN
+    assert b"200 OK" in flow.outputs[0]
     flow.assert_closed()
 
 
@@ -126,6 +140,24 @@ async def test_connection_limit_header_deadline_and_cleanup():
     assert not callback.result.done()  # Slow requests do not consume OAuth.
     await callback.close()
     assert not callback.tasks
+
+
+async def test_a_redirect_is_accepted_even_if_the_browser_resets_before_the_answer():
+    callback = listener()
+
+    class ResettingWriter(Writer):
+        async def drain(self):
+            raise ConnectionResetError
+
+    reader = asyncio.StreamReader()
+    reader.feed_data(
+        f"GET /oauth/callback?state=state&code={AUTHORIZATION_CODE} HTTP/1.1\r\n"
+        "Host: localhost:8765\r\n\r\n".encode()
+    )
+    callback.connected(reader, cast("asyncio.StreamWriter", ResettingWriter()))
+    await asyncio.gather(*tuple(callback.tasks))
+    assert callback.result.result().code == AUTHORIZATION_CODE
+    await callback.close()
 
 
 @pytest.mark.parametrize("outcome", ["success", "error", "cancelled"])

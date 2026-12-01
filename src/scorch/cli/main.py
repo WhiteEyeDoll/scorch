@@ -2,6 +2,7 @@ import os
 import sys
 from collections.abc import Generator, Mapping
 from contextlib import ExitStack, contextmanager
+from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as installed_version
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
@@ -140,6 +141,10 @@ class RootGroup(TyperGroup):
                 raise
             except UsageError as error:
                 self._report_usage_error(ctx, error)
+            except CliError as error:
+                # An option's default that cannot be resolved, such as the
+                # configuration directory without a home directory.
+                report_failure(_output_format_of(ctx), coded_failure(error))
         return remaining
 
     def _refuse_empty_variables(self) -> None:
@@ -183,7 +188,7 @@ class RootGroup(TyperGroup):
                 # The last boundary: a refusal a command did not report itself,
                 # such as an unknown provider in help, still ends as a coded
                 # error, never a traceback. Both carry only safe messages.
-                report_failure(_invocation_of(ctx), coded_failure(error))
+                report_failure(_output_format_of(ctx), coded_failure(error))
 
     @staticmethod
     def _report_usage_error(ctx: ClickContext, error: UsageError) -> NoReturn:
@@ -196,16 +201,14 @@ class RootGroup(TyperGroup):
             message = f"{_named(error)} is not a valid value. Use --help for usage."
         else:
             message = _structural_message(ctx, error)
-        report_error(_invocation_of(ctx), "usage_error", message)
+        report_error(_output_format_of(ctx), "usage_error", message)
 
 
-def _invocation_of(ctx: ClickContext) -> CliOptions:
-    """The invocation's options, or the defaults when parsing never got that far."""
+def _output_format_of(ctx: ClickContext) -> OutputFormat:
+    """The invocation's output format, also when parsing never got that far."""
     if isinstance(ctx.obj, CliOptions):
-        return ctx.obj
-    return CliOptions(
-        config_dir=default_config_dir(), output_format=ctx.meta["output_format"]
-    )
+        return ctx.obj.output_format
+    return ctx.meta["output_format"]
 
 
 def _variable_of(error: BadParameter) -> str | None:
@@ -256,7 +259,12 @@ def _structural_message(ctx: ClickContext, error: UsageError) -> str:
 def _show_version(value: bool) -> None:
     """Answer --version from the installed package metadata and the release name."""
     if value:
-        typer.echo(describe(installed_version("scorch")))
+        try:
+            shown = describe(installed_version("scorch"))
+        except PackageNotFoundError:
+            # Run from a source tree that was never installed.
+            shown = "scorch (version unknown)"
+        typer.echo(shown)
         raise typer.Exit()
 
 
@@ -417,14 +425,14 @@ def _debug_trace(invocation: CliOptions, path: Path | None) -> Generator[None]:
                 trace = stack.enter_context(to_file(path))
             except OSError:
                 report_error(
-                    invocation,
+                    invocation.output_format,
                     "invalid_options",
                     "--debug-file must name a file you can create or overwrite, "
                     "not a symbolic link.",
                 )
         elif invocation.output_format == "json":
             report_error(
-                invocation,
+                invocation.output_format,
                 "invalid_options",
                 "--debug needs --debug-file in JSON mode, which writes nothing to "
                 "standard error.",

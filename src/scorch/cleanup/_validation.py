@@ -82,6 +82,30 @@ def revalidated[Model: BaseModel](
         raise ChatError(refusal) from None
 
 
+def provided[Model: BaseModel](
+    value: object, model: type[Model], *, noun: str
+) -> Model:
+    """A provider's answer rebuilt as exactly ``model``, or ``ChatError``.
+
+    The engine does not own provider code: an answer of another type must not
+    surface as a raw error, and a subclass must not bring its own behaviour,
+    such as an ``Identity`` that decides by itself whose account it is.
+    """
+    refusal = f"The provider returned an invalid {noun}."
+    if not isinstance(value, model):
+        raise ChatError(refusal)
+    return revalidated(value, model, refusal=refusal)
+
+
+def provided_all[Model: BaseModel](
+    values: object, model: type[Model], *, noun: str
+) -> tuple[Model, ...]:
+    """A provider's list of ``model``s, each rebuilt as in ``provided``."""
+    if isinstance(values, str) or not isinstance(values, Sequence):
+        raise ChatError(f"The provider returned an invalid list of {noun}s.")
+    return tuple(provided(value, model, noun=noun) for value in values)
+
+
 class RefusingChoice[Member: str](Choice[Member]):
     """A choice the engine refuses with ``ChatError``, naming its ``label``."""
 

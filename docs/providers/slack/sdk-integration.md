@@ -60,7 +60,8 @@ The SDK retry handler Scorch installs retries only HTTP 429 responses:
 
 - at most three retries after the first request;
 - only with a single integer `Retry-After` from 0 to 60 seconds;
-- a missing, malformed, duplicated, or too-long `Retry-After` stops the run; duplicates are rejected before the SDK merges headers and could hide them.
+- a missing, malformed, duplicated, or too-long `Retry-After` stops the run; duplicates are rejected before the SDK merges headers and could hide them;
+- a 429 whose body is labelled JSON but does not parse is not retried, because the SDK raises before the handler sees it; it still stops the run as `ratelimited`, a refusal that changed nothing.
 
 There is no guessed delay and no exponential backoff, and no connection-error retry handler is installed. Timeouts, 5xx responses, invalid replies, and changes with an uncertain outcome are never replayed. aiohttp itself may retry a read-only GET once on a stale connection; POST mutations and OAuth exchanges never qualify, and no mutation may be sent as a GET to change that.
 
@@ -82,6 +83,8 @@ The loopback listener:
 
 - It is created with `asyncio.start_server(..., start_serving=False)`, so Scorch owns the bound server before it starts accepting.
 - It listens on the port on both `127.0.0.1` and `::1`: the redirect names `localhost`, which a browser may resolve to `::1` first, and holding that port too keeps another local program from taking the code there. Without IPv6 loopback it listens on `127.0.0.1` alone; a `::1` port someone else holds fails like a busy port.
+- It reads a request header of up to 64 KiB, because a browser sends every cookie it holds for `localhost` along with the redirect; a larger or unreadable request is closed unanswered and cannot finish the sign-in.
+- It accepts a valid redirect before answering it, so a browser that closes the connection early has still delivered it. If no valid redirect arrives within three minutes, the sign-in stops with `oauth_callback_timeout`; its meaning, `callback_not_received`, lets the CLI suggest pasting the address instead.
 - Teardown stops accepting, closes open streams, and cancels and awaits handler tasks before `server.wait_closed()`, which would otherwise wait for those connections.
 - The real browser launch runs in a worker thread (`asyncio.to_thread(webbrowser.open, ...)`) so a blocking `xdg-open` cannot stall the listener; test openers run inline.
 

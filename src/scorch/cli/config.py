@@ -178,15 +178,21 @@ LOCK_FILENAME = ".lock"
 
 
 def default_config_dir() -> Path:
-    """``$XDG_CONFIG_HOME/scorch`` when that is absolute, else ``~/.config/scorch``."""
-    base = (
-        Path(os.environ["XDG_CONFIG_HOME"])
-        if os.environ.get("XDG_CONFIG_HOME")
-        else Path.home() / ".config"
-    )
-    if not base.is_absolute():
-        base = Path.home() / ".config"
-    return base / "scorch"
+    """``$XDG_CONFIG_HOME/scorch`` when that is absolute, else ``~/.config/scorch``.
+
+    Without either, such as for an account with no home directory, there is no
+    default, and the directory must be given.
+    """
+    xdg = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    if xdg.is_absolute():
+        return xdg / "scorch"
+    try:
+        return Path.home() / ".config" / "scorch"
+    except RuntimeError:
+        raise ConfigError(
+            "The home directory cannot be determined; pass --config-dir or set "
+            "SCORCH_CONFIG_DIR."
+        ) from None
 
 
 def config_file(directory: Path) -> Path:

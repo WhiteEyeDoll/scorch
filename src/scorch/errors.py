@@ -83,6 +83,9 @@ type FailureMeaning = Literal[
     "setup_required",
     # The local address a browser sign-in returns to cannot be used.
     "callback_unavailable",
+    # A browser sign-in never returned to that local address: it was not
+    # approved in time, or the browser could not reach the address.
+    "callback_not_received",
     # The request needs a date range.
     "dates_required",
     # The request needs credentials from an app sign-in.

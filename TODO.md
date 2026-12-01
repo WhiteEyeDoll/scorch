@@ -103,12 +103,22 @@ Parts of the code are more complicated than the behaviour needs: features and fi
 
 ## Checking what Slack's provider assumes
 
-Slack's provider relies on four behaviours that no live test confirms. Each should end as a row in [Slack's observed behaviour](docs/providers/slack/behaviour.md) that names its basis:
+Slack's provider relies on five behaviours that no live test confirms. Each should end as a row in [Slack's observed behaviour](docs/providers/slack/behaviour.md) that names its basis:
 
 - **Hidden history on a free plan.** [Verifying search hits](docs/providers/slack/design.md#verifying-search-hits) assumes Slack marks even an exact single-timestamp read of hidden history with `is_limited`. The test workspace is on a paid plan, so this was never observed. If Slack does not mark it, a hidden message is reported as gone from search instead of stopping the run.
 - **One search for several channels.** Discovery across several channels uses one search without `in:`. That it finds what the per-channel searches would was observed for two channels, and the code says it is not verified live. Add a live test, then make the code and the document agree.
 - **One channel per name.** A lookup of names alone stops at the page that finds them, which rests on Slack refusing a name another channel has (`name_taken`). Slack was observed to refuse the name of a public, a private, and an archived channel alike, but channels shared from another workspace were not tried, and no live test repeats the observation.
 - **How long an app sign-in lasts.** The 30 days come from Slack's documentation. The live suite renews a token but cannot wait a month, so record what a sign-in older than that does.
+- **Search counts that never settle.** Right after deletions, Slack's search counts hits it does not return for about half a minute, and Scorch retries, then stops ([observed behaviour](docs/providers/slack/behaviour.md)). Whether such a mismatch can last, for example for messages in channels the person has left or in hidden history, was never observed. If it can, discovery in that workspace never completes, and the search needs another way to settle.
+
+## Slack failures that certainly changed nothing
+
+Slack's provider judges a change uncertain unless Slack's answer proves it was refused, so the run stops with the item counted as possibly changed ([outcomes and fallbacks](docs/design/cleanup-execution.md#outcomes-and-fallbacks)). Two kinds of failure could be told apart without weakening that rule:
+
+- A connection that fails while it is being set up (a DNS failure, a refused connection, a TLS error) has sent nothing. aiohttp raises `ClientConnectorError` only then, so such a failure could stop the run as unattempted rather than uncertain. A timeout or a dropped pooled connection must stay uncertain.
+- `channel_not_found` and `access_denied` on a change are in none of the provider's tables, so they read as uncertain too. Check Slack's documentation of each change method, and list those it documents as refusals.
+
+Either changes how outcomes are classified, so each needs the maintainer's decision first.
 
 ## Warning when the account can delete other people's messages
 
@@ -118,6 +128,11 @@ A service may let an administrator's credentials delete what other people wrote,
 - The plan and the `DELETE` prompt then carry a warning, and the JSON report a field, in the way a provider's limitations are stated today. A run without a terminal is not stopped by it.
 - Open questions: whether a browser session and a Slack app report the role alike; whether workspace settings that let members delete others' messages exist and can be read; and whether an administrator should confirm once more or only be warned.
 - Any later choice to skip confirming candidates for ordinary members depends on this fact, and must never apply to an account that has, or may have, these rights.
+
+## Slack app tokens Scorch refuses or outlives
+
+- **Revoking a token Scorch refuses.** A Slack app sign-in or renewal can end with a token Slack issued but Scorch refuses: an Enterprise Grid token, missing scopes, an invalid rotation, another account than the recorded one, or a save that fails. Scorch drops it, but it stays valid at Slack, up to 12 hours for an access token and 30 days for a refresh token, and after a refused renewal the old refresh token is already spent. Revoke such a token with `auth.revoke`, once, never retried, with its errors sanitized. First check live whether Slack hands the same token to an account that approves again, since revoking it would then end the saved sign-in as well, and whether revoking a rotating access token also ends its refresh token.
+- **Renewing during a run.** Nothing renews a token during a run, so a run that outlasts a rotating token stops with `token_expired` ([sign-in](docs/providers/slack/sign-in.md)). The provider could renew when Slack answers `token_expired`, which refuses a change before making it, and the CLI save the renewed sign-in before the run goes on. A renewal must never resend a change whose outcome is unknown, and it changes OAuth and retries, so it needs the maintainer's decision first.
 
 ## Larger pages for Slack's channel list
 
@@ -131,6 +146,10 @@ Slack's channel list is read 200 channels at a time, as Slack recommends, and Sl
 
 [Cancellation and teardown](docs/design/cleanup-execution.md#cancellation-and-teardown) lists two narrow gaps. A second Ctrl-C that lands between a provider call returning and its outcome being counted reports that item as unattempted rather than unknown, and such an interrupt never adds `connection_close_failed` to the report. Close both, or show why they cannot be closed and say so in the troubleshooting guide.
 
+## An interrupt during a rate-limit wait
+
+A Ctrl-C while a provider waits out a rate limit inside a change, or while it re-reads an item just before changing it, is recorded as a change whose outcome is unknown, although nothing was sent. The run still stops safely, but the report counts an item as possibly changed that was never touched. The provider could tell the engine that nothing of the change has been sent yet, for example through the rate-limit events it already reports, so the engine records such an interrupt as unattempted. It changes how outcomes are kept (safety contract 7), so it needs the maintainer's decision first.
+
 ## macOS and FreeBSD
 
 The README lists both as [untested](README.md#os-support). Run the test suite and a first cleanup on each, fix what differs, and then either call the platform supported or say what does not work. The keychain, private file writes and locks, and terminal handling are where platforms differ most. A macOS job in CI keeps it working afterwards; FreeBSD needs a virtual machine or runs by hand.
@@ -143,6 +162,14 @@ Shared code is written for any chat service, but only one provider proves it. A 
 - **Discord.** Its official API acts as a bot rather than as a person, so the design note must first answer whether it lets someone delete their own history with credentials it supports for that.
 
 Each starts with the design note [adding a provider](docs/design/adding-a-provider.md#how-one-is-added) asks for, and nothing of it ships before it is complete.
+
+## The provider contract before a second provider
+
+Some rules of the provider contract hold for Slack's provider but are not shaped or checked for others yet. Settle them before a second provider is added:
+
+- **`list_messages` is required of every provider.** `ChatProvider` includes it, and file and reaction discovery check for it too, so a service with only files or reactions would have to implement a method it cannot serve. Move it into a read protocol of its own, as files and reactions have.
+- **Cancellation inside a task group.** `CleanupCancelledError` subclasses `asyncio.CancelledError` and is raised for a Ctrl-C as well, so a library caller that runs `apply()` in a `TaskGroup` sees the group end without an error, and finds the partial result only through the task's own `result()`. Decide whether that is right and document it.
+- **Rules kept by convention.** A provider must never notify an observer after a request that may have changed something, must make each change in a single write, and must never return an empty share list when it could not read the shares. Shared tests that every provider runs, beside the conformance checks `conforms()` makes, would check them.
 
 ## Scopes larger than a search returns
 

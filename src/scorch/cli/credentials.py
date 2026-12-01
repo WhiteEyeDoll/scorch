@@ -10,8 +10,10 @@ lives in ``config.yaml``.
 A copied directory names the same keychain entries as the original; when
 either replaces one, the other is asked to run ``auth``. Replacing a keychain
 entry is staged: write a new entry under a new locator, commit
-``credentials.yaml``, then delete the old entry. An unavailable keychain is an
-error, never a silent fallback to the file, and no error prints a secret.
+``credentials.yaml``, then delete the old entry. For a record or a chosen store
+that says ``keychain``, an unavailable keychain is an error, never a fallback
+to the file; only ``auto`` picks the file when no keychain is available, and
+records that choice. No error prints a secret.
 
 Every read-modify-write of ``credentials.yaml`` holds the configuration
 directory's lock, so concurrent commands (a sign-in and a scheduled renewal)

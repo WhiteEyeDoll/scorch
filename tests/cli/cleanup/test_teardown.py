@@ -22,7 +22,7 @@ from scorch.cli.failures import CONNECTION_CLOSE_FAILED
 from scorch.cli.progress import ChangeDisplay
 from scorch.cli.subjects import subject_named
 from scorch.errors import ChatError, ProviderError
-from scorch.providers.models import DeleteOutcome
+from scorch.providers.models import DeleteOutcome, Identity
 from tests.support.cli_cleanup import (
     CleanupProvider,
     CommandSubject,
@@ -540,17 +540,35 @@ def test_a_cancellation_before_any_change_says_nothing_changed(
     assert_private(result)
 
 
-async def _ctrl_c() -> DeleteOutcome:
-    # A real Ctrl-C: asyncio's SIGINT handler cancels the main task, and the
-    # cancellation is delivered at the next await.
-    signal.raise_signal(signal.SIGINT)
-    await asyncio.sleep(0)
-    return "deleted"
+# Ctrl-C, and what a service manager's stop or a closed terminal sends.
+INTERRUPTING = pytest.mark.parametrize(
+    "sent",
+    [signal.SIGINT, signal.SIGTERM, signal.SIGHUP],
+    ids=lambda sent: signal.Signals(sent).name,
+)
 
 
+async def _send(sent: signal.Signals) -> None:
+    """Send a real signal and wait as a request would, so the cancellation its
+    handler asks for arrives here. asyncio runs a SIGTERM or SIGHUP handler
+    on the loop's next iteration, so this waits a few."""
+    signal.raise_signal(sent)
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+
+def _signalling(sent: signal.Signals) -> Callable[[], Awaitable[DeleteOutcome]]:
+    async def send() -> DeleteOutcome:
+        await _send(sent)
+        return "deleted"
+
+    return send
+
+
+@INTERRUPTING
 @every_command
 @pytest.mark.parametrize("output_format", ["table", "json"])
-def test_ctrl_c_during_apply_is_an_interruption_not_a_teardown_failure(
+def test_an_interrupting_signal_during_apply_keeps_the_known_outcomes(
     *,
     workspace_cli,
     served: Served,
@@ -558,9 +576,14 @@ def test_ctrl_c_during_apply_is_an_interruption_not_a_teardown_failure(
     items,
     command: CommandSubject,
     output_format: str,
+    sent: signal.Signals,
 ):
-    provider.replies[command.change_of(items[1])] = _ctrl_c
+    provider.replies[command.change_of(items[1])] = _signalling(sent)
     result = apply_change(workspace_cli, command, output_format=output_format)
+    # The run's handlers are gone once it ends.
+    assert signal.getsignal(sent) == (
+        signal.default_int_handler if sent == signal.SIGINT else signal.SIG_DFL
+    )
     assert result.exit_code == 1, result.output
     assert served.opened == served.closed == 1
     assert changed(provider) == [command.key(item) for item in items[:2]]
@@ -576,3 +599,31 @@ def test_ctrl_c_during_apply_is_an_interruption_not_a_teardown_failure(
         assert result.stdout.count("Cleanup interrupted") == 1
         assert not _close_note(result)
     assert_private(result)
+
+
+@INTERRUPTING
+@every_command
+def test_an_interrupting_signal_before_apply_cancels_without_a_change(
+    *,
+    workspace_cli,
+    served: Served,
+    provider: CleanupProvider,
+    items,
+    command: CommandSubject,
+    sent: signal.Signals,
+    monkeypatch,
+):
+    del items
+    signed_in = provider.get_identity
+
+    async def signalled() -> Identity:
+        # Discovery's identity read.
+        await _send(sent)
+        return await signed_in()
+
+    monkeypatch.setattr(provider, "get_identity", signalled)
+    result = apply_change(workspace_cli, command, output_format="json")
+    assert result.exit_code == 1, result.output
+    assert json_output(result)["error"]["code"] == "cancelled"
+    assert provider.changes == []
+    assert served.opened == served.closed == 1

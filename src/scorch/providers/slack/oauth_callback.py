@@ -207,6 +207,8 @@ class CallbackListener:
             async with asyncio.timeout(self._close_timeout):
                 await writer.wait_closed()
         except OSError, TimeoutError:
+            # The connection is closed either way; a peer that does not
+            # acknowledge in time must not hold up the sign-in.
             pass
         finally:
             self.writers.discard(writer)
@@ -231,6 +233,9 @@ class CallbackListener:
             asyncio.IncompleteReadError,
             asyncio.LimitOverrunError,
         ):
+            # A connection that breaks, stalls, or sends an unreadable request
+            # gets no answer and is not the callback: the listener keeps
+            # waiting for a valid one until the sign-in's own timeout.
             pass
         finally:
             writer.close()

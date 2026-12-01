@@ -26,6 +26,6 @@ What Slack adds to the commands in the [CLI reference](../../cli.md), which desc
 
 - Slack's search can lag and can miss messages, so an empty preview does not prove nothing is left. Right after deletions it returns inconsistent pages for about half a minute; Scorch retries three times, after 10, 10, and 20 seconds, then stops with `incomplete_listing`, `invalid_pagination`, or `listing_changed`. Nothing changes before discovery completes.
 - Slack's search returns at most about 10,000 results. Scorch stops with `search_result_limit` rather than work from a cut-off list; narrow the channels or the dates.
-- Free Slack workspaces hide older history. The plan then reports `history_limited`, and only visible messages can qualify.
+- Free Slack workspaces hide older history. The plan then reports `history_limited`, and only visible messages can qualify. A search hit in the hidden part cannot be confirmed and stops the run with `message_metadata_unverified`; exclude the older dates with `--after`.
 - Looking up channel names reads the workspace's channel list 200 entries at a time. IDs and pins are faster in large workspaces.
 - Slack deletes your messages in archived channels but refuses to edit them.

@@ -44,8 +44,9 @@ _UNPRIVILEGED_PORTS = range(1024, 65536)
 
 DEFAULT_REDIRECT_URI: str = "http://localhost:8765/oauth/callback"
 _NO_BROWSER = "Could not open a browser for the Slack sign-in on this machine."
-# Renew this long before expiry: nothing renews during a run, and a long,
-# rate-limited run must not lose its token partway.
+# Renew this long before expiry, so a run that starts just before it keeps its
+# token for its first minutes. Nothing renews during a run: one that outlasts
+# the token stops with token_expired.
 RENEWAL_MARGIN = 600
 # A redirect address is short; anything longer is not one.
 _PASTE_LIMIT = 2048

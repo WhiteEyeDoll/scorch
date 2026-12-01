@@ -71,6 +71,21 @@ def older_than_option(subject: Subject) -> OptionInfo:
     )
 
 
+def all_dates_option(subject: Subject) -> OptionInfo:
+    """``--all-dates``: the explicit choice of no date limit.
+
+    It has no environment variable, so a run never covers every date because
+    a variable holding its limit went missing.
+    """
+    return typer.Option(
+        "--all-dates",
+        help=(
+            f"Cover {subject.dated} of every date. A run needs either this or "
+            "--older-than, --before, or --after."
+        ),
+    )
+
+
 SkipConfirmation = Annotated[
     bool,
     typer.Option("--no-confirm", help="Skip the DELETE confirmation."),

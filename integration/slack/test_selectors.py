@@ -22,7 +22,7 @@ def test_patterns_and_sets_select_exactly_the_matching_channels(live: SlackTarge
     for channel in (*matching, outside):
         live.seed(channel, count=1)
     run = eventually(
-        lambda: live.cli("messages", "--include", pattern),
+        lambda: live.cli("messages", "--all-dates", "--include", pattern),
         lambda run: run.exit_code == 0 and run.report().eligible == 3,
     )
     assert run.exit_code == 0, run
@@ -30,7 +30,9 @@ def test_patterns_and_sets_select_exactly_the_matching_channels(live: SlackTarge
     assert {entry.id for entry in preview.channels} == matching, run
 
     # Patterns also work as exclusions, and win over the inclusion.
-    run = live.cli("messages", "--include", pattern, "--exclude", f"{prefix}pri*")
+    run = live.cli(
+        "messages", "--all-dates", "--include", pattern, "--exclude", f"{prefix}pri*"
+    )
     assert run.exit_code == 0, run
     protected = run.report()
     assert {entry.id for entry in protected.channels} == matching - {private}, run
@@ -39,6 +41,7 @@ def test_patterns_and_sets_select_exactly_the_matching_channels(live: SlackTarge
     # A set expands to every conversation of its kind the token can see.
     run = live.cli(
         "messages",
+        "--all-dates",
         "--include",
         "set:private_channels",
         "--exclude",
@@ -53,6 +56,7 @@ def test_patterns_and_sets_select_exactly_the_matching_channels(live: SlackTarge
     # messages remain.
     deleted = live.cli(
         "messages",
+        "--all-dates",
         "--include",
         pattern,
         "--exclude",
@@ -78,6 +82,7 @@ def test_archived_set_is_expanded_in_both_lists(live: SlackTarget):
     # the open channel is left to search, whichever the credential.
     run = live.cli(
         "messages",
+        "--all-dates",
         "--include",
         archived,
         "--include",
@@ -98,7 +103,7 @@ def _check_archived_inclusion(live: SlackTarget, archived: str, open_channel: st
     many archived test channels takes too long for the suite.
     """
     run = eventually(
-        lambda: live.cli("reactions", "--include", "set:archived"),
+        lambda: live.cli("reactions", "--all-dates", "--include", "set:archived"),
         lambda run: (
             run.exit_code == 0
             and archived in {entry.id for entry in run.report().channels}

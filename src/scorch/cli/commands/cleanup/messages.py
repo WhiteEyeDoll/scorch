@@ -13,6 +13,7 @@ from scorch.cli.commands.options import (
     ExtraExclusions,
     Inclusions,
     SkipConfirmation,
+    all_dates_option,
     cap_option,
     date_option,
     older_than_option,
@@ -64,6 +65,7 @@ def messages(  # noqa: PLR0913 - Typer declares one parameter per option.
     before: Annotated[datetime | None, date_option(MESSAGES, "before")] = None,
     after: Annotated[datetime | None, date_option(MESSAGES, "after")] = None,
     older_than: Annotated[Duration | None, older_than_option(MESSAGES)] = None,
+    all_dates: Annotated[bool, all_dates_option(MESSAGES)] = False,
     delete: Annotated[
         bool,
         typer.Option(

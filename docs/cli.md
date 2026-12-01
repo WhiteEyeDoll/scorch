@@ -54,7 +54,7 @@ Some options can also be set with a variable, which is convenient for [scheduled
 
 Variables combine with flags as the flags would: `SCORCH_OLDER_THAN` together with `--before` is refused, for example. An invalid value is refused like an invalid flag, naming the variable it came from but without repeating the value, as in `--timeout from SCORCH_TIMEOUT must be a finite positive number.` A variable that is set but empty, as `SCORCH_OLDER_THAN="$RETENTION"` leaves it when `RETENTION` is unset, is refused for every command instead of read as unset, so a timer never runs without the limit it was given; unset a variable you do not want. `--help` and `--version` on `scorch` itself still answer. `NO_COLOR` keeps its usual meaning: empty counts as unset.
 
-Nothing that changes data has a variable. `--delete`, `--redact`, `--redact-on-failure`, `--delete-on-failure`, `--remove`, and `--no-confirm` only work on the command line, so a variable left in an environment can never turn a preview into a change. `--include`, `--exclude`, `--orphaned`, `--with-orphaned`, and `--scan` have no variable either: what a run covers lives in `config.yaml`. Credentials are never read from the environment.
+Nothing that changes data has a variable. `--delete`, `--redact`, `--redact-on-failure`, `--delete-on-failure`, `--remove`, and `--no-confirm` only work on the command line, so a variable left in an environment can never turn a preview into a change. `--include`, `--exclude`, `--orphaned`, `--with-orphaned`, and `--scan` have no variable either: what a run covers lives in `config.yaml`. Nor does `--all-dates`: a run whose limit variable is missing is refused instead of covering every date. Credentials are never read from the environment.
 
 ### Commands
 
@@ -131,6 +131,7 @@ While the lookup runs, a progress line shows how far it has come and any rate-li
 | `--before DATE\|TIME`   | No upper limit    | Only messages from before this UTC date or this time; the date or time itself is excluded      |
 | `--after DATE\|TIME`    | No lower limit    | Only messages from after this UTC date or this time; the date or time itself is excluded       |
 | `--older-than DURATION` | No upper limit    | Only messages older than `24h`, `30d`, `4w`, `6m`, `1y`, and so on; cannot be combined with `--before` |
+| `--all-dates`           | Off               | Messages of every date; a run needs this or at least one of the three limits ([dates](#dates)) |
 | `--delete`              | Off               | Delete the messages after confirmation                                                         |
 | `--redact`              | Off               | Replace the messages' text with a marker after confirmation, instead of deleting them          |
 | `--redact-on-failure`   | Off               | With `--delete`: redact a message whose deletion the service refuses                           |
@@ -152,6 +153,7 @@ A message qualifies when you wrote it, it is in one of the selected channels, it
 | `--orphaned`                          | Off               | Select your uploads that are no longer shared anywhere, instead of files in the channels   |
 | `--with-orphaned`                     | Off               | Also select your uploads that are no longer shared anywhere, besides files in the channels |
 | `--before`, `--after`, `--older-than` | No limits         | Date limits on the upload time, as for `messages`                                          |
+| `--all-dates`                         | Off               | Files of every date; a run needs this or a date limit                                      |
 | `--delete`                            | Off               | Delete the files after confirmation                                                        |
 | `--max-files COUNT`                       | No cap            | With `--delete`, change nothing if more than `COUNT` files qualify (`plan_too_large`)          |
 | `--no-confirm`                               | Off               | Skip the `DELETE` confirmation                                                             |
@@ -169,6 +171,7 @@ Deleting a file removes it from every conversation it is shared in. `files` ther
 | `--exclude REFERENCE`               | Saved exclusions | Protect these channels too, for this run                                                  |
 | `--scan`                              | Off               | Read the channels' history within the date limits instead of the service's reaction index |
 | `--before`, `--after`, `--older-than` | No limits         | Date limits on the time of the message you reacted to                                     |
+| `--all-dates`                         | Off               | Reactions on messages of every date; a run needs this or a date limit                     |
 | `--remove`                            | Off               | Remove the reactions after confirmation                                                   |
 | `--max-reactions COUNT`                   | No cap            | With `--remove`, change nothing if more than `COUNT` reactions qualify (`plan_too_large`)     |
 | `--no-confirm`                               | Off               | Skip the `DELETE` confirmation                                                            |
@@ -185,8 +188,8 @@ Scorch normally reads the service's index of your reactions. Where the provider 
 - Only those forms are accepted. A space instead of `T`, hours without minutes, fractions of a second, `24:00`, offsets such as `+02` or `+0200`, and time zone names such as `Europe/Helsinki` are refused, as is a time that UTC cannot represent.
 - `--older-than` takes a whole number followed by `h` (hours), `d` (days), `w` (weeks), `m` (months), or `y` (years). Hours, days, and weeks are fixed lengths: a day is 24 hours and a week 7 days, so `30d` is exactly 720 hours. Months and years follow the calendar from the current UTC time: `6m` on 15 August at 10:00 is 15 February at 10:00, and `1y` is the same date a year earlier. When the earlier month is too short for the day, its last day is used, so `1m` on 31 March is the last day of February and `1y` on 29 February is 28 February. `12m` and `1y` are the same. `m` is months, not minutes. Fractions, zero, and negative numbers are rejected.
 - Scorch computes the `--older-than` cutoff once, before signing in, and keeps it for the whole run. An item exactly at a limit is left alone.
-- Leaving out all three options means no date limit at all.
-- A malformed date, time, or duration, or `--after 9999-12-31`, is a `usage_error`. `--before` together with `--older-than`, limits that leave no time between them (such as `--after 2025-01-01 --before 2025-01-02`), or a cutoff outside the supported range are `invalid_dates`. Both exit with status `2` before Scorch signs in.
+- Every run, a preview included, names its dates: at least one of the three limits, or `--all-dates` for every date. A run with neither is refused, so a run never covers every date because a limit was forgotten or the variable holding it went missing. `--all-dates` has no variable for the same reason, and cannot be combined with a limit.
+- A malformed date, time, or duration, or `--after 9999-12-31`, is a `usage_error`. No dates, `--all-dates` together with a limit, `--before` together with `--older-than`, limits that leave no time between them (such as `--after 2025-01-01 --before 2025-01-02`), or a cutoff outside the supported range are `invalid_dates`. Both exit with status `2` before Scorch signs in.
 
 ## Preview and confirmation
 
@@ -428,7 +431,7 @@ Every code means one thing, decided by what failed and not by the command it fai
 | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | :--: |
 | `usage_error`                                 | An unknown option or a malformed value                                                                            |  2   |
 | `invalid_options`                             | Options that cannot be combined, a blank channel reference given to `--include`, `--exclude`, `--remove-include`, or `--remove-exclude`, `--debug` without `--debug-file` in JSON mode, or a `--debug-file` that cannot be opened |  2   |
-| `invalid_dates`                               | Date limits that cannot work together                                                                             |  2   |
+| `invalid_dates`                               | No dates chosen, or date limits that cannot work together                                                         |  2   |
 | `confirmation_required`                       | A change in JSON mode or without a terminal, or `pin` without a terminal, without `--no-confirm`                  |  2   |
 | `interactive_auth_required`                   | `auth` without `--check` in JSON mode                                                                             |  2   |
 | `invalid_configuration`                       | A missing or invalid configuration, an unknown provider, or provider settings or channel references the provider refuses (Slack: an unknown set, a pattern with uppercase letters, an empty selection after exclusions); an interactive `auth` or `config` without a terminal. Also a provider failure that asks for a change of setup: an app set up wrongly or without a permission it needs, a busy local address for the browser sign-in to return to, a request that needs date limits (such as a reaction scan), or a request that needs credentials from an app sign-in; `provider_code` names the provider's code |  2   |

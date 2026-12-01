@@ -84,8 +84,8 @@ Each provider's guide, listed under [providers](docs/providers/README.md), walks
 1. **Sign in:** `scorch --workspace work auth`. Scorch verifies the credentials, shows the account and workspace they belong to, saves them in your operating system's keychain when one is available, otherwise in `credentials.yaml`, and adds `work` to `config.yaml` with no channels chosen yet.
 2. **Choose the channels:** `scorch --workspace work config` asks which channels to clean and which must never be touched. Nothing is sent to the service.
 3. **Pin the channels:** `scorch --workspace work pin` remembers their IDs, so a renamed channel stays in, or out, of what Scorch touches.
-4. **Preview:** `scorch --workspace work messages --verbose` shows the account, the channels, and every message that qualifies, with its text. **It deletes nothing.**
-5. **Delete:** `scorch --workspace work messages --delete` searches again, shows the same summary, and asks you to type `DELETE`; anything else cancels. Every run searches afresh: a preview is a look, not a reservation.
+4. **Preview:** `scorch --workspace work messages --all-dates --verbose` shows the account, the channels, and every message that qualifies, with its text. **It deletes nothing.** Every run names its dates: `--all-dates` here, because the test channel is new; with real channels a limit such as `--older-than 30d`.
+5. **Delete:** `scorch --workspace work messages --all-dates --delete` searches again, shows the same summary, and asks you to type `DELETE`; anything else cancels. Every run searches afresh: a preview is a look, not a reservation.
 6. **Try the rest:** `files` previews your uploads and deletes them with `--delete`, and `reactions` previews your emoji reactions and removes them with `--remove`, each after you type `DELETE`.
 
 [Configuration](docs/configuration.md#the-configuration-directory) describes the files Scorch uses.

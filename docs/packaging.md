@@ -119,7 +119,7 @@ The [`Containerfile`](../Containerfile) at the repository root builds an image f
 podman build -t scorch .
 podman run --rm -it --userns=keep-id:uid=1000,gid=1000 \
   -v ~/.config/scorch:/home/scorch/.config/scorch:Z \
-  scorch --workspace work messages
+  scorch --workspace work messages --older-than 30d
 ```
 
 - With Docker, build with `docker build -f Containerfile -t scorch .`. Podman reads [`.containerignore`](../.containerignore), which lets only the package sources, `pyproject.toml`, `uv.lock`, the README, and the licence into the build context. Docker does not read that file; the image still holds only what the `Containerfile` copies.
@@ -152,7 +152,7 @@ scorch-container --workspace work config
 
 # Check the sign-in, then preview.
 scorch-container --workspace work auth --check
-scorch-container --workspace work messages
+scorch-container --workspace work messages --older-than 30d
 ```
 
 - Plain `auth` cannot open a browser from the container and stops, suggesting `--no-browser`, when the provider can approve on another device, or `--manual`. For Slack, [headless machines](providers/slack/sign-in.md#headless-machines) walks through the approval and the address to paste back.

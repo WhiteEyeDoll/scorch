@@ -11,7 +11,7 @@ def test_shapes_preview_redact_and_delete(live: SlackTarget, channel: str):
     created = {item.timestamp for item in manifest.confirmed}
     # Search indexes new posts within seconds, but not instantly.
     run = eventually(
-        lambda: live.cli("messages", "--include", channel),
+        lambda: live.cli("messages", "--all-dates", "--include", channel),
         lambda run: run.exit_code == 0 and run.report().eligible == len(created),
     )
     assert run.exit_code == 0, run
@@ -19,7 +19,9 @@ def test_shapes_preview_redact_and_delete(live: SlackTarget, channel: str):
     assert preview.eligible == len(created), run
     assert preview.channels[0].id == channel, run
 
-    redacted = live.cli("messages", "--include", channel, "--redact", "--no-confirm")
+    redacted = live.cli(
+        "messages", "--all-dates", "--include", channel, "--redact", "--no-confirm"
+    )
     assert redacted.exit_code == 0, redacted
     outcome = redacted.result()
     assert outcome.redacted == len(created), redacted
@@ -29,7 +31,9 @@ def test_shapes_preview_redact_and_delete(live: SlackTarget, channel: str):
     assert all(row.text == REDACTION_TEXT for row in remaining.values())
     assert all(not row.attachments for row in remaining.values())
 
-    deleted = live.cli("messages", "--include", channel, "--delete", "--no-confirm")
+    deleted = live.cli(
+        "messages", "--all-dates", "--include", channel, "--delete", "--no-confirm"
+    )
     assert deleted.exit_code == 0, deleted
     assert deleted.result().deleted == len(created), deleted
     assert not any(row.ts in created for row in live.history(channel))
@@ -40,12 +44,14 @@ def test_archived_channels_refuse_edits_but_allow_deletion(
 ):
     manifest = live.seed(channel, count=3)
     eventually(
-        lambda: live.cli("messages", "--include", channel),
+        lambda: live.cli("messages", "--all-dates", "--include", channel),
         lambda run: run.exit_code == 0 and run.report().eligible == 3,
     )
     live.archive(channel)
     # Slack refuses edits there, so a redaction plan leaves the messages out.
-    redacted = live.cli("messages", "--include", channel, "--redact", "--no-confirm")
+    redacted = live.cli(
+        "messages", "--all-dates", "--include", channel, "--redact", "--no-confirm"
+    )
     assert redacted.exit_code == 0, redacted
     plan = redacted.report()
     # With nothing eligible, nothing is applied: the report is the plan.
@@ -58,6 +64,7 @@ def test_archived_channels_refuse_edits_but_allow_deletion(
     # edit (is_inactive), and each message is then deleted.
     deleted = live.cli(
         "messages",
+        "--all-dates",
         "--include",
         channel,
         "--redact",
@@ -78,7 +85,7 @@ def test_discovery_survives_the_search_index_lag_after_deletions(
     manifest = live.seed(channel, count=24)
     timestamps = [item.timestamp for item in manifest.confirmed]
     eventually(
-        lambda: live.cli("messages", "--include", channel),
+        lambda: live.cli("messages", "--all-dates", "--include", channel),
         lambda run: run.exit_code == 0 and run.report().eligible == 24,
     )
     for ts in timestamps[:8]:
@@ -90,7 +97,7 @@ def test_discovery_survives_the_search_index_lag_after_deletions(
     probes: list[CliRun] = []
 
     def probe() -> CliRun:
-        run = live.cli("messages", "--include", channel)
+        run = live.cli("messages", "--all-dates", "--include", channel)
         probes.append(run)
         return run
 
@@ -100,6 +107,8 @@ def test_discovery_survives_the_search_index_lag_after_deletions(
     assert run.exit_code == 0, run
     assert run.report().eligible == 16, run
     assert all(probed.exit_code == 0 for probed in probes), probes
-    deleted = live.cli("messages", "--include", channel, "--delete", "--no-confirm")
+    deleted = live.cli(
+        "messages", "--all-dates", "--include", channel, "--delete", "--no-confirm"
+    )
     assert deleted.exit_code == 0, deleted
     assert deleted.result().deleted == 16, deleted

@@ -52,19 +52,19 @@ Scorch looks up the saved channels and protected channels once, shows what it fo
 ## 4. Preview
 
 ```sh
-scorch --workspace work messages --verbose
+scorch --workspace work messages --all-dates --verbose
 ```
 
 With `--verbose`, this lists every one of your messages in the configured channels with their text. **It deletes nothing.** Check the summary: the account and workspace you are signed in as, the channel, the count (two), and the two messages you posted. Slack's search can take a few seconds to show new messages, so run the preview again if they are missing.
 
-With real channels you will usually add a date limit, such as `--older-than 30d` for messages older than 30 days.
+Every run names its dates. `--all-dates` covers every date, which is right for a channel made for the test; with real channels give a limit instead, such as `--older-than 30d` for messages older than 30 days.
 
 If the account or workspace is not the one you expected, stop here and sign in again.
 
 ## 5. Delete
 
 ```sh
-scorch --workspace work messages --delete
+scorch --workspace work messages --all-dates --delete
 ```
 
 Scorch searches again, shows the same summary, and asks you to type `DELETE`. Anything else cancels. While it works you see a progress bar; at the end one result line counts each outcome: deleted, already gone, and failed. Open the channel in Slack to see that the two messages are gone.
@@ -75,8 +75,8 @@ Every run searches afresh. A preview is a look, not a reservation.
 
 ```sh
 scorch --workspace work files --older-than 90d          # your uploads in the configured channels
-scorch --workspace work files --orphaned                 # uploads no longer shared anywhere
-scorch --workspace work files --with-orphaned            # both, in one run
+scorch --workspace work files --orphaned --older-than 90d   # uploads no longer shared anywhere
+scorch --workspace work files --with-orphaned --all-dates   # both, of every date, in one run
 scorch --workspace work reactions --older-than 30d       # your emoji reactions
 ```
 

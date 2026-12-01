@@ -65,7 +65,7 @@ def check_install(artifact: Path, work: Path) -> None:
             timeout=30,
         )
     report = subprocess.run(
-        [str(scorch), "--config-dir", str(work / "missing"), "messages"],
+        [str(scorch), "--config-dir", str(work / "missing"), "messages", "--all-dates"],
         cwd=work,
         env=env,
         capture_output=True,

@@ -64,7 +64,7 @@ def test_clean_install_checks_dependency_health_help_and_json(
             assert not check
             assert capture_output
             assert text
-            assert args[-1] == "messages"
+            assert args[-2:] == ["messages", "--all-dates"]
             assert Path(args[args.index("--config-dir") + 1]) == work / "missing"
             return subprocess.CompletedProcess(
                 args, returncode, json.dumps({"error": {"code": error_code}}), stderr

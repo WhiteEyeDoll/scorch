@@ -17,7 +17,11 @@ def test_group_direct_messages_are_found_and_deleted(live: SlackTarget):
     # may hold messages an interrupted run left: only this run's are required.
     run = eventually(
         lambda: live.cli(
-            "messages", "--include", "set:group_direct_messages", "--verbose"
+            "messages",
+            "--all-dates",
+            "--include",
+            "set:group_direct_messages",
+            "--verbose",
         ),
         lambda run: (
             run.exit_code == 0
@@ -29,7 +33,9 @@ def test_group_direct_messages_are_found_and_deleted(live: SlackTarget):
     assert entry.kind == "group_direct", run
     assert entry.count >= 2, run
 
-    deleted = live.cli("messages", "--include", group, "--delete", "--no-confirm")
+    deleted = live.cli(
+        "messages", "--all-dates", "--include", group, "--delete", "--no-confirm"
+    )
     assert deleted.exit_code == 0, deleted
     assert deleted.result().deleted >= 2, deleted
     assert deleted.result().failed == 0, deleted

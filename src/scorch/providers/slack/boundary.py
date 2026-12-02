@@ -95,7 +95,7 @@ def _status(response: object) -> int | None:
     """The HTTP status of the response a ``SlackApiError`` carries.
 
     The SDK raises with its own response, or with aiohttp's when a body
-    labelled JSON does not parse (slack_sdk 3.46.0, ``async_internal_utils``).
+    labelled JSON does not parse (slack_sdk 3.48.0, ``async_internal_utils``).
     """
     if isinstance(response, AsyncSlackResponse):
         status = response.status_code

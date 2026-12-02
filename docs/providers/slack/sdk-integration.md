@@ -18,7 +18,7 @@ The SDK does not decide policy. Authorization and eligibility checks stay in the
 
 ## Version-sensitive assumptions
 
-These decisions were evaluated against `slack-sdk` 3.46.0 and `aiohttp` 3.14.5. The transport tests in `tests/providers/slack/transport/` check the behaviour they rely on against local servers, and CI runs them both at the versions in `uv.lock`, the source of truth for what is installed, and at the lowest versions `pyproject.toml` allows (`slack-sdk` 3.22.0, `aiohttp` 3.14.1); behaviour those tests do not reach was evaluated only at the versions above. A minimum moves up when the tests fail below it. When upgrading either, read the upstream changes and the installed public API, rerun the transport tests, and reassess:
+These decisions were evaluated against `slack-sdk` 3.48.0 and `aiohttp` 3.14.5. The transport tests in `tests/providers/slack/transport/` check the behaviour they rely on against local servers, and CI runs them both at the versions in `uv.lock`, the source of truth for what is installed, and at the lowest versions `pyproject.toml` allows (`slack-sdk` 3.22.0, `aiohttp` 3.14.1); behaviour those tests do not reach was evaluated only at the versions above. A minimum moves up when the tests fail below it. When upgrading either, read the upstream changes and the installed public API, rerun the transport tests, and reassess:
 
 - secretless OAuth exchange and rotation, and how authorization URLs are encoded;
 - the default retry handlers and transport-level retries;

@@ -98,10 +98,17 @@ class Numbered(Record):
         return self.facts
 
 
-def numbered(*, total, pages, on_page, number=None, size=None) -> Numbered:
+def numbered(
+    *, total, pages, on_page, number=None, size=None, exact_total=True
+) -> Numbered:
     return Numbered(
         facts=Numbering(
-            number=number, total=total, pages=pages, size=size, on_page=on_page
+            number=number,
+            total=total,
+            pages=pages,
+            size=size,
+            on_page=on_page,
+            exact_total=exact_total,
         )
     )
 
@@ -162,6 +169,22 @@ async def test_numbered_pages_read_every_page_of_one_listing():
 async def test_numbered_pages_must_add_up_to_one_listing(listing, code):
     with pytest.raises(ProviderError, match=code):
         await read_all(*listing)
+
+
+async def test_a_bounding_total_is_read_to_the_last_page_and_never_passed():
+    # Slack's files.list counts files it no longer returns and leaves their
+    # places on its pages empty.
+    bounded = {"total": 160, "pages": 2, "size": 100, "exact_total": False}
+    assert await read_all(
+        numbered(on_page=13, **bounded), numbered(on_page=7, **bounded)
+    ) == [1, 2]
+    with pytest.raises(ProviderError, match="invalid_pagination"):
+        await read_all(numbered(total=2, pages=1, on_page=3, exact_total=False))
+    with pytest.raises(ProviderError, match="listing_changed"):
+        await read_all(
+            numbered(on_page=13, **bounded),
+            numbered(on_page=7, **{**bounded, "total": 150}),
+        )
 
 
 async def test_numbered_pages_stop_after_slacks_page_limit():

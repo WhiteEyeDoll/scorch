@@ -108,6 +108,11 @@ class Numbering(Record):
     # Items in the whole listing, and the pages that hold them.
     total: int
     pages: int
+    # Whether the total counts only items the listing returns. Slack's
+    # files.list also counts files it no longer returns, for weeks after some
+    # deletions, and leaves their places on its pages empty
+    # (docs/providers/slack/behaviour.md); its total only bounds the listing.
+    exact_total: bool
     # Items a full page holds, when Slack says.
     size: int | None
     # Items on this page.
@@ -162,8 +167,10 @@ async def numbered_pages[Page: NumberedPage](
     received may neither pass the total nor reach it before the last page
     (``invalid_pagination`` otherwise);
     every page must state the same total, page count, and page size
-    (``listing_changed`` otherwise); and the items received must reach the
-    total exactly on the last page (``incomplete_listing`` otherwise).
+    (``listing_changed`` otherwise); and, for an exact total, the items
+    received must reach it on the last page (``incomplete_listing``
+    otherwise). A total that only bounds the listing is read to its last page
+    and never passed.
 
     ``budget`` bounds a listing that covers every selected channel at once, in
     place of one listing per channel: a page that shows more pages than
@@ -199,7 +206,7 @@ async def numbered_pages[Page: NumberedPage](
                 )
             )
         if number >= numbering.pages:
-            if received != numbering.total:
+            if numbering.exact_total and received != numbering.total:
                 raise adapter_error("incomplete_listing")
             return
     raise adapter_error("pagination_limit")

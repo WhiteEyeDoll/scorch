@@ -154,6 +154,13 @@ A Ctrl-C while a provider waits out a rate limit inside a change, or while it re
 
 `config --credential-store` on a machine where the keychain is out of reach, such as over SSH without D-Bus, cannot delete the old entry, and the record it rewrites no longer names it; the warning names it instead, for deleting by hand. Keep such locators in `credentials.yaml` and delete them the next time a keychain is usable, which needs a field in the credentials file format and care that a locator still in use by another record is never deleted.
 
+## Slack canvases and lists
+
+Slack's file listing returns the user's canvases (mode `quip`) and lists (`list`) beside their uploads, and Scorch counts them as not deletable: only `hosted` and `snippet` files, whose shares were verified, are deleted ([observed](docs/providers/slack/behaviour.md)).
+
+- **A live test.** Neither live sign-in can create them: a browser session gets `not_allowed_token_type` from `canvases.create` and `slackLists.create`, and Scorch's app has no canvas or list scope. Add a setup account to the live suite, such as a separate Slack app with `canvases:write` and `lists:write` used only through `--setup-workspace`, so the tested alias keeps exactly the documented scopes. Then test that a canvas and a list, unshared and shared into a channel, are listed and never planned for deletion, and record how their shares read in `files.list` and `files.info`.
+- **Deleting them.** Canvases and lists are documents other people may edit, and their shares read differently from an upload's: the listing names the owner's own direct message, `files.info` does not, and a new channel share showed up only minutes later. Before deleting either, settle what the scope rule means for them (whose edits go with the document, and whether a share or an editor outside the scope protects it), verify their shares live, and decide whether they belong under `files` or a subject of their own. The same holds for any other kind of file skipped now.
+
 ## macOS and FreeBSD
 
 The README lists both as [untested](README.md#os-support). Run the test suite and a first cleanup on each, fix what differs, and then either call the platform supported or say what does not work. The keychain, private file writes and locks, and terminal handling are where platforms differ most. A macOS job in CI keeps it working afterwards; FreeBSD needs a virtual machine or runs by hand.

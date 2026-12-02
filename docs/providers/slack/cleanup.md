@@ -14,6 +14,8 @@ What Slack adds to the commands in the [CLI reference](../../cli.md), which desc
 - Slack reports a file's shares in private channels and direct messages only where you are a member. A share in a private conversation you are not a member of, such as one you have left, is missing without a sign: a file shared only there looks orphaned, and a file shared there and in your channels looks shared only in your channels. Every file plan with something to delete says so, as the CLI reference describes.
 - Slack lists an upload whose messages are gone the same way as one never shared ([observed](behaviour.md)), so `--orphaned` finds both.
 - Slack lists a new upload only after about half a minute, so a preview right after uploading can miss it.
+- Only uploaded files and snippets are deleted. Canvases and lists you created are listed too, but they are documents other people may edit, so the plan counts them as not deletable; delete them in Slack if you mean to.
+- Slack's file listing can keep counting files deleted long ago while leaving them out ([observed](behaviour.md)). Scorch reads every page it reports instead of relying on that count.
 - A Slack app needs the `files:read` and `files:write` permissions.
 
 ## Reactions

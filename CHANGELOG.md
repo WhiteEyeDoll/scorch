@@ -37,7 +37,7 @@ Fixes for large and long-lived workspaces ([#4](https://github.com/WhiteEyeDoll/
 
 ## v0.1.0 (Surtsey), 2026-11-30
 
-Years of chat history pile up: messages you would phrase differently today, files you shared once and forgot, reactions nobody remembers. Most chat services let you delete these only one at a time. Scorch does it in bulk. It covers your own messages, files, and reactions, in the channels you choose, and it shows you exactly what it found before it touches anything.
+Years of chat history pile up: old messages gathering dust, files you shared once and forgot, reactions nobody remembers. Most chat services let you delete these only one at a time. Scorch does it in bulk. It covers your own messages, files, and reactions, in the channels you choose, and it shows you exactly what it found before it touches anything.
 
 This first release supports Slack.
 

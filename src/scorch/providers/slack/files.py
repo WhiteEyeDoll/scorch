@@ -47,9 +47,11 @@ from scorch.providers.slack.validation import (
 )
 from scorch.values import unique
 
-# Placeholders for deleted files and references to externally hosted files are
-# not deletable uploads.
-_UNDELETABLE_MODES = frozenset({"tombstone", "external"})
+# Uploads stored by Slack and text snippets, the kinds whose share lists were
+# verified. Everything else is never deleted: placeholders for deleted files,
+# references to externally hosted files, canvases and lists, which other
+# people edit (docs/providers/slack/behaviour.md), and any kind not seen yet.
+_DELETABLE_MODES = frozenset({"hosted", "snippet"})
 
 # Slack lists shares in private conversations only where the caller is a
 # member, and drops the others without a sign, yet files.delete removes the
@@ -71,7 +73,7 @@ class _FileRecord(SlackPayload):
 
     id: FileId
     user: UserId
-    mode: StrictStr = ""
+    mode: StrictStr | MISSING = MISSING
     filetype: StrictStr = ""
     # The label is the title, else the name; only the one used must be text.
     title: JsonValue = None
@@ -89,6 +91,12 @@ class _FileRecord(SlackPayload):
     # Slack marks a file whose share list in this response is incomplete.
     has_more_shares: StrictBool = False
     skipped_shares: StrictBool = False
+
+    @property
+    def kind(self) -> str | None:
+        """Slack's file type, else its storage mode; None when it states neither."""
+        mode = None if self.mode is MISSING else self.mode
+        return self.filetype or mode or None
 
     @property
     def shares_omitted(self) -> bool:
@@ -121,6 +129,7 @@ class FilePage[Row](SlackPayload):
             pages=paging.pages,
             size=paging.count,
             on_page=len(self.files),
+            exact_total=False,
         )
 
 
@@ -151,8 +160,8 @@ def _file(record: _FileRecord, *, shares_complete: bool = True) -> File:
         owner_id=record.user,
         created_at=record.created,
         channel_ids=shares,
-        deletable=record.mode not in _UNDELETABLE_MODES and shares_complete,
-        file_type=record.filetype or record.mode or None,
+        deletable=record.mode in _DELETABLE_MODES and shares_complete,
+        file_type=record.kind,
         size=record.size,
         name=label,
     )

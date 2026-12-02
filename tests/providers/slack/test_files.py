@@ -83,6 +83,30 @@ async def test_files_are_converted_with_every_share_and_only_for_the_owner():
     )
 
 
+@pytest.mark.parametrize(
+    ("mode", "deletable"),
+    [
+        ("hosted", True),
+        ("snippet", True),
+        # Canvases and lists are documents other people edit.
+        ("quip", False),
+        ("list", False),
+        ("tombstone", False),
+        ("external", False),
+        ("a_kind_not_seen_yet", False),
+        (None, False),
+    ],
+)
+async def test_only_verified_kinds_of_file_are_deletable(mode, deletable):
+    row = file_row(mode=mode)
+    if mode is None:
+        del row["mode"]  # Slack left the field out
+    client = mock_client()
+    client.files_list.return_value = file_page([row])
+    [found] = await list_files(client, "U123", [CONVERSATION], files_scope="channels")
+    assert found.deletable is deletable
+
+
 @pytest.mark.parametrize("title", [None, ""])
 async def test_an_empty_title_falls_back_to_the_name_and_size_is_optional(title):
     client = mock_client()
@@ -421,8 +445,6 @@ async def test_share_completion_must_describe_the_same_file(detail):
 @pytest.mark.parametrize(
     ("pages_served", "code"),
     [
-        # A short final page: 50 advertised, one returned.
-        ([{"files": [file_row("F1")], "total": 50}], "incomplete_listing"),
         # The total changes between pages.
         (
             [
@@ -430,14 +452,6 @@ async def test_share_completion_must_describe_the_same_file(detail):
                 {"files": [file_row("F2")], "total": 3, "page": 2, "pages": 2},
             ],
             "listing_changed",
-        ),
-        # A record disappears between pages.
-        (
-            [
-                {"files": [file_row("F1")], "total": 2, "pages": 2, "count": 1},
-                {"files": [], "total": 2, "page": 2, "pages": 2, "count": 1},
-            ],
-            "incomplete_listing",
         ),
         # More rows than the page capacity.
         (
@@ -453,6 +467,19 @@ async def test_incomplete_or_changing_listings_stop_discovery(pages_served, code
         await list_files(client, "U123", [CONVERSATION], files_scope="channels")
     # Search's index lag is no explanation for another listing.
     assert "search" not in str(caught.value)
+
+
+async def test_the_total_only_bounds_the_listing():
+    """files.list counts files it no longer returns and leaves their places
+    empty, so its pages come back short; every page up to the last is read."""
+    client = mock_client()
+    client.files_list.side_effect = [
+        file_page([file_row("F1")], total=160, page=1, pages=2),
+        file_page([file_row("F2")], total=160, page=2, pages=2),
+    ]
+    found = await list_files(client, "U123", [CONVERSATION], files_scope="channels")
+    assert [file.id for file in found] == ["F1", "F2"]
+    assert client.files_list.await_count == 2
 
 
 @pytest.mark.parametrize(

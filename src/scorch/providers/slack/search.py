@@ -151,6 +151,7 @@ class _SearchPage(CursorPage):
             pages=pages,
             size=block.count,
             on_page=len(result.matches),
+            exact_total=True,
         )
         if result.pagination is not MISSING:
             numbering = _with_positions(result.pagination, numbering)

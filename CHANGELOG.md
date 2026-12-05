@@ -1,6 +1,8 @@
 # Changelog
 
-## v0.1.3 (Surtsey), unreleased
+## v0.1.3 (Surtsey), 2026-12-05
+
+Fixes from real use: `pin` records sets and patterns added to existing pins, and a file deletion plan warns about unreported shares once in the plan and once at the prompt.
 
 - `pin` now writes `pins.yaml` when only the sets and patterns changed: a set or pattern saved since the last `pin`, or a record written before `pins.yaml` had `dynamic`. Before, it reported `unchanged` and wrote nothing, so runs kept naming those entries as not pinned.
 - A file plan states the warning about shares in private conversations you are not a member of twice instead of three times: in its notes and at the `DELETE` prompt, no longer also in the Action row.

@@ -7,6 +7,7 @@ Each [GitHub release](https://github.com/WhiteEyeDoll/scorch/releases) comes wit
 | You want                                 | Use                                                            |
 | ---------------------------------------- | -------------------------------------------------------------- |
 | The `scorch` command                     | [uv tool install](#install-the-command-with-uv) (recommended) or [pipx](#install-the-command-with-pipx) |
+| Tab completion for the command           | [`--install-completion`](#shell-completion)                    |
 | The Python library in your own project   | [pip or uv in a virtual environment](#install-the-library-in-a-virtual-environment) |
 | A container built from this checkout     | [`Containerfile`](#container)                                  |
 
@@ -27,7 +28,7 @@ From a checkout, run `uv tool install --python 3.14 .` instead; from a downloade
 
 uv installs Python 3.14 when needed and keeps Scorch in its own environment. If `scorch` is not found afterwards, run `uv tool update-shell` and open a new shell. The tool environment provides the command only; to import the library, install it into your project's environment instead.
 
-To install a tagged version, add `@TAG` to the address, such as `git+https://github.com/WhiteEyeDoll/scorch.git@v0.1.2`. To install a release's prebuilt wheel, which needs no Git, give its address instead, such as `https://github.com/WhiteEyeDoll/scorch/releases/download/v0.1.2/scorch-0.1.2-py3-none-any.whl`, or [verify](#verify-a-release) the downloaded wheel and install the file. [Update or remove](#update-or-remove) explains how each kind of install is updated.
+To install a tagged version, add `@TAG` to the address, such as `git+https://github.com/WhiteEyeDoll/scorch.git@v0.1.3`. To install a release's prebuilt wheel, which needs no Git, give its address instead, such as `https://github.com/WhiteEyeDoll/scorch/releases/download/v0.1.3/scorch-0.1.3-py3-none-any.whl`, or [verify](#verify-a-release) the downloaded wheel and install the file. [Update or remove](#update-or-remove) explains how each kind of install is updated.
 
 ## Install the command with pipx
 
@@ -60,6 +61,27 @@ uv pip check --python .venv-scorch/bin/python
 
 In an environment that is already active, `python -m pip install` with the wheel's path is enough. The `.tar.gz` archive or a checkout (`python -m pip install .`) work too, but also download the build dependencies.
 
+## Shell completion
+
+Tab completion completes Scorch's commands and options, such as `scorch con` to `config` and `config --cl` to `--clear-include` or `--clear-exclude`. It does not complete channel or workspace names. To set it up, run this once in the shell you want it for:
+
+```sh
+scorch --install-completion
+```
+
+It detects the shell it runs in and ignores a shell named after it. The new completion applies in terminals opened afterwards. As Typer 0.29.2, which provides it, writes them:
+
+| Shell      | Completion script                         | Loaded by                                                     |
+| ---------- | ----------------------------------------- | ------------------------------------------------------------- |
+| bash       | `~/.bash_completions/scorch.sh`           | A `source` line added to `~/.bashrc`                          |
+| zsh        | `~/.zfunc/_scorch`                        | `fpath+=~/.zfunc; autoload -Uz compinit; compinit` in `~/.zshrc` |
+| fish       | `~/.config/fish/completions/scorch.fish`  | fish itself                                                   |
+| PowerShell | The PowerShell profile                    | PowerShell itself                                             |
+
+To set it up yourself instead, such as in a dotfiles repository, `scorch --show-completion` prints the script for the current shell without writing anything. The script asks `scorch` for the completions on each Tab, so an update needs nothing redone. Both options are left out of `--help`.
+
+To remove completion, delete the script and the line that loads it.
+
 ## Update or remove
 
 Updating replaces the command and the library only. The [configuration directory](configuration.md#the-configuration-directory) and keychain entries are kept, so settings, pins, and sign-ins carry over. The [changelog](../CHANGELOG.md) lists what changed in each release.
@@ -67,7 +89,7 @@ Updating replaces the command and the library only. The [configuration directory
 | Installed with                                   | Update                                                                                                   |
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | `uv tool install` from the latest commit         | `uv tool upgrade scorch` fetches the newest commit                                                       |
-| `uv tool install` from a tag (`@v0.1.2`)         | Run `uv tool install` again with the new tag; `uv tool upgrade` keeps the installed tag                  |
+| `uv tool install` from a tag (`@v0.1.3`)         | Run `uv tool install` again with the new tag; `uv tool upgrade` keeps the installed tag                  |
 | `uv tool install` from a release wheel's address | Run `uv tool install` again with the new release's wheel; `uv tool upgrade` keeps the installed version  |
 | `uv tool install` from a checkout or a wheel     | Update the checkout or build the new wheel, then run the same `uv tool install` with `--force`           |
 | pipx                                             | `pipx install --force` with the new wheel                                                                |
@@ -75,7 +97,7 @@ Updating replaces the command and the library only. The [configuration directory
 | A virtual environment made with pip              | `python -m pip install --force-reinstall` with the new wheel, then `python -m pip check`; `--upgrade` keeps a rebuilt wheel of the same version |
 | The container                                    | Update the checkout and build the image again                                                            |
 
-To remove the command, run `uv tool uninstall scorch` or `pipx uninstall scorch`, or delete the virtual environment. To remove the container image, run `podman rmi scorch` (or `docker rmi scorch`); it holds no settings or credentials, because those stay in the directory mounted from the host. That leaves the [configuration directory](configuration.md#the-configuration-directory) and keychain entries in place. To remove them as well, first remove each workspace's keychain entry as [credential storage](configuration.md#credential-storage) describes, then delete the configuration directory.
+To remove the command, run `uv tool uninstall scorch` or `pipx uninstall scorch`, or delete the virtual environment. To remove the container image, run `podman rmi scorch` (or `docker rmi scorch`); it holds no settings or credentials, because those stay in the directory mounted from the host. Removing the command leaves its [shell completion](#shell-completion) script, if you set one up, and the [configuration directory](configuration.md#the-configuration-directory) and keychain entries in place. To remove them as well, first remove each workspace's keychain entry as [credential storage](configuration.md#credential-storage) describes, then delete the configuration directory.
 
 ## Build the archives
 

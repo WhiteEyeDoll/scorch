@@ -9,7 +9,6 @@ from scorch.providers.models import Channel, Identity
 from scorch.providers.values import REDACTION_TEXT
 from tests.support.cli_cleanup import (
     COMMANDS,
-    UNREPORTED_SHARES,
     CommandSubject,
     ExpandingSelectors,
     RedactingCleanupProvider,
@@ -32,8 +31,7 @@ _DELETE_POLICY = "Delete messages only; no redaction fallback"
 _REDACT_POLICY = "Redact content only; never delete"
 _FALLBACK_POLICY = "Delete; redact content if deletion is refused"
 _FILES_POLICY = (
-    "Delete files; a deleted file disappears from every conversation it is shared "
-    f"in. {UNREPORTED_SHARES.message}"
+    "Delete files; a deleted file disappears from every conversation it is shared in"
 )
 _REACTIONS_POLICY = (
     "Remove your reactions only; the messages themselves are not changed"

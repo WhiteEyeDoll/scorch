@@ -286,10 +286,9 @@ FILES = CleanupSubject[FilePlan](
     wording={
         "delete": ActionWords(
             flags="--delete",
-            prompt=(
-                "Type DELETE to permanently delete these files from every "
-                "conversation they are shared in"
-            ),
+            # The Action row says a deleted file leaves every conversation;
+            # with --orphaned the files have no reported shares to name here.
+            prompt="Type DELETE to permanently delete these files",
             cancelled_message="Cancelled; no files were deleted.",
             changed_noun="deletions",
             title="Deletion plan",

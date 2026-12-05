@@ -135,13 +135,12 @@ def test_confirmed_deletion_warns_about_every_share_and_deletes_only_the_plan(
     assert "Processed 1 of 1 eligible" in result.stdout
     assert "Redacted" not in result.stdout
     assert "redacted" not in result.stderr
-    # The provider's limitation is repeated at the prompt and in the Action
-    # row, after the plan's own note.
+    # The provider's limitation is repeated at the prompt, after the plan's
+    # own note, and not in the Action row.
     shown = unwrapped(result.stderr)
     note = UNREPORTED_SHARES.message
-    assert f"conversation they are shared in. {note}" in shown
-    assert f"conversation it is shared in. {note}" in shown
-    assert shown.count(note) == 3
+    assert f"permanently delete these files. {note}" in shown
+    assert shown.count(note) == 2
     assert "Delete files; a deleted file disappears" in result.stderr
     # Authorization shows the channel list; the file list needs --verbose.
     assert "# Channels" in result.stderr

@@ -44,15 +44,10 @@ from scorch.providers.models import Channel, Identity
 
 
 class Resolution(Record):
-    """The account pin resolved as, and each configured entry's result.
-
-    ``recorded`` is whether pins.yaml already has a record for this workspace,
-    verified in the workspace the account belongs to.
-    """
+    """The account pin resolved as, and each configured entry's result."""
 
     identity: Identity
     entries: tuple[PinEntry, ...]
-    recorded: bool
 
 
 async def _resolve(
@@ -110,9 +105,7 @@ async def _resolve(
     if existing is not None and current is None:
         for list_name in LISTS:
             entries.extend(_dropped(list_name, existing.of(list_name)))
-    return Resolution(
-        identity=identity, entries=tuple(entries), recorded=current is not None
-    )
+    return Resolution(identity=identity, entries=tuple(entries))
 
 
 async def _lookup(
@@ -258,11 +251,11 @@ def _pin(invocation: CliOptions, *, skip_confirmation: bool) -> PinReport:
             console=None if machine else consoles.error_console,
         )
     )
-    # Recording a workspace without literal entries still matters: it tells
-    # later runs that pin has checked this workspace's lists.
-    pending = not resolution.recorded or any(
-        entry.result in ("pinned", "dropped") for entry in resolution.entries
-    )
+    # Anything that differs from the saved record is written: a pin added or
+    # dropped, another workspace's record, and the sets and patterns, which a
+    # record from before pins kept them lacks. A workspace without literal
+    # entries is still recorded, so later runs know pin has checked its lists.
+    pending = _pins(resolution) != existing
     report = pin_report(
         selection,
         resolution.identity,

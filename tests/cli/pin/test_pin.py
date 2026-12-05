@@ -146,7 +146,7 @@ def test_pin_checks_existing_pins_by_id_and_reports_renamed_references(
     workspace_cli, served, provider
 ):
     merge_workspace_settings(include=["old-general", "C0123456789"])
-    write_pins({"old-general": "C1", "C0123456789": "C0123456789"})
+    write_pins({"old-general": "C1", "C0123456789": "C0123456789"}, dynamic={})
     before = saved_files(CONFIG_DIR)
     result = run_json(workspace_cli, "pin", "--no-confirm")
     assert result.exit_code == 0, result.output
@@ -275,7 +275,7 @@ def test_pin_starts_over_for_pins_from_another_workspace(
 
 def test_pin_with_nothing_to_change_does_not_write(workspace_cli, served):
     merge_workspace_settings(include=["general", "project-*"])
-    write_pins({"general": "C1"})
+    write_pins({"general": "C1"}, dynamic={"include": ["project-*"]})
     before = saved_files(CONFIG_DIR)
     result = run_json(workspace_cli, "pin", "--no-confirm")
     assert result.exit_code == 0, result.output
@@ -285,7 +285,7 @@ def test_pin_with_nothing_to_change_does_not_write(workspace_cli, served):
 
 def test_a_human_pin_with_nothing_to_change_says_so(workspace_cli, served):
     merge_workspace_settings(include=["general", "project-*"])
-    write_pins({"general": "C1"})
+    write_pins({"general": "C1"}, dynamic={"include": ["project-*"]})
     result = workspace_cli.run("pin", "--no-confirm")
     assert result.exit_code == 0, result.output
     assert (
@@ -322,6 +322,25 @@ def test_pinning_only_dynamic_entries_records_the_workspace(workspace_cli, serve
     assert "unpinned" not in json_output(result)
     result = run_json(workspace_cli, "pin", "--no-confirm")
     assert json_output(result)["status"] == "unchanged"
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    [None, {"include": ["project-*"]}],
+    ids=["record-without-sets", "set-added-since"],
+)
+def test_pin_records_a_set_added_to_existing_pins(workspace_cli, served, recorded):
+    # Only the sets and patterns change: the pins themselves stay as they are.
+    merge_workspace_settings(include=["general", "project-*"], exclude=["set:archived"])
+    write_pins({"general": "C1"}, dynamic=recorded)
+    result = run_json(workspace_cli, "pin", "--no-confirm")
+    assert result.exit_code == 0, result.output
+    assert json_output(result)["status"] == "pinned"
+    assert saved_pins() == pins(
+        {"general": "C1"},
+        dynamic=DynamicReferences(include=("project-*",), exclude=("set:archived",)),
+    )
+    assert "unpinned" not in json_output(run_json(workspace_cli, "messages"))
 
 
 def test_pin_requires_saved_references(workspace_cli, served, provider):

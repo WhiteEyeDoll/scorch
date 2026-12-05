@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.3 (Surtsey), unreleased
+
+- `pin` now writes `pins.yaml` when only the sets and patterns changed: a set or pattern saved since the last `pin`, or a record written before `pins.yaml` had `dynamic`. Before, it reported `unchanged` and wrote nothing, so runs kept naming those entries as not pinned.
+
 ## v0.1.2 (Surtsey), 2026-12-02
 
 Hardening after a review of v0.1.1: every run names its dates, a stopped run still reports what it did, and `files` deletes only uploads.

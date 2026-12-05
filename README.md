@@ -50,15 +50,15 @@ Scorch needs Python 3.14 or newer. The recommended install uses [uv](https://doc
 uv tool install --python 3.14 git+https://github.com/WhiteEyeDoll/scorch.git
 
 # Tagged version
-uv tool install --python 3.14 git+https://github.com/WhiteEyeDoll/scorch.git@v0.1.2
+uv tool install --python 3.14 git+https://github.com/WhiteEyeDoll/scorch.git@v0.1.3
 
 # Prebuilt wheel from a GitHub release, without Git
-uv tool install --python 3.14 https://github.com/WhiteEyeDoll/scorch/releases/download/v0.1.2/scorch-0.1.2-py3-none-any.whl
+uv tool install --python 3.14 https://github.com/WhiteEyeDoll/scorch/releases/download/v0.1.3/scorch-0.1.3-py3-none-any.whl
 
 scorch --version
 ```
 
-Each [release](https://github.com/WhiteEyeDoll/scorch/releases) lists its wheel, which you can [verify](docs/packaging.md#verify-a-release) before installing it. If the shell cannot find `scorch`, run `uv tool update-shell` and open a new terminal. This is the primary way to install Scorch. The [installation guide](docs/packaging.md) has others: pipx, a virtual environment, a source checkout, and a container.
+Each [release](https://github.com/WhiteEyeDoll/scorch/releases) lists its wheel, which you can [verify](docs/packaging.md#verify-a-release) before installing it. If the shell cannot find `scorch`, run `uv tool update-shell` and open a new terminal. For tab completion, run `scorch --install-completion` once ([shell completion](docs/packaging.md#shell-completion)). This is the primary way to install Scorch. The [installation guide](docs/packaging.md) has others: pipx, a virtual environment, a source checkout, and a container.
 
 ### Update
 

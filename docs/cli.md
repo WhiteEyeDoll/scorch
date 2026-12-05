@@ -31,7 +31,7 @@ scorch --provider slack messages --help
 | `--debug`                           | Off                       | Trace each request and where an unexpected error happened, on standard error ([debug trace](#debug-trace)); refused in JSON mode without `--debug-file` |
 | `--debug-file PATH`                 | None                      | Write the debug trace to `PATH` instead, owner-only; turns `--debug` on and works in every output mode                                      |
 | `--version`                         | —                         | Print the installed version and exit; reads nothing                                                                                        |
-| `--install-completion`, `--show-completion` | —                 | Install, or print, tab completion for the current shell; left out of `--help`                                                              |
+| `--install-completion`, `--show-completion` | —                 | Install, or print, tab completion for the current shell; left out of `--help`, see [shell completion](packaging.md#shell-completion)       |
 
 Exactly one workspace must match `--provider` and `--workspace`; either can be left out when the rest is unambiguous.
 

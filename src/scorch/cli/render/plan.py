@@ -21,7 +21,7 @@ from scorch.cli.render.widgets import (
     renamed_note,
 )
 from scorch.cli.reports import CleanupReport
-from scorch.cli.subjects import Subject, subject_named, with_limitations
+from scorch.cli.subjects import Subject, subject_named
 from scorch.cli.theme import palette
 from scorch.cli.wording import counted, word
 from scorch.models import Record
@@ -210,9 +210,9 @@ def _add_action_rows(details: Table, report: CleanupReport, subject: Subject) ->
     A preview is read-only and implies neither deletion nor redaction.
     """
     words = subject.words(report.action)
-    details.add_row(
-        "Action", Text(with_limitations(words.summary, report.at_confirmation))
-    )
+    # The Notes row states every limitation and the DELETE prompt repeats the
+    # ones marked for confirmation, so the Action row does not.
+    details.add_row("Action", Text(words.summary))
     if words.redacts:
         details.add_row("Marker", Text(REDACTION_TEXT))
         details.add_row(

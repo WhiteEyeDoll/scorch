@@ -2,7 +2,7 @@
 
 Each limitation states itself on a plan of its subject with something to
 change, in both output formats; one marked ``at_confirmation`` is repeated in
-the Action row and the DELETE prompt. The file one is tested with the files
+the DELETE prompt. The file one is tested with the files
 command in test_files.py.
 """
 
@@ -51,9 +51,9 @@ def test_only_a_limitation_marked_for_confirmation_is_repeated_there(
     )
     assert result.exit_code == 0, result.output
     shown = unwrapped(result.stderr)
-    # The note in the plan, the Action row, and the prompt.
-    assert shown.count(_HISTORY.message) == 3
-    assert f"no redaction fallback. {_HISTORY.message}" in shown
+    # The note in the plan and the prompt; the Action row does not repeat it.
+    assert shown.count(_HISTORY.message) == 2
+    assert f"permanently delete these messages. {_HISTORY.message}" in shown
     # The note in the plan only.
     assert shown.count(_EDITS.message) == 1
 

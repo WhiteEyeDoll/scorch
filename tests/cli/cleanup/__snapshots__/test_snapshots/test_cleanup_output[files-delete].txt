@@ -27,8 +27,7 @@ Discovering your files…
 │                 1 file is also shared outside the scope and was skipped                          │
 │                 Some shares are not reported; deleting a file removes it from them too           │
 │                                                                                                  │
-│  Action         Delete files; a deleted file disappears from every conversation it is shared     │
-│                 in. Some shares are not reported; deleting a file removes it from them too       │
+│  Action         Delete files; a deleted file disappears from every conversation it is shared in  │
 │                                                                                                  │
 ╰─ ⚠ Permanent deletion · review this scope ───────────────────────────────────────────────────────╯
 

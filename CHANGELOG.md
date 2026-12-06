@@ -1,5 +1,7 @@
 # Changelog
 
+## v0.2.0 (Payachata), unreleased
+
 ## v0.1.3 (Surtsey), 2026-12-06
 
 Fixes from real use: `pin` records sets and patterns added to existing pins, a file deletion plan warns about unreported shares once in the plan and once at the prompt, and `config` asks nothing when options say what to change.

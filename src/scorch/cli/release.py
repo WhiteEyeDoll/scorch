@@ -6,7 +6,9 @@ from typing import Final
 
 # Append-only, keyed by minor release: every released or releasing minor
 # version and its name, never a future one. Patch releases keep the name.
-RELEASE_NAMES: Final[Mapping[str, str]] = MappingProxyType({"0.1": "Surtsey"})
+RELEASE_NAMES: Final[Mapping[str, str]] = MappingProxyType(
+    {"0.1": "Surtsey", "0.2": "Payachata"}
+)
 
 
 def release_name(version: str) -> str | None:

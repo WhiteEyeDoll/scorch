@@ -54,7 +54,7 @@ def choose_workspace(
     if not may_prompt and (invocation.provider is None or invocation.workspace is None):
         raise ConfigError(
             "Select a unique existing workspace, or specify both --provider and "
-            "--workspace to create one with --non-interactive."
+            "--workspace to create one without prompts."
         )
     provider = _chosen_provider(invocation)
     registration_of(provider)

@@ -26,7 +26,7 @@ pytestmark = pytest.mark.usefixtures("offline_registry")
 SELECTED = ["--provider", FAKE, "--workspace", "work"]
 JSON = ["--output-format", "json"]
 CHANNELS = ["--include", "general", "--include", "random", "--exclude", "protected"]
-CONFIG_COMMAND = ["config", "--non-interactive", "--timeout", "12", *CHANNELS]
+CONFIG_COMMAND = ["config", "--timeout", "12", *CHANNELS]
 
 
 @pytest.fixture(autouse=True)
@@ -52,7 +52,7 @@ def _rendered(cli, tmp_path: Path, args: list[str], **invoke) -> str:
         pytest.param([*SELECTED, *CONFIG_COMMAND], False, id="config-new"),
         pytest.param([*SELECTED, *JSON, *CONFIG_COMMAND], False, id="config-new-json"),
         pytest.param(
-            [*SELECTED, "config", "--non-interactive", "--clear-exclude"],
+            [*SELECTED, "config", "--clear-exclude"],
             True,
             id="config-clear-exclude",
         ),

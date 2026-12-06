@@ -5,6 +5,7 @@
 - `pin` now writes `pins.yaml` when only the sets and patterns changed: a set or pattern saved since the last `pin`, or a record written before `pins.yaml` had `dynamic`. Before, it reported `unchanged` and wrote nothing, so runs kept naming those entries as not pinned.
 - A file plan states the warning about shares in private conversations you are not a member of twice instead of three times: in its notes and at the `DELETE` prompt, no longer also in the Action row.
 - The `files` confirmation reads `Type DELETE to permanently delete these files`, without `from every conversation they are shared in`, which did not fit `--orphaned` files; the Action row still says a deleted file leaves every conversation.
+- **Breaking:** `config` asks nothing when given an option that changes something, such as `--exclude`, `--include`, `--timeout`, or `--credential-store`, and `--non-interactive` is removed. Before, it went on to ask for entries to add to each list no option changed, and to choose a workspace, unless `--non-interactive` was given. Only a bare `config` prompts now. Remove `--non-interactive` from scripts: `config` refuses it as an unknown option.
 
 ## v0.1.2 (Surtsey), 2026-12-02
 

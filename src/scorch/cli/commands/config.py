@@ -133,8 +133,8 @@ def _edit(
     flags: ListEdit,
     may_prompt: bool,
 ) -> ListEdit:
-    """The edit the flags ask for; without any, the prompt may add entries."""
-    if flags.given or not may_prompt:
+    """The edit the flags ask for; a bare config's prompt may add entries."""
+    if not may_prompt:
         return flags
     if saved:
         consoles.error_console.print(
@@ -190,15 +190,15 @@ def _save(invocation: CliOptions, edits: ConfigEdits) -> SetupOutcome:
     """Apply the edits; every refusal of the edits comes before the first write."""
     if edits.may_prompt:
         require_terminal(
-            "Interactive configuration requires a terminal; use --non-interactive "
-            "with --include and explicit --provider/--workspace for a new "
-            "workspace."
+            "Interactive configuration requires a terminal; give the changes as "
+            "options instead, with --include and explicit --provider/--workspace "
+            "for a new workspace."
         )
     path = config_file(invocation.config_dir)
     selection = choose_workspace(
         load_config(path, missing_ok=True), invocation, may_prompt=edits.may_prompt
     )
-    if edits.may_prompt and not (edits.include.given and edits.exclude.given):
+    if edits.may_prompt:
         render_selector_hint(selection.provider)
     include = _edit(
         selection.settings.include,
@@ -379,12 +379,6 @@ def config(  # noqa: PLR0913 - Typer declares one parameter per option.
             ),
         ),
     ] = None,
-    non_interactive: Annotated[
-        bool,
-        typer.Option(
-            "--non-interactive", help="Apply the flags without asking questions."
-        ),
-    ] = False,
     show: Annotated[
         bool,
         typer.Option(
@@ -457,7 +451,9 @@ def config(  # noqa: PLR0913 - Typer declares one parameter per option.
             ),
             timeout=timeout,
             credential_store=credential_store,
-            may_prompt=not non_interactive and invocation.output_format != "json",
+            # Options that change something are the whole request; only a bare
+            # config asks.
+            may_prompt=not changing and invocation.output_format != "json",
         )
 
     outcome = guarded(

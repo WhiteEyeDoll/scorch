@@ -145,7 +145,6 @@ def _cases() -> list[Case]:
                 FAKE,
                 *WS,
                 "config",
-                "--non-interactive",
                 "--include",
                 "general",
             ),
@@ -153,28 +152,27 @@ def _cases() -> list[Case]:
         ),
         Case(
             state="none",
-            args=(*WS, "config", "--non-interactive", "--include", "general"),
+            args=(*WS, "config", "--include", "general"),
         ),
         Case(
             state="none",
-            args=("--provider", FAKE, *WS, "config", "--non-interactive"),
+            args=("--provider", FAKE, *WS, "config"),
         ),
         # Nothing to change: config.yaml is left as it is.
-        Case(state="configured", args=(*WS, "config", "--non-interactive")),
+        Case(state="configured", args=(*WS, "config", "--timeout", "5")),
         Case(
             state="configured",
-            args=(*WS, "config", "--non-interactive", "--timeout", "0"),
+            args=(*WS, "config", "--timeout", "0"),
         ),
         Case(
             state="configured",
-            args=(*WS, "config", "--non-interactive", "--timeout", "abc"),
+            args=(*WS, "config", "--timeout", "abc"),
         ),
         Case(
             state="configured",
             args=(
                 *WS,
                 "config",
-                "--non-interactive",
                 "--clear-exclude",
                 "--exclude",
                 "x",
@@ -183,26 +181,25 @@ def _cases() -> list[Case]:
         ),
         Case(
             state="configured",
-            args=(*WS, "config", "--non-interactive", "--exclude", " "),
+            args=(*WS, "config", "--exclude", " "),
         ),
         Case(
             state="configured",
             args=(
                 *WS,
                 "config",
-                "--non-interactive",
                 "--credential-store",
                 "keychain",
             ),
         ),
         Case(
             state="signed",
-            args=(*WS, "config", "--non-interactive", "--credential-store", "file"),
+            args=(*WS, "config", "--credential-store", "file"),
             writes=True,
         ),
         Case(
             state="keychain",
-            args=(*WS, "config", "--non-interactive", "--credential-store", "file"),
+            args=(*WS, "config", "--credential-store", "file"),
             writes=True,
         ),
         Case(state="two", args=("config", "--list")),

@@ -361,8 +361,8 @@ def test_interactive_config_hint_is_provider_owned_and_stays_on_stderr(
 @pytest.mark.parametrize(
     ("arguments", "input_text"),
     [
-        (["--include", "room", "--clear-exclude"], "\n"),
-        (["--include", "room", "--non-interactive"], None),
+        (["--include", "room", "--clear-exclude"], None),
+        (["--include", "room"], None),
     ],
 )
 def test_config_omits_hint_when_no_target_entry_is_needed(

@@ -52,9 +52,7 @@ def test_config_without_pins_writes_no_pins_file(workspace_cli, served):
 def test_human_config_reports_the_dropped_pins(workspace_cli, served):
     merge_workspace_settings(include=["general", "C9"])
     write_pins({"general": "C1", "C9": "C9"})
-    result = workspace_cli.run(
-        "config", "--non-interactive", "--clear-include", "--include", "C1"
-    )
+    result = workspace_cli.run("config", "--clear-include", "--include", "C1")
     assert result.exit_code == 0, result.output
     assert "2 pins removed with the entries they pinned" in " ".join(
         result.output.split()

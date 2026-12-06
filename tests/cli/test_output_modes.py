@@ -46,7 +46,7 @@ def test_the_output_format_is_detected_only_when_not_chosen(
     terminal.stdout = stdout
     seed_fake_config(unformatted_cli.config_dir)
     flags = [] if mode is None else [f"--output-format={mode}"]
-    result = unformatted_cli.invoke([*flags, "config", "--non-interactive"])
+    result = unformatted_cli.invoke([*flags, "config", "--clear-exclude"])
     assert result.exit_code == 0, result.output
     # Detection picks the table only when both streams are a terminal.
     if mode == "table" or (mode in (None, "auto") and stdin and stdout):
@@ -58,9 +58,7 @@ def test_the_output_format_is_detected_only_when_not_chosen(
 
 @pytest.mark.parametrize("mode", [None, "auto", "json"])
 @pytest.mark.parametrize("existing", [False, True])
-def test_json_config_is_automatically_noninteractive(
-    *, unformatted_cli, terminal, mode, existing
-):
+def test_json_config_asks_nothing(*, unformatted_cli, terminal, mode, existing):
     flags = [] if mode is None else ["--output-format", mode]
     if mode == "json":
         terminal.stdin = terminal.stdout = True
@@ -248,7 +246,7 @@ def test_a_table_on_an_ascii_stream_replaces_what_it_cannot_encode(
         cli_main.app,
         [
             *("--config-dir", str(tmp_path), "--provider", FAKE, "--workspace", "w"),
-            *("--output-format", "table", "config", "--non-interactive"),
+            *("--output-format", "table", "config"),
             *("--include", "café"),
         ],
     )

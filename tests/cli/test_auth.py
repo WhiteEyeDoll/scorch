@@ -541,12 +541,7 @@ def test_auth_never_moves_a_keychain_workspace_to_disk_without_an_explicit_switc
     *, terminal, cli, served, fake_keychain
 ):
     seed_workspace(cli.config_dir)
-    assert (
-        cli.invoke(
-            ["config", "--non-interactive", "--credential-store", "keychain"]
-        ).exit_code
-        == 0
-    )
+    assert cli.invoke(["config", "--credential-store", "keychain"]).exit_code == 0
     fake_keychain.available = False
     terminal.stdin = True
     # Entering new credentials cannot silently fall back to the file store.
@@ -555,7 +550,7 @@ def test_auth_never_moves_a_keychain_workspace_to_disk_without_an_explicit_switc
     assert "--credential-store file" in " ".join(result.output.split())
     assert saved_store(cli.config_dir) == "keychain"
     # The explicit switch works even though the old keychain entry is unreadable.
-    result = cli.invoke(["config", "--non-interactive", "--credential-store", "file"])
+    result = cli.invoke(["config", "--credential-store", "file"])
     assert result.exit_code == 0, result.output
     assert "No saved credentials could be read" in unwrapped(result.stdout)
     assert saved_store(cli.config_dir) == "file"
@@ -574,18 +569,13 @@ def test_a_locked_keychain_is_never_mistaken_for_no_credentials(
     *, terminal, cli, served, fake_keychain
 ):
     seed_workspace(cli.config_dir)
-    assert (
-        cli.invoke(
-            ["config", "--non-interactive", "--credential-store", "keychain"]
-        ).exit_code
-        == 0
-    )
+    assert cli.invoke(["config", "--credential-store", "keychain"]).exit_code == 0
     original = saved_files(cli.config_dir)
     entries = dict(fake_keychain.entries)
     fake_keychain.error = KeyringLocked("locked")
     terminal.stdin = True
     # Moving to the file store while locked would orphan the entry: refuse.
-    result = cli.invoke(["config", "--non-interactive", "--credential-store", "file"])
+    result = cli.invoke(["config", "--credential-store", "file"])
     assert result.exit_code == 2, result.output
     assert "locked or refused access" in " ".join(result.output.split())
     # Signing in stops before anything is sent: a single-use code would be lost.

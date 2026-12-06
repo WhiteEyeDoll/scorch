@@ -78,7 +78,6 @@ def check_rename(live: SlackTarget, included: str, included_name: str) -> None:
     assert [entry.reference for entry in pin.renamed] == [included_name], checked
     corrected = live.cli(
         "config",
-        "--non-interactive",
         "--remove-include",
         included_name,
         "--include",
@@ -103,7 +102,6 @@ def test_pins_bind_names_to_ids_through_renames_and_removals(live: SlackTarget):
     prior = load_pins(live.config_dir, selection(live))
     configured = live.cli(
         "config",
-        "--non-interactive",
         "--clear-include",
         "--include",
         included_name,
@@ -131,7 +129,7 @@ def test_pins_bind_names_to_ids_through_renames_and_removals(live: SlackTarget):
     assert not preview.unpinned, run
 
     # Removing a pinned exclusion drops its pin with it, so runs keep working.
-    cleared = live.cli("config", "--non-interactive", "--clear-exclude")
+    cleared = live.cli("config", "--clear-exclude")
     assert cleared.exit_code == 0, cleared
     assert cleared.setup().dropped_pins == 1, cleared
     run = live.cli("messages", "--all-dates")
@@ -149,7 +147,7 @@ def test_credential_store_switches_and_verifies(live: SlackTarget):
     directory = live.config_dir
     original = store_of(directory, selection(live))
     try:
-        moved = live.cli("config", "--non-interactive", "--credential-store", "file")
+        moved = live.cli("config", "--credential-store", "file")
         assert moved.exit_code == 0, moved
         assert moved.setup().credential_store == "file", moved
         assert credentials_path(directory).stat().st_mode & 0o777 == 0o600
@@ -158,9 +156,7 @@ def test_credential_store_switches_and_verifies(live: SlackTarget):
         assert checked.setup().credential_store == "file", checked
         if keychain_backend() is None:
             pytest.skip("no OS keychain on this host; file store verified")
-        moved = live.cli(
-            "config", "--non-interactive", "--credential-store", "keychain"
-        )
+        moved = live.cli("config", "--credential-store", "keychain")
         assert moved.exit_code == 0, moved
         assert moved.setup().credential_store == "keychain", moved
         checked = live.cli("auth", "--check")
@@ -168,9 +164,7 @@ def test_credential_store_switches_and_verifies(live: SlackTarget):
     finally:
         # Put the credentials back in the store they started in, through the
         # same CLI path, which removes the entry it replaces.
-        restored = live.cli(
-            "config", "--non-interactive", "--credential-store", original
-        )
+        restored = live.cli("config", "--credential-store", original)
         assert restored.exit_code == 0, restored
 
 

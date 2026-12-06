@@ -70,8 +70,8 @@ Each alias under a provider is a separate workspace with its own channels, exclu
 The saved `include` list is what the `messages`, `files`, and `reactions` commands clean by default. `config` changes both saved lists the same way: `--include` and `--exclude` add entries, `--remove-include` and `--remove-exclude` remove entries exactly as saved, and `--clear-include` and `--clear-exclude` empty a list. In one command, a list is cleared first, then entries are removed, then added. Removing an entry that is not saved fails and writes nothing, unless the same command clears that list.
 
 ```sh
-scorch --workspace work config --include general --include random --non-interactive
-scorch --workspace work config --remove-include random --non-interactive
+scorch --workspace work config --include general --include random
+scorch --workspace work config --remove-include random
 ```
 
 Interactively, `config` shows each saved list and asks for entries to add, as a comma-separated list; Enter adds none. A list given by any flag is not asked for. `config --show` prints the saved settings without asking or changing anything.
@@ -163,10 +163,10 @@ How selections are resolved, for every provider:
 
 ## Configuring without prompts
 
-`--non-interactive` applies flags without asking anything, which also happens automatically in JSON output mode. A new workspace then needs `--provider`, `--workspace`, and at least one `--include`:
+`config` asks nothing when any option changes something, such as `--include`, `--exclude`, `--timeout`, or `--credential-store`; only a bare `config` prompts, and not in JSON output mode. A new workspace then needs `--provider`, `--workspace`, and at least one `--include`:
 
 ```sh
-scorch --provider slack --workspace work config --non-interactive \
+scorch --provider slack --workspace work config \
   --include set:public_channels --include 'project-*' \
   --exclude protected --exclude 'archive-*' --timeout 45
 ```
@@ -187,7 +187,7 @@ Leaving out a list's flags keeps that saved list. To replace a list, clear it an
 
 Keychain backends that store credentials in plain files, such as `keyrings.alt`, do not count as a keychain.
 
-To move credentials between the stores, or to decide before the first sign-in, name the store. `auto` moves saved credentials to the store it picks on this machine, the keychain when one is available, and saves that store; it stays `auto` only while nothing is saved. A workspace that does not exist yet is created by this `config`, so it also needs its channels: `--include`, or the prompts without `--non-interactive`.
+To move credentials between the stores, or to decide before the first sign-in, name the store. `auto` moves saved credentials to the store it picks on this machine, the keychain when one is available, and saves that store; it stays `auto` only while nothing is saved. A workspace that does not exist yet is created by this `config`, so it also needs its channels: `--include`, because a `config` with options asks nothing.
 
 ```sh
 scorch --workspace work config --credential-store file

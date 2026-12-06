@@ -95,9 +95,7 @@ def test_the_table_words_the_store_as_the_setup_panel_does(cli, served):
     listed = unwrapped(
         cli.run("config", "--list", workspace=None, terminal_width=200).stdout
     )
-    panel = unwrapped(
-        cli.run("config", "--non-interactive", "--credential-store", "file").stdout
-    )
+    panel = unwrapped(cli.run("config", "--credential-store", "file").stdout)
     for shown in (listed, panel):
         assert "credentials.yaml in this directory" in shown
     # A workspace that was never signed in.

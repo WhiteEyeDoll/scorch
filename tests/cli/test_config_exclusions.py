@@ -66,7 +66,7 @@ def test_config_adds_and_normalizes_exclusions_without_parsing_references(
 def test_config_preserves_unspecified_exclusions(
     *, cli, served, protected_workspace, flags
 ):
-    result = cli.run("config", "--non-interactive", *flags)
+    result = cli.run("config", *flags)
     assert result.exit_code == 0, result.output
     assert saved_settings(cli.config_dir).exclude == ("protected", "!opaque:keep")
     assert served.calls == []
@@ -75,9 +75,7 @@ def test_config_preserves_unspecified_exclusions(
 
 @pytest.mark.parametrize("mode", ["table", "json"])
 def test_config_explicitly_clears_exclusions(*, cli, served, protected_workspace, mode):
-    result = cli.run(
-        "config", "--non-interactive", "--clear-exclude", output_format=mode
-    )
+    result = cli.run("config", "--clear-exclude", output_format=mode)
     assert result.exit_code == 0, result.output
     settings = saved_settings(cli.config_dir)
     assert settings.exclude == ()
@@ -99,7 +97,6 @@ def test_clearing_with_new_exclusions_replaces_the_saved_ones(
 ):
     result = cli.run(
         "config",
-        "--non-interactive",
         "--clear-exclude",
         "--exclude",
         "replacement",
@@ -118,7 +115,7 @@ def test_config_blank_exclusion_is_not_a_clear_request(
     *, cli, served, protected_workspace, reference
 ):
     original = cli.config_file.read_bytes()
-    result = cli.run("config", "--non-interactive", "--exclude", reference)
+    result = cli.run("config", "--exclude", reference)
     assert result.exit_code == 2, result.output
     assert cli.config_file.read_bytes() == original
     assert served.calls == []
@@ -171,15 +168,23 @@ def test_config_interactive_exclusions_are_added_as_a_normalized_comma_list(
     assert_private(result)
 
 
-def test_config_clear_skips_only_the_exclusions_prompt(
-    *, terminal, cli, served, protected_workspace
+@pytest.mark.parametrize(
+    ("flags", "exclude"),
+    [
+        (["--clear-exclude"], ()),
+        (["--exclude", "extra"], ("protected", "!opaque:keep", "extra")),
+        (["--timeout", "12"], ("protected", "!opaque:keep")),
+    ],
+)
+def test_config_with_changes_as_options_asks_nothing(
+    *, terminal, cli, served, protected_workspace, flags, exclude
 ):
+    # On a terminal, with no answers to read.
     terminal.stdin = True
-    result = cli.run("config", "--clear-exclude", input="\n\n")
+    result = cli.run("config", *flags)
     assert result.exit_code == 0, result.output
-    assert "Include, adding to the saved list" in result.stderr
-    assert "Exclude, adding to the saved list" not in result.stderr
-    assert saved_settings(cli.config_dir).exclude == ()
+    assert "adding to the saved list" not in result.stderr
+    assert saved_settings(cli.config_dir).exclude == exclude
     assert served.calls == []
     assert_private(result)
 
@@ -204,7 +209,7 @@ def test_auth_check_reports_the_sign_in_not_the_saved_lists(
 )
 def test_config_exclusions_cannot_supply_missing_positive_scope(cli, served, flags):
     # A new workspace needs inclusions; exclusions alone never make a scope.
-    command = ["--provider", FAKE, "config", "--non-interactive", *flags]
+    command = ["--provider", FAKE, "config", *flags]
     result = cli.run(*command, output_format="json")
     assert result.exit_code == 2, result.output
     assert "--include" in json_output(result)["error"]["message"]
@@ -229,7 +234,6 @@ def test_config_adds_removes_and_clears_each_list_in_that_order(
 ):
     result = cli.run(
         "config",
-        "--non-interactive",
         "--remove-include",
         "!inline-only",
         "--include",
@@ -250,9 +254,7 @@ def test_removing_an_entry_that_is_not_saved_writes_nothing(
     *, cli, served, protected_workspace, flag
 ):
     before = load_config(cli.config_file)
-    result = cli.run(
-        "config", "--non-interactive", flag, "not-saved", output_format="json"
-    )
+    result = cli.run("config", flag, "not-saved", output_format="json")
     assert result.exit_code == 2, result.output
     error = json_output(result)["error"]
     assert error["code"] == "invalid_configuration"
@@ -263,7 +265,7 @@ def test_removing_an_entry_that_is_not_saved_writes_nothing(
 def test_clearing_every_inclusion_without_adding_one_is_refused(
     cli, served, protected_workspace
 ):
-    result = cli.run("config", "--non-interactive", "--clear-include")
+    result = cli.run("config", "--clear-include")
     assert result.exit_code == 2, result.output
     assert "Inclusions are required" in result.output
     assert saved_settings(cli.config_dir).include == ("room*", "!inline-only")

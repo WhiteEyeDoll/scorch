@@ -21,9 +21,12 @@ from scorch.providers.slack.pages import (
 )
 from scorch.providers.slack.payloads import (
     ChannelId,
+    Count,
+    Hint,
     Malformed,
     SlackPayload,
     SlackTimestamp,
+    UserId,
     accepted,
     deferred,
     differs,
@@ -129,18 +132,65 @@ async def history_pages[Page: HistoryPage](
 _VERIFICATION_PAGE_SIZE = 100
 
 
+class Thread(Record):
+    """A thread a read passed, as its first message summarizes it: replies
+    were posted from after ``ts`` up to ``latest_reply``.
+
+    ``repliers`` holds everyone who replied when the summary names them all,
+    and is None when it does not.
+    """
+
+    ts: SlackTimestamp
+    latest_reply: SlackTimestamp
+    repliers: frozenset[UserId] | None
+
+    def may_hold(self, timestamp: SlackTimestamp, author: UserId) -> bool:
+        """Whether ``author``'s reply at ``timestamp`` may be in the thread."""
+        return Decimal(self.ts) < Decimal(timestamp) <= Decimal(self.latest_reply) and (
+            self.repliers is None or author in self.repliers
+        )
+
+
 class _HistoryEssentials(SlackPayload):
-    """What every history or replies row must have, whatever else it holds."""
+    """What every history or replies row must have, whatever else it holds,
+    and what it says of a thread it starts."""
 
     ts: SlackTimestamp
     # Compared with the conversation read: any other value is a mismatch.
     channel: JsonValue | MISSING = MISSING
+    # A thread's first message states its own ``ts`` as ``thread_ts`` and
+    # summarizes its replies (Slack's conversations.replies documentation;
+    # docs/providers/slack/behaviour.md). Read only to choose thread reads.
+    thread_ts: Hint[SlackTimestamp] = MISSING
+    reply_count: Hint[Count] = MISSING
+    latest_reply: Hint[SlackTimestamp] = MISSING
+    reply_users: Hint[Array[UserId]] = MISSING
+    reply_users_count: Hint[Count] = MISSING
+
+    def thread(self) -> Thread | None:
+        """The thread this row starts, if it has replies and says when the
+        latest was posted."""
+        if (
+            self.thread_ts != self.ts
+            or self.reply_count is MISSING
+            or self.reply_count == 0
+            or self.latest_reply is MISSING
+        ):
+            return None
+        # Only a list as long as the count names every replier.
+        complete = self.reply_users is not MISSING and self.reply_users_count == len(
+            self.reply_users
+        )
+        return Thread(
+            ts=self.ts,
+            latest_reply=self.latest_reply,
+            repliers=frozenset(self.reply_users) if complete else None,
+        )
 
 
-class HistoryMessage(SlackPayload):
+class HistoryMessage(_HistoryEssentials):
     """A history or replies row; authoritative, so it must state its type."""
 
-    ts: SlackTimestamp
     # Absent means no author; an explicit null is malformed.
     user: StrictStr | MISSING = MISSING
     text: StrictStr = ""
@@ -148,7 +198,6 @@ class HistoryMessage(SlackPayload):
     subtype: StrictStr | None = None
     bot_id: StrictStr | None = None
     type: StrictStr
-    channel: JsonValue | MISSING = MISSING
 
 
 # Only the rows a read looks for must be well formed: someone else's odd
@@ -172,6 +221,8 @@ class HistoryRead(Record):
     # The targets the read neither found nor ruled out before its page budget
     # ran out; a read to the end settles every target, found or absent.
     unsettled: frozenset[SlackTimestamp] = frozenset()
+    # The threads with replies that the pages read started, found or not.
+    threads: tuple[Thread, ...] = ()
 
     def by_timestamp(self) -> dict[SlackTimestamp, HistoryMessage]:
         return {message.ts: message for message in self.messages}
@@ -205,11 +256,17 @@ def _on_course(
     so the pages read cover the window from its newest end down to the oldest
     row received. At that rate the whole window takes ``pages_read`` times
     the window over the part covered.
-    A window whose bounds are open, or a page without rows, says nothing.
+    A window whose bounds are open, a thread's replies, which do not come
+    newest first, or a page without rows, says nothing.
     This decides only what a read costs, never what it finds: what a read
     given up did not settle is read another way.
     """
-    if window.oldest is None or window.latest is None or not page.messages:
+    if (
+        window.oldest is None
+        or window.latest is None
+        or window.thread_ts is not None
+        or not page.messages
+    ):
         return True
     latest = Decimal(window.latest)
     covered = latest - min(Decimal(essentials(row).ts) for row in page.messages)
@@ -238,6 +295,7 @@ async def read_targets(
     """
     budget = None if page_budget is None else min(page_budget, CURSOR_PAGE_LIMIT)
     found: dict[SlackTimestamp, HistoryMessage] = {}
+    threads: dict[SlackTimestamp, Thread] = {}
     limited = False
     finished = False
     pages_read = 0
@@ -252,6 +310,10 @@ async def read_targets(
         # Free workspaces at the message cap: older history is hidden, but
         # every candidate that is visible is still verified individually.
         limited = limited or page.is_limited
+        for row in page.messages:
+            thread = essentials(row).thread()
+            if thread is not None:
+                threads[thread.ts] = thread
         before = len(found)
         _collect_targets(page, window.channel_id, targets, found=found)
         if on_found is not None and len(found) > before:
@@ -269,4 +331,5 @@ async def read_targets(
         messages=tuple(found.values()),
         limited=limited,
         unsettled=frozenset() if finished else frozenset(targets - found.keys()),
+        threads=tuple(threads.values()),
     )

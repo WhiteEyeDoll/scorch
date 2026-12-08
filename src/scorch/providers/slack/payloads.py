@@ -88,6 +88,21 @@ type TeamId = Annotated[StrictStr, _form(TEAM_ID)]
 type EpochSeconds = Annotated[datetime, BeforeValidator(_epoch_seconds)]
 
 
+def _missing_if_malformed(
+    value: object, handler: ValidatorFunctionWrapHandler
+) -> object:
+    try:
+        return handler(value)
+    except ValidationError:
+        return MISSING
+
+
+# A field that only steers what the adapter reads next, never what it
+# finds: a malformed value states nothing, as an absent one does, so it
+# cannot stop a read on a row that is not the adapter's to judge.
+type Hint[Value] = Annotated[Value | MISSING, WrapValidator(_missing_if_malformed)]
+
+
 def failure_code(
     error: ValidationError, code: AdapterCode, codes: Mapping[str, AdapterCode]
 ) -> AdapterCode:

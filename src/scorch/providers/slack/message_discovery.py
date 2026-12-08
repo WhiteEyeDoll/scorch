@@ -33,6 +33,7 @@ from scorch.providers.slack.history import (
     HistoryMessage,
     HistoryRead,
     HistoryWindow,
+    Thread,
     read_targets,
 )
 from scorch.providers.slack.payloads import ChannelId, SlackTimestamp, UserId
@@ -114,19 +115,23 @@ async def _read_candidates(
     about three.
     """
     found: dict[SlackTimestamp, HistoryMessage] = {}
+    threads: dict[SlackTimestamp, Thread] = {}
     limited = False
+
+    def keep(result: HistoryRead) -> None:
+        nonlocal limited
+        found.update(result.by_timestamp())
+        threads.update((thread.ts, thread) for thread in result.threads)
+        limited = limited or result.limited
 
     async def unreached(group: Sequence[SlackTimestamp]) -> set[SlackTimestamp]:
         """Read one sorted span of hits; the hits it did not settle."""
-        nonlocal limited
         span = await read(
             HistoryWindow(channel_id=channel_id, oldest=group[0], latest=group[-1]),
             set(group),
             page_budget=len(group),
         )
-        settled = span.by_timestamp()
-        found.update(settled)
-        limited = limited or span.limited
+        keep(span)
         # Absent hits a read settled go to the replies check.
         return set(span.unsettled)
 
@@ -139,12 +144,80 @@ async def _read_candidates(
                 remaining |= await unreached(group) if len(group) > 1 else set(group)
             missing = remaining
     for timestamp in sorted(missing, key=Decimal):
-        exact = await read(
-            HistoryWindow(channel_id=channel_id, oldest=timestamp, latest=timestamp),
-            {timestamp},
+        keep(
+            await read(
+                HistoryWindow(
+                    channel_id=channel_id, oldest=timestamp, latest=timestamp
+                ),
+                {timestamp},
+            )
         )
-        found.update(exact.by_timestamp())
-        limited = limited or exact.limited
+    return HistoryRead(
+        messages=tuple(found.values()),
+        limited=limited,
+        threads=tuple(threads.values()),
+    )
+
+
+def _now_limited(result: HistoryRead, channel_id: ChannelId, *, limited: bool) -> bool:
+    """Whether history is limited after ``result``, noting it the first time."""
+    if result.limited and not limited:
+        notify_discovery_note(
+            DiscoveryNote(kind="history_limited", channel_id=channel_id)
+        )
+        return True
+    return limited
+
+
+async def _read_threads(
+    read: _Read,
+    channel_id: ChannelId,
+    threads: Iterable[Thread],
+    *,
+    unsettled: Collection[SlackTimestamp],
+    user_id: UserId,
+) -> HistoryRead:
+    """The ``unsettled`` candidates whole threads hold as replies, read for
+    threads that may hold more than one of them.
+
+    A thread is read once, from its first to its last such candidate, with
+    one page per candidate, and each candidate is looked for in one thread
+    at most: what it leaves unsettled, found nowhere or out of pages, gets
+    its exact replies read, so the pages spent here never pass one per
+    candidate. A single candidate is left to that read, which costs the same.
+    """
+    found: dict[SlackTimestamp, HistoryMessage] = {}
+    limited = False
+    tried: set[SlackTimestamp] = set()
+    for thread in sorted(threads, key=lambda thread: Decimal(thread.ts)):
+        targets = {
+            timestamp
+            for timestamp in unsettled
+            if timestamp not in tried and thread.may_hold(timestamp, user_id)
+        }
+        if len(targets) <= 1:
+            continue
+        tried |= targets
+        ordered = sorted(targets, key=Decimal)
+        try:
+            replies = await read(
+                HistoryWindow(
+                    channel_id=channel_id,
+                    oldest=ordered[0],
+                    latest=ordered[-1],
+                    thread_ts=thread.ts,
+                ),
+                targets,
+                page_budget=len(targets),
+            )
+        except ProviderError as error:
+            # The thread's first message was deleted since history listed
+            # it; its candidates are read exactly, which judges them.
+            if error.code != "thread_not_found":
+                raise
+            continue
+        found.update(replies.by_timestamp())
+        limited = limited or replies.limited
     return HistoryRead(messages=tuple(found.values()), limited=limited)
 
 
@@ -199,11 +272,7 @@ async def _confirm_in_threads(
         # An exact replies read may find a thread reply absent from history.
         # Neither a refusal nor missing metadata is evidence of eligibility.
         replies = await _thread_read(read, channel_id, timestamp, limited=limited)
-        if replies.limited and not limited:
-            limited = True
-            notify_discovery_note(
-                DiscoveryNote(kind="history_limited", channel_id=channel_id)
-            )
+        limited = _now_limited(replies, channel_id, limited=limited)
         reply = replies.by_timestamp().get(timestamp)
         if reply is None:
             if limited:
@@ -354,13 +423,19 @@ async def _verified(
         return []
     read = partial(read_targets, client, on_found=settled)
     history_read = await _read_candidates(read, conversation.id, set(candidates))
-    if history_read.limited:
-        notify_discovery_note(
-            DiscoveryNote(kind="history_limited", channel_id=conversation.id)
-        )
+    limited = _now_limited(history_read, conversation.id, limited=False)
     found = history_read.by_timestamp()
+    in_threads = await _read_threads(
+        read,
+        conversation.id,
+        history_read.threads,
+        unsettled=[timestamp for timestamp in candidates if timestamp not in found],
+        user_id=user_id,
+    )
+    found.update(in_threads.by_timestamp())
+    limited = _now_limited(in_threads, conversation.id, limited=limited)
     stale = await _confirm_in_threads(
-        read, conversation.id, candidates, found=found, limited=history_read.limited
+        read, conversation.id, candidates, found=found, limited=limited
     )
     settled(len(stale))
     verified: list[Message] = []

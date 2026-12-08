@@ -1,5 +1,6 @@
 """One way to run the Scorch CLI in tests, and the checks every CLI suite shares."""
 
+import itertools
 import json
 import os
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -111,6 +112,14 @@ _DATE_OPTIONS = ("--before", "--after", "--older-than", "--all-dates")
 _DATE_VARIABLES = ("SCORCH_BEFORE", "SCORCH_AFTER", "SCORCH_OLDER_THAN")
 
 
+def _runs_cleanup(args: Sequence[str]) -> bool:
+    """Whether the arguments name a cleanup command and then its subcommand."""
+    return any(
+        argument in _CLEANUP_COMMANDS and not following.startswith("-")
+        for argument, following in itertools.pairwise(args)
+    )
+
+
 def _names_dates(args: Sequence[str], env: Mapping[str, str] | None) -> bool:
     """Whether a run's arguments or environment choose its dates."""
     given = {**os.environ, **(env or {})}
@@ -125,7 +134,7 @@ class CliHarness:
     Unless the arguments choose ``--output-format``, every run uses
     ``default_output_format``, so table tests never depend on terminal
     detection; output-mode tests pass ``None`` to exercise detection itself.
-    A cleanup command that names no dates, in its arguments or the
+    A cleanup subcommand that names no dates, in its arguments or the
     environment, gets ``--all-dates``, which every such run needs; tests of
     that requirement pass ``all_dates=False``.
     The terminal width comes from ``COLUMNS`` unless a run sets its own, and is
@@ -164,7 +173,7 @@ class CliHarness:
         ``--all-dates`` as the class says."""
 
         arguments = [*self._global_args, *args]
-        if all_dates and _CLEANUP_COMMANDS & set(args) and not _names_dates(args, env):
+        if all_dates and _runs_cleanup(args) and not _names_dates(args, env):
             arguments.append("--all-dates")
         if self._default_output_format is not None and not any(
             argument.startswith("--output-format") for argument in arguments
@@ -236,14 +245,16 @@ class ConfigDirCli(CliHarness):
         self.config_file = config_file(config_dir)
 
 
-def command_parameters(command: str):
-    """The Click parameters of ``scorch <command>``, in declaration order."""
+def command_parameters(*path: str):
+    """The Click parameters of ``scorch <path>``, such as ``messages delete``,
+    in declaration order."""
 
-    group = typer.main.get_command(app)
-    assert isinstance(group, TyperGroup)
-    ctx = group.make_context("scorch", [command, "--help"], resilient_parsing=True)
-    found = group.get_command(ctx, command)
-    assert found is not None
+    found = typer.main.get_command(app)
+    for name in path:
+        assert isinstance(found, TyperGroup)
+        ctx = found.make_context(name, ["--help"], resilient_parsing=True)
+        found = found.get_command(ctx, name)
+        assert found is not None
     return found.params
 
 

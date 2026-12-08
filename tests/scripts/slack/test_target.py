@@ -233,7 +233,15 @@ def test_the_cli_runs_against_the_tested_alias_in_json_mode(
     shown = target.cli("config", "show")
     assert shown.exit_code == 0, shown
     assert (shown.setup().workspace, shown.setup().directory) == ("tested", suite)
-    run = target.cli("messages", "--before", "2026-01-02", "--older-than", "1d")
+    run = target.cli(
+        "messages",
+        "delete",
+        "--preview",
+        "--before",
+        "2026-01-02",
+        "--older-than",
+        "1d",
+    )
     assert run.exit_code == 2, run
     assert run.error().code == "invalid_dates"
 

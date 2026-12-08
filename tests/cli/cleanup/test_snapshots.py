@@ -101,45 +101,57 @@ def both(name: str, args: list[str], setup: Setup = _messages, *, redacts=False)
     ]
 
 
-DELETE = ["--delete", "--no-confirm"]
+DELETE = ["delete", "--no-confirm"]
 CASES = [
     # Messages: preview, deletion, redaction, and the ways a run ends early.
-    *both("messages-preview", ["messages"]),
-    *both("messages-preview-verbose", ["messages", "--verbose"]),
+    *both("messages-preview", ["messages", "delete", "--preview"]),
+    *both("messages-preview-verbose", ["messages", "delete", "--preview", "--verbose"]),
     *both("messages-delete", ["messages", *DELETE]),
-    *both("messages-delete-without-no-confirm", ["messages", "--delete"]),
+    *both("messages-delete-without-no-confirm", ["messages", "delete"]),
     *both("messages-delete-refused", ["messages", *DELETE], _message_refused),
     *both("messages-delete-stopped", ["messages", *DELETE], _message_stops),
-    *both("messages-over-cap", ["messages", "--max-messages", "1", *DELETE]),
-    *both("messages-unresolvable", ["messages"], _unresolvable),
-    *both("messages-redact", ["messages", "--redact", "--no-confirm"], redacts=True),
+    *both("messages-over-cap", ["messages", *DELETE, "--max-messages", "1"]),
+    *both("messages-unresolvable", ["messages", "delete", "--preview"], _unresolvable),
+    *both("messages-redact", ["messages", "redact", "--no-confirm"], redacts=True),
     case(
         "messages-fallback-preview",
-        [*WORK, "messages", "--delete", "--redact-on-failure"],
+        [*WORK, "messages", "delete", "--preview", "--redact-on-failure"],
         redacts=True,
     ),
     *both(
         "messages-fallback",
-        ["messages", "--redact-on-failure", *DELETE],
+        ["messages", *DELETE, "--redact-on-failure"],
         _message_redactable,
         redacts=True,
     ),
     case(
         "messages-delete-fallback",
-        [*WORK, "messages", "--redact", "--delete-on-failure", "--no-confirm"],
+        [*WORK, "messages", "redact", "--delete-on-failure", "--no-confirm"],
         _edit_refused,
         redacts=True,
     ),
     # Files: scoped and orphaned plans, and a partial failure.
-    *both("files-preview", ["files"], add_files),
-    *both("files-orphaned", ["files", "--orphaned"], add_files),
-    *both("files-with-orphaned", ["files", "--with-orphaned"], add_files),
+    *both("files-preview", ["files", "delete", "--preview"], add_files),
+    *both(
+        "files-orphaned",
+        ["files", "delete", "--preview", "--orphaned", "only"],
+        add_files,
+    ),
+    *both(
+        "files-with-orphaned",
+        ["files", "delete", "--preview", "--orphaned", "also"],
+        add_files,
+    ),
     *both("files-delete", ["files", *DELETE], _file_refused),
     # Reactions: index and scan plans, and a partial failure.
-    *both("reactions-preview", ["reactions"], add_reactions),
-    case("reactions-scan", [*WORK, "reactions", "--scan"], _reactions_scanned),
+    *both("reactions-preview", ["reactions", "remove", "--preview"], add_reactions),
+    case(
+        "reactions-scan",
+        [*WORK, "reactions", "remove", "--preview", "--scan"],
+        _reactions_scanned,
+    ),
     *both(
-        "reactions-remove", ["reactions", "--remove", "--no-confirm"], _reaction_refused
+        "reactions-remove", ["reactions", "remove", "--no-confirm"], _reaction_refused
     ),
 ]
 
@@ -189,7 +201,7 @@ def test_interactive_confirmation_output(
 ) -> None:
     terminal.stdin = terminal.stdout = True
     rendered = _rendered(
-        workspace_cli, tmp_path, [*WORK, "messages", "--delete"], input=answer
+        workspace_cli, tmp_path, [*WORK, "messages", "delete"], input=answer
     )
     assert rendered == snapshot
 
@@ -199,4 +211,7 @@ def test_renamed_pin_output(
 ) -> None:
     merge_workspace_settings(include=["old-general", "C0123456789"])
     write_pins({"old-general": "C1", "C0123456789": "C0123456789"})
-    assert _rendered(workspace_cli, tmp_path, [*WORK, "messages"]) == snapshot
+    rendered = _rendered(
+        workspace_cli, tmp_path, [*WORK, "messages", "delete", "--preview"]
+    )
+    assert rendered == snapshot

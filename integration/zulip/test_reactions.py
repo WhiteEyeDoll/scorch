@@ -9,12 +9,12 @@ def test_own_reactions_are_scanned_and_removed(live: ZulipTarget, channel: Chann
     for emoji in ("tada", "thumbs_up"):
         live.react("me", message_id, emoji)
     live.react("other", message_id, "tada")
-    run = ("reactions", "--all-dates", "--include", channel.name)
-    preview = live.cli(*run)
+    run = ("--all-dates", "--include", channel.name)
+    preview = live.cli("reactions", "remove", "--preview", *run)
     assert preview.exit_code == 0, preview
     assert (preview.report().eligible, preview.report().scanned) == (2, True), preview
 
-    removed = live.cli(*run, "--remove", "--no-confirm")
+    removed = live.cli("reactions", "remove", *run, "--no-confirm")
     assert removed.exit_code == 0, removed
     assert removed.result().deleted == 2, removed
     message = live.message(message_id)

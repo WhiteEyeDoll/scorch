@@ -3,9 +3,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
+import typer
 from typer.core import TyperCommand, TyperGroup
 
-from scorch.cli._click import Context
+from scorch.cli._click import Command, Context, UsageError
 from scorch.cli.config import (
     ConfigError,
     WorkspaceSelection,
@@ -71,6 +72,29 @@ class CliOptions(Record):
         )
 
 
+class UnknownCommandError(UsageError):
+    """The command named is not one of Scorch's."""
+
+
+def refuse_unknown(group: TyperGroup, ctx: Context, name: str) -> None:
+    """Refuse ``name`` when it is neither one of ``group``'s commands nor an
+    option, which Click reports itself, so the refusal says which it was."""
+    if group.get_command(ctx, name) is None and not name.startswith("-"):
+        raise UnknownCommandError("Unknown command.", ctx)
+
+
+def help_without_arguments(group: TyperGroup, ctx: Context, args: list[str]) -> None:
+    """Show ``group``'s help and exit 0, as ``--help`` does, when it is given no
+    arguments and needs some.
+
+    Click would show the help as a usage error, with exit status 2; asking a
+    command what it does is not an error.
+    """
+    if not args and group.no_args_is_help and not ctx.resilient_parsing:
+        typer.echo(ctx.get_help(), color=ctx.color)
+        raise typer.Exit
+
+
 def _drawn(ctx: Context, invoke: Callable[[Context], Any]) -> Any:
     """``invoke`` drawn in the palette the invocation chose.
 
@@ -96,6 +120,16 @@ class ScorchCommand(TyperCommand):
 class ScorchGroup(TyperGroup):
     """A Scorch command with subcommands, such as ``config``: it runs drawn in
     the palette its invocation chose, as each subcommand does."""
+
+    def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
+        help_without_arguments(self, ctx, args)
+        return super().parse_args(ctx, args)
+
+    def resolve_command(
+        self, ctx: Context, args: list[str]
+    ) -> tuple[str | None, Command | None, list[str]]:
+        refuse_unknown(self, ctx, args[0])
+        return super().resolve_command(ctx, args)
 
     def invoke(self, ctx: Context) -> Any:
         return _drawn(ctx, super().invoke)

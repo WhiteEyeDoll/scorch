@@ -22,7 +22,9 @@ def test_patterns_and_sets_select_exactly_the_matching_channels(live: SlackTarge
     for channel in (*matching, outside):
         live.seed(channel, count=1)
     run = eventually(
-        lambda: live.cli("messages", "--all-dates", "--include", pattern),
+        lambda: live.cli(
+            "messages", "delete", "--preview", "--all-dates", "--include", pattern
+        ),
         lambda run: run.exit_code == 0 and run.report().eligible == 3,
     )
     assert run.exit_code == 0, run
@@ -30,9 +32,8 @@ def test_patterns_and_sets_select_exactly_the_matching_channels(live: SlackTarge
     assert {entry.id for entry in preview.channels} == matching, run
 
     # Patterns also work as exclusions, and win over the inclusion.
-    run = live.cli(
-        "messages", "--all-dates", "--include", pattern, "--exclude", f"{prefix}pri*"
-    )
+    by_pattern: tuple[str, ...] = ("--include", pattern, "--exclude", f"{prefix}pri*")
+    run = live.cli("messages", "delete", "--all-dates", *by_pattern, "--preview")
     assert run.exit_code == 0, run
     protected = run.report()
     assert {entry.id for entry in protected.channels} == matching - {private}, run
@@ -41,6 +42,8 @@ def test_patterns_and_sets_select_exactly_the_matching_channels(live: SlackTarge
     # A set expands to every conversation of its kind the token can see.
     run = live.cli(
         "messages",
+        "delete",
+        "--preview",
         "--all-dates",
         "--include",
         "set:private_channels",
@@ -54,16 +57,7 @@ def test_patterns_and_sets_select_exactly_the_matching_channels(live: SlackTarge
 
     # Applying uses the same frozen scope: only the protected pattern's
     # messages remain.
-    deleted = live.cli(
-        "messages",
-        "--all-dates",
-        "--include",
-        pattern,
-        "--exclude",
-        f"{prefix}pri*",
-        "--delete",
-        "--no-confirm",
-    )
+    deleted = live.cli("messages", "delete", "--all-dates", *by_pattern, "--no-confirm")
     assert deleted.exit_code == 0, deleted
     assert deleted.result().deleted == 2, deleted
     assert [row for row in live.history(private) if row.user == live.user_id]
@@ -82,6 +76,8 @@ def test_archived_set_is_expanded_in_both_lists(live: SlackTarget):
     # the open channel is left to search, whichever the credential.
     run = live.cli(
         "messages",
+        "delete",
+        "--preview",
         "--all-dates",
         "--include",
         archived,
@@ -103,7 +99,9 @@ def _check_archived_inclusion(live: SlackTarget, archived: str, open_channel: st
     many archived test channels takes too long for the suite.
     """
     run = eventually(
-        lambda: live.cli("reactions", "--all-dates", "--include", "set:archived"),
+        lambda: live.cli(
+            "reactions", "remove", "--all-dates", "--include=set:archived", "--preview"
+        ),
         lambda run: (
             run.exit_code == 0
             and archived in {entry.id for entry in run.report().channels}

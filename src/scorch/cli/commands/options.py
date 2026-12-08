@@ -1,8 +1,9 @@
 """Options the cleanup commands share, declared once.
 
-The action flags stay with their command: they differ in name and in what
-they combine with. The cap and ``--verbose`` take their names and help from
-the command's subject.
+Each cleanup command is a group whose subcommands, such as ``delete``,
+change what their plan holds after confirmation, or with ``--preview`` only
+show it. A fallback stays a flag of the subcommand it modifies. The cap and
+``--verbose`` take their names and help from the command's subject.
 """
 
 from typing import Annotated, Literal
@@ -16,7 +17,24 @@ from scorch.cli.parsers import (
     parse_instant,
     parse_older_than,
 )
+from scorch.cli.provider_help import ProviderHelpGroup
 from scorch.cli.subjects import Subject
+
+
+def cleanup_group(help_: str) -> typer.Typer:
+    """A cleanup command, whose subcommands preview or change; on its own it
+    shows its help."""
+    return typer.Typer(
+        cls=ProviderHelpGroup,
+        no_args_is_help=True,
+        add_completion=False,
+        help=(
+            f"{help_} Each subcommand shows its plan and asks you to type its "
+            "name, such as DELETE, before changing anything, unless --no-confirm "
+            "is given; with --preview it only shows the plan."
+        ),
+    )
+
 
 # A channel reference in the provider's own syntax, which its help panel
 # describes; the option itself names no provider's forms.
@@ -88,10 +106,18 @@ def all_dates_option(subject: Subject) -> OptionInfo:
 
 SkipConfirmation = Annotated[
     bool,
-    typer.Option("--no-confirm", help="Skip the DELETE confirmation."),
+    typer.Option("--no-confirm", help="Skip the confirmation, such as typing DELETE."),
 ]
-# How every change flag is confirmed, as its help says.
-CONFIRMED = "asks you to type DELETE unless --no-confirm is given"
+PreviewOnly = Annotated[
+    bool,
+    typer.Option(
+        "--preview",
+        help=(
+            "Only show the plan this command would carry out; nothing is changed. "
+            "Cannot be combined with --no-confirm."
+        ),
+    ),
+]
 
 
 def cap_option(subject: Subject) -> OptionInfo:

@@ -12,7 +12,7 @@ def test_an_upload_linked_only_in_the_chosen_channel_is_deleted(
     upload = live.upload("me", "only-here.txt")
     live.send("me", channel, f"[file]({upload.url})")
     run = live.cli(
-        "files", "--all-dates", "--include", channel.name, "--delete", "--no-confirm"
+        "files", "delete", "--all-dates", "--include", channel.name, "--no-confirm"
     )
     assert run.exit_code == 0, run
     assert run.result().deleted == 1, run
@@ -25,7 +25,7 @@ def test_an_upload_linked_beyond_is_taken_out_and_the_text_kept(live: ZulipTarge
     held = live.send("me", chosen, f"before [file]({upload.url}) after")
     elsewhere = live.send("me", kept, f"[file]({upload.url})")
     run = live.cli(
-        "files", "--all-dates", "--include", chosen.name, "--delete", "--no-confirm"
+        "files", "delete", "--all-dates", "--include", chosen.name, "--no-confirm"
     )
     assert run.exit_code == 0, run
     assert (run.result().removed, run.result().deleted) == (1, 0), run
@@ -42,13 +42,15 @@ def test_everywhere_deletes_an_upload_linked_beyond_unless_excluded(
     upload = live.upload("me", "everywhere.txt")
     live.send("me", chosen, f"[file]({upload.url})")
     live.send("me", beyond, f"[file]({upload.url})")
-    selection = ("files", "--all-dates", "--include", chosen.name, "--everywhere")
-    protected = live.cli(*selection, "--exclude", beyond.name)
+    selection = ("--all-dates", "--include", chosen.name, "--everywhere")
+    protected = live.cli(
+        "files", "delete", "--preview", *selection, "--exclude", beyond.name
+    )
     assert protected.exit_code == 0, protected
     report = protected.report()
     assert (report.shares_to_remove, report.shared_beyond) == (1, 0), protected
 
-    deleted = live.cli(*selection, "--delete", "--no-confirm")
+    deleted = live.cli("files", "delete", *selection, "--no-confirm")
     assert deleted.exit_code == 0, deleted
     assert deleted.result().deleted == 1, deleted
     assert live.links(upload) is None
@@ -57,11 +59,11 @@ def test_everywhere_deletes_an_upload_linked_beyond_unless_excluded(
 def test_an_upload_linked_nowhere_is_orphaned(live: ZulipTarget):
     after = live.now()
     upload = live.upload("me", "orphan.txt")
-    orphaned = ("files", "--orphaned", "--after", after)
-    preview = live.cli(*orphaned, "--verbose")
+    orphaned = ("--orphaned", "only", "--after", after)
+    preview = live.cli("files", "delete", "--preview", *orphaned, "--verbose")
     assert preview.exit_code == 0, preview
     assert [entry.id for entry in preview.report().files or ()] == [str(upload.id)]
-    deleted = live.cli(*orphaned, "--max-files", "1", "--delete", "--no-confirm")
+    deleted = live.cli("files", "delete", *orphaned, "--max-files", "1", "--no-confirm")
     assert deleted.exit_code == 0, deleted
     assert deleted.result().deleted == 1, deleted
     assert live.links(upload) is None

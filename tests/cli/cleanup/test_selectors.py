@@ -73,15 +73,11 @@ def test_per_run_exclusions_add_to_saved_ones_even_with_an_include_override(
     items = _stock_everywhere(provider, command)
     include = ["gen*"] if override else ["set:public_channels"]
     result = workspace_cli.run(
-        command.name,
-        *(["--include", "gen*"] if override else []),
-        "--exclude",
-        " C3 ",
-        "--exclude",
-        "C3",
-        # Neither the selectors nor --no-confirm alone authorize a change.
-        *([command.change_flag] if apply else []),
-        "--no-confirm",
+        *command.line(
+            *(["--include", "gen*"] if override else []),
+            *("--exclude", " C3 ", "--exclude", "C3"),
+            apply=apply,
+        ),
         output_format="json",
     )
     assert result.exit_code == 0, result.output
@@ -132,7 +128,9 @@ def test_the_report_keeps_the_selectors_as_given_to_the_provider(
         include=["general"],
         exclude=["protected"],
     )
-    result = workspace_cli.run("--provider", "custom", command.name)
+    result = workspace_cli.run(
+        "--provider", "custom", command.name, command.change, "--preview"
+    )
     assert result.exit_code == 0, result.output
     plain = unwrapped(result.stdout)
     # The table shows the lists as typed, whatever the provider did to them.
@@ -164,6 +162,8 @@ def test_references_stay_opaque_to_the_cli(workspace_cli, isolated_registry, ove
         "--provider",
         "opaque",
         "messages",
+        "delete",
+        "--preview",
         *(flags if override else []),
         "--exclude",
         "!runtime:example.org",
@@ -195,10 +195,10 @@ def test_exclusions_never_stand_in_for_a_missing_scope(
     _stock_everywhere(provider, command)
     result = workspace_cli.run(
         command.name,
+        command.change,
         *include,
         "--exclude",
         "C3",
-        command.change_flag,
         "--no-confirm",
         output_format="json",
     )
@@ -217,7 +217,12 @@ def test_a_blank_exclusion_is_refused_not_read_as_clearing_them(
     merge_workspace_settings(exclude=["C2"])
     original = CONFIG_PATH.read_bytes()
     result = workspace_cli.run(
-        command.name, "--exclude", reference, output_format="json"
+        command.name,
+        command.change,
+        "--preview",
+        "--exclude",
+        reference,
+        output_format="json",
     )
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == "invalid_options"
@@ -233,7 +238,13 @@ def test_a_run_cannot_clear_the_saved_exclusions(
 ):
     merge_workspace_settings(exclude=["C2"])
     original = CONFIG_PATH.read_bytes()
-    result = workspace_cli.run(command.name, "--clear-exclude", output_format="json")
+    result = workspace_cli.run(
+        command.name,
+        command.change,
+        "--preview",
+        "--clear-exclude",
+        output_format="json",
+    )
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == "usage_error"
     assert CONFIG_PATH.read_bytes() == original
@@ -256,11 +267,11 @@ def test_a_failed_resolution_is_an_error_and_changes_nothing(
     provider.resolution_error = error
     result = workspace_cli.run(
         command.name,
+        command.change,
         "--include",
         "gen*",
         "--exclude",
         "saved*",
-        command.change_flag,
         "--no-confirm",
         output_format="json",
     )
@@ -281,9 +292,9 @@ def test_exclusions_that_remove_the_whole_scope_stop_the_run(
     _stock_everywhere(provider, command)
     result = workspace_cli.run(
         command.name,
+        command.change,
         "--exclude",
         "C2",
-        command.change_flag,
         "--no-confirm",
         output_format="json",
     )
@@ -326,7 +337,9 @@ def test_the_scope_is_fixed_once_the_run_is_confirmed(
     merge_workspace_settings(include=["gen*"], exclude=["C2"])
     first, second = command.stock_keys(provider, "K1", "K2")
     provider.replies[command.change_of(first)] = _widen_scope(provider, command)
-    result = workspace_cli.run(command.name, command.change_flag, input="DELETE\n")
+    result = workspace_cli.run(
+        command.name, command.change, input=f"{command.confirm}\n"
+    )
     assert result.exit_code == 0, result.output
     plan = unwrapped(result.stderr)
     assert "Include gen*" in plan

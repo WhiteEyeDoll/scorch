@@ -12,18 +12,33 @@ Zulip's live tests run against a Zulip server on your own machine instead of a h
 
 ## Usage
 
-Run it from the repository root:
+Run it from the repository root. Start and seed it; a first start takes a few minutes:
 
 ```sh
-uv run python -m integration.zulip.server up       # start and seed; a first start takes a few minutes
-uv run python -m integration.zulip.server status   # stopped, or where it answers
-uv run python -m integration.zulip.server down     # remove the pod, its secrets, and the state
+uv run python -m integration.zulip.server up
 ```
 
-To run the live suite against it, sign `me` in under an alias in the suite's own configuration directory, then run the suite with that alias; the Slack tests skip:
+See whether it is stopped, or where it answers:
 
 ```sh
-uv run python -m scripts.integration_tests --init                       # once, if the suite's directory is not set up
+uv run python -m integration.zulip.server status
+```
+
+Remove the pod, its secrets, and the state:
+
+```sh
+uv run python -m integration.zulip.server down
+```
+
+To run the live suite against it, set up the suite's own configuration directory once, if it is not set up yet:
+
+```sh
+uv run python -m scripts.integration_tests --init
+```
+
+Then sign `me` in under an alias in that directory, and run the suite with that alias; the Slack tests skip:
+
+```sh
 uv run python -m integration.zulip.server sign-in --workspace zulip-local
 uv run python -m scripts.integration_tests --workspace zulip-local --acknowledge-disposable
 ```

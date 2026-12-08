@@ -15,6 +15,7 @@ from scorch.cli.provider_help import (
     render_selector_help,
     render_selector_hint,
 )
+from scorch.cli.subjects import subject_named
 from scorch.providers import registry
 from scorch.providers.registration import Registration
 from scorch.providers.selector_help import SelectorExample, SelectorHelp, SelectorSet
@@ -94,7 +95,15 @@ def offline_help(tmp_path, monkeypatch, isolated_registry):
 
 
 @pytest.mark.parametrize(
-    "command", ["messages", "files", "reactions", "config add", "config remove"]
+    "command",
+    [
+        "messages redact",
+        "messages delete",
+        "files delete",
+        "reactions remove",
+        "config add",
+        "config remove",
+    ],
 )
 @pytest.mark.parametrize("workspace", [[], ["--workspace", "private-local-alias"]])
 def test_unselected_provider_help_stays_generic_and_never_infers_from_config(
@@ -124,7 +133,9 @@ def test_unselected_provider_help_stays_generic_and_never_infers_from_config(
 def test_every_provider_help_states_how_exclusions_combine(offline_help, provider):
     # Saved exclusions surviving --include is the CLI's rule (safety contract
     # 3), so it is stated even when a provider's own help says nothing of it.
-    result = offline_help.invoke(["--provider", provider, "messages", "--help"])
+    result = offline_help.invoke(
+        ["--provider", provider, "messages", "delete", "--preview", "--help"]
+    )
     assert result.exit_code == 0, result.output
     text = unwrapped(result.stdout)
     assert "always win" in text
@@ -154,15 +165,16 @@ def test_selected_provider_help_is_offline_human_readable_and_not_permission_evi
     ("command", "previewed"),
     [
         ("messages", "messages"),
-        ("files", "files"),
-        ("reactions", "reactions"),
+        ("messages redact", "messages"),
+        ("files delete", "files"),
+        ("reactions remove", "reactions"),
         ("config", "messages"),
     ],
 )
 def test_examples_preview_the_command_whose_help_is_shown(
     offline_help, command, previewed
 ):
-    result = offline_help.invoke(["--provider", FAKE, command, "--help"])
+    result = offline_help.invoke(["--provider", FAKE, *command.split(), "--help"])
     assert result.exit_code == 0, result.output
     examples = [
         shlex.split(line.strip("│ "))
@@ -170,13 +182,18 @@ def test_examples_preview_the_command_whose_help_is_shown(
         if "scorch --provider" in line
     ]
     assert examples
-    assert all(example[5] == previewed for example in examples)
+    # Each example previews the subject's change, and only previews.
+    change = subject_named(previewed).change
+    assert all(example[5:7] == [previewed, change] for example in examples)
+    assert all(example[-1] == "--preview" for example in examples)
 
 
 def test_provider_owned_syntax_and_markup_are_rendered_literally_without_others_rules(
     offline_help,
 ):
-    result = offline_help.invoke(["--provider", "example_help", "messages", "--help"])
+    result = offline_help.invoke(
+        ["--provider", "example_help", "messages", "delete", "--preview", "--help"]
+    )
     assert result.exit_code == 0, result.output
     assert result.stderr == ""
     for detail in (
@@ -221,8 +238,10 @@ def test_unknown_help_provider_is_sanitized_before_any_help_is_printed(
 
 
 def test_provider_help_does_not_leak_between_invocations(offline_help):
-    selected = offline_help.invoke(["--provider", FAKE, "messages", "--help"])
-    generic = offline_help.invoke(["messages", "--help"])
+    selected = offline_help.invoke(
+        ["--provider", FAKE, "messages", "delete", "--preview", "--help"]
+    )
+    generic = offline_help.invoke(["messages", "delete", "--preview", "--help"])
     alternate = offline_help.invoke(
         ["--provider", "example_help", "messages", "--help"]
     )
@@ -286,20 +305,19 @@ def test_preview_examples_round_trip_opaque_selectors_without_execution_flags():
     ]
     assert len(commands) == 1
     arguments = shlex.split(commands[0])
-    assert arguments[:6] == [
+    assert arguments[:7] == [
         "scorch",
         "--provider",
         "custom",
         "--workspace",
         "work",
         "messages",
+        "delete",
     ]
-    assert not {
-        "--delete",
-        "--redact",
-        "--redact-on-failure",
-        "--no-confirm",
-    }.intersection(arguments)
+    # An opaque selector stays the value of its option: the one execution
+    # flag is the closing --preview, which makes the example change nothing.
+    assert arguments[-1] == "--preview"
+    assert not {"redact", "--redact-on-failure", "--no-confirm"}.intersection(arguments)
     assert (
         tuple(arg.split("=", 1)[1] for arg in arguments if arg.startswith("--include="))
         == example.include
@@ -403,9 +421,14 @@ def test_json_configuration_has_no_provider_hint_or_added_report_fields(cli, ser
         ["auth"],
         ["pin"],
         ["messages"],
+        ["messages", "delete", "--preview"],
+        ["messages", "redact"],
         ["files"],
+        ["files", "delete"],
         ["reactions"],
+        ["reactions", "remove"],
         ["--provider", FAKE, "messages"],
+        ["--provider", FAKE, "messages", "delete"],
     ],
 )
 def test_h_is_the_same_offline_help_as_help(offline_help, arguments):

@@ -201,7 +201,7 @@ def test_a_command_reports_a_failed_refresh_without_its_text(
     original = saved_files(flow.config_dir)
     flow.renewal.error = ValueError("new-private new-refresh")
     cli = ConfigDirCli(monkeypatch, config_dir=flow.config_dir)
-    result = cli.run("messages", output_format="json")
+    result = cli.run("messages", "delete", "--preview", output_format="json")
     assert json_output(result)["error"]["code"] == "unexpected_error"
     assert result.exit_code == 1
     assert_hidden(result, values=("new-private", "new-refresh", "old-private"))

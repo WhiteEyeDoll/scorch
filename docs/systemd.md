@@ -21,7 +21,7 @@ The examples use Slack's provider (`slack`), workspace `work`, and the default c
 ```sh
 scorch --config-dir ~/.config/scorch --provider slack --workspace work auth
 scorch --config-dir ~/.config/scorch --provider slack --workspace work config
-scorch --config-dir ~/.config/scorch --provider slack --workspace work --output-format json messages --older-than 30d
+scorch --config-dir ~/.config/scorch --provider slack --workspace work --output-format json messages delete --older-than 30d --preview
 ```
 
 Check the account, workspace, channel IDs, dates, and counts. Keep lasting exclusions in the saved `exclude`. Sets and patterns are expanded again on every run, so they can pick up new channels; see [choosing channels](configuration.md#choosing-channels).
@@ -45,7 +45,7 @@ Description=Scorch messages for work
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/scorch --config-dir %h/.config/scorch --provider slack --workspace work --output-format json messages --older-than 30d
+ExecStart=%h/.local/bin/scorch --config-dir %h/.config/scorch --provider slack --workspace work --output-format json messages delete --older-than 30d --preview
 StandardInput=null
 StandardOutput=journal
 StandardError=journal
@@ -53,12 +53,12 @@ UMask=0077
 Restart=no
 ```
 
-- Keep the date limit in `ExecStart`, where it stays with the command. The directory, the workspace, and the output format can come from `Environment=` lines instead, which keeps `ExecStart` short; the action flags must stay in `ExecStart` (see [environment variables](cli.md#environment-variables)):
+- Keep the date limit in `ExecStart`, where it stays with the command. The directory, the workspace, and the output format can come from `Environment=` lines instead, which keeps `ExecStart` short; the subcommand and its flags must stay in `ExecStart` (see [environment variables](cli.md#environment-variables)):
 
   ```ini
   Environment=SCORCH_CONFIG_DIR=%h/.config/scorch SCORCH_PROVIDER=slack SCORCH_WORKSPACE=work
   Environment=SCORCH_OUTPUT_FORMAT=json
-  ExecStart=%h/.local/bin/scorch messages --older-than 30d
+  ExecStart=%h/.local/bin/scorch messages delete --older-than 30d --preview
   ```
 
 - Every run must name its dates, so if a limit you keep in `SCORCH_OLDER_THAN` goes missing, the run stops with `invalid_dates` instead of covering every date. `--all-dates` has no variable: a unit that really means every date says so in `ExecStart`.
@@ -141,16 +141,16 @@ Do this only after checking the preview. First stop the timer:
 systemctl --user disable --now scorch-work.timer
 ```
 
-Add **one** of these to the end of the `ExecStart` line in `scorch-work.service`:
+In the `ExecStart` line in `scorch-work.service`, replace `--preview` with `--no-confirm`. That deletes the messages. To do something else instead, also change `delete`:
 
-| You want                                                      | Add                                  |
-| ------------------------------------------------------------- | ------------------------------------ |
-| Delete                                                        | `--delete --no-confirm`                     |
-| Edit messages to the marker, never delete                     | `--redact --no-confirm`                     |
-| Delete, and edit only messages the service refuses to delete  | `--delete --redact-on-failure --no-confirm` |
-| Edit, and delete only messages the service refuses to edit    | `--redact --delete-on-failure --no-confirm` |
+| You want                                                      | Change `delete --older-than 30d --preview` to          |
+| ------------------------------------------------------------- | ------------------------------------------------------ |
+| Delete                                                        | `delete --older-than 30d --no-confirm`                 |
+| Edit messages to the marker, never delete                     | `redact --older-than 30d --no-confirm`                 |
+| Delete, and edit only messages the service refuses to delete  | `delete --redact-on-failure --older-than 30d --no-confirm` |
+| Edit, and delete only messages the service refuses to edit    | `redact --delete-on-failure --older-than 30d --no-confirm` |
 
-`--no-confirm` on its own changes nothing. Add `--max-messages COUNT` to stop with `plan_too_large`, without changes, if a run finds more than `COUNT` messages. A unit for `files --delete` or `reactions --remove` works the same way, with `--max-files` or `--max-reactions`. Read about [what redaction leaves behind](cli.md#redaction) before choosing it.
+A preview of a fallback shows exactly what the change will do: preview `redact --delete-on-failure --older-than 30d --preview` before turning it on. `--preview` and `--no-confirm` together are refused, so a unit that adds one without removing the other fails without changing anything. Add `--max-messages COUNT` to stop with `plan_too_large`, without changes, if a run finds more than `COUNT` messages. A unit for `files delete` or `reactions remove` works the same way, with `--max-files` or `--max-reactions`. Read about [what redaction leaves behind](cli.md#redaction) before choosing it.
 
 Check and reload the unit, then turn the timer back on:
 

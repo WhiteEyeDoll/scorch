@@ -27,5 +27,7 @@ exit code: 0
 ╰────────────────────────────────────────────┴───────────────────┴─────────────────────────────────╯
 
 Time taken: 0.00 seconds
+To make this change, run it without --preview:
+scorch --output-format table --workspace work files delete --all-dates
 --- stderr ---
 Discovering your files…

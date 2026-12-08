@@ -2,7 +2,7 @@
 
 [Zulip](README.md) · [Signing in](sign-in.md) · [Configuration](../../configuration.md) · [Troubleshooting](troubleshooting.md)
 
-These forms work in `include`, `exclude`, `--include`, and `--exclude`. `scorch --provider zulip messages --help` prints this list offline. How inclusions and exclusions combine is the same for every provider; see [channel syntax](../../configuration.md#channel-syntax).
+These forms work in `include`, `exclude`, `--include`, and `--exclude`. `scorch --provider zulip messages delete --help` prints this list offline. How inclusions and exclusions combine is the same for every provider; see [channel syntax](../../configuration.md#channel-syntax).
 
 | Form | Selects |
 | --- | --- |

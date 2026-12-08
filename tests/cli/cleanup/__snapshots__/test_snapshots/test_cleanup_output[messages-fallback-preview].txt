@@ -1,5 +1,30 @@
-exit code: 2
+exit code: 0
 --- stdout ---
+
+╭─ 🔥 SCORCH · Preview (no changes) ───────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│  Configuration  fake/work                                                                        │
+│  Workspace      team · ws                                                                        │
+│  User           alice · me                                                                       │
+│                                                                                                  │
+│  Dates          All dates                                                                        │
+│  Include        room/general                                                                     │
+│                 C0123456789                                                                      │
+│                 general                                                                          │
+│                                                                                                  │
+│  Scope          2 eligible messages in 1 channel · sent 2023-11-14 – 2023-11-14                  │
+│                                                                                                  │
+╰─ Read-only · nothing will be deleted or edited ──────────────────────────────────────────────────╯
+
+# Channels
+╭────────────────────────────────────────────┬───────────────────┬─────────────────────────────────╮
+│ name                                       │ id                │                           count │
+├────────────────────────────────────────────┼───────────────────┼─────────────────────────────────┤
+│ general                                    │ C1                │                               2 │
+╰────────────────────────────────────────────┴───────────────────┴─────────────────────────────────╯
+
+Time taken: 0.00 seconds
+To make this change, run it without --preview:
+scorch --output-format table --workspace work messages delete --redact-on-failure --all-dates
 --- stderr ---
-Message cleanup cannot ask you to type DELETE in JSON mode or without a terminal; review a preview,
-then use --delete --redact-on-failure --no-confirm. No changes were made.
+Discovering eligible messages…

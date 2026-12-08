@@ -22,13 +22,19 @@ uv run pytest tests/cli/rendering/
 uv run pytest tests/providers/slack/
 uv run pytest tests/providers/slack/transport/
 uv run pytest tests/scripts/
+```
 
-# One module, a keyword, or a single test.
+One module, a keyword, or a single test:
+
+```sh
 uv run pytest tests/cli/cleanup/test_teardown.py
 uv run pytest tests/cleanup/test_plan_privacy.py -k copy
 uv run pytest tests/test_harness.py::test_loopback_connections_remain_available_for_transport_tests
+```
 
-# List the tests without running them.
+List the tests without running them:
+
+```sh
 uv run pytest --collect-only -q
 ```
 
@@ -39,7 +45,7 @@ Select tests by directory or name; there are no `unit` or `integration` markers.
 | Directory                                                               | What it tests                                                                                                                    | Against                                                       |
 | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
 | [`tests/cleanup/`](../tests/cleanup/)                                   | The engines for messages, files, and reactions: scope, identity, date limits, message actions, redaction, cancellation, partial outcomes | The real engines and in-memory providers                      |
-| [`tests/cli/cleanup/`](../tests/cli/cleanup/)                           | The cleanup commands: channels and exclusions, preview, `DELETE`, frozen scope, reports, dates, progress, teardown, identity binding, runs with pins; shared behaviour once per subject | The Typer app with an isolated configuration and the engine's fake provider registered as `fake` |
+| [`tests/cli/cleanup/`](../tests/cli/cleanup/)                           | The cleanup commands: channels and exclusions, preview, confirmation, frozen scope, reports, dates, progress, teardown, identity binding, runs with pins; shared behaviour once per subject | The Typer app with an isolated configuration and the engine's fake provider registered as `fake` |
 | [`tests/cli/pin/`](../tests/cli/pin/)                                   | The `pin` command: resolution, the preview, confirmation, what it writes to `pins.yaml`                                          | The Typer app with a pinning fake provider                    |
 | [`tests/cli/rendering/`](../tests/cli/rendering/)                       | Report models and payloads, identity labels, escaping, layout, colours, and result summaries                                    | Rich renderables and captured consoles                        |
 | Other [`tests/cli/`](../tests/cli/) modules                             | `config`, `auth`, the credential stores, token renewal, output-mode detection, usage privacy, every error code, the progress line, the CLI's module boundaries | `CliRunner`, fake sign-in hooks, temporary files and consoles |

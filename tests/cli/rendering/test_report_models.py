@@ -242,23 +242,24 @@ def test_outcomes_reach_the_report_only_once_a_run_records_them():
     assert report.result == CleanupResult(eligible=0)
 
 
-@pytest.mark.parametrize("unattempted", [0, 2, -1, "1", True, 1.0])
+@pytest.mark.parametrize("unattempted", [0, 2, -1, "1", True, 1.0, None, "absent"])
 def test_a_read_back_result_must_agree_with_its_unattempted_count(unattempted):
     document = stopped_run().model_dump(mode="json")
-    document["result"]["unattempted"] = unattempted
+    if unattempted == "absent":
+        del document["result"]["unattempted"]
+    else:
+        document["result"]["unattempted"] = unattempted
     with pytest.raises(ValidationError, match="unattempted count"):
         CleanupReport.model_validate_json(json.dumps(document))
 
 
-def test_a_result_reads_back_with_or_without_its_unattempted_count():
+def test_a_result_reads_back_with_its_unattempted_count():
     report = stopped_run()
     assert report.result is not None
     document = report.model_dump(mode="json")
     assert document["result"]["unattempted"] == report.result.unattempted
     read = CleanupReport.model_validate_json(json.dumps(document))
     assert read.result == report.result
-    del document["result"]["unattempted"]
-    assert CleanupReport.model_validate_json(json.dumps(document)).result == read.result
 
 
 @pytest.mark.parametrize(

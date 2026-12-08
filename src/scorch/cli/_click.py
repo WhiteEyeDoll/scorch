@@ -6,12 +6,7 @@ them fails in one obvious module instead of across the CLI.
 """
 
 from typer._click.core import Command, Context, ParameterSource
-from typer._click.exceptions import (
-    BadParameter,
-    NoArgsIsHelpError,
-    NoSuchOption,
-    UsageError,
-)
+from typer._click.exceptions import BadParameter, NoSuchOption, UsageError
 from typer._click.formatting import HelpFormatter
 
 __all__ = [
@@ -19,7 +14,6 @@ __all__ = [
     "Command",
     "Context",
     "HelpFormatter",
-    "NoArgsIsHelpError",
     "NoSuchOption",
     "ParameterSource",
     "UsageError",

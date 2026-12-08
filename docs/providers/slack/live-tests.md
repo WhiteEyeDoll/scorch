@@ -29,17 +29,21 @@ Use a disposable workspace. The suite creates, edits, and deletes data there.
 
 `integration/slack/create_test_data.py` creates messages, threads, uploads, and reactions to clean up. It is a command over `seeding.py`, which also seeds the live tests' channels. The [development guide](../../development.md#disposable-test-data) lists the safeguards every such command keeps; this section adds Slack's details. Run it as a module from the repository root.
 
-Name each channel with a message count from 1 to 999999. Only plain names and IDs are accepted, not sets or patterns:
+Name each channel with a message count from 1 to 999999. Only plain names and IDs are accepted, not sets or patterns. Show the account, the resolved channels, and the plan, creating nothing:
 
 ```sh
-# Show the account, the resolved channels, and the plan; creates nothing.
 uv run python -m integration.slack.create_test_data --workspace sandbox testing:100 testing-private:25
+```
 
-# Ten numbered messages, one message of every shape, two thread replies,
-# three uploads, and two reactions on every numbered message.
+Create ten numbered messages, one message of every shape, two thread replies, three uploads, and two reactions on every numbered message:
+
+```sh
 uv run python -m integration.slack.create_test_data --workspace sandbox testing:10 --shapes --threads 2 --files 3 --reactions fire,tada --apply
+```
 
-# Create without asking, in another directory set up for the integration tests.
+Create without asking, in another directory set up for the integration tests:
+
+```sh
 uv run python -m integration.slack.create_test_data --config-dir ./sandbox-config --workspace sandbox testing:100 --apply --no-confirm
 ```
 

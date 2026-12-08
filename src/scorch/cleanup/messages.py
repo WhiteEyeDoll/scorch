@@ -111,7 +111,7 @@ def _subject_verdict(plan: MessagePlan) -> Callable[[Message], Verdict]:
         if action == "redact":
             if editable:
                 return "planned"
-            # Deletable but not editable: --delete-on-failure reaches it.
+            # Deletable but not editable: redact_or_delete reaches it.
             return "not_editable" if deletable else "ineligible"
         return "planned" if deletable or editable else "ineligible"
 

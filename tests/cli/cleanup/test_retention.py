@@ -70,13 +70,8 @@ def test_rolling_retention_uses_one_utc_cutoff(
     older = command.item("older", earliest - timedelta(microseconds=1))
     newer = command.item("newer", earliest + MARGIN)
     command.stock(provider, [older, newer])
-    flags = [command.change_flag, "--no-confirm"] if apply else []
     result = workspace_cli.run(
-        command.name,
-        "--older-than",
-        duration,
-        "--verbose",
-        *flags,
+        *command.line("--older-than", duration, "--verbose", apply=apply),
         output_format="json",
     )
     assert result.exit_code == 0, result.output
@@ -99,8 +94,8 @@ def test_rolling_retention_uses_one_utc_cutoff(
 @pytest.mark.parametrize(
     "flags",
     [
-        ["--redact", "--no-confirm"],
-        ["--delete", "--redact-on-failure", "--no-confirm"],
+        ["redact", "--no-confirm"],
+        ["delete", "--redact-on-failure", "--no-confirm"],
     ],
 )
 def test_message_policies_use_the_same_cutoff(
@@ -114,7 +109,7 @@ def test_message_policies_use_the_same_cutoff(
         "delete_refused", outcome="refused", fallback="redact"
     )
     result = workspace_cli.run(
-        "messages", "--older-than", "24h", *flags, output_format="json"
+        "messages", *flags, "--older-than", "24h", output_format="json"
     )
     assert result.exit_code == 0, result.output
     data = json_output(result)
@@ -157,7 +152,7 @@ def test_an_invalid_duration_fails_before_signing_in(
     *, workspace_cli, served, provider, command: CommandSubject, duration, code
 ):
     result = workspace_cli.run(
-        command.name, "--older-than", duration, output_format="json"
+        *command.line("--older-than", duration), output_format="json"
     )
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == code

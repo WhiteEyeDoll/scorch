@@ -42,7 +42,9 @@ def test_cleanup_refuses_credentials_whose_account_changed(
     merge_workspace_settings(
         credentials=CREDENTIALS, account=ACCOUNT | {"user_id": "U9"}
     )
-    result = workspace_cli.run(command.name, output_format="json")
+    result = workspace_cli.run(
+        command.name, command.change, "--preview", output_format="json"
+    )
     assert result.exit_code == 2, result.output
     error = json_output(result)["error"]
     assert error["code"] == "identity_mismatch"
@@ -62,7 +64,7 @@ def test_cleanup_proceeds_for_the_recorded_or_an_unrecorded_account(
     workspace_cli, served: Served, provider: PinningProvider, account
 ):
     merge_workspace_settings(credentials=CREDENTIALS, account=account)
-    result = workspace_cli.run("messages", output_format="json")
+    result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
     assert result.exit_code == 0, result.output
     assert len(provider.resolutions) == 1
     assert served.opened == served.closed == 1
@@ -73,7 +75,7 @@ def test_a_partial_identity_record_is_still_checked(
     workspace_cli, served: Served, provider: PinningProvider, partial
 ):
     merge_workspace_settings(credentials=CREDENTIALS, account=partial)
-    result = workspace_cli.run("messages", output_format="json")
+    result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == "identity_mismatch"
     assert provider.resolutions == []
@@ -81,7 +83,10 @@ def test_a_partial_identity_record_is_still_checked(
 
 @pytest.mark.parametrize(
     "command",
-    [*([command.name] for command in COMMANDS), ["pin", "--no-confirm"]],
+    [
+        *([command.name, command.change, "--preview"] for command in COMMANDS),
+        ["pin", "--no-confirm"],
+    ],
     ids=lambda command: command[0],
 )
 def test_a_renewal_for_another_account_is_an_identity_mismatch(

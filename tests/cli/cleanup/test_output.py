@@ -47,7 +47,7 @@ def test_auto_mode_selects_tables_for_a_terminal_and_quiet_json_otherwise(
 ):
     terminal.stdin = stdin
     terminal.stdout = stdout
-    result = workspace_cli.run("messages", output_format="auto")
+    result = workspace_cli.run("messages", "delete", "--preview", output_format="auto")
     assert result.exit_code == 0, result.output
     if stdin and stdout:
         assert "Preview (no changes)" in result.stdout
@@ -59,7 +59,11 @@ def test_auto_mode_selects_tables_for_a_terminal_and_quiet_json_otherwise(
 
 @pytest.mark.parametrize(
     "args",
-    [["--help"], ["messages", "--help"], ["--provider", FAKE, "messages", "--help"]],
+    [
+        ["--help"],
+        ["messages", "delete", "--preview", "--help"],
+        ["--provider", FAKE, "messages", "--help"],
+    ],
 )
 def test_help_reads_no_files(workspace_cli, served: Served, args):
     CONFIG_PATH.unlink()
@@ -80,7 +84,7 @@ def test_a_preview_reports_the_conversation_type_of_each_channel(
         provider.messages[0].model_copy(update={"id": "D", "channel_id": "D2"})
     )
     merge_workspace_settings(include=["general", "dm:U9"])
-    result = workspace_cli.run("messages", output_format="json")
+    result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
     channels = json_output(result)["channels"]
     assert [(entry["id"], entry["kind"]) for entry in channels] == [
         ("C1", "public"),
@@ -97,7 +101,7 @@ def test_the_consent_escapes_formatting_controls_without_changing_the_identity(
     name = "Remote\u202eabc\u202c\ud800"
     provider.identity = provider.identity.model_copy(update={"workspace": name})
     terminal.stdin = True
-    result = workspace_cli.run("messages", "--delete", input="", terminal_width=width)
+    result = workspace_cli.run("messages", "delete", input="", terminal_width=width)
     assert result.exit_code == 1, result.output
     before_prompt = result.stderr.split("Type DELETE", 1)[0]
     compact_scope = "".join(before_prompt.replace("│", "").split())
@@ -114,7 +118,9 @@ def test_the_consent_escapes_formatting_controls_without_changing_the_identity(
 def test_a_verbose_json_preview_lists_the_messages_by_id(
     *, workspace_cli, served: Served, provider, flag
 ):
-    result = workspace_cli.run("messages", flag, output_format="json")
+    result = workspace_cli.run(
+        "messages", "delete", "--preview", flag, output_format="json"
+    )
     assert result.exit_code == 0, result.output
     assert json_output(result)["messages"] == [
         {
@@ -135,7 +141,7 @@ def test_a_verbose_consent_lists_the_messages_once_before_the_prompt(
 ):
     terminal.stdin = True
     result = workspace_cli.run(
-        "messages", "--verbose", "--delete", input=answer, terminal_width=240
+        "messages", "delete", "--verbose", input=answer, terminal_width=240
     )
     accepted = answer == "DELETE\n"
     assert result.exit_code == (0 if accepted else 1), result.output
@@ -159,7 +165,7 @@ def test_a_json_apply_prints_the_result_without_the_messages(
     workspace_cli, served: Served, provider
 ):
     result = workspace_cli.run(
-        "messages", "--delete", "--no-confirm", output_format="json"
+        "messages", "delete", "--no-confirm", output_format="json"
     )
     assert result.exit_code == 0, result.output
     data = json_output(result)
@@ -186,7 +192,7 @@ def test_the_stages_have_one_blank_line_between_them(
         )
     confirm = ["--no-confirm"] if skip_confirmation else []
     result = workspace_cli.run(
-        "messages", "--delete", *confirm, input="DELETE\n", terminal_width=240
+        "messages", "delete", *confirm, input="DELETE\n", terminal_width=240
     )
     assert result.exit_code == (1 if stopped else 0), result.output
     if not skip_confirmation:

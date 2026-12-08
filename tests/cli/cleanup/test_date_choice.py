@@ -13,9 +13,9 @@ from tests.support.cli_harness import json_output
 # The ways a run can leave its dates unnamed: a preview, an unattended change,
 # and a variable that looks like the choice but is none.
 UNNAMED = {
-    "preview": ((), {}),
+    "preview": (("CHANGE", "--preview"), {}),
     "unattended-change": (("CHANGE", "--no-confirm"), {}),
-    "lookalike-variable": ((), {"SCORCH_ALL_DATES": "1"}),
+    "lookalike-variable": (("CHANGE", "--preview"), {"SCORCH_ALL_DATES": "1"}),
 }
 
 
@@ -25,7 +25,7 @@ def test_a_run_without_dates_is_refused_before_sign_in(
     *, workspace_cli, served, provider, command: CommandSubject, flags, env
 ):
     command.stock_keys(provider, "K1")
-    given = [command.change_flag if flag == "CHANGE" else flag for flag in flags]
+    given = [command.change if flag == "CHANGE" else flag for flag in flags]
     result = workspace_cli.run(
         command.name, *given, output_format="json", env=env, all_dates=False
     )
@@ -47,7 +47,12 @@ def test_all_dates_cannot_be_combined_with_a_limit(
     *, workspace_cli, served, command: CommandSubject, limit
 ):
     result = workspace_cli.run(
-        command.name, "--all-dates", *limit, output_format="json"
+        command.name,
+        command.change,
+        "--preview",
+        "--all-dates",
+        *limit,
+        output_format="json",
     )
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == "invalid_dates"
@@ -58,7 +63,9 @@ def test_all_dates_cannot_be_combined_with_a_limit(
 def test_all_dates_runs_without_limits(
     *, workspace_cli, served, command: CommandSubject
 ):
-    result = workspace_cli.run(command.name, "--all-dates", output_format="json")
+    result = workspace_cli.run(
+        command.name, command.change, "--preview", "--all-dates", output_format="json"
+    )
     assert result.exit_code == 0, result.output
     data = json_output(result)
     assert "start" not in data

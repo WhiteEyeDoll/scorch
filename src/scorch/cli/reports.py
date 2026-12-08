@@ -101,8 +101,8 @@ def _result_document(
 
 def _read_result(value: object, handler: ValidatorFunctionWrapHandler) -> CleanupResult:
     """The outcomes as a report's JSON holds them. The unattempted count is
-    derived, so one that disagrees with the counts is refused, and a document
-    may leave it out."""
+    derived and always written, so a document without it, or with one that
+    disagrees with the counts, is refused."""
     if not isinstance(value, Mapping):
         return handler(value)
     counts = {key: item for key, item in value.items() if key != "unattempted"}
@@ -112,11 +112,9 @@ def _read_result(value: object, handler: ValidatorFunctionWrapHandler) -> Cleanu
         # Python, where a strict tuple refuses the list JSON gives.
         counts["failures"] = tuple(failures)
     result = handler(counts)
-    if "unattempted" in value and (
-        # A count is a whole number, never a flag that equals one.
-        type(value["unattempted"]) is not int
-        or value["unattempted"] != result.unattempted
-    ):
+    unattempted = value.get("unattempted")
+    # A count is a whole number, never a flag that equals one.
+    if type(unattempted) is not int or unattempted != result.unattempted:
         raise ValueError("The unattempted count must follow from the other counts.")
     return result
 

@@ -37,7 +37,7 @@ def _run_observed(workspace_cli, command: CommandSubject, output_format: str):
     with observe_rate_limits(inherited.append):
         result = workspace_cli.run(
             command.name,
-            command.change_flag,
+            command.change,
             "--no-confirm",
             output_format=output_format,
         )

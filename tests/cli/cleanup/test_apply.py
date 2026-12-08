@@ -88,7 +88,7 @@ def test_help_builds_no_provider(workspace_cli: CliHarness, custom: Served):
 def test_preview_sends_the_saved_scope_and_reports_opaque_ids(
     workspace_cli: CliHarness, custom: Served
 ):
-    result = _run(workspace_cli)
+    result = _run(workspace_cli, "delete", "--preview")
     assert result.exit_code == 0, result.output
     payload = json_output(result)
     assert payload["provider"] == "custom"
@@ -107,13 +107,13 @@ def test_preview_sends_the_saved_scope_and_reports_opaque_ids(
 def test_unconfirmable_and_refused_deletions_change_nothing(
     workspace_cli: CliHarness, custom: Served, terminal: Terminal
 ):
-    refused = _run(workspace_cli, "--delete", input="DELETE\n")
+    refused = _run(workspace_cli, "delete", input="DELETE\n")
     assert refused.exit_code == 2
     assert json_output(refused)["error"]["code"] == "confirmation_required"
     assert custom.calls == []
     assert custom.opened == 0
     terminal.stdin = True
-    declined = _run(workspace_cli, "--delete", output_format="table", input="no\n")
+    declined = _run(workspace_cli, "delete", output_format="table", input="no\n")
     # Declining is a cancellation, which changes nothing.
     assert declined.exit_code == EXIT_STATUS["cancelled"]
     assert "Type DELETE" in declined.stderr
@@ -126,7 +126,7 @@ def test_unconfirmable_and_refused_deletions_change_nothing(
 def test_apply_deletes_the_message_by_its_opaque_id(
     workspace_cli: CliHarness, custom: Served
 ):
-    result = _run(workspace_cli, "--delete", "--no-confirm")
+    result = _run(workspace_cli, "delete", "--no-confirm")
     assert result.exit_code == 0, result.output
     assert json_output(result)["result"]["deleted"] == 1
     assert custom.provider.changes == [deletion(MESSAGE.id)]
@@ -138,7 +138,7 @@ def test_an_interrupted_deletion_is_reported_by_its_opaque_ids(
     workspace_cli: CliHarness, custom: Served
 ):
     custom.provider.replies[deletion(MESSAGE.id)] = cancel_in_flight
-    result = _run(workspace_cli, "--delete", "--no-confirm")
+    result = _run(workspace_cli, "delete", "--no-confirm")
     assert result.exit_code == 1, result.output
     stopped = json_output(result)
     # The one message was reached: interrupted, not stopped before others.
@@ -165,7 +165,7 @@ def test_the_factorys_own_refusal_is_a_configuration_error(
         workspace="remote",
         credentials={"token": TOKEN, "api_key": COOKIE},
     )
-    result = _run(workspace_cli)
+    result = _run(workspace_cli, "delete", "--preview")
     assert result.exit_code == 2, result.output
     assert json_output(result) == {
         "version": 1,

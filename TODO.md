@@ -29,7 +29,7 @@ JSON cleanup reports hold only IDs, times, counts, and codes: no message text, f
 
 ### Not in `report`
 
-Retrying a report's failures is a change, and every change goes through a cleanup command's preview, confirmation, and fresh discovery. It belongs there, for example as `messages --from-report FILE --delete`, which would plan only the report's failed items and confirm them as usual ([applying a saved preview](#applying-a-saved-preview---from-report-file)). `report` stays read-only.
+Retrying a report's failures is a change, and every change goes through a cleanup command's preview, confirmation, and fresh discovery. It belongs there, for example as `messages delete --from-report FILE`, which would plan only the report's failed items and confirm them as usual ([applying a saved preview](#applying-a-saved-preview---from-report-file)). `report` stays read-only.
 
 Comparing two reports channel by channel is left out: a diff of IDs is rarely what someone needs, and totals across files cover most of it.
 
@@ -39,7 +39,7 @@ How much of the original run's context, such as the selectors as typed, is worth
 
 ## Applying a saved preview: `--from-report FILE`
 
-A large discovery is slow: wide selections, history scans, and a service's search lag and retries (Slack's, for one) can take many minutes, and today a change repeats all of it, because `--delete` discovers afresh. A preview could save its plan as JSON instead, such as `scorch --output-format json messages --older-than 1y --verbose > plan.json`, and a later run would change those items, such as `messages --from-report plan.json --delete`, without searching again. One option would serve both this and retrying a result report's failed items.
+A large discovery is slow: wide selections, history scans, and a service's search lag and retries (Slack's, for one) can take many minutes, and today a change repeats all of it, because `messages delete` discovers afresh. A preview could save its plan as JSON instead, such as `scorch --output-format json messages delete --older-than 1y --verbose --preview > plan.json`, and a later run would change those items, such as `messages delete --from-report plan.json`, without searching again. One option would serve both this and retrying a result report's failed items.
 
 What a saved plan holds already. A `--verbose` JSON preview lists every planned item by ID, with its channel ID and time, and holds no text, names, or emoji. Two things are missing:
 
@@ -181,10 +181,6 @@ A service's search can cap its results, as Slack's does at about 10,000, and Sco
 ## Raising the uv version automatically
 
 The uv version every CI job installs is written in `ci.yml` and again in `release.yml`, and is raised by hand because Dependabot does not update it. Keep it in one place both workflows read, and have an automated pull request propose each new version, after the same waiting period as the other dependencies.
-
-## The unattempted count in report files
-
-Reading a report accepts a result without its `unattempted` count, while the [CLI reference](docs/cli.md#results) describes the count as always present. Decide which is right: require it, and remove the tolerance and the test for it, or document it as optional. No released version wrote a report without it, and `scorch report FILE` would read reports with the same model.
 
 ## Repository housekeeping
 

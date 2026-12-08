@@ -12,15 +12,16 @@ PRIVATE_ARGUMENT = "synthetic_private_argument"
 @pytest.mark.parametrize(
     "args",
     [
-        ["--timeout", PRIVATE_ARGUMENT, "messages"],
+        ["--timeout", PRIVATE_ARGUMENT, "messages", "delete", "--preview"],
         ["config", "set", "timeout", PRIVATE_ARGUMENT],
         ["auth", "--check", PRIVATE_ARGUMENT],
         [PRIVATE_ARGUMENT],
         [f"--{PRIVATE_ARGUMENT}"],
         ["messages", f"--{PRIVATE_ARGUMENT}"],
-        ["messages", "--before", PRIVATE_ARGUMENT],
-        ["messages", "--after", PRIVATE_ARGUMENT],
-        ["messages", "--older-than", PRIVATE_ARGUMENT],
+        ["messages", "delete", "--preview", f"--{PRIVATE_ARGUMENT}"],
+        ["messages", "delete", "--preview", "--before", PRIVATE_ARGUMENT],
+        ["messages", "delete", "--preview", "--after", PRIVATE_ARGUMENT],
+        ["messages", "delete", "--preview", "--older-than", PRIVATE_ARGUMENT],
         ["auth", "--token", PRIVATE_ARGUMENT],
         ["config", "--include"],
         ["--provider", PRIVATE_ARGUMENT],
@@ -51,14 +52,22 @@ def test_usage_failures_do_not_echo_private_arguments(
     ("args", "expected"),
     [
         (
-            ["messages", "--workspace", PRIVATE_ARGUMENT],
+            ["messages", "delete", "--preview", "--workspace", PRIVATE_ARGUMENT],
             "--workspace is an option for scorch itself; put it before the command",
         ),
         (
             ["auth", "--no-colour"],
             "--no-colour is an option for scorch itself; put it before the command",
         ),
-        (["messages", f"--{PRIVATE_ARGUMENT}"], "Unknown option."),
+        (
+            ["messages", "delete", "--preview", f"--{PRIVATE_ARGUMENT}"],
+            "Unknown option.",
+        ),
+        (
+            ["messages", f"--{PRIVATE_ARGUMENT}"],
+            "the options of messages go after a subcommand",
+        ),
+        (["messages", PRIVATE_ARGUMENT], "Unknown command."),
         ([PRIVATE_ARGUMENT], "Unknown command."),
         ([], "Missing command."),
     ],
@@ -83,7 +92,9 @@ def test_an_unreadable_config_dir_says_so_without_naming_it(tmp_path, monkeypatc
     directory.mkdir(mode=0o000)
     cli = ConfigDirCli(monkeypatch, config_dir=directory)
     try:
-        result = cli.invoke(["--output-format", "json", "messages"])
+        result = cli.invoke(
+            ["--output-format", "json", "messages", "delete", "--preview"]
+        )
     finally:
         directory.chmod(0o700)
     assert result.exit_code == 2, result.output

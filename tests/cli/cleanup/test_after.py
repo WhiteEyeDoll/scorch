@@ -119,7 +119,13 @@ def test_an_empty_range_fails_before_reading_the_configuration(
     # Without a configuration, any later step would fail differently.
     CONFIG_PATH.unlink()
     result = workspace_cli.run(
-        command.name, "--after", after, *upper, output_format=output_format
+        command.name,
+        command.change,
+        "--preview",
+        "--after",
+        after,
+        *upper,
+        output_format=output_format,
     )
     assert result.exit_code == 2, result.output
     if output_format == "json":
@@ -148,9 +154,8 @@ def test_the_window_excludes_exactly_the_days_and_times_it_names(
 ):
     items = {key: command.item(key, created_at) for key, created_at in window}
     command.stock(provider, items.values())
-    flags = [command.change_flag, "--no-confirm"] if apply else []
     result = workspace_cli.run(
-        command.name, *window_flags, *flags, output_format="json"
+        *command.line(*window_flags, apply=apply), output_format="json"
     )
     assert result.exit_code == 0, result.output
     data = json_output(result)
@@ -173,8 +178,8 @@ def test_the_window_excludes_exactly_the_days_and_times_it_names(
 @pytest.mark.parametrize(
     ("flags", "redacted"),
     [
-        (["--redact", "--no-confirm"], INSIDE),
-        (["--delete", "--redact-on-failure", "--no-confirm"], ["first"]),
+        (["redact", "--no-confirm"], INSIDE),
+        (["delete", "--redact-on-failure", "--no-confirm"], ["first"]),
     ],
 )
 def test_message_policies_change_only_the_window(
@@ -184,7 +189,7 @@ def test_message_policies_change_only_the_window(
     provider.replies[deletion(message("first").id)] = ProviderError(
         "delete_refused", outcome="refused", fallback="redact"
     )
-    result = workspace_cli.run("messages", *WINDOW_FLAGS, *flags, output_format="json")
+    result = workspace_cli.run("messages", *flags, *WINDOW_FLAGS, output_format="json")
     assert result.exit_code == 0, result.output
     data = json_output(result)
     assert data["result"]["redacted"] == len(redacted)
@@ -214,6 +219,8 @@ def test_after_and_rolling_retention_use_the_exact_cutoff_as_the_end(
     command.stock(provider, items.values())
     result = workspace_cli.run(
         command.name,
+        command.change,
+        "--preview",
         "--after",
         "2024-02-28",
         "--older-than",
@@ -246,7 +253,13 @@ def test_a_time_at_midnight_still_excludes_only_itself(
     }
     command.stock(provider, items.values())
     result = workspace_cli.run(
-        command.name, "--after", "2024-03-01T00:00Z", "--verbose", output_format="json"
+        command.name,
+        command.change,
+        "--preview",
+        "--after",
+        "2024-03-01T00:00Z",
+        "--verbose",
+        output_format="json",
     )
     assert result.exit_code == 0, result.output
     assert command.planned_ids(json_output(result)) == [command.key(items["next"])]
@@ -256,7 +269,9 @@ def test_a_time_at_midnight_still_excludes_only_itself(
 def test_a_human_preview_shows_times_in_utc(
     workspace_cli, served, provider, command: CommandSubject
 ):
-    result = workspace_cli.run(command.name, *TIME_FLAGS[:-1])
+    result = workspace_cli.run(
+        command.name, command.change, "--preview", *TIME_FLAGS[:-1]
+    )
     assert result.exit_code == 0, result.output
     output = unwrapped(result.stdout)
     assert ("From 2024-02-29 07:30 UTC · Until 2024-02-29 17:00:30 UTC") in output
@@ -267,7 +282,9 @@ def test_a_human_preview_shows_times_in_utc(
 def test_a_human_preview_names_the_lower_bound_and_no_upper_limit(
     workspace_cli, served, provider, command: CommandSubject
 ):
-    result = workspace_cli.run(command.name, "--after", "2023-01-01")
+    result = workspace_cli.run(
+        command.name, command.change, "--preview", "--after", "2023-01-01"
+    )
     assert result.exit_code == 0, result.output
     output = unwrapped(result.stdout)
     assert "Preview (no changes)" in output
@@ -288,7 +305,12 @@ def test_a_malformed_date_is_a_usage_error_that_hides_the_value(
 ):
     for option in ("--after", "--before"):
         result = workspace_cli.run(
-            command.name, option, value, output_format=output_format
+            command.name,
+            command.change,
+            "--preview",
+            option,
+            value,
+            output_format=output_format,
         )
         assert result.exit_code == 2, result.output
         assert value not in result.output
@@ -305,7 +327,12 @@ def test_the_last_supported_date_is_a_usage_error(
     workspace_cli, served, command: CommandSubject, output_format
 ):
     result = workspace_cli.run(
-        command.name, "--after", "9999-12-31", output_format=output_format
+        command.name,
+        command.change,
+        "--preview",
+        "--after",
+        "9999-12-31",
+        output_format=output_format,
     )
     assert result.exit_code == 2, result.output
     assert "last supported date" in " ".join(result.output.split())

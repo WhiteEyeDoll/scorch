@@ -162,8 +162,10 @@ def test_help_stays_human_readable_in_json_mode(unformatted_cli, args):
 def test_no_arguments_still_shows_human_help():
     # Literally no arguments, so not even the fixture's --config-dir.
     result = CliRunner().invoke(cli_main.app, [])
-    assert "Usage:" in result.output
-    assert "Commands" in result.output
+    # The same help as --help: asking what Scorch does is not an error.
+    assert result.exit_code == 0, result.output
+    assert result.stdout == CliRunner().invoke(cli_main.app, ["--help"]).stdout
+    assert "Commands" in result.stdout
 
 
 def test_help_leaves_out_the_tab_completion_options_it_still_takes():

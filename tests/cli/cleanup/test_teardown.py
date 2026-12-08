@@ -133,7 +133,9 @@ def test_a_preview_teardown_failure_is_sanitized_without_inventing_results(
     served.on_exit = _failing("raw")
     if discovery_failed:
         provider.listing_error = ProviderError("discovery_failed")
-    result = workspace_cli.run(command.name, output_format=output_format)
+    result = workspace_cli.run(
+        command.name, command.change, "--preview", output_format=output_format
+    )
     assert result.exit_code == 1, result.output
     assert served.opened == served.closed == 1
     message = (
@@ -152,7 +154,9 @@ def test_a_cancelled_preview_teardown_is_a_cancellation(
     *, workspace_cli, served: Served, items, command: CommandSubject, failure: Failure
 ):
     served.on_exit = _failing(failure)
-    result = workspace_cli.run(command.name, output_format="json")
+    result = workspace_cli.run(
+        command.name, command.change, "--preview", output_format="json"
+    )
     assert result.exit_code == 1, result.output
     assert json_output(result)["error"] == {
         "code": "cancelled",
@@ -173,7 +177,7 @@ def test_a_refused_confirmation_with_a_failed_teardown_changes_nothing(
 ):
     terminal.stdin = True
     served.on_exit = _failing("raw")
-    result = workspace_cli.run(command.name, command.change_flag, input="")
+    result = workspace_cli.run(command.name, command.change, input="")
     assert result.exit_code == 1, result.output
     assert result.stdout == ""
     # The refusal is the outcome; the teardown failure after it changes nothing.
@@ -405,8 +409,9 @@ def test_runner_finalization_before_apply_invents_no_result(
     elif phase == "verification":
         # The engine checks the account again right before its first change.
         provider.on_identity = _identity_fails_on(2, "cancelled")
-    args = [] if phase == "preview" else [command.change_flag, "--no-confirm"]
-    result = workspace_cli.run(command.name, *args, output_format="json")
+    result = workspace_cli.run(
+        *command.line(apply=phase != "preview"), output_format="json"
+    )
     assert result.exit_code == 1, result.output
     assert runner.shutdowns == [(0, 1)]
     assert served.opened == served.closed == 1

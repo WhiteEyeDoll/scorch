@@ -15,14 +15,9 @@ def test_group_direct_messages_are_found_and_deleted(live: SlackTarget):
     assert len(seeded) == 2
     # Unlike a channel, a group direct message is reused between runs, so it
     # may hold messages an interrupted run left: only this run's are required.
+    every_group = ("--all-dates", "--include", "set:group_direct_messages")
     run = eventually(
-        lambda: live.cli(
-            "messages",
-            "--all-dates",
-            "--include",
-            "set:group_direct_messages",
-            "--verbose",
-        ),
+        lambda: live.cli("messages", "delete", *every_group, "--verbose", "--preview"),
         lambda run: (
             run.exit_code == 0
             and seeded <= {item.message_id for item in run.report().messages or ()}
@@ -34,7 +29,7 @@ def test_group_direct_messages_are_found_and_deleted(live: SlackTarget):
     assert entry.count >= 2, run
 
     deleted = live.cli(
-        "messages", "--all-dates", "--include", group, "--delete", "--no-confirm"
+        "messages", "delete", "--all-dates", "--include", group, "--no-confirm"
     )
     assert deleted.exit_code == 0, deleted
     assert deleted.result().deleted >= 2, deleted

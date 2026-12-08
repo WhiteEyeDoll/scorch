@@ -25,6 +25,8 @@ exit code: 0
 ╰────────────────────────────────────────────┴───────────────────┴─────────────────────────────────╯
 
 Time taken: 0.00 seconds
+To make this change, run it without --preview:
+scorch --output-format table --workspace work reactions remove --scan --all-dates
 --- stderr ---
 Discovering your reactions…
 Reading each selected channel's history for your reactions within the date limits, instead of

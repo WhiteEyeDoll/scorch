@@ -32,12 +32,16 @@ def declaring(served, provider):
 
 
 def test_a_plan_states_every_limitation_of_its_subject(workspace_cli, declaring):
-    data = json_output(workspace_cli.run("messages", output_format="json"))
+    data = json_output(
+        workspace_cli.run("messages", "delete", "--preview", output_format="json")
+    )
     assert data["limitations"] == [
         {"code": "edits_unchecked", "message": _EDITS.message},
         {"code": "history_unchecked", "message": _HISTORY.message},
     ]
-    shown = unwrapped(workspace_cli.run("messages", terminal_width=120).stdout)
+    shown = unwrapped(
+        workspace_cli.run("messages", "delete", "--preview", terminal_width=120).stdout
+    )
     assert _EDITS.message in shown
     assert _HISTORY.message in shown
 
@@ -47,7 +51,7 @@ def test_only_a_limitation_marked_for_confirmation_is_repeated_there(
 ):
     terminal.stdin = True
     result = workspace_cli.run(
-        "messages", "--delete", input="DELETE\n", terminal_width=120
+        "messages", "delete", input="DELETE\n", terminal_width=120
     )
     assert result.exit_code == 0, result.output
     shown = unwrapped(result.stderr)
@@ -60,7 +64,12 @@ def test_only_a_limitation_marked_for_confirmation_is_repeated_there(
 
 def test_a_plan_with_nothing_to_change_states_no_limitation(workspace_cli, declaring):
     result = workspace_cli.run(
-        "messages", "--before", "2000-01-01", output_format="json"
+        "messages",
+        "delete",
+        "--preview",
+        "--before",
+        "2000-01-01",
+        output_format="json",
     )
     data = json_output(result)
     assert data["eligible"] == 0
@@ -70,5 +79,7 @@ def test_a_plan_with_nothing_to_change_states_no_limitation(workspace_cli, decla
 def test_another_subjects_limitation_is_not_stated(
     workspace_cli, declaring, with_files
 ):
-    data = json_output(workspace_cli.run("files", output_format="json"))
+    data = json_output(
+        workspace_cli.run("files", "delete", "--preview", output_format="json")
+    )
     assert [item["code"] for item in data["limitations"]] == ["unreported_shares"]

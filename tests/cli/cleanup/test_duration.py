@@ -18,9 +18,8 @@ def test_a_json_report_states_the_command_time(
     *, workspace_cli, served, provider, command: CommandSubject, apply
 ):
     command.stock_keys(provider, "K1", "K2")
-    flags = [command.change_flag, "--no-confirm"] if apply else []
     started = perf_counter()
-    result = workspace_cli.run(command.name, *flags, output_format="json")
+    result = workspace_cli.run(*command.line(apply=apply), output_format="json")
     elapsed = perf_counter() - started
     assert result.exit_code == 0, result.output
     duration = json_output(result)["duration_seconds"]
@@ -35,8 +34,7 @@ def test_a_table_report_states_the_command_time_once(
     *, workspace_cli, served, provider, command: CommandSubject, apply
 ):
     command.stock_keys(provider, "K1", "K2")
-    flags = [command.change_flag, "--no-confirm"] if apply else []
-    result = workspace_cli.run(command.name, *flags)
+    result = workspace_cli.run(*command.line(apply=apply))
     assert result.exit_code == 0, result.output
     times = re.findall(r"Time taken: \d+\.\d\d seconds", result.stdout)
     assert len(times) == 1, result.stdout

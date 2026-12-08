@@ -80,7 +80,7 @@ Interactively, a bare `config` shows each saved list and asks for entries to add
 For one run, `--include` on a cleanup command replaces the saved list without changing it:
 
 ```sh
-scorch --workspace work messages --include general --older-than 30d
+scorch --workspace work messages delete --include general --older-than 30d --preview
 ```
 
 Repeat `--include` for several channels. Flags never split on commas: `--include 'general,random'` is one name, and an invalid one. Only the interactive `config` prompt splits commas.
@@ -153,14 +153,14 @@ Without any pins for the workspace, for example on a new machine, runs still wor
 
 ## Channel syntax
 
-What a channel reference means is up to the provider: each has its own forms for names, IDs, and, where it offers them, sets and patterns. The same forms work in `include`, `exclude`, `--include`, and `--exclude`, and `scorch --provider NAME messages --help` prints them offline. Each provider's channel guide, listed under [providers](providers/README.md), describes them in full.
+What a channel reference means is up to the provider: each has its own forms for names, IDs, and, where it offers them, sets and patterns. The same forms work in `include`, `exclude`, `--include`, and `--exclude`, and `scorch --provider NAME messages delete --help` prints them offline. Each provider's channel guide, listed under [providers](providers/README.md), describes them in full.
 
 How selections are resolved, for every provider:
 
 - Scorch takes everything the `include` entries match, removes everything the `exclude` entries match, and works on the rest. Exclusions win regardless of order or spelling.
 - A set or pattern in `include` must match at least one channel; in `exclude` it may match nothing.
 - A name that does not exist, or that two channels share, stops the run. Use the ID instead.
-- Sets and patterns are expanded again on every run, so a newly created channel joins the next run's scope. The channels shown before `DELETE` are the ones the run will change; the scope is not widened afterwards.
+- Sets and patterns are expanded again on every run, so a newly created channel joins the next run's scope. The channels shown before you confirm are the ones the run will change; the scope is not widened afterwards.
 - A set or pattern can cover hundreds of channels, so a run takes longer than for a few named channels; the provider's guide says how much and what helps.
 
 ## Configuring without prompts

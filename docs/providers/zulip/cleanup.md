@@ -22,7 +22,7 @@ What Zulip adds to the cleanup commands, and its limits. Every plan states the l
 - An upload also linked in channels you did not choose is taken out of the chosen ones: each of your messages there loses its links to it and keeps the rest of its text, and a message that holds nothing but the link is deleted. A link in someone else's message stays, and the plan says so. With `--everywhere`, such an upload is deleted instead, unless an excluded channel links it.
 - Zulip counts links from messages you cannot see, such as in private channels you are not in, without saying where. Your uploads are yours to delete, so such an upload is not skipped: the plan counts it, and deleting it breaks those links too.
 - Once an upload has been linked in a public channel, every member of the organisation can open it, and keeps that access after the link is taken out, while the upload exists. Only deleting the upload ends it.
-- `--orphaned` finds uploads no message you can see links, including ones never posted. One linked only in messages you cannot see is among them: deleting it breaks those links, and the plan counts and warns about them.
+- `--orphaned only` finds uploads no message you can see links, including ones never posted. One linked only in messages you cannot see is among them: deleting it breaks those links, and the plan counts and warns about them.
 
 ## Reactions
 

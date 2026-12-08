@@ -237,8 +237,10 @@ class CommandSubject(Record):
     """
 
     name: Literal["messages", "files", "reactions"]
-    # The flag that makes a change, the cap option, and its variable.
-    change_flag: str
+    # The subcommand that makes a change, the word that confirms it, the cap
+    # option, and its variable.
+    change: str
+    confirm: str
     cap_flag: str
     cap_envvar: str
     # The label of the result's count of changed items, as the table shows it.
@@ -292,6 +294,13 @@ class CommandSubject(Record):
             case Message() | File():
                 return item.id
 
+    def line(self, *flags: str, apply: bool = False) -> list[str]:
+        """The arguments of a preview, or with ``apply`` of a change that
+        asks nothing, then ``flags``."""
+        if apply:
+            return [self.name, self.change, "--no-confirm", *flags]
+        return [self.name, self.change, "--preview", *flags]
+
     def planned_ids(self, document: Mapping[str, object]) -> list[str]:
         """The item IDs a JSON plan lists; messages are listed with --verbose."""
         entries = document[self.name]
@@ -303,21 +312,24 @@ class CommandSubject(Record):
 COMMANDS = (
     CommandSubject(
         name="messages",
-        change_flag="--delete",
+        change="delete",
+        confirm="DELETE",
         cap_flag="--max-messages",
         cap_envvar="SCORCH_MAX_MESSAGES",
         done_label="Deleted",
     ),
     CommandSubject(
         name="files",
-        change_flag="--delete",
+        change="delete",
+        confirm="DELETE",
         cap_flag="--max-files",
         cap_envvar="SCORCH_MAX_FILES",
         done_label="Deleted",
     ),
     CommandSubject(
         name="reactions",
-        change_flag="--remove",
+        change="remove",
+        confirm="REMOVE",
         cap_flag="--max-reactions",
         cap_envvar="SCORCH_MAX_REACTIONS",
         done_label="Removed",
@@ -341,13 +353,7 @@ def apply_change(
     output_format: str | None = None,
 ) -> Result:
     """Run ``command``'s change with ``--no-confirm``, so nothing prompts."""
-    return cli.run(
-        command.name,
-        command.change_flag,
-        "--no-confirm",
-        *flags,
-        output_format=output_format,
-    )
+    return cli.run(*command.line(*flags, apply=True), output_format=output_format)
 
 
 async def observer_failed() -> DeleteOutcome:

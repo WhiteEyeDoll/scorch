@@ -2,7 +2,7 @@
 
 [Slack](README.md) · [Signing in](sign-in.md) · [Configuration](../../configuration.md) · [Troubleshooting](troubleshooting.md)
 
-These forms work in `include`, `exclude`, `--include`, and `--exclude`. `scorch --provider slack messages --help` prints this list offline. How inclusions and exclusions combine is the same for every provider; see [channel syntax](../../configuration.md#channel-syntax).
+These forms work in `include`, `exclude`, `--include`, and `--exclude`. `scorch --provider slack messages delete --help` prints this list offline. How inclusions and exclusions combine is the same for every provider; see [channel syntax](../../configuration.md#channel-syntax).
 
 | Form                                 | Selects                                                                                                                                                                                                        |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -13,7 +13,7 @@ These forms work in `include`, `exclude`, `--include`, and `--exclude`. `scorch 
 | `set:direct_messages`                | Your one-to-one direct messages                                                                                                                                                                                |
 | `set:group_direct_messages`          | The group direct messages you are in                                                                                                                                                                           |
 | `set:all`                            | All four sets above                                                                                                                                                                                            |
-| `set:archived`                       | Archived public and private channels. Slack lets you delete your messages in archived channels but refuses edits there, so plain `--redact` plans leave them out whichever entry selected them; add `--delete-on-failure` to delete them instead |
+| `set:archived`                       | Archived public and private channels. Slack lets you delete your messages in archived channels but refuses edits there, so plain `messages redact` plans leave them out whichever entry selected them; add `--delete-on-failure` to delete them instead |
 
 Resolving names and sets in Slack:
 

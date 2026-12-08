@@ -92,6 +92,8 @@ class Case(Record):
     args: tuple[str, ...]
     # The command is meant to save files.
     writes: bool = False
+    # Given no subcommand, the command shows its help, in either mode.
+    shows_help: bool = False
 
     def __str__(self) -> str:
         return f"{self.state}:{' '.join(self.args) or '(none)'}"
@@ -102,42 +104,80 @@ WS = ("--workspace", "work")
 
 def _cases() -> list[Case]:
     cases: list[Case] = []
-    for command in ("messages", "files", "reactions"):
-        change = "--remove" if command == "reactions" else "--delete"
+    for command, change in (
+        ("messages", "delete"),
+        ("files", "delete"),
+        ("reactions", "remove"),
+    ):
+        preview = (command, change, "--preview")
         cases += [
-            Case(state="signed", args=(*WS, command)),
-            Case(state="signed", args=(*WS, command, "--no-confirm")),
+            Case(state="signed", args=(*WS, *preview)),
+            Case(state="signed", args=(*WS, command), shows_help=True),
+            Case(state="signed", args=(*WS, *preview, "--no-confirm")),
+            Case(state="signed", args=(*WS, command, "preview")),
             Case(state="signed", args=(*WS, command, change)),
+            Case(state="signed", args=(*WS, command, change, "--no-confirm")),
+            Case(state="signed", args=(*WS, command, "--older-than", "30d")),
+            Case(state="signed", args=(*WS, command, "nonsense")),
             Case(
                 state="signed",
-                args=(*WS, command, "--before", "2024-01-01", "--after", "2024-01-01"),
+                args=(*WS, *preview, "--before", "2024-01-01", "--after", "2024-01-01"),
             ),
-            Case(state="signed", args=(*WS, command, "--before", "not-a-date")),
-            Case(state="signed", args=(*WS, command, "--older-than", "soon")),
+            Case(state="signed", args=(*WS, *preview, "--before", "not-a-date")),
+            Case(state="signed", args=(*WS, *preview, "--older-than", "soon")),
             Case(
                 state="signed",
-                args=(*WS, command, "--older-than", "30d", "--before", "2024-01-01"),
+                args=(*WS, *preview, "--older-than", "30d", "--before", "2024-01-01"),
             ),
-            Case(state="signed", args=(*WS, command, "--include", "")),
-            Case(state="signed", args=(*WS, command, "--exclude", " ")),
-            Case(state="configured", args=(*WS, command)),
-            Case(state="stale", args=(*WS, command)),
-            Case(state="keychain", args=(*WS, command)),
-            Case(state="none", args=(*WS, command)),
-            Case(state="two", args=(command,)),
-            Case(state="signed", args=("--workspace", "missing", command)),
-            Case(state="signed", args=("--provider", "matrix", command)),
-            Case(state="session", args=(*WS, command)),
-            Case(state="none", args=(command, "--workspace", "work")),
+            Case(state="signed", args=(*WS, *preview, "--include", "")),
+            Case(state="signed", args=(*WS, *preview, "--exclude", " ")),
+            Case(state="configured", args=(*WS, *preview)),
+            Case(state="stale", args=(*WS, *preview)),
+            Case(state="keychain", args=(*WS, *preview)),
+            Case(state="none", args=(*WS, *preview)),
+            Case(state="two", args=preview),
+            Case(state="signed", args=("--workspace", "missing", *preview)),
+            Case(state="signed", args=("--provider", "matrix", *preview)),
+            Case(state="session", args=(*WS, *preview)),
+            Case(state="none", args=(*preview, "--workspace", "work")),
         ]
     cases += [
-        Case(state="signed", args=(*WS, "messages", "--delete", "--redact")),
-        Case(state="signed", args=(*WS, "messages", "--redact-on-failure")),
-        Case(state="signed", args=(*WS, "messages", "--redact", "--redact-on-failure")),
-        Case(state="signed", args=(*WS, "messages", "--max-messages", "0")),
-        Case(state="signed", args=(*WS, "files", "--orphaned", "--include", "general")),
-        Case(state="signed", args=(*WS, "files", "--orphaned", "--exclude", "x")),
-        Case(state="signed", args=(*WS, "reactions", "--scan")),
+        Case(state="signed", args=(*WS, "messages", "delete", "--delete-on-failure")),
+        Case(
+            state="signed",
+            args=(*WS, "messages", "delete", "--preview", "--redact-on-failure"),
+        ),
+        Case(
+            state="signed",
+            args=(*WS, "messages", "redact", "--preview", "--delete-on-failure"),
+        ),
+        Case(state="signed", args=(*WS, "messages", "redact", "--redact-on-failure")),
+        Case(state="signed", args=(*WS, "messages", "delete", "--max-messages", "0")),
+        Case(
+            state="signed",
+            args=(
+                *WS,
+                "files",
+                "delete",
+                "--preview",
+                "--orphaned=only",
+                "--include",
+                "general",
+            ),
+        ),
+        Case(
+            state="signed",
+            args=(
+                *WS,
+                "files",
+                "delete",
+                "--preview",
+                "--orphaned=only",
+                "--exclude",
+                "x",
+            ),
+        ),
+        Case(state="signed", args=(*WS, "reactions", "remove", "--preview", "--scan")),
         Case(
             state="none",
             args=(
@@ -221,13 +261,27 @@ def _cases() -> list[Case]:
         Case(state="none", args=("--frobnicate",)),
         Case(state="none", args=("nonsense",)),
         Case(state="none", args=()),
-        Case(state="none", args=("--output-format", "yaml", "messages")),
-        Case(state="none", args=("--timeout", "-1", "messages")),
+        Case(
+            state="none",
+            args=("--output-format", "yaml", "messages", "delete", "--preview"),
+        ),
+        Case(state="none", args=("--timeout", "-1", "messages", "delete", "--preview")),
     ]
-    for command in ("messages", "files", "reactions", "config", "auth", "pin"):
+    for command in (
+        ("messages",),
+        ("messages", "delete"),
+        ("messages", "redact"),
+        ("files",),
+        ("files", "delete"),
+        ("reactions",),
+        ("reactions", "remove"),
+        ("config",),
+        ("auth",),
+        ("pin",),
+    ):
         cases += [
-            Case(state="none", args=(command, "--help")),
-            Case(state="none", args=("--provider", FAKE, command, "--help")),
+            Case(state="none", args=(*command, "--help")),
+            Case(state="none", args=("--provider", FAKE, *command, "--help")),
         ]
     cases += [
         Case(state="none", args=("--help",)),
@@ -309,7 +363,7 @@ def test_every_command_path_keeps_the_shared_contract(
     assert result.exception is None or isinstance(result.exception, SystemExit)
     assert_hidden(result, values=SECRETS)
     assert result.exit_code in (0, 1, 2), output
-    is_help = "--help" in case.args or "--version" in case.args
+    is_help = case.shows_help or "--help" in case.args or "--version" in case.args
     if mode == "json" and not is_help and case.args:
         # Exactly one JSON document, and nothing on stderr.
         error = json_output(result).get("error")

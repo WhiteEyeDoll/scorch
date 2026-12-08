@@ -149,8 +149,8 @@ def _notes(report: CleanupReport, subject: Subject) -> list[str]:
         count = report.not_editable
         notes.append(
             f"{count:,} of your {word(count, 'message is', 'messages are')} where "
-            "the service refuses edits and left out; add --delete-on-failure to "
-            "delete them instead"
+            "the service refuses edits and left out; redact with "
+            "--delete-on-failure to delete them instead"
         )
     notes.extend(limitation.message for limitation in report.limitations)
     if report.stale_candidates:
@@ -314,7 +314,7 @@ def _add_action_rows(details: Table, report: CleanupReport, subject: Subject) ->
     A preview is read-only and implies neither deletion nor redaction.
     """
     words = subject.words(report.action)
-    # The Notes row states every limitation and the DELETE prompt repeats the
+    # The Notes row states every limitation and the confirmation prompt repeats the
     # ones marked for confirmation, so the Action row does not.
     details.add_row("Action", Text(words.summary))
     if words.redacts:

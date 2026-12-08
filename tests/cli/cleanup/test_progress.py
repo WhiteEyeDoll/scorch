@@ -41,8 +41,8 @@ def _stock_private(provider, command: CommandSubject) -> list[Item]:
     return items
 
 
-def _flags(command: CommandSubject, *, verbose: bool) -> list[str]:
-    return [command.change_flag, "--no-confirm", *(["--verbose"] * verbose)]
+def _change(command: CommandSubject, *, verbose: bool) -> list[str]:
+    return command.line(*(["--verbose"] * verbose), apply=True)
 
 
 @pytest.fixture
@@ -72,7 +72,7 @@ def test_without_a_capable_terminal_there_is_no_progress_line(
 ):
     errors = request.getfixturevalue("dumb_errors") if terminal == "dumb" else None
     _stock_private(provider, command)
-    result = workspace_cli.run(command.name, *_flags(command, verbose=verbose))
+    result = workspace_cli.run(*_change(command, verbose=verbose))
     assert result.exit_code == 0, result.output
     shown = errors.getvalue() if errors is not None else result.stderr
     assert "Cleaning up" not in shown
@@ -105,7 +105,7 @@ def test_a_terminal_shows_the_line_while_changing_and_the_result_once(
     screens: list[str] = []
     for item in _stock_private(provider, command):
         provider.replies[command.change_of(item)] = _noting_change(tty_errors, screens)
-    result = workspace_cli.run(command.name, *_flags(command, verbose=verbose))
+    result = workspace_cli.run(*_change(command, verbose=verbose))
     assert result.exit_code == 0, result.output
     first, second = screens
     assert "▶ Cleaning up" in first
@@ -141,7 +141,7 @@ def test_the_line_follows_every_event_to_the_end_of_the_run(
     *, workspace_cli, served, provider, tty_errors, command: CommandSubject, scenario
 ):
     _stock_three(provider, command, scenario)
-    result = workspace_cli.run(command.name, command.change_flag, "--no-confirm")
+    result = workspace_cli.run(command.name, command.change, "--no-confirm")
     assert result.exit_code == int(scenario != "complete"), result.output
     attempted = 3 if scenario == "complete" else 2
     status = STOPS[scenario][1] if scenario in STOPS else "Complete"
@@ -166,7 +166,7 @@ def test_a_json_run_reports_the_events_without_a_line(
 ):
     items = _stock_three(provider, command, scenario)
     result = workspace_cli.run(
-        command.name, command.change_flag, "--no-confirm", output_format="json"
+        command.name, command.change, "--no-confirm", output_format="json"
     )
     assert result.exit_code == int(scenario != "complete"), result.output
     data = json_output(result)

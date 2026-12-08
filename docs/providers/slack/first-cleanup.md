@@ -11,16 +11,21 @@ There are two ways to sign in; the [Slack sign-in guide](sign-in.md) explains bo
 - **Slack app (recommended):** you create a small Slack app once from a manifest you paste in (one app can serve everyone in the workspace), then approve it in your browser.
 - **Browser session (alternative):** you give Scorch the token and cookie your browser already uses for Slack. It needs no app, but Slack does not support this use, and reaction cleanup then scans channel history instead of using Slack's index.
 
-Then run one of these:
+Then run one of these. With the Slack app, which opens the browser:
 
 ```sh
-# Slack app: opens the browser
 scorch --provider slack --workspace work auth
+```
 
-# Slack app on a server: approve on another device
+With the Slack app on a server, approving on another device:
+
+```sh
 scorch --provider slack --workspace work auth --no-browser
+```
 
-# Browser session: paste the token, then the cookie
+With a browser session, pasting the token, then the cookie:
+
+```sh
 scorch --provider slack --workspace work auth --manual
 ```
 
@@ -52,10 +57,10 @@ Scorch looks up the saved channels and protected channels once, shows what it fo
 ## 4. Preview
 
 ```sh
-scorch --workspace work messages --all-dates --verbose
+scorch --workspace work messages delete --all-dates --verbose --preview
 ```
 
-With `--verbose`, this lists every one of your messages in the configured channels with their text. **It deletes nothing.** Check the summary: the account and workspace you are signed in as, the channel, the count (two), and the two messages you posted. Slack's search can take a few seconds to show new messages, so run the preview again if they are missing.
+With `--verbose`, this lists every one of your messages in the configured channels with their text. With `--preview`, **it deletes nothing.** Check the summary: the account and workspace you are signed in as, the channel, the count (two), and the two messages you posted. Slack's search can take a few seconds to show new messages, so run the preview again if they are missing.
 
 Every run names its dates. `--all-dates` covers every date, which is right for a channel made for the test; with real channels give a limit instead, such as `--older-than 30d` for messages older than 30 days.
 
@@ -64,20 +69,37 @@ If the account or workspace is not the one you expected, stop here and sign in a
 ## 5. Delete
 
 ```sh
-scorch --workspace work messages --all-dates --delete
+scorch --workspace work messages delete --all-dates
 ```
 
-Scorch searches again, shows the same summary, and asks you to type `DELETE`. Anything else cancels. While it works you see a progress bar; at the end one result line counts each outcome: deleted, already gone, and failed. Open the channel in Slack to see that the two messages are gone.
+The same command without `--preview` makes the change: Scorch searches again, shows the same summary, and asks you to type `DELETE`. Anything else cancels. While it works you see a progress bar; at the end one result line counts each outcome: deleted, already gone, and failed. Open the channel in Slack to see that the two messages are gone.
 
 Every run searches afresh. A preview is a look, not a reservation.
 
 ## 6. Try the rest
 
+Your uploads in the configured channels:
+
 ```sh
-scorch --workspace work files --older-than 90d          # your uploads in the configured channels
-scorch --workspace work files --orphaned --older-than 90d   # uploads no longer shared anywhere
-scorch --workspace work files --with-orphaned --all-dates   # both, of every date, in one run
-scorch --workspace work reactions --older-than 30d       # your emoji reactions
+scorch --workspace work files delete --older-than 90d --preview
 ```
 
-Each of these previews first and changes things only with `--delete` (files) or `--remove` (reactions) plus typing `DELETE`.
+Uploads no longer shared anywhere:
+
+```sh
+scorch --workspace work files delete --orphaned only --older-than 90d --preview
+```
+
+Both, of every date, in one run:
+
+```sh
+scorch --workspace work files delete --orphaned also --all-dates --preview
+```
+
+Your emoji reactions:
+
+```sh
+scorch --workspace work reactions remove --older-than 30d --preview
+```
+
+Each of these only previews. Without `--preview`, each makes its change after you type its subcommand's name: `DELETE` for files, `REMOVE` for reactions.

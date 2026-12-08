@@ -39,11 +39,12 @@ _REACTIONS_POLICY = (
 
 
 def _change(command: CommandSubject, action: str, json_policy: str | None, *counts):
-    """A run of ``command`` under ``action``: its flags, and deleted/redacted counts."""
+    """A run of ``command`` under ``action``: its subcommand and flags, and
+    deleted/redacted counts."""
     flags = {
-        _REDACT_POLICY: ["--redact"],
-        _FALLBACK_POLICY: ["--delete", "--redact-on-failure"],
-    }.get(action, [command.change_flag])
+        _REDACT_POLICY: ["redact"],
+        _FALLBACK_POLICY: ["delete", "--redact-on-failure"],
+    }.get(action, [command.change])
     return pytest.param(
         command, flags, action, json_policy, counts, id=f"{command.name}-{action[:6]}"
     )
@@ -153,13 +154,7 @@ def _assert_discovered_once(provider, served) -> None:
 
 PREVIEWS = [
     *[pytest.param(command, [], id=command.name) for command in COMMANDS],
-    *[
-        pytest.param(command, ["--no-confirm"], id=f"{command.name}-no-confirm")
-        for command in COMMANDS
-    ],
-    pytest.param(
-        MESSAGES, ["--redact-on-failure", "--no-confirm"], id="messages-fallback"
-    ),
+    pytest.param(MESSAGES, ["--redact-on-failure"], id="messages-fallback"),
 ]
 
 
@@ -168,14 +163,16 @@ def test_a_preview_states_the_whole_scope_and_no_policy(
     *, workspace_cli, served, provider, command: CommandSubject, flags
 ):
     _stock(provider, command)
-    result = workspace_cli.run(command.name, *SCOPE_FLAGS, *flags)
+    result = workspace_cli.run(
+        command.name, command.change, "--preview", *SCOPE_FLAGS, *flags
+    )
     assert result.exit_code == 0, result.output
     _assert_plan_context(result.stdout, command, None)
     assert result.stdout.count("Preview (no changes)") == 1
     assert "Read-only" in result.stdout
     assert result.stdout.count("Time taken") == 1
     assert "Cleanup result" not in result.output
-    assert "Type DELETE" not in result.output
+    assert f"Type {command.confirm}" not in result.output
     assert provider.changes == []
     _assert_discovered_once(provider, served)
     assert_private(result)
@@ -232,11 +229,13 @@ def test_a_confirmed_run_states_the_plan_before_and_only_outcomes_after(
 ):
     terminal.stdin = True
     items = _stock(provider, command, action)
+    # The word that confirms is the subcommand's name, such as REDACT.
+    word = flags[0].upper()
     result = workspace_cli.run(
-        command.name, *SCOPE_FLAGS, *flags, "--verbose", input="DELETE\n"
+        command.name, *flags, *SCOPE_FLAGS, "--verbose", input=f"{word}\n"
     )
     assert result.exit_code == 0, result.output
-    before_prompt = result.stderr.split("Type DELETE", 1)[0]
+    before_prompt = result.stderr.split(f"Type {word}", 1)[0]
     _assert_plan_context(before_prompt, command, action)
     _assert_outcomes_only(result.stdout, command, counts)
     assert "Cleanup result" not in result.stderr
@@ -254,8 +253,8 @@ def test_json_keeps_the_whole_plan_context(
     items = _stock(provider, command, action)
     result = workspace_cli.run(
         command.name,
-        *SCOPE_FLAGS,
         *flags,
+        *SCOPE_FLAGS,
         "--no-confirm",
         "--verbose",
         output_format="json",

@@ -179,7 +179,7 @@ def test_correcting_a_renamed_reference_then_pinning_moves_the_pin(
 ):
     merge_workspace_settings(include=["general"])
     write_pins({"old-general": "C1"})
-    result = run_json(workspace_cli, "messages")
+    result = run_json(workspace_cli, "messages", "delete", "--preview")
     assert json_output(result)["error"]["code"] == "stale_pins"
     result = run_json(workspace_cli, "pin", "--no-confirm")
     assert result.exit_code == 0, result.output
@@ -188,7 +188,7 @@ def test_correcting_a_renamed_reference_then_pinning_moves_the_pin(
         ("old-general", "dropped"),
     ]
     assert saved_pins() == pins({"general": "C1"})
-    result = run_json(workspace_cli, "messages")
+    result = run_json(workspace_cli, "messages", "delete", "--preview")
     assert result.exit_code == 0, result.output
     assert "renamed" not in json_output(result)
 
@@ -298,7 +298,9 @@ def test_pin_drops_the_pins_left_behind_by_emptied_lists(workspace_cli, served):
     merge_workspace_settings(include=["general"], exclude=["C9"])
     write_pins({"general": "C1"}, {"C9": "C9"})
     merge_workspace_settings(include=[], exclude=[])
-    stale = run_json(workspace_cli, "messages", "--include", "general")
+    stale = run_json(
+        workspace_cli, "messages", "delete", "--preview", "--include", "general"
+    )
     assert json_output(stale)["error"]["code"] == "stale_pins"
 
     result = run_json(workspace_cli, "pin", "--no-confirm")
@@ -306,7 +308,12 @@ def test_pin_drops_the_pins_left_behind_by_emptied_lists(workspace_cli, served):
     assert json_output(result)["status"] == "pinned"
     assert pin_results(result) == [("general", "dropped"), ("C9", "dropped")]
     assert saved_pins() == pins()
-    assert run_json(workspace_cli, "messages", "--include", "general").exit_code == 0
+    assert (
+        run_json(
+            workspace_cli, "messages", "delete", "--preview", "--include", "general"
+        ).exit_code
+        == 0
+    )
 
 
 def test_pinning_only_dynamic_entries_records_the_workspace(workspace_cli, served):
@@ -317,7 +324,7 @@ def test_pinning_only_dynamic_entries_records_the_workspace(workspace_cli, serve
     assert saved_pins() == pins(
         dynamic=DynamicReferences(include=("project-*",), exclude=("set:archived",))
     )
-    result = run_json(workspace_cli, "messages")
+    result = run_json(workspace_cli, "messages", "delete", "--preview")
     # Nothing is left to pin, so the run does not say there are no pins.
     assert "unpinned" not in json_output(result)
     result = run_json(workspace_cli, "pin", "--no-confirm")
@@ -340,7 +347,9 @@ def test_pin_records_a_set_added_to_existing_pins(workspace_cli, served, recorde
         {"general": "C1"},
         dynamic=DynamicReferences(include=("project-*",), exclude=("set:archived",)),
     )
-    assert "unpinned" not in json_output(run_json(workspace_cli, "messages"))
+    assert "unpinned" not in json_output(
+        run_json(workspace_cli, "messages", "delete", "--preview")
+    )
 
 
 def test_pin_requires_saved_references(workspace_cli, served, provider):

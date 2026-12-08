@@ -1,75 +1,47 @@
-"""The cleanup commands list their options in one shared order.
+"""The cleanup subcommands list their options in one shared order.
 
 Help shows options in declaration order, so the order is part of the
-interface: what to cover, when, the action, the safeguards, then output.
+interface: what to cover, when, what the plan does, the safeguards, then
+output.
 """
 
 import pytest
 
 from tests.support.cli_harness import command_parameters
 
+_DATES = ["--before", "--after", "--older-than", "--all-dates"]
+_SCOPE = ["--include", "--exclude"]
+_SAFEGUARDS = ["--preview", "--max-{}", "--no-confirm", "--verbose"]
 _ORDER = {
-    "messages": [
-        "--include",
-        "--exclude",
-        "--before",
-        "--after",
-        "--older-than",
-        "--all-dates",
-        "--delete",
-        "--redact",
-        "--redact-on-failure",
-        "--delete-on-failure",
-        "--max-messages",
-        "--no-confirm",
-        "--verbose",
-    ],
-    "files": [
-        "--include",
-        "--exclude",
+    ("messages", "delete"): [*_SCOPE, *_DATES, "--redact-on-failure", *_SAFEGUARDS],
+    ("messages", "redact"): [*_SCOPE, *_DATES, "--delete-on-failure", *_SAFEGUARDS],
+    ("files", "delete"): [
+        *_SCOPE,
         "--orphaned",
-        "--with-orphaned",
-        "--before",
-        "--after",
-        "--older-than",
-        "--all-dates",
-        "--delete",
+        *_DATES,
         "--everywhere",
-        "--max-files",
-        "--no-confirm",
-        "--verbose",
+        *_SAFEGUARDS,
     ],
-    "reactions": [
-        "--include",
-        "--exclude",
-        "--scan",
-        "--before",
-        "--after",
-        "--older-than",
-        "--all-dates",
-        "--remove",
-        "--max-reactions",
-        "--no-confirm",
-        "--verbose",
-    ],
+    ("reactions", "remove"): [*_SCOPE, "--scan", *_DATES, *_SAFEGUARDS],
 }
+_SUBCOMMANDS = pytest.mark.parametrize("command", sorted(_ORDER), ids=" ".join)
 
 
-@pytest.mark.parametrize("command", sorted(_ORDER))
+@_SUBCOMMANDS
 def test_cleanup_options_follow_the_shared_order(command):
     options = [
         parameter.opts[0]
-        for parameter in command_parameters(command)
+        for parameter in command_parameters(*command)
         if parameter.opts[0].startswith("--") and parameter.opts[0] != "--help"
     ]
-    assert options == _ORDER[command]
+    assert options == [option.format(command[0]) for option in _ORDER[command]]
 
 
-@pytest.mark.parametrize("command", sorted(_ORDER))
+@_SUBCOMMANDS
 def test_values_name_what_to_type(command):
     metavars = {
         parameter.opts[0]: parameter.metavar
-        for parameter in command_parameters(command)
+        for parameter in command_parameters(*command)
     }
     assert metavars["--include"] == metavars["--exclude"] == "REFERENCE"
-    assert metavars[f"--max-{command}"] == "COUNT"
+    assert metavars[f"--max-{command[0]}"] == "COUNT"

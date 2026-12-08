@@ -155,12 +155,11 @@ def _authorize(subject: Subject, request: RunRequest, report: CleanupReport) -> 
         render_plan(report, console, verbose=options.verbose)
     if not options.skip_confirmation:
         # require_confirmable has made sure a terminal can answer. Only the
-        # exact token confirms; anything else, or Ctrl-C, cancels.
+        # exact word confirms; anything else, or Ctrl-C, cancels.
         console.print()
-        prompt = with_limitations(
-            subject.words(options.own.action).prompt, confirmation_warnings(report)
-        )
-        if read_confirmation(prompt) != "DELETE":
+        words = subject.words(options.own.action)
+        prompt = with_limitations(words.confirmation, confirmation_warnings(report))
+        if read_confirmation(prompt) != words.confirm:
             console.print()
             raise typer.Abort
     if not machine:
@@ -227,7 +226,7 @@ async def _discover_and_apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
     async with prepared.provider_context as provider:
         if request.options.mode == "apply":
             # A provider that cannot make this change is refused before
-            # discovery and the DELETE prompt; apply() checks again.
+            # discovery and the confirmation prompt; apply() checks again.
             subject.check_changes(provider, request.discovery)
         with discovery_shown(
             partial(discovery_label, subject), None if machine else console

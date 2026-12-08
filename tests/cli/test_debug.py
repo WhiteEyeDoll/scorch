@@ -60,7 +60,7 @@ def test_requests_are_traced_on_standard_error_in_table_mode(
     workspace_cli: CliHarness, provider: PinningProvider
 ):
     _requests(provider)
-    result = workspace_cli.run("--debug", "messages")
+    result = workspace_cli.run("--debug", "messages", "delete", "--preview")
     assert result.exit_code == 0, result.output
     assert _debug_lines(result.stderr) == [
         "debug: request auth.test: 429 in 0.25 s, retry after 3 s",
@@ -73,7 +73,7 @@ def test_without_debug_nothing_is_traced(
     workspace_cli: CliHarness, provider: PinningProvider
 ):
     _requests(provider)
-    result = workspace_cli.run("messages")
+    result = workspace_cli.run("messages", "delete", "--preview")
     assert result.exit_code == 0, result.output
     assert _debug_lines(result.stderr) == []
 
@@ -82,8 +82,8 @@ def test_an_unexpected_error_is_located_in_scorch_without_its_text(
     workspace_cli: CliHarness, provider: PinningProvider
 ):
     _fails_unexpectedly(provider)
-    plain = workspace_cli.run("messages")
-    result = workspace_cli.run("--debug", "messages")
+    plain = workspace_cli.run("messages", "delete", "--preview")
+    result = workspace_cli.run("--debug", "messages", "delete", "--preview")
     # The report itself is the same with or without the trace.
     assert (result.exit_code, result.stdout) == (plain.exit_code, plain.stdout)
     lines = _debug_lines(result.stderr)
@@ -101,7 +101,9 @@ def test_an_unexpected_error_is_located_in_scorch_without_its_text(
 def test_debug_is_refused_in_json_mode_without_a_file(
     workspace_cli: CliHarness, provider: PinningProvider
 ):
-    result = workspace_cli.run("--debug", "messages", output_format="json")
+    result = workspace_cli.run(
+        "--debug", "messages", "delete", "--preview", output_format="json"
+    )
     assert result.exit_code == 2
     assert json_output(result)["error"]["code"] == "invalid_options"
     assert result.stderr == ""
@@ -116,7 +118,12 @@ def test_a_debug_file_holds_the_trace_owner_only_in_json_mode(
     path.chmod(0o644)
     _requests(provider)
     result = workspace_cli.run(
-        "--debug-file", str(path), "messages", output_format="json"
+        "--debug-file",
+        str(path),
+        "messages",
+        "delete",
+        "--preview",
+        output_format="json",
     )
     assert result.exit_code == 0, result.output
     assert json_output(result)["version"] == 1
@@ -136,7 +143,12 @@ def test_a_debug_file_that_is_a_symbolic_link_is_refused(
     link = tmp_path / "debug.log"
     link.symlink_to(target)
     result = workspace_cli.run(
-        "--debug-file", str(link), "messages", output_format="json"
+        "--debug-file",
+        str(link),
+        "messages",
+        "delete",
+        "--preview",
+        output_format="json",
     )
     assert result.exit_code == 2
     assert json_output(result)["error"]["code"] == "invalid_options"
@@ -148,7 +160,9 @@ def test_the_environment_turns_debug_on(
     workspace_cli: CliHarness, provider: PinningProvider
 ):
     _requests(provider)
-    result = workspace_cli.run("messages", env={"SCORCH_DEBUG": "1"})
+    result = workspace_cli.run(
+        "messages", "delete", "--preview", env={"SCORCH_DEBUG": "1"}
+    )
     assert _debug_lines(result.stderr)[0].startswith("debug: request auth.test")
 
 
@@ -202,7 +216,7 @@ def test_a_teardown_failure_the_report_keeps_is_traced(
         raise RuntimeError(f"private detail {TOKEN}")
 
     serve(provider).on_exit = closing_fails
-    result = workspace_cli.run("--debug", "messages", "--delete", "--no-confirm")
+    result = workspace_cli.run("--debug", "messages", "delete", "--no-confirm")
     # The run itself is reported as the teardown failure it ended with.
     assert result.exit_code == 1, result.output
     assert "Closing the connection failed" in result.stdout

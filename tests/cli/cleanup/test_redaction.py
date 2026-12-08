@@ -34,7 +34,7 @@ from tests.support.secrets import (
 )
 
 FIRST, SECOND = "opaque:1/α", "opaque:2/α"
-FALLBACK = ("--delete", "--redact-on-failure")
+FALLBACK = ("delete", "--redact-on-failure")
 CONSENT_NOTICE = "Redaction edits content; it is not erasure"
 
 
@@ -51,26 +51,28 @@ def _refuse_deletion(provider: RedactingCleanupProvider, *message_ids: str) -> N
         )
 
 
-def _run(workspace_cli: CliHarness, *flags: str, **options):
-    return workspace_cli.run("messages", *flags, **options)
+def _run(workspace_cli: CliHarness, *args: str, **options):
+    """Run ``messages`` with ``args``, its subcommand first."""
+    return workspace_cli.run("messages", *args, **options)
 
 
-def _apply(workspace_cli: CliHarness, *flags: str, **options):
-    return workspace_cli.run("messages", *flags, "--no-confirm", **options)
+def _apply(workspace_cli: CliHarness, *args: str, **options):
+    """Run a ``messages`` change, its subcommand first, without asking."""
+    return workspace_cli.run("messages", *args, "--no-confirm", **options)
 
 
 # Previews and consent.
 
 
 @pytest.mark.parametrize("verbose", [False, True])
-def test_a_fallback_flag_without_its_action_is_a_policy_only_preview(
+def test_a_preview_of_a_fallback_is_read_only(
     *, workspace_cli, served: Served, provider, verbose
 ):
     flags = ["--verbose"] if verbose else []
-    result = _apply(workspace_cli, "--redact-on-failure", *flags)
+    result = _run(workspace_cli, *FALLBACK, "--preview", *flags)
     assert result.exit_code == 0, result.output
     assert provider.changes == []
-    # A preview is read-only: the fallback flag is recorded, not displayed.
+    # A preview is read-only: the fallback is recorded, not displayed.
     assert "Action" not in result.stdout
     assert REDACTION_TEXT not in result.stdout
     assert CONSENT_NOTICE not in result.stdout
@@ -88,15 +90,15 @@ CONSENTS = [
         id="delete-or-redact",
     ),
     pytest.param(
-        ("--redact",),
+        ("redact",),
         "Redact content only; never delete",
-        "Type DELETE to redact these messages without deleting them",
+        "Type REDACT to redact these messages without deleting them",
         id="redact",
     ),
     pytest.param(
-        ("--redact", "--delete-on-failure"),
+        ("redact", "--delete-on-failure"),
         "Redact content; permanently delete messages that cannot be edited",
-        "Type DELETE to redact these messages, and to permanently delete any that "
+        "Type REDACT to redact these messages, and to permanently delete any that "
         "cannot be edited",
         id="redact-or-delete",
     ),
@@ -125,7 +127,7 @@ def test_the_consent_states_the_policy_and_lists_messages_once_before_the_prompt
 
 @pytest.mark.parametrize("answer", ["no\n", "apply\n", ""])
 @pytest.mark.parametrize(
-    "flags", [FALLBACK, ("--redact",), ("--redact", "--delete-on-failure")]
+    "flags", [FALLBACK, ("redact",), ("redact", "--delete-on-failure")]
 )
 def test_refusing_the_consent_never_changes_anything(
     *, terminal: Terminal, workspace_cli, served: Served, provider, answer, flags
@@ -139,6 +141,19 @@ def test_refusing_the_consent_never_changes_anything(
     assert result.stdout == ""
     assert served.closed == 1
     assert_private(result)
+
+
+@pytest.mark.parametrize("flags", [("redact",), ("redact", "--delete-on-failure")])
+def test_delete_does_not_confirm_a_redaction(
+    *, terminal: Terminal, workspace_cli, served: Served, provider, flags
+):
+    # The word to type is the subcommand's: a habit of typing DELETE never
+    # confirms an edit, nor a deletion it falls back to.
+    terminal.stdin = True
+    result = _run(workspace_cli, *flags, input="DELETE\n")
+    assert result.exit_code == 1, result.output
+    assert "Type REDACT" in result.stderr
+    assert provider.changes == []
 
 
 def test_a_confirmed_fallback_deletes_then_redacts_the_refused_message(
@@ -163,7 +178,7 @@ def test_a_confirmed_fallback_deletes_then_redacts_the_refused_message(
 def test_redact_mode_never_attempts_deletion(
     *, workspace_cli, served: Served, provider, output_format
 ):
-    result = _apply(workspace_cli, "--redact", output_format=output_format)
+    result = _apply(workspace_cli, "redact", output_format=output_format)
     assert result.exit_code == 0, result.output
     assert provider.changes == [redaction(FIRST), redaction(SECOND)]
     if output_format == "json":
@@ -197,7 +212,7 @@ def test_redact_mode_does_not_need_deletion(
     workspace_cli, isolated_registry: None, redact_only: RedactOnlyProvider
 ):
     served = serve(redact_only)
-    result = _apply(workspace_cli, "--redact", output_format="json")
+    result = _apply(workspace_cli, "redact", output_format="json")
     assert result.exit_code == 0, result.output
     data = json_output(result)
     assert data["result"]["redacted"] == 2
@@ -207,7 +222,7 @@ def test_redact_mode_does_not_need_deletion(
 
 
 @pytest.mark.parametrize(
-    "flags", [FALLBACK, ("--redact",), ("--redact", "--delete-on-failure")]
+    "flags", [FALLBACK, ("redact",), ("redact", "--delete-on-failure")]
 )
 def test_redaction_needs_the_declared_capability(
     workspace_cli, served: Served, provider, flags
@@ -227,7 +242,7 @@ def test_redaction_needs_the_declared_capability(
 
 def test_a_preview_needs_no_change_capability(workspace_cli, served: Served, provider):
     provider.capabilities = provider.capabilities - {"message_redact"}
-    result = _run(workspace_cli, "--redact-on-failure", output_format="json")
+    result = _run(workspace_cli, *FALLBACK, "--preview", output_format="json")
     assert result.exit_code == 0, result.output
     assert provider.listings != []
 
@@ -239,7 +254,7 @@ def test_redaction_is_off_by_default_even_for_a_capable_provider(
     workspace_cli, served: Served, provider
 ):
     _refuse_deletion(provider, FIRST)
-    result = _apply(workspace_cli, "--delete", output_format="json")
+    result = _apply(workspace_cli, "delete", output_format="json")
     assert result.exit_code == 1, result.output
     data = json_output(result)
     assert data["action"] == "delete"
@@ -273,41 +288,29 @@ def test_redaction_never_follows_an_unclassified_or_fatal_refusal(
 
 
 @pytest.mark.parametrize("output_format", ["table", "json"])
-@pytest.mark.parametrize("skip_confirmation", [False, True])
 @pytest.mark.parametrize(
-    ("flags", "fragment"),
+    ("args", "code", "fragment"),
     [
-        (["--delete", "--redact"], "mutually exclusive"),
-        (["--redact", "--redact-on-failure"], "mutually exclusive"),
-        (["--delete", "--delete-on-failure"], "cannot be combined with --delete"),
-        (["--redact-on-failure", "--delete-on-failure"], "cannot be combined with"),
+        (["delete", "--delete-on-failure"], "usage_error", "Unknown option"),
+        (["redact", "--redact-on-failure"], "usage_error", "Unknown option"),
+        (["delete", "--preview", "--no-confirm"], "invalid_options", "choose one"),
+        (["redact", "--no-confirm", "--preview"], "invalid_options", "choose one"),
     ],
 )
-def test_conflicting_action_flags_fail_before_reading_the_configuration(
-    *,
-    workspace_cli,
-    served: Served,
-    provider,
-    output_format,
-    skip_confirmation,
-    flags,
-    fragment,
+def test_contradicting_options_fail_before_reading_the_configuration(
+    *, workspace_cli, served: Served, provider, output_format, args, code, fragment
 ):
+    # Each fallback is an option of the subcommand it modifies only, and a
+    # preview has nothing to confirm.
     # Without a configuration file, any later step would fail differently.
     CONFIG_PATH.unlink()
-    confirm = ["--no-confirm"] if skip_confirmation else []
     result = _run(
-        workspace_cli,
-        "--after",
-        "2023-01-01",
-        *flags,
-        *confirm,
-        output_format=output_format,
+        workspace_cli, *args, "--after", "2023-01-01", output_format=output_format
     )
     assert result.exit_code == 2, result.output
     if output_format == "json":
         error = json_output(result)["error"]
-        assert error["code"] == "invalid_options"
+        assert error["code"] == code
         message = error["message"]
     else:
         message = " ".join(result.stderr.split())
@@ -324,7 +327,7 @@ def test_messages_that_cannot_be_edited_are_left_out_of_redaction(
     # As in an archived channel of some services: deletion works there,
     # editing does not.
     provider.messages[0] = provider.messages[0].model_copy(update={"editable": False})
-    result = _apply(workspace_cli, "--redact", output_format="json")
+    result = _apply(workspace_cli, "redact", output_format="json")
     assert result.exit_code == 0, result.output
     data = json_output(result)
     # A count of Scorch's own, not a limitation the provider declared.
@@ -332,7 +335,9 @@ def test_messages_that_cannot_be_edited_are_left_out_of_redaction(
     assert "limitations" not in data
     assert provider.changes == [redaction(SECOND)]
     assert data["result"]["redacted"] == data["eligible"] == 1
-    preview = json_output(_run(workspace_cli, output_format="json"))
+    preview = json_output(
+        _run(workspace_cli, "delete", "--preview", output_format="json")
+    )
     assert "not_editable" not in preview
 
 
@@ -343,7 +348,7 @@ def test_delete_on_failure_deletes_messages_whose_edit_is_refused(
         "edit_window_closed", outcome="refused", fallback="delete"
     )
     result = _apply(
-        workspace_cli, "--redact", "--delete-on-failure", output_format="json"
+        workspace_cli, "redact", "--delete-on-failure", output_format="json"
     )
     assert result.exit_code == 0, result.output
     data = json_output(result)
@@ -479,7 +484,7 @@ def test_a_stopped_redact_mode_keeps_its_counts_and_never_deletes(
 ):
     provider.messages.append(message(3))
     provider.replies[redaction(SECOND)] = error
-    result = _apply(workspace_cli, "--redact", output_format="json")
+    result = _apply(workspace_cli, "redact", output_format="json")
     assert result.exit_code == 1, result.output
     data = json_output(result)
     assert data["stopped"] is True
@@ -492,9 +497,9 @@ def test_a_stopped_redact_mode_keeps_its_counts_and_never_deletes(
 
 
 TEARDOWN_RUNS = [
-    pytest.param(("--redact",), None, {"redacted": 2}, id="redact"),
+    pytest.param(("redact",), None, {"redacted": 2}, id="redact"),
     pytest.param(
-        ("--redact",),
+        ("redact",),
         redaction(SECOND),
         {"redacted": 1, "failed": 1},
         id="redact-cancelled",

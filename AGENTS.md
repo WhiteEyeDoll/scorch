@@ -20,7 +20,7 @@ The code is the current behaviour and the design documents are the current desig
 
 These hold for every change. Weakening one is a contract change that needs the user's decision, never a simplification or a way to make a test pass.
 
-1. Preview is the default. A change needs `--delete`, `--redact`, or `--remove`, then a typed `DELETE` or `--no-confirm`; no other flag, and no environment variable, starts one. [CLI: preview and confirmation](docs/cli.md#preview-and-confirmation)
+1. A preview changes nothing. A change needs a change subcommand, `messages delete`, `messages redact`, `files delete`, or `reactions remove`, without `--preview`, then its name typed in capitals, such as `DELETE`, or `--no-confirm`, which `--preview` refuses; no other option, and no environment variable, starts one. [CLI: preview and confirmation](docs/cli.md#preview-and-confirmation)
 2. A run covers one workspace and explicit channel references. Sets and patterns are expanded and exclusions subtracted by channel ID before discovery; an empty scope never means all channels. [Architecture: channel selection](docs/design/architecture.md#channel-selection-belongs-to-the-provider)
 3. Saved exclusions survive `--include`, and per-run exclusions only add to them; only `config remove exclude`, `config clear exclude`, or `config set exclude` removes one, and each names the exclusions it removed. [Configuration: protecting channels](docs/configuration.md#protecting-channels)
 4. The confirmed plan is frozen, and before the first change `apply()` checks it again in full. [Revalidation](docs/design/cleanup-execution.md#revalidation-before-the-first-change)

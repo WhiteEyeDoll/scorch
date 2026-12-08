@@ -1,6 +1,6 @@
 """Messages, files, and reactions: what differs between the cleanup subjects.
 
-Each subject is described once, in a ``Subject``: its words, its flags, the
+Each subject is described once, in a ``Subject``: its words, its options, the
 report fields its plans fill, and its engine calls. The cleanup commands, the
 plan report, the renderer, and the progress line read the same record, so a
 subject cannot be worded one way in its prompt and another in its result.
@@ -44,9 +44,10 @@ type CountedOutcome = Literal["deleted", "redacted", "removed"]
 class ActionWords(Record):
     """What every view of a run says about its action on each item."""
 
-    # The flags that ask for it, as typed.
-    flags: str
-    # The DELETE prompt, and what a refused prompt or an early cancel says.
+    # The word to type to confirm, the subcommand's verb, such as REDACT;
+    # what the prompt asks it for, after "Type REDACT to"; and what a refused
+    # prompt or an early cancel says.
+    confirm: str
     prompt: str
     cancelled_message: str
     # What may already have completed when a failure follows its first change.
@@ -67,6 +68,11 @@ class ActionWords(Record):
     @property
     def redacts(self) -> bool:
         return "redacted" in self.counted_outcomes
+
+    @property
+    def confirmation(self) -> str:
+        """The prompt, such as ``Type DELETE to permanently delete these files``."""
+        return f"Type {self.confirm} to {self.prompt}"
 
 
 def with_limitations(text: str, limitations: Sequence[str]) -> str:
@@ -95,13 +101,16 @@ class DiscoveryRequest(Record):
 
 
 class Subject(Record):
-    """What every view of one cleanup subject says about it, and its flags.
+    """What every view of one cleanup subject says about it, and its options.
 
     The record each subject has is a ``CleanupSubject``, which adds its engine
     calls; views that only word things take this part.
     """
 
     name: SubjectName
+    # The subcommand that changes its items, such as "delete"; with
+    # --preview it only shows the plan.
+    change: str
     # "Message cleanup": the start of its failures and refusals.
     label: str
     singular: str
@@ -142,7 +151,8 @@ class Engine[PlanT](Protocol):
 
 
 class CleanupSubject[PlanT: (MessagePlan, FilePlan, ReactionPlan)](Subject):
-    """One cleanup subject: its words and flags, report fields, and engine calls.
+    """One cleanup subject: its words and options, report fields, and engine
+    calls.
 
     ``discover`` and ``check_changes`` call the subject's engine with the
     request's options that the subject takes; apply is the same for all.
@@ -180,6 +190,7 @@ _BOTH: frozenset[CountedOutcome] = frozenset({"deleted", "redacted"})
 
 MESSAGES = CleanupSubject[MessagePlan](
     name="messages",
+    change="delete",
     label="Message cleanup",
     singular="message",
     plural="messages",
@@ -199,8 +210,8 @@ MESSAGES = CleanupSubject[MessagePlan](
     ),
     wording={
         "delete": ActionWords(
-            flags="--delete",
-            prompt="Type DELETE to permanently delete these messages",
+            confirm="DELETE",
+            prompt="permanently delete these messages",
             cancelled_message="Cancelled; no messages were deleted.",
             changed_noun="deletions",
             title="Deletion plan",
@@ -212,8 +223,8 @@ MESSAGES = CleanupSubject[MessagePlan](
             counted_outcomes=_DELETE,
         ),
         "redact": ActionWords(
-            flags="--redact",
-            prompt="Type DELETE to redact these messages without deleting them",
+            confirm="REDACT",
+            prompt="redact these messages without deleting them",
             cancelled_message="Cancelled; no messages were deleted or redacted.",
             changed_noun="deletions or redactions",
             title="Redaction plan",
@@ -225,10 +236,9 @@ MESSAGES = CleanupSubject[MessagePlan](
             counted_outcomes=_REDACT,
         ),
         "delete_or_redact": ActionWords(
-            flags="--delete --redact-on-failure",
+            confirm="DELETE",
             prompt=(
-                "Type DELETE to delete these messages, with content redaction if "
-                "deletion is refused"
+                "delete these messages, with content redaction if deletion is refused"
             ),
             cancelled_message="Cancelled; no messages were deleted or redacted.",
             changed_noun="deletions or redactions",
@@ -241,10 +251,10 @@ MESSAGES = CleanupSubject[MessagePlan](
             counted_outcomes=_BOTH,
         ),
         "redact_or_delete": ActionWords(
-            flags="--redact --delete-on-failure",
+            confirm="REDACT",
             prompt=(
-                "Type DELETE to redact these messages, and to permanently delete "
-                "any that cannot be edited"
+                "redact these messages, and to permanently delete any that cannot "
+                "be edited"
             ),
             cancelled_message="Cancelled; no messages were deleted or redacted.",
             changed_noun="deletions or redactions",
@@ -276,6 +286,7 @@ MESSAGES = CleanupSubject[MessagePlan](
 
 FILES = CleanupSubject[FilePlan](
     name="files",
+    change="delete",
     label="File cleanup",
     singular="file",
     plural="files",
@@ -287,7 +298,7 @@ FILES = CleanupSubject[FilePlan](
     discovering="Discovering your files…",
     search_phrase="Listing your files",
     ineligible_reason="not deletable, or not fully described by the service",
-    scope_hint=", pass --include, or select --orphaned",
+    scope_hint=", pass --include, or give --orphaned only",
     cap_flag="--max-files",
     cap_envvar="SCORCH_MAX_FILES",
     verbose_help=(
@@ -295,10 +306,10 @@ FILES = CleanupSubject[FilePlan](
     ),
     wording={
         "delete": ActionWords(
-            flags="--delete",
             # The Action row says a deleted file leaves every conversation;
-            # with --orphaned the files have no reported shares to name here.
-            prompt="Type DELETE to permanently delete these files",
+            # with --orphaned only the files have no reported shares to name here.
+            confirm="DELETE",
+            prompt="permanently delete these files",
             cancelled_message="Cancelled; no files were deleted.",
             changed_noun="deletions",
             title="Deletion plan",
@@ -330,6 +341,7 @@ FILES = CleanupSubject[FilePlan](
 
 REACTIONS = CleanupSubject[ReactionPlan](
     name="reactions",
+    change="remove",
     label="Reaction cleanup",
     singular="reaction",
     plural="reactions",
@@ -351,8 +363,8 @@ REACTIONS = CleanupSubject[ReactionPlan](
     ),
     wording={
         "delete": ActionWords(
-            flags="--remove",
-            prompt="Type DELETE to remove these reactions",
+            confirm="REMOVE",
+            prompt="remove these reactions",
             cancelled_message="Cancelled; no reactions were removed.",
             changed_noun="removals",
             title="Removal plan",

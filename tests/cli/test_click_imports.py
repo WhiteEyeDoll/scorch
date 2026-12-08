@@ -11,7 +11,6 @@ from scorch.cli import _click
 def test_the_shim_names_the_classes_typer_itself_uses():
     # Catching or subclassing a look-alike would silently miss Typer's own.
     assert issubclass(typer.Context, _click.Context)
-    assert issubclass(_click.NoArgsIsHelpError, _click.UsageError)
     assert issubclass(_click.NoSuchOption, _click.UsageError)
     assert issubclass(TyperCommand, _click.Command)
 

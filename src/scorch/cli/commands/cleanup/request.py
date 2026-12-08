@@ -60,23 +60,43 @@ class CleanupOptions(Record):
     skip_confirmation: bool = False
     verbose: bool = False
     own: SubjectOptions = SubjectOptions()
+    # A preview's own command line without --preview, which makes its change;
+    # None when the line cannot be told apart, such as with --preview twice.
+    change_command: tuple[str, ...] | None = None
+
+
+def _change_command(ctx: typer.Context) -> tuple[str, ...] | None:
+    """The command line as typed, without its one ``--preview``."""
+    arguments: tuple[str, ...] = ctx.meta.get("arguments", ())
+    if arguments.count("--preview") != 1:
+        return None
+    return ("scorch", *(argument for argument in arguments if argument != "--preview"))
+
+
+_PREVIEW_AND_NO_CONFIRM = (
+    "--preview shows the plan and changes nothing, and --no-confirm makes the "
+    "change without asking; choose one."
+)
 
 
 def cleanup_options(
-    ctx: typer.Context,
-    *,
-    change: bool,
-    own: SubjectOptions | None = None,
+    ctx: typer.Context, own: SubjectOptions | None = None
 ) -> CleanupOptions:
-    """The options of one cleanup command: those every one declares alike,
+    """The options of one cleanup subcommand: those every one declares alike,
     read from what Click parsed, and the subject's own.
 
     The shared options are declared once in ``commands.options`` and named
-    the same in every cleanup command, so their values are read here instead
-    of being handed on one by one. ``change`` is whether the command's change
-    flag, such as --delete, was given.
+    the same in every cleanup subcommand, so their values are read here
+    instead of being handed on one by one. ``--preview`` makes the run a
+    preview; it contradicts ``--no-confirm``, which is refused here, before
+    anything else is checked.
     """
     given = ctx.params
+    invocation: CliOptions = ctx.obj
+    if given["preview"] and given["skip_confirmation"]:
+        report_error(
+            invocation.output_format, "invalid_options", _PREVIEW_AND_NO_CONFIRM
+        )
     # Click holds a repeatable option that was not given as an empty tuple.
     include = given["include"] or None
     return CleanupOptions(
@@ -93,10 +113,11 @@ def cleanup_options(
             all_dates=given["all_dates"],
         ),
         cap=given["cap"],
-        mode="apply" if change else "preview",
+        mode="preview" if given["preview"] else "apply",
         skip_confirmation=given["skip_confirmation"],
         verbose=given["verbose"],
         own=own or SubjectOptions(),
+        change_command=_change_command(ctx) if given["preview"] else None,
     )
 
 
@@ -180,7 +201,7 @@ def time_bounds(invocation: CliOptions, dates: DateOptions) -> TimeBounds:
 def require_confirmable(
     invocation: CliOptions, subject: Subject, options: CleanupOptions
 ) -> None:
-    """A change that cannot ask for DELETE needs --no-confirm.
+    """A change that cannot ask for its confirmation word needs --no-confirm.
 
     That is a change in JSON mode, or one without a terminal on standard input;
     every later step can then rely on being able to prompt when it must.
@@ -190,11 +211,11 @@ def require_confirmable(
         and not options.skip_confirmation
         and (invocation.output_format == "json" or not interactive())
     ):
-        flags = subject.words(options.own.action).flags
         report_error(
             invocation.output_format,
             "confirmation_required",
-            f"{subject.label} cannot ask you to type DELETE in JSON mode or without "
-            f"a terminal; review a preview, then use {flags} --no-confirm. No "
-            "changes were made.",
+            f"{subject.label} cannot ask you to type "
+            f"{subject.words(options.own.action).confirm} in JSON mode or without "
+            "a terminal; review a preview, then add --no-confirm. No changes were "
+            "made.",
         )

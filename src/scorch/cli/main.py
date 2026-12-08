@@ -13,7 +13,6 @@ from typer.core import TyperGroup, TyperOption
 from scorch.cli._click import (
     BadParameter,
     Command,
-    NoArgsIsHelpError,
     NoSuchOption,
     ParameterSource,
     UsageError,
@@ -21,9 +20,9 @@ from scorch.cli._click import (
 from scorch.cli._click import Context as ClickContext
 from scorch.cli.codes import CliError
 from scorch.cli.commands.auth import auth
-from scorch.cli.commands.cleanup.files import files
-from scorch.cli.commands.cleanup.messages import messages
-from scorch.cli.commands.cleanup.reactions import reactions
+from scorch.cli.commands.cleanup.files import files_app
+from scorch.cli.commands.cleanup.messages import messages_app
+from scorch.cli.commands.cleanup.reactions import reactions_app
 from scorch.cli.commands.config import config_app
 from scorch.cli.commands.pin import pin
 from scorch.cli.config import default_config_dir
@@ -35,7 +34,15 @@ from scorch.cli.console import (
 )
 from scorch.cli.debug import to_error_console, to_file, tracing
 from scorch.cli.failures import coded_failure, report_error, report_failure
-from scorch.cli.invocation import CliOptions, OutputFormat, OutputMode, ScorchCommand
+from scorch.cli.invocation import (
+    CliOptions,
+    OutputFormat,
+    OutputMode,
+    ScorchCommand,
+    UnknownCommandError,
+    help_without_arguments,
+    refuse_unknown,
+)
 from scorch.cli.parsers import (
     OUTPUT_MODES,
     THEME_MODES,
@@ -43,7 +50,6 @@ from scorch.cli.parsers import (
     parse_config_dir,
     parse_timeout,
 )
-from scorch.cli.provider_help import ProviderHelpCommand
 from scorch.cli.release import describe
 from scorch.cli.theme import ThemeMode, drawing_in
 from scorch.errors import RefusedInputError
@@ -51,10 +57,6 @@ from scorch.errors import RefusedInputError
 
 class MissingCommandError(UsageError):
     """Root options were given, but no command."""
-
-
-class UnknownCommandError(UsageError):
-    """The command named is not one of Scorch's."""
 
 
 def resolve_output_format(mode: OutputMode) -> OutputFormat:
@@ -132,13 +134,15 @@ class RootGroup(TyperGroup):
                 no_colour = enabled
         ctx.meta["output_format"] = resolve_output_format(mode)
         ctx.meta["no_colour"] = no_colour
+        # The command line as typed after the program's name, for a preview
+        # to name the command that makes its change.
+        ctx.meta["arguments"] = tuple(args)
         with without_colour(disabled=no_colour):
+            # The help screen is human-readable even in JSON mode.
+            help_without_arguments(self, ctx, args)
             try:
                 remaining = super().parse_args(ctx, args)
                 self._refuse_empty_variables()
-            except NoArgsIsHelpError:
-                # The ordinary no-arguments help screen is intentionally human-readable.
-                raise
             except UsageError as error:
                 self._report_usage_error(ctx, error)
             except CliError as error:
@@ -154,7 +158,7 @@ class RootGroup(TyperGroup):
         an unset shell variable would quietly run without a date limit. Root
         help and --version answer before this check.
         """
-        for command in (self, *self.commands.values()):
+        for command in _every_command(self):
             for parameter in command.params:
                 name = parameter.envvar
                 if (
@@ -171,8 +175,7 @@ class RootGroup(TyperGroup):
     def resolve_command(
         self, ctx: ClickContext, args: list[str]
     ) -> tuple[str | None, Command | None, list[str]]:
-        if self.get_command(ctx, args[0]) is None and not args[0].startswith("-"):
-            raise UnknownCommandError("Unknown command.", ctx)
+        refuse_unknown(self, ctx, args[0])
         return super().resolve_command(ctx, args)
 
     def invoke(self, ctx: ClickContext) -> Any:
@@ -202,6 +205,14 @@ class RootGroup(TyperGroup):
         else:
             message = _structural_message(ctx, error)
         report_error(_output_format_of(ctx), "usage_error", message)
+
+
+def _every_command(command: Command) -> Generator[Command]:
+    """``command`` and every command below it."""
+    yield command
+    if isinstance(command, TyperGroup):
+        for child in command.commands.values():
+            yield from _every_command(child)
 
 
 def _output_format_of(ctx: ClickContext) -> OutputFormat:
@@ -242,11 +253,18 @@ def _structural_message(ctx: ClickContext, error: UsageError) -> str:
             for parameter in root.command.get_params(root)
             for flag in (*parameter.opts, *parameter.secondary_opts)
         }
+        # The command as typed after the program's name, such as
+        # "messages delete": names Scorch defines, never a value.
+        command = " ".join(failed.command_path.split()[1:])
         if failed is not root and error.option_name in root_flags:
             return (
                 f"{error.option_name} is an option for scorch itself; put it before "
-                f"the command, as in: scorch {error.option_name} ... "
-                f"{failed.info_name}"
+                f"the command, as in: scorch {error.option_name} ... {command}"
+            )
+        if failed is not root and isinstance(failed.command, TyperGroup):
+            return (
+                f"Unknown option; the options of {command} go after a subcommand. "
+                f"Use 'scorch {command} --help' to list them."
             )
         return "Unknown option. Use --help to list the options."
     if isinstance(error, MissingCommandError):
@@ -448,9 +466,9 @@ def _debug_trace(invocation: CliOptions, path: Path | None) -> Generator[None]:
 app.command("auth", cls=ScorchCommand)(auth)
 app.add_typer(config_app, name="config")
 app.command("pin", cls=ScorchCommand)(pin)
-app.command("messages", cls=ProviderHelpCommand)(messages)
-app.command("files", cls=ProviderHelpCommand)(files)
-app.command("reactions", cls=ProviderHelpCommand)(reactions)
+app.add_typer(messages_app, name="messages")
+app.add_typer(files_app, name="files")
+app.add_typer(reactions_app, name="reactions")
 
 if __name__ == "__main__":
     app()

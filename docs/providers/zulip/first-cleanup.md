@@ -38,10 +38,10 @@ Scorch looks up the saved channels once, shows what it found, and after you conf
 ## 4. Preview
 
 ```sh
-scorch --workspace work messages --all-dates --verbose
+scorch --workspace work messages delete --all-dates --verbose --preview
 ```
 
-With `--verbose`, this lists every one of your messages in the configured channels with their text. **It deletes nothing.** Check the summary: the account and organisation you are signed in as, the channel, the count (two), and the two messages you posted.
+With `--verbose`, this lists every one of your messages in the configured channels with their text. With `--preview`, **it deletes nothing.** Check the summary: the account and organisation you are signed in as, the channel, the count (two), and the two messages you posted.
 
 Every run names its dates. `--all-dates` covers every date, which is right for a channel made for the test; with real channels give a limit instead, such as `--older-than 30d` for messages older than 30 days.
 
@@ -50,19 +50,31 @@ If the account or organisation is not the one you expected, stop here and sign i
 ## 5. Delete
 
 ```sh
-scorch --workspace work messages --all-dates --delete
+scorch --workspace work messages delete --all-dates
 ```
 
-Scorch reads the channel again, shows the same summary, and asks you to type `DELETE`. Anything else cancels. While it works you see a progress bar; at the end one result line counts each outcome: deleted, already gone, and failed. Open the channel in Zulip to see that the two messages are gone.
+The same command without `--preview` makes the change: Scorch reads the channel again, shows the same summary, and asks you to type `DELETE`. Anything else cancels. While it works you see a progress bar; at the end one result line counts each outcome: deleted, already gone, and failed. Open the channel in Zulip to see that the two messages are gone.
 
 Zulip only lets you delete your messages within the limits your organisation sets, such as a time limit; a message past one is counted as not eligible, with the reason. [Cleaning up in Zulip](cleanup.md) describes the limits.
 
 ## 6. Try the rest
 
+Your uploads in the configured channels:
+
 ```sh
-scorch --workspace work files --older-than 90d          # your uploads in the configured channels
-scorch --workspace work files --orphaned --older-than 90d   # uploads no message you can see links
-scorch --workspace work reactions --older-than 30d       # your emoji reactions
+scorch --workspace work files delete --older-than 90d --preview
 ```
 
-Each of these previews first and changes things only with `--delete` (files) or `--remove` (reactions) plus typing `DELETE`.
+Uploads no message you can see links:
+
+```sh
+scorch --workspace work files delete --orphaned only --older-than 90d --preview
+```
+
+Your emoji reactions:
+
+```sh
+scorch --workspace work reactions remove --older-than 30d --preview
+```
+
+Each of these only previews. Without `--preview`, each makes its change after you type its subcommand's name: `DELETE` for files, `REMOVE` for reactions.

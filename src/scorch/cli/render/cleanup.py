@@ -1,5 +1,6 @@
 """A cleanup command's final output: the plan of a preview, or a run's result."""
 
+import shlex
 from collections import Counter
 from collections.abc import Sequence
 
@@ -10,6 +11,7 @@ from rich.text import Text
 
 from scorch.cleanup import CleanupResult
 from scorch.cleanup.models import AnyFailure
+from scorch.cli.console import escape_controls
 from scorch.cli.render.items import FailureRow, failure_row
 from scorch.cli.render.plan import render_plan
 from scorch.cli.render.widgets import outcome_text, print_table
@@ -139,6 +141,22 @@ def _duration(report: CleanupReport, console: Console) -> None:
                 style=palette().muted,
             )
         )
+
+
+def render_change_command(
+    report: CleanupReport, command: Sequence[str], console: Console
+) -> None:
+    """After a preview with something to change, the command that changes it."""
+    if report.mode != "preview" or not report.eligible or report.error is not None:
+        return
+    console.print(
+        Text("To make this change, run it without --preview:", style=palette().muted)
+    )
+    # On a line of its own and never wrapped, so it can be copied whole.
+    console.print(
+        Text(escape_controls(shlex.join(command)), style=palette().emphasis),
+        soft_wrap=True,
+    )
 
 
 def _heading(report: CleanupReport, result: CleanupResult) -> Text:

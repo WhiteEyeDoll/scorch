@@ -37,7 +37,9 @@ def test_search_retries_are_shown_on_stderr_in_human_mode_only(
 ):
     command.stock_keys(provider, "K1")
     provider.notes["C1"] = ["search_retry", "search_retry"]
-    result = workspace_cli.run(command.name, output_format=output_format)
+    result = workspace_cli.run(
+        command.name, command.change, "--preview", output_format=output_format
+    )
     assert result.exit_code == 0, result.output
     if output_format == "table":
         assert result.stderr.count("Retrying…") == 2
@@ -76,7 +78,7 @@ def unsafe_notes(isolated_registry: None) -> Served:
 def test_retry_status_escapes_control_characters_from_the_provider(
     workspace_cli, unsafe_notes
 ):
-    result = workspace_cli.run("messages")
+    result = workspace_cli.run("messages", "delete", "--preview")
     assert result.exit_code == 0, result.output
     assert "\x1b[2J" not in result.stderr
     assert "Retrying…" in result.stderr

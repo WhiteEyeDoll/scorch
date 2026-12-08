@@ -10,6 +10,7 @@ from rich.text import Text
 from scorch.cli import console as consoles
 from scorch.cli._click import Context, HelpFormatter
 from scorch.cli.invocation import CliOptions, ScorchCommand, ScorchGroup
+from scorch.cli.subjects import subject_named
 from scorch.cli.theme import palette
 from scorch.models import Record
 from scorch.providers.models import ProviderName, SubjectName
@@ -17,10 +18,10 @@ from scorch.providers.registry import provider_names, registration_of
 from scorch.providers.selector_help import SelectorExample, SelectorHelp
 from scorch.values import Choice
 
-# The commands whose preview an example can show; config's help shows the
-# messages preview, the command its channels are usually set up for.
+# The commands whose preview an example can show; config's help shows a
+# preview of messages, the command its channels are usually set up for.
 # Each cleanup command is named after its subject.
-_PREVIEW_COMMANDS = Choice[SubjectName](SubjectName)
+_SUBJECTS = Choice[SubjectName](SubjectName)
 
 # The same for every provider, so the CLI states it rather than each
 # provider's help: the engine subtracts exclusions, and the CLI keeps saved
@@ -33,11 +34,14 @@ _EXCLUSIONS = (
 
 
 def _example_command(
-    provider: ProviderName, command: str, example: SelectorExample
+    provider: ProviderName, subject: SubjectName, example: SelectorExample
 ) -> str:
     # Values stay attached to their option, even if a provider's opaque ID starts
     # with '--'. Examples can describe selectors, never enable an execution mode.
-    arguments = ["scorch", "--provider", provider, "--workspace", "work", command]
+    arguments = [
+        *("scorch", "--provider", provider, "--workspace", "work"),
+        *(subject, subject_named(subject).change),
+    ]
     command = shlex.join(arguments)
     for option, references in (
         ("--include", example.include),
@@ -45,8 +49,9 @@ def _example_command(
     ):
         for reference in references:
             command += f" {option}={shlex.quote(reference)}"
-    # Every run names its dates; an example shows the cautious choice.
-    return f"{command} --older-than 30d"
+    # Every run names its dates; an example shows the cautious choice, and
+    # only previews.
+    return f"{command} --older-than 30d --preview"
 
 
 def render_selector_help(
@@ -54,11 +59,11 @@ def render_selector_help(
     details: SelectorHelp,
     *,
     console: Console,
-    command: str = "messages",
+    subject: SubjectName = "messages",
 ) -> None:
     """Render static guidance without resolving channels or checking credentials.
 
-    Example commands preview ``command``.
+    Example commands preview ``subject``.
     """
     targets = Table.grid(padding=(0, 2), expand=True)
     targets.add_column(style=palette().label, no_wrap=True)
@@ -108,7 +113,7 @@ def render_selector_help(
                 examples.add_row(Text(""))
             examples.add_row(Text(example.description, style=palette().label))
             examples.add_row(
-                Text(_example_command(provider, command, example), style=palette().body)
+                Text(_example_command(provider, subject, example), style=palette().body)
             )
         examples.add_row(
             Text("Replace work with your workspace alias.", style=palette().muted)
@@ -174,14 +179,15 @@ def _append_selector_help(
     # Typer can render Rich help directly or use Click's formatter. Appending
     # captured output to the formatter preserves ordering for either mode.
     # The command as typed after the program's name, such as "config add".
-    command = " ".join(ctx.command_path.split()[1:]) or "messages"
+    command = ctx.command_path.split()[1:]
+    subject = _SUBJECTS.find(command[0]) if command else None
     with consoles.console.capture() as captured:
         if details is not None and provider is not None:
             render_selector_help(
                 provider,
                 details,
                 console=consoles.console,
-                command=_PREVIEW_COMMANDS.find(command) or "messages",
+                subject=subject or "messages",
             )
         elif provider is not None:
             consoles.console.print(
@@ -191,7 +197,9 @@ def _append_selector_help(
                 )
             )
         else:
-            consoles.console.print(Text(_provider_hint(command), style=palette().muted))
+            consoles.console.print(
+                Text(_provider_hint(" ".join(command)), style=palette().muted)
+            )
     formatter.write_paragraph()
     formatter.write(captured.get())
 

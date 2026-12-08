@@ -41,7 +41,9 @@ def test_pinned_ids_go_to_the_provider_and_references_to_the_report(
     command.stock_keys(provider, "K1", "K2")
     merge_workspace_settings(include=["old-general", "project-*"], exclude=["safe"])
     write_pins({"old-general": "C1"}, {"safe": "C9"})
-    result = workspace_cli.run(command.name, output_format="json")
+    result = workspace_cli.run(
+        command.name, command.change, "--preview", output_format="json"
+    )
     assert result.exit_code == 0, result.output
     data = json_output(result)
     assert provider.resolutions == [
@@ -53,7 +55,7 @@ def test_pinned_ids_go_to_the_provider_and_references_to_the_report(
     # The saved reference no longer names the channel: it stays in scope by ID
     # and the report asks for the reference to be corrected.
     assert data["renamed"] == [{"list": "include", "id": "C1"}]
-    table = workspace_cli.run(command.name)
+    table = workspace_cli.run(command.name, command.change, "--preview")
     assert "Pinned channel old-general is now named general" in " ".join(
         table.stdout.split()
     )
@@ -65,7 +67,7 @@ def test_without_a_pins_file_references_are_sent_as_written(
 ):
     merge_workspace_settings(include=["general"], exclude=["protected"])
     assert not PINS_PATH.exists()
-    result = workspace_cli.run("messages", output_format="json")
+    result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
     assert result.exit_code == 0, result.output
     assert provider.resolutions == [
         Resolution(include=("general",), exclude=("protected",))
@@ -79,7 +81,7 @@ def test_without_a_pins_file_references_are_sent_as_written(
 def test_a_renamed_pin_asks_for_a_correction_in_a_table(workspace_cli, served):
     merge_workspace_settings(include=["old-general"])
     write_pins({"old-general": "C1"})
-    result = workspace_cli.run("messages", terminal_width=120)
+    result = workspace_cli.run("messages", "delete", "--preview", terminal_width=120)
     assert result.exit_code == 0, result.output
     assert "general (pinned as old-general)" in result.stdout
     assert (
@@ -95,10 +97,10 @@ def test_a_reference_that_still_names_its_channel_needs_nothing(
 ):
     merge_workspace_settings(include=[reference])
     write_pins({reference: "C1"})
-    result = workspace_cli.run("messages", output_format="json")
+    result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
     assert result.exit_code == 0, result.output
     assert "renamed" not in json_output(result)
-    result = workspace_cli.run("messages", terminal_width=120)
+    result = workspace_cli.run("messages", "delete", "--preview", terminal_width=120)
     assert result.exit_code == 0, result.output
     assert "pinned as" not in result.stdout
     assert "is now named" not in result.stdout
@@ -112,6 +114,8 @@ def test_an_include_override_is_sent_as_typed_but_pinned_exclusions_stay(
     write_pins({"old-general": "C1"}, {"safe": "C9"})
     result = workspace_cli.run(
         command.name,
+        command.change,
+        "--preview",
         "--include",
         "general",
         "--include",
@@ -130,7 +134,7 @@ def test_pinned_references_show_in_the_plan_after_the_selectors(workspace_cli, s
         include=["old-general", "set:public_channels", "proj*"], exclude=["safe"]
     )
     write_pins({"old-general": "C1"}, {"safe": "C9"})
-    result = workspace_cli.run("messages", terminal_width=120)
+    result = workspace_cli.run("messages", "delete", "--preview", terminal_width=120)
     assert result.exit_code == 0, result.output
     plan = unwrapped(result.stdout)
     # Selectors first, then pinned channels as reference · ID.
@@ -180,7 +184,7 @@ def test_stale_pins_stop_the_run(
     merge_workspace_settings(**configured)
     write_pins(**pins)
     result = workspace_cli.run(
-        command.name, command.change_flag, "--no-confirm", output_format="json"
+        command.name, command.change, "--no-confirm", output_format="json"
     )
     assert result.exit_code == 2, result.output
     error = json_output(result)["error"]
@@ -195,10 +199,10 @@ def test_stale_pins_stop_the_run(
 @can_pin
 def test_a_run_without_pins_says_so_when_the_provider_can_pin(workspace_cli, served):
     merge_workspace_settings(include=["general"], exclude=["protected"])
-    result = workspace_cli.run("messages", output_format="json")
+    result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
     assert result.exit_code == 0, result.output
     assert json_output(result)["unpinned"] is True
-    result = workspace_cli.run("messages", terminal_width=120)
+    result = workspace_cli.run("messages", "delete", "--preview", terminal_width=120)
     assert result.exit_code == 0, result.output
     assert "No pins are saved for this workspace" in " ".join(result.stdout.split())
     assert_private(result)
@@ -213,7 +217,7 @@ def test_runs_go_on_after_config_removes_a_pinned_entry(
         "config", "remove", "exclude", "C9", output_format="json"
     )
     assert configured.exit_code == 0, configured.output
-    result = workspace_cli.run("messages", output_format="json")
+    result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
     assert result.exit_code == 0, result.output
     assert provider.resolutions == [
         Resolution(include=("C1", "C0123456789"), exclude=())
@@ -221,7 +225,9 @@ def test_runs_go_on_after_config_removes_a_pinned_entry(
 
 
 def _plan_notes(workspace_cli, *args: str) -> str:
-    result = workspace_cli.run("messages", *args, terminal_width=200)
+    result = workspace_cli.run(
+        "messages", "delete", "--preview", *args, terminal_width=200
+    )
     assert result.exit_code == 0, result.output
     return " ".join(result.stdout.split())
 
@@ -237,7 +243,7 @@ def test_a_name_saved_after_pin_is_named_as_looked_up_by_name(
     (include if added_to == "include" else exclude).append("random")
     merge_workspace_settings(include=include, exclude=exclude)
     write_pins({"general": "C1"}, {"safe": "C9"}, dynamic={"include": ["project-*"]})
-    result = workspace_cli.run("messages", output_format="json")
+    result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
     assert result.exit_code == 0, result.output
     # JSON says so, without the selectors as typed.
     assert json_output(result)["unpinned"] is True
@@ -251,7 +257,9 @@ def test_a_name_saved_after_pin_is_named_as_looked_up_by_name(
 def test_an_include_override_is_named_as_looked_up_as_written(workspace_cli, served):
     merge_workspace_settings(include=["general"], exclude=["safe"])
     write_pins({"general": "C1"}, {"safe": "C9"}, dynamic={})
-    result = workspace_cli.run("messages", "--include", "general", output_format="json")
+    result = workspace_cli.run(
+        "messages", "delete", "--preview", "--include", "general", output_format="json"
+    )
     assert result.exit_code == 0, result.output
     assert json_output(result)["unpinned"] is True
     notes = _plan_notes(workspace_cli, "--include", "general")

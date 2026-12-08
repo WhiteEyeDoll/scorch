@@ -217,12 +217,33 @@ def test_no_colour_covers_eager_help_and_does_not_taint_the_next_invocation(
 @pytest.mark.parametrize(
     "args",
     [
-        ["--no-colour", "--timeout", PRIVATE_ARGUMENT, "messages"],
-        ["--timeout", PRIVATE_ARGUMENT, "--no-colour", "messages"],
+        [
+            "--no-colour",
+            "--timeout",
+            PRIVATE_ARGUMENT,
+            "messages",
+            "delete",
+            "--preview",
+        ],
+        [
+            "--timeout",
+            PRIVATE_ARGUMENT,
+            "--no-colour",
+            "messages",
+            "delete",
+            "--preview",
+        ],
         [f"--{PRIVATE_ARGUMENT}", "--no-colour"],
         ["--no-colour", PRIVATE_ARGUMENT],
-        ["--no-colour", "messages", "--before", PRIVATE_ARGUMENT],
-        ["--no-colour", "messages", f"--{PRIVATE_ARGUMENT}"],
+        [
+            "--no-colour",
+            "messages",
+            "delete",
+            "--preview",
+            "--before",
+            PRIVATE_ARGUMENT,
+        ],
+        ["--no-colour", "messages", "delete", "--preview", f"--{PRIVATE_ARGUMENT}"],
         ["--no-colour", "config", "set", "timeout", PRIVATE_ARGUMENT],
     ],
     ids=[
@@ -258,9 +279,9 @@ def test_no_colour_covers_sanitized_root_and_command_usage_errors(
 def test_no_colour_preserves_human_preview_and_restores_colours_for_the_next_run(
     colour_cli, preview_provider, forced_consoles
 ):
-    control = colour_cli.invoke(["messages"])
-    result = colour_cli.invoke(["--no-colour", "messages"])
-    following = colour_cli.invoke(["messages"])
+    control = colour_cli.invoke(["messages", "delete", "--preview"])
+    result = colour_cli.invoke(["--no-colour", "messages", "delete", "--preview"])
+    following = colour_cli.invoke(["messages", "delete", "--preview"])
     for invocation in (control, result, following):
         assert invocation.exit_code == 0, invocation.output
         shown = plain(invocation.stdout)
@@ -273,7 +294,10 @@ def test_no_colour_preserves_human_preview_and_restores_colours_for_the_next_run
         for invocation in (control, following):
             colourful = getattr(invocation, stream)
             assert colour_styles(colourful)
-            assert plain(colourful) == plain(suppressed)
+            # The change command after the preview repeats the arguments as
+            # typed, --no-colour included.
+            typed = plain(suppressed).replace(" --no-colour", "")
+            assert plain(colourful) == typed
     assert preview_provider.changes == []
     assert "NO_COLOR" not in os.environ
     assert all(console.no_color is False for console in forced_consoles)
@@ -281,8 +305,12 @@ def test_no_colour_preserves_human_preview_and_restores_colours_for_the_next_run
 
 def test_no_colour_does_not_change_the_json_preview(colour_cli, preview_provider):
 
-    control = colour_cli.invoke(["--output-format", "json", "messages"])
-    result = colour_cli.invoke(["--no-colour", "--output-format", "json", "messages"])
+    control = colour_cli.invoke(
+        ["--output-format", "json", "messages", "delete", "--preview"]
+    )
+    result = colour_cli.invoke(
+        ["--no-colour", "--output-format", "json", "messages", "delete", "--preview"]
+    )
     documents = [json_output(invocation) for invocation in (control, result)]
     assert control.exit_code == result.exit_code == 0, result.output
     assert documents[0]["mode"] == "preview"
@@ -295,7 +323,9 @@ def test_no_colour_does_not_change_the_json_preview(colour_cli, preview_provider
 
 
 @pytest.mark.parametrize("flags", [[], ["--no-colour"]], ids=["environment", "both"])
-@pytest.mark.parametrize("args", [["--help"], ["messages"]], ids=["help", "human"])
+@pytest.mark.parametrize(
+    "args", [["--help"], ["messages", "delete", "--preview"]], ids=["help", "human"]
+)
 def test_cli_retains_existing_external_no_color(
     *, colour_cli, preview_provider, forced_consoles, monkeypatch, flags, args
 ):
@@ -376,7 +406,9 @@ def test_no_color_wins_over_a_chosen_palette(colour_cli, monkeypatch):
 def test_help_never_reads_the_configured_palette(colour_cli):
     # An unreadable configuration cannot stop help, and its theme is not used.
     colour_cli.config_file.write_text("theme: light\nversion: 2\n")
-    result = colour_cli.invoke(["--provider", FAKE, "messages", "--help"])
+    result = colour_cli.invoke(
+        ["--provider", FAKE, "messages", "delete", "--preview", "--help"]
+    )
     assert result.exit_code == 0, result.output
     colours = {style.color for style in colour_styles(result.stdout)}
     assert Style.parse(LIGHT.border).color not in colours

@@ -1,7 +1,8 @@
 """Applying a plan: behaviour every cleanup command shares, checked once per command.
 
-Preview is the default: only the command's own action flag, followed by an
-exact DELETE or --no-confirm, changes anything, and nothing else ever does.
+A preview changes nothing: only the command's change subcommand, followed by
+its exact confirmation word or --no-confirm, changes anything, and nothing
+else ever does.
 The commands also share their run limits, reports of a stop or an interrupt,
 and how discovery and capability failures end a run. Subject-specific
 behaviour stays in test_files, test_reactions, and test_redaction.
@@ -68,11 +69,12 @@ def items(
 
 
 @every_command
-@pytest.mark.parametrize("flags", [[], ["--no-confirm"]])
-def test_without_the_action_flag_a_run_is_a_preview(
-    *, workspace_cli, provider, items, command: CommandSubject, flags: list[str]
+def test_a_preview_changes_nothing(
+    *, workspace_cli, provider, items, command: CommandSubject
 ):
-    result = workspace_cli.run(command.name, *flags, output_format="json")
+    result = workspace_cli.run(
+        command.name, command.change, "--preview", output_format="json"
+    )
     assert result.exit_code == 0, result.output
     data = json_output(result)
     assert data["mode"] == "preview"
@@ -83,8 +85,10 @@ def test_without_the_action_flag_a_run_is_a_preview(
 
 
 @every_command
-@pytest.mark.parametrize("answer", ["", "yes\n", "delete\n", "NO\n", " DELETE\n"])
-def test_only_an_exact_delete_confirms(
+@pytest.mark.parametrize(
+    "answer", ["", "yes\n", "{lower}\n", "NO\n", " {word}\n", "CONFIRM\n"]
+)
+def test_only_the_exact_word_confirms(
     *,
     workspace_cli,
     terminal: Terminal,
@@ -95,11 +99,12 @@ def test_only_an_exact_delete_confirms(
     answer: str,
 ):
     terminal.stdin = True
+    typed = answer.format(word=command.confirm, lower=command.confirm.lower())
     result = workspace_cli.run(
-        command.name, "--after", "2023-01-01", command.change_flag, input=answer
+        command.name, command.change, "--after", "2023-01-01", input=typed
     )
     assert result.exit_code == 1, result.output
-    assert "Type DELETE" in result.stderr
+    assert f"Type {command.confirm}" in result.stderr
     # The plan shown for consent states the exact date limit.
     assert "From 2023-01-02 00:00 UTC" in result.stderr
     assert _cancelled(command) in result.stderr
@@ -112,7 +117,7 @@ def test_only_an_exact_delete_confirms(
 CHANGES = [
     *(pytest.param(command, id=command.name) for command in COMMANDS),
     pytest.param(
-        COMMANDS[0].model_copy(update={"change_flag": "--redact"}), id="messages-redact"
+        COMMANDS[0].model_copy(update={"change": "redact"}), id="messages-redact"
     ),
 ]
 
@@ -135,13 +140,16 @@ def test_a_change_that_cannot_be_confirmed_needs_no_confirm_before_sign_in(
     # JSON mode never prompts, and a prompt needs a terminal on standard input.
     terminal.stdin = tty
     result = workspace_cli.run(
-        command.name, command.change_flag, output_format=output_format, input="DELETE\n"
+        command.name,
+        command.change,
+        output_format=output_format,
+        input=f"{command.confirm}\n",
     )
     assert result.exit_code == 2, result.output
-    # The refusal names the subject and the flags that make the change.
-    naming = (subject_named(command.name).label, command.change_flag, "--no-confirm")
+    # The refusal names the subject and the option that skips the prompt.
+    naming = (subject_named(command.name).label, "--no-confirm")
     assert_error(result, output_format, code="confirmation_required", naming=naming)
-    assert "Type DELETE" not in result.output
+    assert f"Type {command.confirm}" not in result.output
     assert served.calls == []
     assert served.opened == 0
     assert provider.log == []
@@ -154,11 +162,11 @@ def test_an_exact_delete_in_a_terminal_changes_the_whole_plan(
 ):
     terminal.stdin = terminal.stdout = True
     result = workspace_cli.run(
-        command.name, command.change_flag, output_format="auto", input="DELETE\n"
+        command.name, command.change, output_format="auto", input=f"{command.confirm}\n"
     )
     assert result.exit_code == 0, result.output
     # The plan and the prompt go to stderr; the result alone to stdout.
-    plan = result.stderr.split("Type DELETE", 1)[0]
+    plan = result.stderr.split(f"Type {command.confirm}", 1)[0]
     assert f"{LABELLED_ME.workspace} · {LABELLED_ME.workspace_id}" in plan
     assert f"{LABELLED_ME.user} · {LABELLED_ME.user_id}" in plan
     assert f"{FAKE}/work" in plan
@@ -175,7 +183,9 @@ def test_table_preview_lists_items_only_with_verbose(
     *, workspace_cli, provider, items, command: CommandSubject, verbose: bool
 ):
     flags = ["--verbose"] if verbose else []
-    result = workspace_cli.run(command.name, *flags, terminal_width=140)
+    result = workspace_cli.run(
+        command.name, command.change, "--preview", *flags, terminal_width=140
+    )
     assert result.exit_code == 0, result.output
     subject = subject_named(command.name)
     assert f"2 eligible {command.name}" in result.stdout
@@ -199,7 +209,9 @@ def test_json_lists_items_but_never_their_private_details(
     *, workspace_cli, items, command: CommandSubject, verbose: bool
 ):
     flags = ["--verbose"] if verbose else []
-    result = workspace_cli.run(command.name, *flags, output_format="json")
+    result = workspace_cli.run(
+        command.name, command.change, "--preview", *flags, output_format="json"
+    )
     assert result.exit_code == 0, result.output
     data = json_output(result)
     field, private = PRIVATE[command.name]
@@ -238,7 +250,7 @@ def test_the_cap_refuses_a_larger_plan_before_any_prompt_or_change(
     naming = (f"2 eligible {command.name}", f"{command.cap_flag} 1")
     assert_error(result, output_format, code="plan_too_large", naming=naming)
     if output_format != "json":
-        assert "Type DELETE" not in result.output
+        assert f"Type {command.confirm}" not in result.output
     assert_private(result)
 
 
@@ -247,7 +259,7 @@ def test_a_cap_at_or_above_the_plan_applies_and_previews_report_it(
     workspace_cli, provider, items, command: CommandSubject
 ):
     preview = workspace_cli.run(
-        command.name, command.cap_flag, "1", output_format="json"
+        *command.line(command.cap_flag, "1"), output_format="json"
     )
     assert preview.exit_code == 0, preview.output
     payload = json_output(preview)
@@ -258,6 +270,7 @@ def test_a_cap_at_or_above_the_plan_applies_and_previews_report_it(
         workspace_cli, command, command.cap_flag, "2", output_format="json"
     )
     assert applied.exit_code == 0, applied.output
+    assert json_output(applied)["cap"] == 2
     assert json_output(applied)["result"]["deleted"] == 2
     assert changed(provider) == _keys(command, items)
 
@@ -274,7 +287,7 @@ def test_an_invalid_cap_is_a_specific_usage_error(
     value: str,
 ):
     result = workspace_cli.run(
-        command.name, command.cap_flag, value, output_format="json"
+        command.name, command.change, command.cap_flag, value, output_format="json"
     )
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"] == {
@@ -540,17 +553,17 @@ def test_ctrl_c_at_the_prompt_cancels_at_once(
 
     def blocking_answer(label: str, **options: object) -> str:
         # The default handler raises here, in the prompt; the runner's handler
-        # would return and let this answer DELETE.
+        # would return and let this answer confirm.
         try:
             signal.raise_signal(signal.SIGINT)
         except KeyboardInterrupt:
             interrupted.append(label)
             raise typer.Abort from None
-        return "DELETE"
+        return command.confirm
 
     monkeypatch.setattr("scorch.cli.console.read_answer", blocking_answer)
     terminal.stdin = True
-    result = workspace_cli.run(command.name, command.change_flag)
+    result = workspace_cli.run(command.name, command.change)
     assert len(interrupted) == 1
     assert result.exit_code == 1, result.output
     assert result.stderr.count("Cancelled") == 1
@@ -644,7 +657,9 @@ def test_the_confirmed_plan_is_applied_without_discovering_again(
 
     provider.replies[command.change_of(items[0])] = history_grows
     terminal.stdin = True
-    result = workspace_cli.run(command.name, command.change_flag, input="DELETE\n")
+    result = workspace_cli.run(
+        command.name, command.change, input=f"{command.confirm}\n"
+    )
     assert result.exit_code == 0, result.output
     assert changed(provider) == _keys(command, items)
     assert len(provider.resolutions) == 1

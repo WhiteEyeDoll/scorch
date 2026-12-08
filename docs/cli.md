@@ -7,14 +7,14 @@ Every command, option, and report field. For a guided start read the [README](..
 ## Command layout
 
 ```text
-scorch [ROOT OPTIONS] COMMAND [COMMAND OPTIONS]
+scorch [ROOT OPTIONS] COMMAND [SUBCOMMAND] [COMMAND OPTIONS]
 ```
 
-Root options select the configuration, workspace, and output style and go before the command. `-h` or `--help` after any command shows its options. From a source checkout, prefix commands with `uv run`; `python -m scorch` also works.
+Root options select the configuration, workspace, and output style and go before the command. `-h` or `--help` after any command or subcommand shows its options. From a source checkout, prefix commands with `uv run`; `python -m scorch` also works.
 
 ```sh
-scorch --workspace work --output-format json messages --older-than 30d
-scorch --provider slack messages --help
+scorch --workspace work --output-format json messages delete --older-than 30d --preview
+scorch --provider slack messages delete --help
 ```
 
 ### Root options
@@ -54,7 +54,7 @@ Some options can also be set with a variable, which is convenient for [scheduled
 
 Variables combine with flags as the flags would: `SCORCH_OLDER_THAN` together with `--before` is refused, for example. An invalid value is refused like an invalid flag, naming the variable it came from but without repeating the value, as in `--timeout from SCORCH_TIMEOUT must be a finite positive number.` A variable that is set but empty, as `SCORCH_OLDER_THAN="$RETENTION"` leaves it when `RETENTION` is unset, is refused for every command instead of read as unset, so a timer never runs without the limit it was given; unset a variable you do not want. `--help` and `--version` on `scorch` itself still answer. `NO_COLOR` keeps its usual meaning: empty counts as unset.
 
-Nothing that changes data has a variable. `--delete`, `--redact`, `--redact-on-failure`, `--delete-on-failure`, `--remove`, and `--no-confirm` only work on the command line, so a variable left in an environment can never turn a preview into a change. `--include`, `--exclude`, `--orphaned`, `--with-orphaned`, and `--scan` have no variable either: what a run covers lives in `config.yaml`. Nor does `--all-dates`: a run whose limit variable is missing is refused instead of covering every date. Credentials are never read from the environment.
+Nothing that changes data has a variable. A change is a subcommand, such as `messages delete`, and the subcommand, `--preview`, `--redact-on-failure`, `--delete-on-failure`, and `--no-confirm` only work on the command line, so a variable left in an environment can never turn a preview into a change. `--include`, `--exclude`, `--orphaned`, `--everywhere`, and `--scan` have no variable either: what a run covers lives in `config.yaml`. Nor does `--all-dates`: a run whose limit variable is missing is refused instead of covering every date. Credentials are never read from the environment.
 
 ### Commands
 
@@ -65,16 +65,18 @@ Nothing that changes data has a variable. `--delete`, `--redact`, `--redact-on-f
 | `config`       | Saves a workspace's channels, exclusions, and credential store, and the timeout every workspace shares; works offline | `config.yaml`; `pins.yaml` when it removes pinned entries; `credentials.yaml` and the keychain with `set credential-store` |
 | `config get`, `config show`, `config list` | Print one setting, show one workspace's saved settings, or list the saved workspaces | Nothing                                              |
 | `pin`          | Records the channel ID behind each saved name                                     | `pins.yaml`, after confirmation                      |
-| `messages`     | Previews your messages; deletes with `--delete`, edits with `--redact`            | Messages, after `DELETE` or `--no-confirm`                  |
-| `files`        | Previews your uploads; deletes with `--delete`                                    | Files, after `DELETE` or `--no-confirm`                     |
-| `reactions`    | Previews your emoji reactions; removes with `--remove`                            | Reactions, after `DELETE` or `--no-confirm`                 |
+| `messages delete`, `messages redact` | Deletes your messages, or replaces their text with a marker | Messages, after `DELETE` or `REDACT`, or `--no-confirm`     |
+| `files delete` | Deletes your uploads, or takes them out of the chosen channels                    | Files, after `DELETE` or `--no-confirm`                     |
+| `reactions remove` | Removes your emoji reactions                                                  | Reactions, after `REMOVE` or `--no-confirm`                 |
+
+With `--preview`, each cleanup subcommand only shows its plan and changes nothing. `messages`, `files`, and `reactions` on their own show their help, as `--help` does, with exit status `0`; so does `scorch` with no arguments.
 
 ### Provider-specific selector help
 
-`messages --help`, `files --help`, `reactions --help`, and `config --help` (and `config add --help`) describe the options generically; a channel option takes a `REFERENCE` in the provider's syntax. Put `--provider NAME` in front to append that provider's channel syntax, its limits, how exclusions combine, and example commands; for Slack:
+The help of `messages`, `files`, `reactions`, and `config`, and of their subcommands, such as `messages delete --help` and `config add --help`, describes the options generically; a channel option takes a `REFERENCE` in the provider's syntax. Put `--provider NAME` in front to append that provider's channel syntax, its limits, how exclusions combine, and example commands; for Slack:
 
 ```sh
-scorch --provider slack messages --help
+scorch --provider slack messages delete --help
 ```
 
 Help is offline. It never reads the configuration or credentials, never infers the provider from `--workspace`, and stays human-readable even with `--output-format json`. An unknown provider fails with `Unknown provider.` and exit status `2`. The examples it prints are read-only previews with the placeholder alias `work`; running one still needs a configured, signed-in workspace.
@@ -143,7 +145,23 @@ While the lookup runs, a progress line shows how far it has come and any rate-li
 
 `pin` stops without writing when a pinned ID now belongs to a different channel, or when the saved lists changed while it was looking them up, for example because another command saved an exclusion; run it again in that case. In JSON output mode, the default without a terminal, it reports `"status": "previewed"` and writes nothing unless `--no-confirm` is given. With `--output-format table` but no terminal, it fails with `confirmation_required` before signing in unless `--no-confirm` is given.
 
+## Cleanup commands
+
+Each cleanup command has subcommands that change what their plan holds: `messages delete` and `messages redact`, `files delete`, and `reactions remove`. Each shows the plan and asks you to type its name in capitals first, such as `DELETE` ([confirmation](#preview-and-confirmation)). With `--preview`, it shows the same plan and changes nothing, so the preview of a command is that command with `--preview` added, fallback flags included. The command on its own shows its help.
+
+```sh
+scorch messages delete --older-than 30d --preview
+```
+
+```sh
+scorch messages delete --older-than 30d
+```
+
+`--preview` cannot be combined with `--no-confirm`. A preview records a cap in its report but is not stopped by it. A table preview with something to change ends with the command that makes the change, which is the command line as you typed it without `--preview`, on a line of its own so it can be copied whole. Each subcommand checks its options before Scorch signs in, and an option of another subcommand, such as `--delete-on-failure` on `messages delete`, is a usage error.
+
 ## messages
+
+`messages delete` and `messages redact` take these options; one that only one of them takes says which.
 
 | Option                  | Default           | Effect                                                                                         |
 | ----------------------- | ----------------- | ---------------------------------------------------------------------------------------------- |
@@ -153,41 +171,43 @@ While the lookup runs, a progress line shows how far it has come and any rate-li
 | `--after DATE\|TIME`    | No lower limit    | Only messages from after this UTC date or this time; the date or time itself is excluded       |
 | `--older-than DURATION` | No upper limit    | Only messages older than `24h`, `30d`, `4w`, `6m`, `1y`, and so on; cannot be combined with `--before` |
 | `--all-dates`           | Off               | Messages of every date; a run needs this or at least one of the three limits ([dates](#dates)) |
-| `--delete`              | Off               | Delete the messages after confirmation                                                         |
-| `--redact`              | Off               | Replace the messages' text with a marker after confirmation, instead of deleting them          |
-| `--redact-on-failure`   | Off               | With `--delete`: redact a message whose deletion the service refuses                           |
-| `--delete-on-failure`   | Off               | With `--redact`: permanently delete a message the service refuses to edit                      |
-| `--max-messages COUNT`      | No cap            | With `--delete` or `--redact`, change nothing if more than `COUNT` messages qualify (`plan_too_large`); a preview only records the cap |
-| `--no-confirm`                 | Off               | Skip the `DELETE` confirmation                                                                 |
+| `--redact-on-failure`   | Off               | `delete` only: redact a message whose deletion the service refuses                             |
+| `--delete-on-failure`   | Off               | `redact` only: permanently delete a message the service refuses to edit                        |
+| `--preview`             | Off               | Show the plan and change nothing; cannot be combined with `--no-confirm`                       |
+| `--max-messages COUNT`  | No cap            | Change nothing if more than `COUNT` messages qualify (`plan_too_large`); a preview only records the cap |
+| `--no-confirm`          | Off               | Skip the typed confirmation                                                                   |
 | `--verbose`, `-v`       | Off               | Show the messages' text in the plan and while working                                          |
 
-Without `--delete` or `--redact`, `messages` only previews. `--delete` and `--redact` cannot be combined, neither can `--redact` and `--redact-on-failure`, and `--delete-on-failure` goes only with `--redact`. `--no-confirm`, `--redact-on-failure`, and `--delete-on-failure` never start a change on their own. `--after` works with `--before` or `--older-than` but must be the earlier limit. All of these are checked before Scorch signs in.
+`--after` works with `--before` or `--older-than` but must be the earlier limit.
 
 A message qualifies when you wrote it, it is in one of the selected channels, it falls inside the date limits, and the service reports it as an ordinary message. Thread replies qualify like any other message. System notices such as "joined the channel", messages posted by bots or apps, and hidden records do not qualify; the plan counts them as `ineligible`.
 
 ## files
 
+`files delete` takes these options.
+
 | Option                                | Default           | Effect                                                                                     |
 | ------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------ |
 | `--include REFERENCE`                       | Saved `include`   | Look in these instead, for this run; saved exclusions still apply                         |
 | `--exclude REFERENCE`               | Saved exclusions | Protect these channels too, for this run                                                   |
-| `--orphaned`                          | Off               | Select your uploads with no share you can see, instead of files in the channels   |
-| `--with-orphaned`                     | Off               | Also select your uploads with no share you can see, besides files in the channels |
+| `--orphaned only\|also`              | Off               | Your uploads with no share you can see: `only` those, instead of files in the channels, or `also` those, besides them |
 | `--before`, `--after`, `--older-than` | No limits         | Date limits on the upload time, as for `messages`                                          |
 | `--all-dates`                         | Off               | Files of every date; a run needs this or a date limit                                      |
-| `--delete`                            | Off               | Delete the files after confirmation                                                        |
 | `--everywhere`                        | Off               | Delete a file also shared in channels you did not choose everywhere it is shared, unless an excluded channel holds it, instead of only taking it out of the chosen channels |
-| `--max-files COUNT`                       | No cap            | With `--delete`, change nothing if more than `COUNT` files qualify (`plan_too_large`)          |
-| `--no-confirm`                               | Off               | Skip the `DELETE` confirmation                                                             |
+| `--preview`                           | Off               | Show the plan and change nothing; cannot be combined with `--no-confirm`                   |
+| `--max-files COUNT`                       | No cap            | Change nothing if more than `COUNT` files qualify (`plan_too_large`); a preview only records the cap |
+| `--no-confirm`                               | Off               | Skip the typed confirmation                                                               |
 | `--verbose`, `-v`                     | Off               | Show file names and titles in the plan and while working                                   |
 
-Deleting a file removes it from every conversation it is shared in. `files` therefore deletes a file only when every share the service reports is inside the selected channels. A file also shared elsewhere is instead taken out of the selected channels and kept wherever else it is shared: each message of yours that shares it there is edited to drop it, keeping its text, and a message that holds nothing but the file is deleted. Each such share is an item of its own in the plan (`shares_to_remove`) and in the result (`removed`, shown as "Taken out of channels"). A share held by someone else's message cannot be taken out; the plan notes the files that stay in a chosen channel that way (`held_by_others`). A service that cannot take a file out of one conversation skips such a file and counts it as `shared_elsewhere`. With `--everywhere`, a file also shared elsewhere is deleted whole instead, unless an excluded channel holds it: your exclusions keep protecting their channels, so such a file is still only taken out of the chosen ones. The plan counts the files deleted beyond the chosen channels (`shared_beyond`), and the `DELETE` prompt repeats both counts. Right before deleting each file, or taking it out, Scorch reads it again; a file shared somewhere new since the preview is not deleted and is reported as failed with `file_changed`. A service may not report every share: Slack, for one, reports shares in private conversations only where you are a member ([files in Slack](providers/slack/cleanup.md#files)). A share it does not report is simply missing, with nothing to say that it is: a file shared only there looks orphaned, and a file shared there and in your channels looks shared only in your channels. Deleting such a file removes it from that conversation too, for everyone still in it. Scorch cannot detect this, so the provider declares it as a limitation: every file plan and report with something to delete says so (in JSON, in `limitations`), and the `DELETE` prompt repeats it. If files you want to keep may be shared in private conversations you are not a member of, protect them by date limits or review the plan with `--verbose`.
+Deleting a file removes it from every conversation it is shared in. `files delete` therefore deletes a file only when every share the service reports is inside the selected channels. A file also shared elsewhere is instead taken out of the selected channels and kept wherever else it is shared: each message of yours that shares it there is edited to drop it, keeping its text, and a message that holds nothing but the file is deleted. Each such share is an item of its own in the plan (`shares_to_remove`) and in the result (`removed`, shown as "Taken out of channels"). A share held by someone else's message cannot be taken out; the plan notes the files that stay in a chosen channel that way (`held_by_others`). A service that cannot take a file out of one conversation skips such a file and counts it as `shared_elsewhere`. With `--everywhere`, a file also shared elsewhere is deleted whole instead, unless an excluded channel holds it: your exclusions keep protecting their channels, so such a file is still only taken out of the chosen ones. The plan counts the files deleted beyond the chosen channels (`shared_beyond`), and the `DELETE` prompt repeats both counts. Right before deleting each file, or taking it out, Scorch reads it again; a file shared somewhere new since the preview is not deleted and is reported as failed with `file_changed`. A service may not report every share: Slack, for one, reports shares in private conversations only where you are a member ([files in Slack](providers/slack/cleanup.md#files)). A share it does not report is simply missing, with nothing to say that it is: a file shared only there looks orphaned, and a file shared there and in your channels looks shared only in your channels. Deleting such a file removes it from that conversation too, for everyone still in it. Scorch cannot detect this, so the provider declares it as a limitation: every file plan and report with something to delete says so (in JSON, in `limitations`), and the `DELETE` prompt repeats it. If files you want to keep may be shared in private conversations you are not a member of, protect them by date limits or review the plan with `--verbose`.
 
 A service may instead report that a file has shares without saying where, as Zulip does for links in messages you cannot see. Your files are yours to delete, so such a file is not skipped: the plan counts the files that have such hidden shares, says deleting them removes them there too, and the `DELETE` prompt repeats it. With `--verbose`, each file's channels end with how many shares are where you cannot see. A file with more hidden shares right before deletion than the preview showed is not deleted and is reported as failed with `file_changed`.
 
-`--orphaned` finds your uploads that the service reports no share you can see for: those whose messages are gone, and those never shared at all, which a service may list the same way (Slack does). A service that counts shares it does not place, as Zulip does for links in messages you cannot see, lists such an upload here too: it is yours to delete, and the plan counts its hidden shares and warns about them. Review the preview before deleting. It needs no channels and cannot be combined with `--include` or `--exclude`. `--with-orphaned` adds those uploads to a channel run instead: the channels' files under the usual rule, plus your files shared nowhere, from the whole workspace, since they belong to no channel. It needs the channels as any `files` run does, cannot be combined with `--orphaned`, and the Scope row counts both parts, such as `17 eligible files · 12 in 3 channels · 5 orphaned`. A date limit narrows the orphaned part too. Placeholders for deleted files, links to files hosted elsewhere, and files whose complete share list the service does not return are counted as `ineligible`.
+`--orphaned only` finds your uploads that the service reports no share you can see for: those whose messages are gone, and those never shared at all, which a service may list the same way (Slack does). A service that counts shares it does not place, as Zulip does for links in messages you cannot see, lists such an upload here too: it is yours to delete, and the plan counts its hidden shares and warns about them. Review the preview before deleting. It needs no channels and cannot be combined with `--include`, `--exclude`, or `--everywhere`. `--orphaned also` adds those uploads to a channel run instead: the channels' files under the usual rule, plus your files shared nowhere, from the whole workspace, since they belong to no channel. It needs the channels as any `files` run does, and the Scope row counts both parts, such as `17 eligible files · 12 in 3 channels · 5 orphaned`. A date limit narrows the orphaned part too. Placeholders for deleted files, links to files hosted elsewhere, and files whose complete share list the service does not return are counted as `ineligible`.
 
 ## reactions
+
+`reactions remove` takes these options.
 
 | Option                                | Default           | Effect                                                                                    |
 | ------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------- |
@@ -196,9 +216,9 @@ A service may instead report that a file has shares without saying where, as Zul
 | `--scan`                              | Off               | Read the channels' history within the date limits instead of the service's reaction index |
 | `--before`, `--after`, `--older-than` | No limits         | Date limits on the time of the message you reacted to                                     |
 | `--all-dates`                         | Off               | Reactions on messages of every date; a run needs this or a date limit                     |
-| `--remove`                            | Off               | Remove the reactions after confirmation                                                   |
-| `--max-reactions COUNT`                   | No cap            | With `--remove`, change nothing if more than `COUNT` reactions qualify (`plan_too_large`)     |
-| `--no-confirm`                               | Off               | Skip the `DELETE` confirmation                                                            |
+| `--preview`                           | Off               | Show the plan and change nothing; cannot be combined with `--no-confirm`                  |
+| `--max-reactions COUNT`                   | No cap            | Change nothing if more than `COUNT` reactions qualify (`plan_too_large`); a preview only records the cap |
+| `--no-confirm`                               | Off               | Skip the typed confirmation                                                              |
 | `--verbose`, `-v`                     | Off               | Show the text of the messages you reacted to, in the plan and while working               |
 
 Removing a reaction never changes the message. Date limits apply to the time of the message, because a service may not record when a reaction was added (Slack does not).
@@ -226,24 +246,24 @@ Every cleanup command first shows a plan in four parts:
 
 Below the summary, the channel table lists each selected channel with something to change: its name, ID, type, and number of qualifying items. Channels with nothing to change are left out, because a set can select hundreds of them. The summary's Scope row counts both, such as `322 eligible messages in 40 of 577 channels`, and the JSON report's `channels` lists every selected channel. A direct message shows the other member's name, such as `DM with Bo Example`, when the provider gives it; the JSON report names every channel by its ID only, so saved reports hold no channel names and no other people's names. A pinned channel whose saved name is out of date shows as `current-name (pinned as saved-name)`, and the notes ask for the saved name to be corrected. With `--verbose`, a second table lists the items themselves; IDs and full timestamps stay in the JSON report.
 
-With `--delete`, `--redact`, or `--remove`, Scorch shows the plan and asks you to type `DELETE`. Anything else cancels and changes nothing. When nothing qualifies there is nothing to confirm: Scorch prints the plan with the note `Nothing to change`, asks nothing, and exits with status `0`; the JSON report has `mode: "apply"` and no `result`. The channels and items in that plan are exactly what the run touches; sets and patterns are not expanded again after you confirm. Each invocation builds a new plan, so a preview from earlier is not a reservation.
+Without `--preview`, a cleanup subcommand, such as `messages delete`, shows the plan and asks you to type the subcommand's name in capitals: `DELETE`, `REDACT`, or `REMOVE`. Anything else cancels and changes nothing, `DELETE` for a redaction included. When nothing qualifies there is nothing to confirm: Scorch prints the plan with the note `Nothing to change`, asks nothing, and exits with status `0`; the JSON report has `mode: "apply"` and no `result`. The channels and items in that plan are exactly what the run touches; sets and patterns are not expanded again after you confirm. Each invocation builds a new plan, so a preview from earlier is not a reservation.
 
 While Scorch works, a progress line shows the count, the elapsed time, the outcomes so far, and any rate-limit wait. It disappears at the end and leaves one result: how many items were deleted (or redacted, or removed), already gone, failed, and not attempted, then any warnings, then the time taken. The heading says whether the run finished, stopped early, or was interrupted. Under "Why they failed", the failures are grouped by reason, most frequent first, in the service's words with the code, for example `110 The workspace's time limit for changing this message has passed (message_too_old)`. A service may not tell members a workspace's time limits for editing or deleting messages, as Slack does not, so a preview cannot know them; this breakdown is where they show. `--verbose` also lists the failed items. Redirected output shows no progress line. While Scorch looks for what qualifies, a similar line names the step and counts it: searching for your messages in all selected channels at once (pages), or channel by channel (channels); confirming your messages against channel history (channels with hits); listing your files; or reading channel history for your reactions. It also shows how long a rate-limit wait has left.
 
 ## Redaction
 
-| Flags                          | What happens                                                                 |
-| ------------------------------ | ---------------------------------------------------------------------------- |
-| `--delete`                     | Delete; nothing is edited                                                    |
-| `--redact`                     | Replace the text with the marker; nothing is deleted                         |
-| `--delete --redact-on-failure` | Delete, and redact only a message whose deletion the service definitively refused |
-| `--redact --delete-on-failure` | Redact, and permanently delete only a message whose edit the service definitively refused (Slack: an edit time limit, an archived channel) |
-| `--redact-on-failure` alone    | A preview; the JSON report records `action: "delete_or_redact"`               |
-| `--delete-on-failure` alone    | A preview; the JSON report records `action: "redact_or_delete"`               |
+| Command                                 | `action`           | What happens                                                    |
+| --------------------------------------- | ------------------ | --------------------------------------------------------------- |
+| `messages delete`                       | `delete`           | Delete; nothing is edited                                       |
+| `messages redact`                       | `redact`           | Replace the text with the marker; nothing is deleted            |
+| `messages delete --redact-on-failure`   | `delete_or_redact` | Delete, and redact only a message whose deletion the service definitively refused |
+| `messages redact --delete-on-failure`   | `redact_or_delete` | Redact, and permanently delete only a message whose edit the service definitively refused (Slack: an edit time limit, an archived channel) |
 
-Redaction replaces the text with **`Message content redacted by its author using Scorch.`** and removes the original formatting and attachments. It does not delete files attached to the message, and it cannot reach edit history, exports, retention copies, or other people's quotes and replies. Workspace rules can forbid edits, and a service may refuse them in some places, as Slack does in archived channels. A `--redact` plan therefore leaves out your messages the provider marks as not editable and says how many (`not_editable`); add `--delete-on-failure` to delete them instead, where the service allows deleting.
+Add `--preview` to any of them to see its plan; the JSON report records its `action`.
 
-After a refused deletion, Scorch redacts only when the service's answer shows that the message was not changed. It never redacts after a timeout, a lost connection, an exhausted rate limit, or a sign-in or permission error. A refused redaction falls back to deleting only with `--delete-on-failure`, and only when the service's answer shows the message was not changed; the plan, its title, and the `DELETE` prompt then name the permanent deletion. Each redaction writes the current marker, also on a message that an earlier run already redacted.
+Redaction replaces the text with **`Message content redacted by its author using Scorch.`** and removes the original formatting and attachments. It does not delete files attached to the message, and it cannot reach edit history, exports, retention copies, or other people's quotes and replies. Workspace rules can forbid edits, and a service may refuse them in some places, as Slack does in archived channels. A `messages redact` plan therefore leaves out your messages the provider marks as not editable and says how many (`not_editable`); add `--delete-on-failure` to delete them instead, where the service allows deleting.
+
+After a refused deletion, Scorch redacts only when the service's answer shows that the message was not changed. It never redacts after a timeout, a lost connection, an exhausted rate limit, or a sign-in or permission error. A refused redaction falls back to deleting only with `--delete-on-failure`, and only when the service's answer shows the message was not changed; the plan, its title, and the confirmation prompt then name the permanent deletion. Each redaction writes the current marker, also on a message that an earlier run already redacted.
 
 ## Output modes
 
@@ -257,7 +277,7 @@ Pipes, redirected input or output, and systemd services therefore get JSON autom
 
 In table mode, a command's result goes to standard output: a preview, the final result of a change, and what `config`, `auth`, or `pin` did. Everything said on the way goes to standard error: status lines, the plan shown before you confirm, prompts, the progress line, notes, and errors. Redirecting standard output therefore keeps the result and still shows the prompts.
 
-In JSON mode, or without a terminal on standard input, a change needs `--no-confirm` next to the action flag (`--delete --no-confirm`, `--redact --no-confirm`, `--remove --no-confirm`). Without it the command fails with `confirmation_required` before signing in, even if `DELETE` arrives on standard input. `config` asks nothing in JSON mode, and `auth` allows only `--check`.
+In JSON mode, or without a terminal on standard input, a change needs `--no-confirm`, as in `messages delete --no-confirm`. Without it the command fails with `confirmation_required` before signing in, even if the confirmation arrives on standard input. `config` asks nothing in JSON mode, and `auth` allows only `--check`.
 
 ### Debug trace
 
@@ -371,7 +391,7 @@ Every preview and run of `messages`, `files`, and `reactions` prints one plan ob
 
 | Field                                                  | Meaning                                                                                                                                                         |
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mode`                                                 | `preview`, or `apply` when a change was requested                                                                                                               |
+| `mode`                                                 | `preview` with `--preview`, otherwise `apply`                                                                                                                   |
 | `subject`                                              | `messages`, `files`, or `reactions`                                                                                                                             |
 | `provider`                                             | The provider                                                                                                                                                    |
 | `identity`                                             | The signed-in account by ID: `user_id` and `workspace_id`                                                                                                      |
@@ -384,16 +404,16 @@ Every preview and run of `messages`, `files`, and `reactions` prints one plan ob
 | `oldest`, `newest`                                     | When anything qualifies: the UTC time of the oldest and newest item; for reactions, of the messages reacted to                                                  |
 | `ineligible`                                           | When nonzero: your items in scope that do not qualify                                                                                                           |
 | `ineligible_reasons`                                   | When the provider said why: each `reason` (its `code` and `message`) with the `count` of ineligible items it explains; the rest it did not explain |
-| `not_editable`                                         | `--redact` plans, when nonzero: your messages left out because the service refuses to edit them where they are (Slack: archived channels); the table notes it, with `--delete-on-failure` as the way to delete them instead |
+| `not_editable`                                         | `redact` plans, when nonzero: your messages left out because the service refuses to edit them where they are (Slack: archived channels); the table notes it, with `--delete-on-failure` as the way to delete them instead |
 | `stale_candidates`                                     | Messages only, when nonzero: search hits that the channel history showed were gone or not yours                                                                    |
 | `history_limited`                                      | `true` when the service hid older history (Slack: a free workspace)                                                                                             |
-| `shared_elsewhere`, `files_scope`                      | Files only: how many files were skipped for being shared outside the channels, by a service that cannot take a file out of one conversation, and which files the run covers: `channels`, `orphaned` (`--orphaned`), or `channels_and_orphaned` (`--with-orphaned`)     |
-| `file_reach`                                           | Files only, except `--orphaned`: `selected`, or `everywhere` with `--everywhere` |
+| `shared_elsewhere`, `files_scope`                      | Files only: how many files were skipped for being shared outside the channels, by a service that cannot take a file out of one conversation, and which files the run covers: `channels`, `orphaned` (`--orphaned only`), or `channels_and_orphaned` (`--orphaned also`)     |
+| `file_reach`                                           | Files only, except `--orphaned only`: `selected`, or `everywhere` with `--everywhere` |
 | `shares_to_remove`, `shared_beyond`, `held_by_others`  | Files only, each when nonzero: of the eligible items, the shares only taken out of a chosen channel; the files to delete that are also shared beyond the chosen channels (`--everywhere`); and the files that stay in a chosen channel because someone else's message holds them |
 | `hidden_shares`                                        | Files only, when nonzero: how many eligible files the service says are also shared where you cannot see; deleting them removes them there too |
 | `limitations`                                          | What a plan cannot do or check, as `{code, message}` objects: each limitation the provider declares for the subject that applies to the plan, on a plan with something to change (Slack: `unreported_private_shares` on file plans, shares in private conversations you are not a member of; `scan_reaches_threads_in_window` on reaction plans made by a scan) |
 | `scanned`                                              | Reactions only: `true` when channel history was scanned instead of using the reaction index                                                                     |
-| `action`                                               | Messages only: `delete`, `redact`, `delete_or_redact`, or `redact_or_delete`, as chosen by `--delete`, `--redact`, `--redact-on-failure`, and `--delete-on-failure` |
+| `action`                                               | Messages only: `delete`, `redact`, `delete_or_redact`, or `redact_or_delete`, as chosen by the subcommand and its fallback flag ([redaction](#redaction)) |
 | `cap`                                                  | The `--max-messages`, `--max-files`, or `--max-reactions` value, when one was given                                                                             |
 | `messages`                                             | With `--verbose` only: `channel_id`, `message_id`, and `created_at` of each message, never its text                                                               |
 | `files`                                                | With `--verbose` only: each file's `id`, `created_at`, `file_type` and `size` (each left out when unknown), `channel_ids`, `remove_from` for a file only taken out of the chosen channels it lists, and `hidden_shares` when it has any; never the file name                                       |
@@ -449,7 +469,7 @@ A failure before the first change prints only an error object:
   "version": 1,
   "error": {
     "code": "confirmation_required",
-    "message": "Message cleanup cannot ask you to type DELETE in JSON mode or without a terminal; review a preview, then use --delete --no-confirm. No changes were made."
+    "message": "Message cleanup cannot ask you to type DELETE in JSON mode or without a terminal; review a preview, then add --no-confirm. No changes were made."
   }
 }
 ```
@@ -489,7 +509,7 @@ Check both the exit status and the report. A forced kill, a broken output pipe, 
 
 ## Scheduled runs
 
-The [systemd guide](systemd.md) sets up a user timer. Start with a preview-only service, read a few of its reports, and only then add `--delete --no-confirm` (or `--redact --no-confirm`). Keep `--verbose` out of services: in table output it writes message text into the journal. The JSON a service prints without a terminal never contains it. A scheduled run that renews a token, such as a Slack app's, needs write access to the configuration directory, and two runs sharing one token should not overlap.
+The [systemd guide](systemd.md) sets up a user timer. Start with a preview-only service, read a few of its reports, and only then replace `--preview` with `--no-confirm`. Keep `--verbose` out of services: in table output it writes message text into the journal. The JSON a service prints without a terminal never contains it. A scheduled run that renews a token, such as a Slack app's, needs write access to the configuration directory, and two runs sharing one token should not overlap.
 
 ## Limits
 

@@ -292,7 +292,7 @@ def pin(
 ) -> None:
     """Save the configured channels' IDs so renames do not change the cleanup scope."""
     invocation: CliOptions = ctx.obj
-    # Like a cleanup command's DELETE prompt: refused before signing in, so a
+    # Like a cleanup command's confirmation: refused before signing in, so a
     # later step can always ask. JSON mode previews instead of asking.
     if (
         invocation.output_format != "json"

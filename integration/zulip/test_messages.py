@@ -9,12 +9,12 @@ from scorch.providers.values import REDACTION_TEXT
 def test_own_messages_are_found_and_deleted(live: ZulipTarget, channel: Channel):
     mine = [live.send("me", channel, f"scorch message {n}") for n in range(2)]
     theirs = live.send("other", channel, "someone else's message")
-    run = ("messages", "--all-dates", "--include", channel.name)
-    preview = live.cli(*run)
+    run = ("--all-dates", "--include", channel.name)
+    preview = live.cli("messages", "delete", "--preview", *run)
     assert preview.exit_code == 0, preview
     assert preview.report().eligible == 2, preview
 
-    deleted = live.cli(*run, "--delete", "--no-confirm")
+    deleted = live.cli("messages", "delete", *run, "--no-confirm")
     assert deleted.exit_code == 0, deleted
     assert deleted.result().deleted == 2, deleted
     assert [live.message(message_id) for message_id in mine] == [None, None]
@@ -24,7 +24,7 @@ def test_own_messages_are_found_and_deleted(live: ZulipTarget, channel: Channel)
 def test_a_redaction_replaces_the_text(live: ZulipTarget, channel: Channel):
     message_id = live.send("me", channel, "scorch text to redact")
     redacted = live.cli(
-        "messages", "--all-dates", "--include", channel.name, "--redact", "--no-confirm"
+        "messages", "redact", "--all-dates", "--include", channel.name, "--no-confirm"
     )
     assert redacted.exit_code == 0, redacted
     assert redacted.result().redacted == 1, redacted
@@ -43,13 +43,13 @@ def test_a_pattern_and_a_direct_message_select_the_user_s_messages(
     direct = live.send_direct("me", live.other_id, "scorch direct")
     run = live.cli(
         "messages",
+        "delete",
         "--after",
         after,
         "--include",
         f"scorch-it-{live.tag}-pat-*",
         "--include",
         f"dm:{live.other_id}",
-        "--delete",
         "--no-confirm",
     )
     assert run.exit_code == 0, run

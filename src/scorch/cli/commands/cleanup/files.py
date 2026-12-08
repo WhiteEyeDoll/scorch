@@ -1,66 +1,70 @@
-"""Preview and delete the user's own uploaded files, by channel scope or orphaned."""
+"""Delete the user's own uploaded files, by channel scope or orphaned, or
+preview the deletion."""
 
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Annotated
+from types import MappingProxyType
+from typing import Annotated, Literal
 
 import typer
 
 from scorch.cli.commands.cleanup.flow import run_cleanup_command
 from scorch.cli.commands.cleanup.request import cleanup_options
 from scorch.cli.commands.options import (
-    CONFIRMED,
     ExtraExclusions,
     Inclusions,
+    PreviewOnly,
     SkipConfirmation,
     all_dates_option,
     cap_option,
+    cleanup_group,
     date_option,
     older_than_option,
     verbose_option,
 )
 from scorch.cli.failures import report_error
 from scorch.cli.invocation import CliOptions
-from scorch.cli.parsers import Duration
+from scorch.cli.parsers import Duration, OptionChoice
+from scorch.cli.provider_help import ProviderHelpCommand
 from scorch.cli.subjects import FILES, SubjectOptions
 from scorch.providers.models import FileScope
 
+# --orphaned: your files shared nowhere you can see, only or also.
+type OrphanedFiles = Literal["only", "also"]
+_ORPHANED = OptionChoice[OrphanedFiles](OrphanedFiles)
+_FILES_SCOPES: Mapping[OrphanedFiles | None, FileScope] = MappingProxyType(
+    {None: "channels", "only": "orphaned", "also": "channels_and_orphaned"}
+)
 
-def files(  # noqa: PLR0913 - Typer declares one parameter per option.
+files_app = cleanup_group(
+    "Delete your own uploaded files, in the chosen channels or with no share "
+    "you can see."
+)
+
+
+@files_app.command("delete", cls=ProviderHelpCommand)
+def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
     ctx: typer.Context,
     *,
     include: Inclusions = None,
     exclude: ExtraExclusions = None,
     orphaned: Annotated[
-        bool,
+        OrphanedFiles | None,
         typer.Option(
             "--orphaned",
+            parser=_ORPHANED.parse,
+            metavar=_ORPHANED.metavar,
             help=(
-                "Your uploads with no share you can see, instead of "
-                "files in the chosen channels."
+                "Your uploads with no share you can see, from the whole "
+                "workspace: only those, instead of the files in the chosen "
+                "channels, or also those, besides them."
             ),
         ),
-    ] = False,
-    with_orphaned: Annotated[
-        bool,
-        typer.Option(
-            "--with-orphaned",
-            help=(
-                "Also your uploads with no share you can see, from "
-                "the whole workspace, besides the files in the chosen channels."
-            ),
-        ),
-    ] = False,
+    ] = None,
     before: Annotated[datetime | None, date_option(FILES, "before")] = None,
     after: Annotated[datetime | None, date_option(FILES, "after")] = None,
     older_than: Annotated[Duration | None, older_than_option(FILES)] = None,
     all_dates: Annotated[bool, all_dates_option(FILES)] = False,
-    delete: Annotated[
-        bool,
-        typer.Option(
-            "--delete",
-            help=(f"Delete the files; {CONFIRMED}."),
-        ),
-    ] = False,
     everywhere: Annotated[
         bool,
         typer.Option(
@@ -72,55 +76,37 @@ def files(  # noqa: PLR0913 - Typer declares one parameter per option.
             ),
         ),
     ] = False,
+    preview: PreviewOnly = False,
     cap: Annotated[int | None, cap_option(FILES)] = None,
     skip_confirmation: SkipConfirmation = False,
     verbose: Annotated[bool, verbose_option(FILES)] = False,
 ) -> None:
-    """Preview your uploaded files; delete them with --delete after confirmation."""
+    """Delete your files permanently, after you confirm the plan."""
     invocation: CliOptions = ctx.obj
-    if orphaned and with_orphaned:
+    only = orphaned == "only"
+    if only and include is not None:
         report_error(
             invocation.output_format,
             "invalid_options",
-            "--orphaned selects only share-less files and --with-orphaned adds them "
-            "to the chosen channels' files; choose one.",
-        )
-    if orphaned and include is not None:
-        report_error(
-            invocation.output_format,
-            "invalid_options",
-            "--orphaned selects share-less files and cannot be combined with "
+            "--orphaned only selects share-less files and cannot be combined with "
             "--include.",
         )
-    if orphaned and exclude is not None:
+    if only and exclude is not None:
         report_error(
             invocation.output_format,
             "invalid_options",
-            "--orphaned selects files with no share you can see, so --exclude "
-            "cannot protect anything; leave it out.",
+            "--orphaned only selects files with no share you can see, so "
+            "--exclude cannot protect anything; leave it out.",
         )
-    if orphaned and everywhere:
+    if only and everywhere:
         report_error(
             invocation.output_format,
             "invalid_options",
-            "--orphaned selects files with no share you can see, so --everywhere "
-            "has nothing to reach; leave it out.",
+            "--orphaned only selects files with no share you can see, so "
+            "--everywhere has nothing to reach; leave it out.",
         )
-    if orphaned:
-        files_scope: FileScope = "orphaned"
-    elif with_orphaned:
-        files_scope = "channels_and_orphaned"
-    else:
-        files_scope = "channels"
-    run_cleanup_command(
-        invocation,
-        FILES,
-        cleanup_options(
-            ctx,
-            change=delete,
-            own=SubjectOptions(
-                files_scope=files_scope,
-                file_reach="everywhere" if everywhere else "selected",
-            ),
-        ),
+    own = SubjectOptions(
+        files_scope=_FILES_SCOPES[orphaned],
+        file_reach="everywhere" if everywhere else "selected",
     )
+    run_cleanup_command(invocation, FILES, cleanup_options(ctx, own))

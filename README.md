@@ -44,18 +44,29 @@ Scorch is a command-line tool for people comfortable in a terminal. Setting it u
 
 ## Install
 
-Scorch needs Python 3.14 or newer. The recommended install uses [uv](https://docs.astral.sh/uv/), which fetches a suitable Python if you do not have one:
+Scorch needs Python 3.14 or newer. The recommended install uses [uv](https://docs.astral.sh/uv/), which fetches a suitable Python if you do not have one. Install one of these.
+
+The latest commit:
 
 ```sh
-# Latest commit
 uv tool install --python 3.14 git+https://github.com/WhiteEyeDoll/scorch.git
+```
 
-# Tagged version
+A tagged version:
+
+```sh
 uv tool install --python 3.14 git+https://github.com/WhiteEyeDoll/scorch.git@v0.1.3
+```
 
-# Prebuilt wheel from a GitHub release, without Git
+A prebuilt wheel from a GitHub release, without Git:
+
+```sh
 uv tool install --python 3.14 https://github.com/WhiteEyeDoll/scorch/releases/download/v0.1.3/scorch-0.1.3-py3-none-any.whl
+```
 
+Then check that it runs:
+
+```sh
 scorch --version
 ```
 
@@ -63,18 +74,25 @@ Each [release](https://github.com/WhiteEyeDoll/scorch/releases) lists its wheel,
 
 ### Update
 
+Installed from the latest commit, fetch the newest one:
+
 ```sh
-# Installed from the latest commit: fetch the newest one
 uv tool upgrade scorch
-
-# Installed from a tag: install the new tag over it, replacing vX.Y.Z
-uv tool install --python 3.14 git+https://github.com/WhiteEyeDoll/scorch.git@vX.Y.Z
-
-# Installed from a release wheel: install the new release's wheel over it, replacing X.Y.Z
-uv tool install --python 3.14 https://github.com/WhiteEyeDoll/scorch/releases/download/vX.Y.Z/scorch-X.Y.Z-py3-none-any.whl
-
-scorch --version
 ```
+
+Installed from a tag, install the new tag over it, replacing `vX.Y.Z`:
+
+```sh
+uv tool install --python 3.14 git+https://github.com/WhiteEyeDoll/scorch.git@vX.Y.Z
+```
+
+Installed from a release wheel, install the new release's wheel over it, replacing `X.Y.Z`:
+
+```sh
+uv tool install --python 3.14 https://github.com/WhiteEyeDoll/scorch/releases/download/vX.Y.Z/scorch-X.Y.Z-py3-none-any.whl
+```
+
+Then check the version with `scorch --version`.
 
 A tagged or wheel install stays on its version: `uv tool upgrade` reports nothing to upgrade. Your settings and sign-ins are kept. Read the [changelog](CHANGELOG.md) before updating; it lists what changed. `uv tool uninstall scorch` removes the command but leaves your settings and sign-ins; the [installation guide](docs/packaging.md#update-or-remove) says how to remove those too.
 
@@ -82,38 +100,84 @@ A tagged or wheel install stays on its version: `uv tool upgrade` reports nothin
 
 Each provider's guide, listed under [providers](docs/providers/README.md), walks through a first cleanup that ends with deleting two test messages in a channel made for it. The steps are the same for every provider; `work` is a name you choose for the workspace.
 
-1. **Sign in:** `scorch --provider slack --workspace work auth`, naming the provider of the service, such as `slack` or `zulip`; later commands need only the workspace's name. Scorch verifies the credentials, shows the account and workspace they belong to, saves them in your operating system's keychain when one is available, otherwise in `credentials.yaml`, and adds `work` to `config.yaml` with no channels chosen yet.
-2. **Choose the channels:** `scorch --workspace work config` asks which channels to clean and which must never be touched. Nothing is sent to the service.
-3. **Pin the channels:** `scorch --workspace work pin` remembers their IDs, so a renamed channel stays in, or out, of what Scorch touches.
-4. **Preview:** `scorch --workspace work messages --all-dates --verbose` shows the account, the channels, and every message that qualifies, with its text. **It deletes nothing.** Every run names its dates: `--all-dates` here, because the test channel is new; with real channels a limit such as `--older-than 30d`.
-5. **Delete:** `scorch --workspace work messages --all-dates --delete` searches again, shows the same summary, and asks you to type `DELETE`; anything else cancels. Every run searches afresh: a preview is a look, not a reservation.
-6. **Try the rest:** `files` previews your uploads and deletes them with `--delete`, and `reactions` previews your emoji reactions and removes them with `--remove`, each after you type `DELETE`.
+1. **Sign in,** naming the provider of the service, such as `slack` or `zulip`; later commands need only the workspace's name. Scorch verifies the credentials, shows the account and workspace they belong to, saves them in your operating system's keychain when one is available, otherwise in `credentials.yaml`, and adds `work` to `config.yaml` with no channels chosen yet.
+
+   ```sh
+   scorch --provider slack --workspace work auth
+   ```
+
+2. **Choose the channels** to clean and the ones that must never be touched. Nothing is sent to the service.
+
+   ```sh
+   scorch --workspace work config
+   ```
+
+3. **Pin the channels,** so Scorch remembers their IDs and a renamed channel stays in, or out, of what Scorch touches.
+
+   ```sh
+   scorch --workspace work pin
+   ```
+
+4. **Preview** the account, the channels, and every message that qualifies, with its text. With `--preview`, **it deletes nothing.** Every run names its dates: `--all-dates` here, because the test channel is new; with real channels a limit such as `--older-than 30d`.
+
+   ```sh
+   scorch --workspace work messages delete --all-dates --verbose --preview
+   ```
+
+5. **Delete:** the same command without `--preview`. Scorch searches again, shows the same summary, and asks you to type `DELETE`; anything else cancels. Every run searches afresh: a preview is a look, not a reservation.
+
+   ```sh
+   scorch --workspace work messages delete --all-dates
+   ```
+
+6. **Try the rest:** `files delete` does the same for your uploads, and `reactions remove` for your emoji reactions; with `--preview` each only shows its plan, and without it asks you to type its name, `DELETE` or `REMOVE`.
 
 [Configuration](docs/configuration.md#the-configuration-directory) describes the files Scorch uses.
 
 ## Everyday commands
 
-Options for Scorch itself, such as `--workspace`, go before the command. Options for the command go after it.
+Options for Scorch itself, such as `--workspace`, go before the command. Options for the command go after its subcommand, such as `delete`. These examples end in `--preview`, so they change nothing; without it, each asks you to type its subcommand's name, such as `DELETE`, before making its change.
+
+One channel instead of the configured list; saved exclusions still apply:
 
 ```sh
-# One channel instead of the configured list; saved exclusions still apply.
-scorch --workspace work messages --include general --older-than 4w
+scorch --workspace work messages delete --include general --older-than 4w --preview
+```
 
-# Messages before a date, then messages strictly between two dates (UTC); both named days are excluded.
-scorch --workspace work messages --before 2025-01-01 --verbose
-scorch --workspace work messages --after 2024-01-01 --before 2025-01-01
+Messages before a date (UTC); the named day is excluded:
 
-# Messages from one afternoon, in UTC+2.
-scorch --workspace work messages --after 2025-03-14T13:00+02:00 --before 2025-03-14T17:00+02:00
+```sh
+scorch --workspace work messages delete --before 2025-01-01 --verbose --preview
+```
 
-# Replace message text with a marker instead of deleting.
-scorch --workspace work messages --older-than 30d --redact
+Messages strictly between two dates; both named days are excluded:
 
-# Check that the saved sign-in still works.
+```sh
+scorch --workspace work messages delete --after 2024-01-01 --before 2025-01-01 --preview
+```
+
+Messages from one afternoon, in UTC+2:
+
+```sh
+scorch --workspace work messages delete --after 2025-03-14T13:00+02:00 --before 2025-03-14T17:00+02:00 --preview
+```
+
+Replace message text with a marker instead of deleting:
+
+```sh
+scorch --workspace work messages redact --older-than 30d
+```
+
+Check that the saved sign-in still works:
+
+```sh
 scorch --workspace work auth --check
+```
 
-# Every option, with Slack's channel syntax.
-scorch --provider slack messages --help
+Every option, with Slack's channel syntax:
+
+```sh
+scorch --provider slack messages delete --help
 ```
 
 Durations are hours, days, weeks, months, or years: `24h`, `30d`, `4w`, `6m`, `1y`. Dates are `YYYY-MM-DD` UTC days, and the day you name is never included. A time, `YYYY-MM-DDTHH:MM` with optional `:SS`, is UTC unless it ends in `Z` or an offset such as `+02:00`, and excludes only that instant. Repeat `--include` for several channels.
@@ -121,25 +185,30 @@ Durations are hours, days, weeks, months, or years: `24h`, `30d`, `4w`, `6m`, `1
 Providers can offer sets of channels and patterns too. With Slack, for example, every public channel except the project archives:
 
 ```sh
-scorch --workspace work messages --include set:public_channels --exclude 'archive-*' --older-than 52w
+scorch --workspace work messages delete --include set:public_channels --exclude 'archive-*' --older-than 52w --preview
 ```
 
 A set or pattern can cover hundreds of channels, which makes a run slower than one that names a few channels. The [configuration guide](docs/configuration.md) explains exclusions and saved settings, and each provider's channel guide, listed under [providers](docs/providers/README.md), its syntax and what makes sets and patterns slow.
 
 ## Scheduled runs
 
-When Scorch runs without a terminal, for example from a timer, it prints one JSON report and asks no questions. Deleting then needs both `--delete` and `--no-confirm` on the command line:
+When Scorch runs without a terminal, for example from a timer, it prints one JSON report and asks no questions. A preview, as JSON:
 
 ```sh
-scorch --workspace work --output-format json messages --older-than 30d          # preview, as JSON
-scorch --workspace work messages --older-than 30d --delete --no-confirm </dev/null     # unattended deletion
+scorch --workspace work --output-format json messages delete --older-than 30d --preview
 ```
 
-Set up a preview-only timer first and read its reports before adding `--delete --no-confirm`. The [systemd guide](docs/systemd.md) has complete unit files; the [CLI reference](docs/cli.md) lists the report fields and exit codes.
+Deleting then needs `--no-confirm` instead of `--preview`, on the command line:
+
+```sh
+scorch --workspace work messages delete --older-than 30d --no-confirm </dev/null
+```
+
+Set up a preview-only timer first and read its reports before replacing `--preview` with `--no-confirm`. The [systemd guide](docs/systemd.md) has complete unit files; the [CLI reference](docs/cli.md) lists the report fields and exit codes.
 
 ## What to keep in mind
 
-- **Only your messages, only where you pointed it.** Scorch resolves the channel list before searching and shows it before asking for `DELETE`. Excluded channels win over everything else.
+- **Only your messages, only where you pointed it.** Scorch resolves the channel list before searching and shows it before asking you to confirm. Excluded channels win over everything else.
 - **Search is not the whole truth.** A service's search can lag or miss messages, as Slack's does, so a clean preview does not prove nothing is left. Scorch double-checks every hit against the channel history and stops rather than guess when the service returns incomplete data.
 - **A stopped run may have changed things.** If a run is interrupted, the report says what is known. Scorch never retries a request whose outcome it did not see; run a fresh preview and decide yourself. There is no undo.
 - **Shares the service does not report.** A service may hide some of a file's shares, as Slack hides those in private conversations you are not a member of, so such a file can look unshared or shared only in your channels, and deleting it removes it from those conversations too. File plans and the `DELETE` prompt remind you.

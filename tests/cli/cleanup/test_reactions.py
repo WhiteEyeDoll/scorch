@@ -28,7 +28,9 @@ def test_preview_lists_reactions_without_message_text(
     workspace_cli, with_reactions, verbose
 ):
     flags = ["--verbose"] if verbose else []
-    result = workspace_cli.run("reactions", *flags, output_format="json")
+    result = workspace_cli.run(
+        "reactions", "remove", "--preview", *flags, output_format="json"
+    )
     assert result.exit_code == 0, result.output
     data = json_output(result)
     assert data["mode"] == "preview"
@@ -55,7 +57,9 @@ def test_a_table_preview_counts_the_reacted_messages_and_shows_emoji_if_verbose(
     workspace_cli, with_reactions, verbose
 ):
     flags = ["--verbose"] if verbose else []
-    result = workspace_cli.run("reactions", *flags, terminal_width=140)
+    result = workspace_cli.run(
+        "reactions", "remove", "--preview", *flags, terminal_width=140
+    )
     assert result.exit_code == 0, result.output
     assert (
         "2 eligible reactions on 1 message in 1 channel · sent 2023-11-14 – 2023-11-14"
@@ -70,7 +74,13 @@ def test_scan_is_forwarded_announced_live_and_recorded(workspace_cli, with_react
     # cannot use the reaction index.
     with_reactions.notes["C1"] = ["reaction_scan"]
     result = workspace_cli.run(
-        "reactions", "--scan", "--after", "2023-11-01", output_format="json"
+        "reactions",
+        "remove",
+        "--preview",
+        "--scan",
+        "--after",
+        "2023-11-01",
+        output_format="json",
     )
     assert result.exit_code == 0, result.output
     data = json_output(result)
@@ -79,7 +89,9 @@ def test_scan_is_forwarded_announced_live_and_recorded(workspace_cli, with_react
     assert _listings(with_reactions) == [(("C1",), True)]
 
     with_reactions.listings.clear()
-    result = workspace_cli.run("reactions", "--after", "2023-11-01", terminal_width=140)
+    result = workspace_cli.run(
+        "reactions", "remove", "--preview", "--after", "2023-11-01", terminal_width=140
+    )
     assert result.exit_code == 0, result.output
     assert "Reading each selected channel's history" in " ".join(result.stderr.split())
     assert "Channel history was scanned within the date limits" in result.stdout
@@ -90,7 +102,7 @@ def test_scan_without_a_window_fails_with_guidance(workspace_cli, with_reactions
     with_reactions.listing_error = ProviderError(
         "reaction_scan_needs_dates", meaning="dates_required"
     )
-    result = workspace_cli.run("reactions", "--scan", "--remove", "--no-confirm")
+    result = workspace_cli.run("reactions", "remove", "--scan", "--no-confirm")
     assert result.exit_code == 2, result.output
     message = " ".join(result.stderr.split())
     assert "Pass --older-than, --after, or --before." in message
@@ -103,7 +115,7 @@ def test_confirmed_removal_removes_only_your_reactions_in_scope(
 ):
     terminal.stdin = True
     result = workspace_cli.run(
-        "reactions", "--remove", input="DELETE\n", terminal_width=120
+        "reactions", "remove", input="REMOVE\n", terminal_width=120
     )
     assert result.exit_code == 0, result.output
     assert _removed(with_reactions) == [
@@ -113,7 +125,7 @@ def test_confirmed_removal_removes_only_your_reactions_in_scope(
     assert "Removed 2" in result.stdout
     assert "Redacted" not in result.stdout
     assert "Deleted" not in result.stdout
-    assert "Type DELETE to remove these reactions" in result.stderr
+    assert "Type REMOVE to remove these reactions" in result.stderr
     assert "Remove your reactions only" in result.stderr
     assert "# Channels" in result.stderr
     assert "☺ Reactions" not in result.stderr
@@ -128,7 +140,7 @@ def test_json_remove_reports_failures_by_message_without_the_emoji(
         "no_permission", outcome="refused"
     )
     result = workspace_cli.run(
-        "reactions", "--remove", "--no-confirm", output_format="json"
+        "reactions", "remove", "--no-confirm", output_format="json"
     )
     assert result.exit_code == 1, result.output
     data = json_output(result)

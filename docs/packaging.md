@@ -141,7 +141,7 @@ The [`Containerfile`](../Containerfile) at the repository root builds an image f
 podman build -t scorch .
 podman run --rm -it --userns=keep-id:uid=1000,gid=1000 \
   -v ~/.config/scorch:/home/scorch/.config/scorch:Z \
-  scorch --workspace work messages --older-than 30d
+  scorch --workspace work messages delete --older-than 30d --preview
 ```
 
 - With Docker, build with `docker build -f Containerfile -t scorch .`. Podman reads [`.containerignore`](../.containerignore), which lets only the package sources, `pyproject.toml`, `uv.lock`, the README, and the licence into the build context. Docker does not read that file; the image still holds only what the `Containerfile` copies.
@@ -151,11 +151,13 @@ podman run --rm -it --userns=keep-id:uid=1000,gid=1000 \
 - The configuration directory must exist on the host before the first run: Podman refuses to mount a missing one (`statfs … no such file or directory`). Create it with `mkdir -p -m 700 ~/.config/scorch`.
 - The image runs as a user with the fixed UID 1000. Rootless Podman maps that to a different host user unless you pass `--userns=keep-id:uid=1000,gid=1000`. Without it, the private configuration files cannot be read through the mount, and Scorch says `--config-dir must be a directory you can read`. With Docker, run as your own user instead: `--user "$(id -u):$(id -g)"`.
 - A container has no OS keychain, so the workspace's credentials must be in the file store. A sign-in inside the container saves there on its own; for a workspace signed in on the host with the keychain, run `scorch --workspace work config set credential-store file` on the host first.
-- Use `-it` for anything that prompts: `auth`, `config` without options, and runs you confirm with `DELETE`. Unattended runs, such as from a timer, leave out `-it`, need `--no-confirm`, and print JSON without a terminal, exactly as on the host.
+- Use `-it` for anything that prompts: `auth`, `config` without options, and runs you confirm by typing `DELETE` or another subcommand's name. Unattended runs, such as from a timer, leave out `-it`, need `--no-confirm`, and print JSON without a terminal, exactly as on the host.
 
 ### Signing in and setting up in the container
 
 You can do everything in the container, without installing Scorch on the host. A shell function keeps the commands as short as on the host; the example signs in to Slack:
+
+Create the configuration directory and a shell function that runs the container with it:
 
 ```sh
 mkdir -p -m 700 ~/.config/scorch
@@ -165,16 +167,30 @@ scorch-container() {
     -v ~/.config/scorch:/home/scorch/.config/scorch:Z \
     scorch "$@"
 }
+```
 
-# Sign in: approve the Slack app on any device, then paste back the address.
+Sign in: approve the Slack app on any device, then paste back the address.
+
+```sh
 scorch-container --provider slack --workspace work auth --no-browser
+```
 
-# Choose the channels and exclusions, answering the prompts.
+Choose the channels and exclusions, answering the prompts.
+
+```sh
 scorch-container --workspace work config
+```
 
-# Check the sign-in, then preview.
+Check the sign-in:
+
+```sh
 scorch-container --workspace work auth --check
-scorch-container --workspace work messages --older-than 30d
+```
+
+Then preview:
+
+```sh
+scorch-container --workspace work messages delete --older-than 30d --preview
 ```
 
 - Plain `auth` cannot open a browser from the container and stops, suggesting `--no-browser`, when the provider can approve on another device, or `--manual`. For Slack, [headless machines](providers/slack/sign-in.md#headless-machines) walks through the approval and the address to paste back.

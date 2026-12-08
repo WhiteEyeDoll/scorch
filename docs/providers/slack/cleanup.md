@@ -7,13 +7,13 @@ What Slack adds to the commands in the [CLI reference](../../cli.md), which desc
 ## Messages
 
 - Slack does not tell members a workspace's time limits for editing or deleting messages, so a preview cannot know them. They show in the result's failure breakdown, as `message_too_old` or `edit_window_closed`.
-- Slack deletes your messages in archived channels but refuses to edit them (`is_inactive`), so a `--redact` plan leaves them out and counts them as `not_editable`. Add `--delete-on-failure` to delete them instead.
+- Slack deletes your messages in archived channels but refuses to edit them (`is_inactive`), so a `messages redact` plan leaves them out and counts them as `not_editable`. Add `--delete-on-failure` to delete them instead.
 
 ## Files
 
 - Slack reports a file's shares in private channels and direct messages only where you are a member. A share in a private conversation you are not a member of, such as one you have left, is missing without a sign: a file shared only there looks orphaned, and a file shared there and in your channels looks shared only in your channels. Every file plan with something to delete says so, as the CLI reference describes.
 - A file also shared in conversations you did not choose is taken out of the chosen ones by editing your message that shares it there: the message keeps its text and loses the file, and the file stays everywhere else. A message that holds nothing but the file is deleted. A thread reply that shares the file, and a message holding other files but no text, are left alone and reported as failed with `share_not_removable`.
-- Slack lists an upload whose messages are gone the same way as one never shared ([observed](behaviour.md)), so `--orphaned` finds both.
+- Slack lists an upload whose messages are gone the same way as one never shared ([observed](behaviour.md)), so `--orphaned only` finds both.
 - Slack lists a new upload only after about half a minute, so a preview right after uploading can miss it.
 - Only uploaded files and snippets are deleted. Canvases and lists you created are listed too, but they are documents other people may edit, so the plan counts them as not deletable; delete them in Slack if you mean to.
 - Slack's file listing can keep counting files deleted long ago while leaving them out ([observed](behaviour.md)). Scorch reads every page it reports instead of relying on that count.

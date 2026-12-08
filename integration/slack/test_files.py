@@ -13,7 +13,15 @@ def test_uploads_are_scoped_then_orphaned_then_deleted(live: SlackTarget, channe
     # files.list indexes a fresh upload only after roughly half a minute.
     # The JSON report lists the files themselves only with --verbose.
     run = eventually(
-        lambda: live.cli("files", "--all-dates", "--include", channel, "--verbose"),
+        lambda: live.cli(
+            "files",
+            "delete",
+            "--preview",
+            "--all-dates",
+            "--include",
+            channel,
+            "--verbose",
+        ),
         lambda run: run.exit_code == 0 and run.report().eligible == 2,
     )
     assert run.exit_code == 0, run
@@ -27,17 +35,21 @@ def test_uploads_are_scoped_then_orphaned_then_deleted(live: SlackTarget, channe
     # must list all three first (the message and both upload comments): a
     # deletion planned before then misses some and leaves the files shared.
     eventually(
-        lambda: live.cli("messages", "--all-dates", "--include", channel),
+        lambda: live.cli(
+            "messages", "delete", "--preview", "--all-dates", "--include", channel
+        ),
         lambda run: run.exit_code == 0 and run.report().eligible == 3,
     )
     deleted = live.cli(
-        "messages", "--all-dates", "--include", channel, "--delete", "--no-confirm"
+        "messages", "delete", "--all-dates", "--include", channel, "--no-confirm"
     )
     assert deleted.exit_code == 0, deleted
     assert deleted.result().deleted == 3, deleted
     # files.list then drops the removed shares after a lag.
     scoped = eventually(
-        lambda: live.cli("files", "--all-dates", "--include", channel),
+        lambda: live.cli(
+            "files", "delete", "--preview", "--all-dates", "--include", channel
+        ),
         lambda run: run.exit_code == 0 and run.report().eligible == 0,
     )
     assert scoped.exit_code == 0, scoped
@@ -45,9 +57,9 @@ def test_uploads_are_scoped_then_orphaned_then_deleted(live: SlackTarget, channe
     # Orphan mode covers every channel, so bound it to today's uploads and
     # delete only when they are exactly this run's: never anyone else's leftovers.
     after = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
-    orphaned = ("files", "--orphaned", "--after", after)
+    orphaned = ("--orphaned", "only", "--after", after)
     run = eventually(
-        lambda: live.cli(*orphaned, "--verbose"),
+        lambda: live.cli("files", "delete", "--preview", *orphaned, "--verbose"),
         lambda run: (
             run.exit_code == 0
             and uploaded <= {item.id for item in run.report().files or ()}
@@ -60,7 +72,7 @@ def test_uploads_are_scoped_then_orphaned_then_deleted(live: SlackTarget, channe
     assert not others, f"other orphaned uploads since {after}; remove them first"
 
     removed = live.cli(
-        *orphaned, "--max-files", str(len(uploaded)), "--delete", "--no-confirm"
+        "files", "delete", *orphaned, "--max-files", str(len(uploaded)), "--no-confirm"
     )
     assert removed.exit_code == 0, removed
     assert removed.result().deleted == len(uploaded), removed
@@ -86,7 +98,9 @@ def test_uploads_in_several_channels_are_found_and_deleted_together(
         argument for channel in channels for argument in ("--include", channel)
     ]
     run = eventually(
-        lambda: live.cli("files", "--all-dates", *selection, "--verbose"),
+        lambda: live.cli(
+            "files", "delete", "--preview", "--all-dates", *selection, "--verbose"
+        ),
         lambda run: run.exit_code == 0 and run.report().eligible == 2,
     )
     assert run.exit_code == 0, run
@@ -97,7 +111,7 @@ def test_uploads_in_several_channels_are_found_and_deleted_together(
     ), run
     uploaded = {item.id for item in found}
 
-    removed = live.cli("files", "--all-dates", *selection, "--delete", "--no-confirm")
+    removed = live.cli("files", "delete", "--all-dates", *selection, "--no-confirm")
     assert removed.exit_code == 0, removed
     assert removed.result().deleted == 2, removed
     remaining = eventually(
@@ -109,7 +123,7 @@ def test_uploads_in_several_channels_are_found_and_deleted_together(
 
 
 def test_channel_files_and_orphaned_ones_are_deleted_in_one_run(live: SlackTarget):
-    """--with-orphaned plans a channel's files and the user's orphans together."""
+    """--orphaned also plans a channel's files and the user's orphans together."""
     kept, emptied = live.create_channel("with-a"), live.create_channel("with-b")
     shared = live.seed(kept, count=1, plan=SeedPlan(files=1))
     orphan = live.seed(emptied, count=1, plan=SeedPlan(files=1))
@@ -119,11 +133,13 @@ def test_channel_files_and_orphaned_ones_are_deleted_in_one_run(live: SlackTarge
     )
     # Deleting the second channel's messages leaves its upload shared nowhere.
     eventually(
-        lambda: live.cli("messages", "--all-dates", "--include", emptied),
+        lambda: live.cli(
+            "messages", "delete", "--preview", "--all-dates", "--include", emptied
+        ),
         lambda run: run.exit_code == 0 and run.report().eligible == 2,
     )
     deleted = live.cli(
-        "messages", "--all-dates", "--include", emptied, "--delete", "--no-confirm"
+        "messages", "delete", "--all-dates", "--include", emptied, "--no-confirm"
     )
     assert deleted.exit_code == 0, deleted
     assert deleted.result().deleted == 2, deleted
@@ -131,9 +147,9 @@ def test_channel_files_and_orphaned_ones_are_deleted_in_one_run(live: SlackTarge
     # Orphans come from the whole workspace: bound them to today's uploads,
     # and go on only when the planned files are exactly this run's.
     after = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
-    run_files = ("files", "--include", kept, "--with-orphaned", "--after", after)
+    run_files = ("--include", kept, "--orphaned", "also", "--after", after)
     run = eventually(
-        lambda: live.cli(*run_files, "--verbose"),
+        lambda: live.cli("files", "delete", "--preview", *run_files, "--verbose"),
         lambda run: (
             run.exit_code == 0
             and {shared_id, orphan_id} <= {item.id for item in run.report().files or ()}
@@ -146,7 +162,9 @@ def test_channel_files_and_orphaned_ones_are_deleted_in_one_run(live: SlackTarge
     others = planned - {shared_id, orphan_id}
     assert not others, f"other orphaned uploads since {after}; remove them first"
 
-    removed = live.cli(*run_files, "--max-files", "2", "--delete", "--no-confirm")
+    removed = live.cli(
+        "files", "delete", *run_files, "--max-files", "2", "--no-confirm"
+    )
     assert removed.exit_code == 0, removed
     assert removed.result().deleted == 2, removed
     remaining = eventually(
@@ -187,7 +205,15 @@ def test_a_file_shared_beyond_the_chosen_channel_is_only_taken_out(
     comment = "*scorch* take-out <https://example.com|probe>"
     file_id = live.upload_shared([chosen, kept], comment=comment)
     run = eventually(
-        lambda: live.cli("files", "--all-dates", "--include", chosen, "--verbose"),
+        lambda: live.cli(
+            "files",
+            "delete",
+            "--preview",
+            "--all-dates",
+            "--include",
+            chosen,
+            "--verbose",
+        ),
         lambda run: run.exit_code == 0 and run.report().shares_to_remove == 1,
     )
     assert run.exit_code == 0, run
@@ -197,7 +223,7 @@ def test_a_file_shared_beyond_the_chosen_channel_is_only_taken_out(
 
     [shared] = [row for row in live.history(chosen) if row.blocks]
     taken = live.cli(
-        "files", "--all-dates", "--include", chosen, "--delete", "--no-confirm"
+        "files", "delete", "--all-dates", "--include", chosen, "--no-confirm"
     )
     assert taken.exit_code == 0, taken
     assert (taken.result().removed, taken.result().deleted) == (1, 0), taken
@@ -212,9 +238,11 @@ def test_everywhere_deletes_a_file_shared_beyond_unless_excluded(live: SlackTarg
     the whole file is deleted."""
     chosen, beyond = live.create_channel("all-a"), live.create_channel("all-b")
     file_id = live.upload_shared([chosen, beyond], comment="scorch everywhere probe")
-    selection = ("files", "--all-dates", "--include", chosen, "--everywhere")
+    selection = ("--all-dates", "--include", chosen, "--everywhere")
     protected = eventually(
-        lambda: live.cli(*selection, "--exclude", beyond),
+        lambda: live.cli(
+            "files", "delete", "--preview", *selection, "--exclude", beyond
+        ),
         lambda run: run.exit_code == 0 and run.report().shares_to_remove == 1,
     )
     assert protected.exit_code == 0, protected
@@ -223,7 +251,7 @@ def test_everywhere_deletes_a_file_shared_beyond_unless_excluded(live: SlackTarg
         0,
     ), protected
 
-    deleted = live.cli(*selection, "--delete", "--no-confirm")
+    deleted = live.cli("files", "delete", *selection, "--no-confirm")
     assert deleted.exit_code == 0, deleted
     assert deleted.report().shared_beyond == 1, deleted
     assert deleted.result().deleted == 1, deleted

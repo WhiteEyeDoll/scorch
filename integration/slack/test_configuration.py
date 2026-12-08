@@ -37,7 +37,7 @@ def results(report: PinReport) -> dict[str, PinResult]:
 def check_before_pin(live: SlackTarget, prior: WorkspacePins | None) -> None:
     """Without a record the plan says so; earlier pins for other references,
     or from another workspace, no longer match and stop the run."""
-    before = live.cli("messages", "--all-dates")
+    before = live.cli("messages", "delete", "--preview", "--all-dates")
     if prior is None:
         assert before.exit_code == 0, before
         assert before.report().unpinned, before
@@ -58,7 +58,7 @@ def check_rename(live: SlackTarget, included: str, included_name: str) -> None:
     except PermissionError as refusal:
         pytest.skip(f"Slack refused the channel rename ({refusal}); pins checked")
     run = eventually(
-        lambda: live.cli("messages", "--all-dates"),
+        lambda: live.cli("messages", "delete", "--preview", "--all-dates"),
         lambda run: (
             run.exit_code == 0
             and [entry.id for entry in run.report().renamed] == [included]
@@ -85,7 +85,7 @@ def check_rename(live: SlackTarget, included: str, included_name: str) -> None:
     moved = live.cli("pin", "--no-confirm")
     assert moved.exit_code == 0, moved
     assert results(moved.pin()) == {renamed: "pinned"}, moved
-    run = live.cli("messages", "--all-dates")
+    run = live.cli("messages", "delete", "--preview", "--all-dates")
     assert run.exit_code == 0, run
     assert run.omits("renamed"), run
 
@@ -115,7 +115,7 @@ def test_pins_bind_names_to_ids_through_renames_and_removals(live: SlackTarget):
     assert pins.exclude == {protected_name: protected}
 
     # Runs send the pinned IDs, not the names written in config.yaml.
-    run = live.cli("messages", "--all-dates")
+    run = live.cli("messages", "delete", "--preview", "--all-dates")
     assert run.exit_code == 0, run
     preview = run.report()
     assert [entry.id for entry in preview.channels] == [included], run
@@ -125,7 +125,7 @@ def test_pins_bind_names_to_ids_through_renames_and_removals(live: SlackTarget):
     cleared = live.cli("config", "clear", "exclude")
     assert cleared.exit_code == 0, cleared
     assert cleared.setup().dropped_pins == 1, cleared
-    run = live.cli("messages", "--all-dates")
+    run = live.cli("messages", "delete", "--preview", "--all-dates")
     assert run.exit_code == 0, run
     assert run.report().mode == "preview", run
     repinned = live.cli("pin", "--no-confirm")
@@ -187,7 +187,9 @@ def test_an_app_token_due_for_renewal_is_renewed_in_place(
         )
         save_sign_in(live.config_dir, store, due)
 
-    run = live.cli("messages", "--all-dates", "--include", channel)
+    run = live.cli(
+        "messages", "delete", "--preview", "--all-dates", "--include", channel
+    )
     assert run.exit_code == 0, run
     assert run.report().mode == "preview", run
 

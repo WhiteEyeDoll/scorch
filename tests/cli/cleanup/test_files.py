@@ -32,7 +32,9 @@ def test_preview_lists_ids_without_names_and_reports_skips(
     workspace_cli, with_files, verbose
 ):
     flags = ["--verbose"] if verbose else []
-    result = workspace_cli.run("files", *flags, output_format="json")
+    result = workspace_cli.run(
+        "files", "delete", "--preview", *flags, output_format="json"
+    )
     assert result.exit_code == 0, result.output
     data = json_output(result)
     assert data["mode"] == "preview"
@@ -64,7 +66,9 @@ def test_preview_lists_ids_without_names_and_reports_skips(
 
 
 def test_verbose_table_preview_explains_the_skipped_files(workspace_cli, with_files):
-    result = workspace_cli.run("files", "--verbose", terminal_width=140)
+    result = workspace_cli.run(
+        "files", "delete", "--preview", "--verbose", terminal_width=140
+    )
     assert result.exit_code == 0, result.output
     assert "1 eligible file" in result.stdout
     assert "also shared outside the scope" in result.stdout
@@ -74,7 +78,7 @@ def test_verbose_table_preview_explains_the_skipped_files(workspace_cli, with_fi
 def test_table_preview_summarizes_size_and_the_unreported_share_limitation(
     workspace_cli, with_files
 ):
-    result = workspace_cli.run("files", terminal_width=140)
+    result = workspace_cli.run("files", "delete", "--preview", terminal_width=140)
     assert result.exit_code == 0, result.output
     assert (
         "1 eligible file in 1 channel · 2.0 KiB · uploaded 2023-11-14 – 2023-11-14"
@@ -87,8 +91,8 @@ def test_json_file_plans_and_reports_state_the_unreported_share_limitation(
     workspace_cli, with_files
 ):
     # Unattended runs never see the table note or the DELETE prompt.
-    for extra in ([], ["--delete", "--no-confirm"]):
-        result = workspace_cli.run("files", *extra, output_format="json")
+    for args in (["delete", "--preview"], ["delete", "--no-confirm"]):
+        result = workspace_cli.run("files", *args, output_format="json")
         assert result.exit_code == 0, result.output
         (limitation,) = json_output(result)["limitations"]
         assert limitation == {
@@ -96,7 +100,9 @@ def test_json_file_plans_and_reports_state_the_unreported_share_limitation(
             "message": UNREPORTED_SHARES.message,
         }
     # Nothing eligible: nothing that could be deleted, so no limitation.
-    result = workspace_cli.run("files", "--before", "2000-01-01", output_format="json")
+    result = workspace_cli.run(
+        "files", "delete", "--preview", "--before", "2000-01-01", output_format="json"
+    )
     assert result.exit_code == 0, result.output
     assert "limitations" not in json_output(result)
 
@@ -113,33 +119,46 @@ def with_hidden_shares(with_files):
 def test_files_with_hidden_shares_are_planned_and_counted(
     workspace_cli, with_hidden_shares
 ):
-    data = json_output(workspace_cli.run("files", "--verbose", output_format="json"))
+    data = json_output(
+        workspace_cli.run(
+            "files", "delete", "--preview", "--verbose", output_format="json"
+        )
+    )
     assert data["eligible"] == 1
     assert data["hidden_shares"] == 1
     assert [(item["id"], item["hidden_shares"]) for item in data["files"]] == [
         ("F1", 2)
     ]
     shown = unwrapped(
-        workspace_cli.run("files", "--verbose", terminal_width=160).stdout
+        workspace_cli.run(
+            "files", "delete", "--preview", "--verbose", terminal_width=160
+        ).stdout
     )
     assert f"1 file is {HIDDEN_NOTE}; deleting it removes it there too" in shown
     assert "general, 2 where you cannot see" in shown
 
 
 def test_files_without_hidden_shares_say_nothing_of_them(workspace_cli, with_files):
-    data = json_output(workspace_cli.run("files", "--verbose", output_format="json"))
+    data = json_output(
+        workspace_cli.run(
+            "files", "delete", "--preview", "--verbose", output_format="json"
+        )
+    )
     assert "hidden_shares" not in data
     assert all("hidden_shares" not in item for item in data["files"])
-    assert HIDDEN_NOTE not in workspace_cli.run("files", terminal_width=160).stdout
+    assert (
+        HIDDEN_NOTE
+        not in workspace_cli.run(
+            "files", "delete", "--preview", terminal_width=160
+        ).stdout
+    )
 
 
 def test_the_delete_prompt_repeats_the_hidden_shares(
     terminal, workspace_cli, with_hidden_shares
 ):
     terminal.stdin = True
-    result = workspace_cli.run(
-        "files", "--delete", input="DELETE\n", terminal_width=160
-    )
+    result = workspace_cli.run("files", "delete", input="DELETE\n", terminal_width=160)
     assert result.exit_code == 0, result.output
     assert _deleted(with_hidden_shares) == ["F1"]
     shown = unwrapped(result.stderr)
@@ -152,7 +171,15 @@ def test_the_delete_prompt_repeats_the_hidden_shares(
 
 
 def test_orphaned_mode_ignores_the_channels(workspace_cli, with_files):
-    result = workspace_cli.run("files", "--orphaned", "--verbose", output_format="json")
+    result = workspace_cli.run(
+        "files",
+        "delete",
+        "--preview",
+        "--orphaned",
+        "only",
+        "--verbose",
+        output_format="json",
+    )
     assert result.exit_code == 0, result.output
     data = json_output(result)
     assert data["files_scope"] == "orphaned"
@@ -164,7 +191,9 @@ def test_orphaned_mode_ignores_the_channels(workspace_cli, with_files):
     assert with_files.listings[0].files_scope == "orphaned"
     assert with_files.resolutions == []
 
-    result = workspace_cli.run("files", "--orphaned", terminal_width=120)
+    result = workspace_cli.run(
+        "files", "delete", "--preview", "--orphaned", "only", terminal_width=120
+    )
     assert result.exit_code == 0, result.output
     assert "Orphaned · your uploads" in result.stdout
     assert "Channels" not in result.stdout
@@ -176,9 +205,7 @@ def test_confirmed_deletion_warns_about_every_share_and_deletes_only_the_plan(
     terminal, workspace_cli, with_files
 ):
     terminal.stdin = True
-    result = workspace_cli.run(
-        "files", "--delete", input="DELETE\n", terminal_width=120
-    )
+    result = workspace_cli.run("files", "delete", input="DELETE\n", terminal_width=120)
     assert result.exit_code == 0, result.output
     assert _deleted(with_files) == ["F1"]
     assert "Deleted 1" in result.stdout
@@ -207,9 +234,7 @@ def test_json_delete_with_no_confirm_reports_outcomes_and_failures(
     with_files.replies[file_deletion("F5")] = ProviderError(
         "cant_delete_file", outcome="refused"
     )
-    result = workspace_cli.run(
-        "files", "--delete", "--no-confirm", output_format="json"
-    )
+    result = workspace_cli.run("files", "delete", "--no-confirm", output_format="json")
     assert result.exit_code == 1, result.output
     data = json_output(result)
     assert data["mode"] == "apply"
@@ -225,10 +250,12 @@ def test_json_delete_with_no_confirm_reports_outcomes_and_failures(
 
 def test_files_require_a_scope_unless_orphaned(workspace_cli, with_files):
     merge_workspace_settings(include=[])
-    result = workspace_cli.run("files", output_format="json")
+    result = workspace_cli.run("files", "delete", "--preview", output_format="json")
     assert result.exit_code == 2
-    assert "select --orphaned" in result.output
-    result = workspace_cli.run("files", "--orphaned", output_format="json")
+    assert "--orphaned only" in result.output
+    result = workspace_cli.run(
+        "files", "delete", "--preview", "--orphaned", "only", output_format="json"
+    )
     assert result.exit_code == 0, result.output
 
 
@@ -236,7 +263,7 @@ def test_table_apply_shows_discovery_on_stderr_and_results_on_stdout(
     workspace_cli, with_files
 ):
     result = workspace_cli.run(
-        "files", "--delete", "--no-confirm", "--verbose", terminal_width=120
+        "files", "delete", "--no-confirm", "--verbose", terminal_width=120
     )
     assert result.exit_code == 0, result.output
     assert "Discovering your files" in result.stderr
@@ -252,9 +279,9 @@ def test_table_apply_shows_discovery_on_stderr_and_results_on_stdout(
 def test_with_orphaned_adds_files_shared_nowhere_to_the_channels_files(
     workspace_cli, with_files, apply
 ):
-    flags = ["--delete", "--no-confirm"] if apply else []
+    verb = ["delete", "--no-confirm"] if apply else ["delete", "--preview"]
     result = workspace_cli.run(
-        "files", "--with-orphaned", "--verbose", *flags, output_format="json"
+        "files", *verb, "--orphaned", "also", "--verbose", output_format="json"
     )
     assert result.exit_code == 0, result.output
     data = json_output(result)
@@ -273,7 +300,9 @@ def test_with_orphaned_adds_files_shared_nowhere_to_the_channels_files(
 
 
 def test_with_orphaned_shows_both_parts_of_the_scope(workspace_cli, with_files):
-    result = workspace_cli.run("files", "--with-orphaned", terminal_width=160)
+    result = workspace_cli.run(
+        "files", "delete", "--preview", "--orphaned", "also", terminal_width=160
+    )
     assert result.exit_code == 0, result.output
     plain = unwrapped(result.stdout)
     assert "2 eligible files · 1 in 1 channel · 1 orphaned" in plain
@@ -284,16 +313,18 @@ def test_with_orphaned_shows_both_parts_of_the_scope(workspace_cli, with_files):
 @pytest.mark.parametrize(
     ("flags", "says"),
     [
-        (["--with-orphaned", "--orphaned"], "choose one"),
-        (["--orphaned", "--include", "C1"], "--include"),
+        (["--orphaned", "only", "--include", "C1"], "--include"),
+        (["--orphaned", "only", "--everywhere"], "--everywhere"),
         # An orphaned file is in no channel, so no exclusion can remove one.
-        (["--orphaned", "--exclude", "C1"], "--exclude"),
+        (["--orphaned", "only", "--exclude", "C1"], "--exclude"),
     ],
 )
 def test_the_orphan_options_refuse_contradicting_combinations(
     workspace_cli, with_files, flags, says
 ):
-    result = workspace_cli.run("files", *flags, output_format="json")
+    result = workspace_cli.run(
+        "files", "delete", "--preview", *flags, output_format="json"
+    )
     assert result.exit_code == 2, result.output
     error = json_output(result)["error"]
     assert error["code"] == "invalid_options"
@@ -303,9 +334,11 @@ def test_the_orphan_options_refuse_contradicting_combinations(
 
 def test_with_orphaned_still_needs_a_channel_scope(workspace_cli, with_files):
     merge_workspace_settings(include=[])
-    result = workspace_cli.run("files", "--with-orphaned", output_format="json")
+    result = workspace_cli.run(
+        "files", "delete", "--preview", "--orphaned", "also", output_format="json"
+    )
     assert result.exit_code == 2
-    assert "select --orphaned" in result.output
+    assert "--orphaned only" in result.output
     assert with_files.listings == []
 
 
@@ -324,7 +357,11 @@ def with_held_files(with_files):
 def test_a_file_shared_beyond_the_chosen_channels_is_only_taken_out(
     workspace_cli, with_held_files
 ):
-    data = json_output(workspace_cli.run("files", "--verbose", output_format="json"))
+    data = json_output(
+        workspace_cli.run(
+            "files", "delete", "--preview", "--verbose", output_format="json"
+        )
+    )
     assert (data["eligible"], data["shares_to_remove"], data["file_reach"]) == (
         3,
         2,
@@ -337,7 +374,9 @@ def test_a_file_shared_beyond_the_chosen_channels_is_only_taken_out(
         "F5": ["C1"],
     }
     shown = unwrapped(
-        workspace_cli.run("files", "--verbose", terminal_width=160).stdout
+        workspace_cli.run(
+            "files", "delete", "--preview", "--verbose", terminal_width=160
+        ).stdout
     )
     assert "1 eligible file to delete · 2 shares to take out" in shown
     assert "is only taken out of the chosen ones (--everywhere deletes it)" in shown
@@ -349,9 +388,7 @@ def test_a_confirmed_run_takes_the_shares_out_and_says_so(
     terminal, workspace_cli, with_held_files
 ):
     terminal.stdin = True
-    result = workspace_cli.run(
-        "files", "--delete", input="DELETE\n", terminal_width=160
-    )
+    result = workspace_cli.run("files", "delete", input="DELETE\n", terminal_width=160)
     assert result.exit_code == 0, result.output
     assert _deleted(with_held_files) == ["F1"]
     assert [
@@ -367,7 +404,14 @@ def test_everywhere_deletes_whole_files_except_where_an_exclusion_protects(
     terminal, workspace_cli, with_held_files
 ):
     data = json_output(
-        workspace_cli.run("files", "--everywhere", "--verbose", output_format="json")
+        workspace_cli.run(
+            "files",
+            "delete",
+            "--preview",
+            "--everywhere",
+            "--verbose",
+            output_format="json",
+        )
     )
     # F5 goes everywhere; F2 is in the excluded C9, so it is only taken out.
     assert (data["file_reach"], data["shared_beyond"], data["shares_to_remove"]) == (
@@ -382,7 +426,7 @@ def test_everywhere_deletes_whole_files_except_where_an_exclusion_protects(
     }
     terminal.stdin = True
     result = workspace_cli.run(
-        "files", "--everywhere", "--delete", input="DELETE\n", terminal_width=160
+        "files", "delete", "--everywhere", input="DELETE\n", terminal_width=160
     )
     assert result.exit_code == 0, result.output
     assert _deleted(with_held_files) == ["F1", "F5"]
@@ -395,7 +439,13 @@ def test_everywhere_deletes_whole_files_except_where_an_exclusion_protects(
 
 def test_everywhere_has_nothing_to_reach_for_orphaned_files(workspace_cli, with_files):
     result = workspace_cli.run(
-        "files", "--orphaned", "--everywhere", output_format="json"
+        "files",
+        "delete",
+        "--preview",
+        "--orphaned",
+        "only",
+        "--everywhere",
+        output_format="json",
     )
     assert result.exit_code != 0
     assert json_output(result)["error"]["code"] == "invalid_options"

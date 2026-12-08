@@ -56,7 +56,7 @@ def check_install(artifact: Path, work: Path) -> None:
         check=True,
         timeout=30,
     )
-    for arguments in (("--help",), ("messages", "--help")):
+    for arguments in (("--help",), ("messages", "delete", "--help")):
         subprocess.run(
             [str(scorch), *arguments],
             cwd=work,
@@ -65,7 +65,15 @@ def check_install(artifact: Path, work: Path) -> None:
             timeout=30,
         )
     report = subprocess.run(
-        [str(scorch), "--config-dir", str(work / "missing"), "messages", "--all-dates"],
+        [
+            str(scorch),
+            "--config-dir",
+            str(work / "missing"),
+            "messages",
+            "delete",
+            "--preview",
+            "--all-dates",
+        ],
         cwd=work,
         env=env,
         capture_output=True,

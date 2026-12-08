@@ -40,7 +40,7 @@ def prepare(
     """
     selection = invocation.saved_workspace()
     # Orphaned files have no channel to scope them, so the saved inclusions
-    # do not apply; the files command refuses --include with --orphaned, and
+    # do not apply; the files command refuses --include with --orphaned only, and
     # the engine refuses any inclusion.
     orphaned = options.own.files_scope == "orphaned"
     # Pinned references go to the provider as their IDs; saved exclusions

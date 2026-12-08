@@ -12,12 +12,13 @@ import pytest
 
 from scorch.errors import AuthenticationError, ProviderError
 from scorch.providers.events import (
+    RATE_LIMITS,
     RateLimitWait,
     RequestTrace,
     observe_rate_limits,
     observe_requests,
 )
-from scorch.providers.zulip.boundary import RETRIES, call, read
+from scorch.providers.zulip.boundary import call, read
 from scorch.providers.zulip.payloads import OwnUser, Reply
 from scorch.providers.zulip.session import ZulipClient, open_client
 from tests.support.secrets import assert_sanitized
@@ -76,8 +77,8 @@ async def test_rate_limits_are_waited_out_at_most_three_times(client, zulip, wai
     answering(zulip, rate_limited(0))
     with pytest.raises(ProviderError, match="ratelimited"):
         await delete(client)
-    assert waits.delays == [0] * RETRIES
-    assert zulip.routes().count(ROUTE) == RETRIES + 1
+    assert waits.delays == [0] * RATE_LIMITS.waits
+    assert zulip.routes().count(ROUTE) == RATE_LIMITS.waits + 1
 
 
 async def test_a_cancelled_wait_still_ends_the_countdown_and_sends_nothing_again(

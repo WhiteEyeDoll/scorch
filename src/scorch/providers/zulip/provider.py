@@ -3,7 +3,6 @@ one account."""
 
 from collections.abc import Sequence
 
-from scorch.models import Record
 from scorch.providers.models import (
     NO_HINTS,
     Channel,
@@ -22,7 +21,7 @@ from scorch.providers.models import (
     RedactionOutcome,
     RemovalOutcome,
 )
-from scorch.providers.resolution import AccountBinding, ResolvedChannels
+from scorch.providers.resolution import Resolution
 from scorch.providers.zulip import (
     catalog,
     channel_resolution,
@@ -44,14 +43,6 @@ from scorch.providers.zulip.selectors import (
 from scorch.providers.zulip.session import ZulipClient
 
 
-class _Listing(Record):
-    """A listing's account, verified as the one the credentials act as now,
-    and the conversations it reads."""
-
-    account: Account
-    conversations: tuple[Conversation, ...]
-
-
 class ZulipProvider:
     """Zulip's provider over a configured SDK client, which it never closes.
 
@@ -71,28 +62,14 @@ class ZulipProvider:
 
     def __init__(self, client: ZulipClient) -> None:
         self._client = client
-        self._resolved = ResolvedChannels[Conversation](
-            lambda: adapter_error("channel_not_resolved")
+        self._resolution = Resolution[Account, Conversation](
+            read_account=lambda: read_account(client),
+            identity_of=lambda account: account.identity,
+            refused=adapter_error,
         )
-        self._binding = AccountBinding(
-            verify=self._identity,
-            mismatch=lambda: adapter_error("channel_identity_mismatch"),
-            other_owner=lambda: adapter_error("item_owner_mismatch"),
-        )
-
-    async def _identity(self) -> Identity:
-        """The account the credentials act as now."""
-        return (await read_account(self._client)).identity
 
     async def get_identity(self) -> Identity:
-        return self._binding.adopt(await self._identity())
-
-    async def _bound_account(self) -> Account:
-        """The account the credentials act as now, which must be the bound
-        one."""
-        account = await read_account(self._client)
-        self._binding.check(account.identity)
-        return account
+        return self._resolution.adopt((await read_account(self._client)).identity)
 
     async def resolve_channels(
         self,
@@ -101,26 +78,11 @@ class ZulipProvider:
         exclude: Sequence[ChannelReference] = (),
     ) -> list[Channel]:
         selection = parse_selection(include, exclude)
-        verified = (await self._bound_account()).identity
-        # A resolution that fails leaves nothing to list.
-        self._resolved.replace(())
-        resolved = await channel_resolution.resolve_channels(
-            self._client, selection, user_id=int(verified.user_id)
+        return await self._resolution.resolve(
+            lambda current: channel_resolution.resolve_channels(
+                self._client, selection, user_id=int(current.identity.user_id)
+            )
         )
-        self._binding.bind(verified)
-        return self._resolved.replace(resolved)
-
-    async def _listing(
-        self, identity: Identity, channels: Sequence[Channel]
-    ) -> _Listing:
-        """The channels as the latest resolution returned them, for the
-        account the credentials act as now, which must be ``identity``."""
-        conversations = tuple(self._resolved.require(channel) for channel in channels)
-        account = await self._bound_account()
-        if not identity.same_account(account.identity):
-            raise adapter_error("channel_identity_mismatch")
-        self._binding.bind(account.identity)
-        return _Listing(account=account, conversations=conversations)
 
     async def list_messages(
         self,
@@ -129,7 +91,7 @@ class ZulipProvider:
         *,
         hints: DateHints = NO_HINTS,
     ) -> list[Message]:
-        listing = await self._listing(identity, channels)
+        listing = await self._resolution.listing(identity, channels)
         # The settings come with the account the listing verified: one
         # register answer for both.
         return await message_discovery.list_messages(
@@ -141,12 +103,12 @@ class ZulipProvider:
 
     async def delete_message(self, message: Message) -> DeleteOutcome:
         return await messages.delete_message(
-            self._client, message, check_owner=self._binding.check_owner
+            self._client, message, check_owner=self._resolution.check_owner
         )
 
     async def redact_message(self, message: Message) -> RedactionOutcome:
         return await messages.redact_message(
-            self._client, message, check_owner=self._binding.check_owner
+            self._client, message, check_owner=self._resolution.check_owner
         )
 
     async def list_files(
@@ -159,7 +121,7 @@ class ZulipProvider:
     ) -> list[File]:
         # Uploads have no date filter; the engine filters by date exactly.
         del hints
-        listing = await self._listing(identity, channels)
+        listing = await self._resolution.listing(identity, channels)
         uploads = await files.list_uploads(
             self._client,
             listing.conversations,
@@ -167,7 +129,7 @@ class ZulipProvider:
             files_scope=files_scope,
         )
         # The settings come with the account the listing verified.
-        return file_shares.mark_removable(
+        return await file_shares.mark_removable(
             uploads,
             conversations=listing.conversations,
             permissions=listing.account.permissions,
@@ -183,7 +145,7 @@ class ZulipProvider:
     ) -> list[Reaction]:
         # Zulip has no index of a user's reactions: every listing scans.
         del scan
-        listing = await self._listing(identity, channels)
+        listing = await self._resolution.listing(identity, channels)
         return await reactions.list_reactions(
             self._client,
             listing.conversations,
@@ -193,28 +155,28 @@ class ZulipProvider:
 
     async def delete_reaction(self, reaction: Reaction) -> DeleteOutcome:
         return await reactions.delete_reaction(
-            self._client, reaction, check_owner=self._binding.check_owner
+            self._client, reaction, check_owner=self._resolution.check_owner
         )
 
     async def delete_file(self, file: File) -> DeleteOutcome:
         return await files.delete_file(
-            self._client, file, check_owner=self._binding.check_owner
+            self._client, file, check_owner=self._resolution.check_owner
         )
 
     async def remove_file_share(self, share: FileShare) -> RemovalOutcome:
         return await file_shares.remove_file_share(
-            self._client, share, check_owner=self._binding.check_owner
+            self._client, share, check_owner=self._resolution.check_owner
         )
 
     async def resolve_exclusions(
         self, exclude: Sequence[ChannelReference]
     ) -> list[Channel]:
         selection = parse_exclusions(exclude)
-        verified = (await self._bound_account()).identity
-        excluded = await channel_resolution.resolve_exclusions(
-            self._client, selection, user_id=int(verified.user_id)
+        return await self._resolution.exclusions(
+            lambda current: channel_resolution.resolve_exclusions(
+                self._client, selection, user_id=int(current.identity.user_id)
+            )
         )
-        return [conversation.channel() for conversation in excluded]
 
     async def resolve_literals(
         self, references: Sequence[ChannelReference]
@@ -223,17 +185,17 @@ class ZulipProvider:
         if all(selector.broad for selector in selectors):
             # Sets and patterns name no one conversation: nothing to read.
             return [None] * len(selectors)
-        verified = (await self._bound_account()).identity
+        current = await self._resolution.verified()
         return await channel_resolution.resolve_literals(
-            self._client, selectors, user_id=int(verified.user_id)
+            self._client, selectors, user_id=int(current.identity.user_id)
         )
 
     async def label_channels(self, channels: Sequence[Channel]) -> dict[OpaqueId, str]:
         """Labels for the direct messages among ``channels`` that this
         provider resolved; see ``people.channel_labels``."""
-        bound = self._binding.account
+        bound = self._resolution.account
         if bound is None:
             return {}
         return await channel_labels(
-            self._client, self._resolved.among(channels), me=int(bound.user_id)
+            self._client, self._resolution.among(channels), me=int(bound.user_id)
         )

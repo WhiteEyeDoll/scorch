@@ -4,15 +4,17 @@ listing reads only the channels the latest resolution returned; and one
 provider serves the one account it first verified, changing only that
 account's items.
 
-A provider owns its syntax, its listings, and the wording of each refusal of
-its own; these rules are stated once here, and each provider passes its own
-errors, except for the empty scope, which every provider refuses alike.
+A provider owns its syntax, its catalog, its listings, and the wording of
+each refusal; these rules and the steps that keep them are stated once here,
+and each provider passes its own errors, except for the empty scope, which
+every provider refuses alike.
 """
 
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from typing import Protocol
 
-from scorch.errors import RefusedInputError
+from scorch.errors import CommonCode, RefusedInputError
+from scorch.models import Record
 from scorch.providers.models import Channel, Identity, OpaqueId
 
 # A provider's own refusal, built when a rule fails.
@@ -73,71 +75,51 @@ class Resolved(Protocol):
     def channel(self) -> Channel: ...
 
 
-class ResolvedChannels[Item: Resolved]:
-    """The channels a provider's latest resolution returned, in its own
-    records: the only ones its listings read, so channels an earlier
+class Listing[Account, Item](Record):
+    """What one listing reads: the account the credentials act as now, in
+    the provider's own record, and each channel as the latest resolution
+    returned it."""
+
+    account: Account
+    conversations: tuple[Item, ...]
+
+
+class Resolution[Account, Item: Resolved]:
+    """The account a provider serves and the channels its latest resolution
+    returned, with the steps every provider's resolution and listings take.
+
+    The first account it verifies binds it, and only that account's
+    channels are resolved, listed, and changed; a listing reads only the
+    channels the latest resolution returned, so channels an earlier
     selection named, or a failed one, never reach a later listing.
 
-    Mutable, because each resolution replaces them; ``not_resolved`` is the
-    provider's refusal of any other channel.
-    """
-
-    def __init__(self, not_resolved: Refusal) -> None:
-        self._not_resolved = not_resolved
-        self._latest: dict[OpaqueId, Item] = {}
-
-    def replace(self, resolved: Sequence[Item]) -> list[Channel]:
-        """Keep ``resolved`` in place of any earlier resolution, and return
-        them as channels, in order; an empty one leaves nothing to list, as
-        while a resolution runs."""
-        self._latest = {item.id: item for item in resolved}
-        return [item.channel() for item in resolved]
-
-    def require(self, channel: Channel) -> Item:
-        """``channel`` as the latest resolution returned it, by its ID, or
-        the provider's refusal. Its name and kind are only labels, which a
-        later resolution of the same channel may have changed."""
-        found = self._latest.get(channel.id)
-        if found is None:
-            raise self._not_resolved()
-        return found
-
-    def among(self, channels: Iterable[Channel]) -> list[Item]:
-        """Those of ``channels`` the latest resolution returned, as it
-        returned them; the others are left out."""
-        return [
-            self._latest[channel.id]
-            for channel in channels
-            if channel.id in self._latest
-        ]
-
-
-class AccountBinding:
-    """The account a provider's channels were resolved for, and its reads and
-    changes are for: the first one it verifies, and only that one.
-
-    Mutable, because the first verified identity binds it. ``verify`` reads
-    the account the credentials act as now; ``mismatch`` is the provider's
-    refusal of another account, and ``other_owner`` of an item another user
-    owns.
+    Mutable, because the first verified identity binds it and each
+    resolution replaces its channels. ``read_account`` reads the account the
+    credentials act as now, in the provider's own record, and
+    ``identity_of`` gives that record's identity; ``refused`` is the
+    provider's own error for a code every provider shares:
+    ``channel_identity_mismatch`` for another account,
+    ``channel_not_resolved`` for a channel the latest resolution did not
+    return, and ``item_owner_mismatch`` for an item another user owns.
     """
 
     def __init__(
         self,
         *,
-        verify: Callable[[], Awaitable[Identity]],
-        mismatch: Refusal,
-        other_owner: Refusal,
+        read_account: Callable[[], Awaitable[Account]],
+        identity_of: Callable[[Account], Identity],
+        refused: Callable[[CommonCode], Exception],
     ) -> None:
-        self._verify = verify
-        self._mismatch = mismatch
-        self._other_owner = other_owner
+        self._read_account = read_account
+        self._identity_of = identity_of
+        self._refused = refused
         self.account: Identity | None = None
+        self._latest: dict[OpaqueId, Item] = {}
 
     def check(self, current: Identity) -> Identity:
         """``current``, refused when another account is bound."""
         if self.account is not None and not current.same_account(self.account):
-            raise self._mismatch()
+            raise self._refused("channel_identity_mismatch")
         return current
 
     def bind(self, current: Identity) -> Identity:
@@ -154,10 +136,70 @@ class AccountBinding:
             self.bind(identity)
         return identity
 
+    async def verified(self) -> Account:
+        """The account the credentials act as now, refused unless it is the
+        bound one, before anything is read for it."""
+        account = await self._read_account()
+        self.check(self._identity_of(account))
+        return account
+
+    async def resolve(
+        self, resolve: Callable[[Account], Awaitable[Sequence[Item]]]
+    ) -> list[Channel]:
+        """The channels ``resolve`` returns for the account verified now,
+        which they then bind; they replace any earlier resolution, and a
+        resolution that fails leaves nothing to list."""
+        account = await self.verified()
+        self._latest = {}
+        resolved = await resolve(account)
+        self.bind(self._identity_of(account))
+        self._latest = {item.id: item for item in resolved}
+        return [item.channel() for item in resolved]
+
+    async def exclusions(
+        self, resolve: Callable[[Account], Awaitable[Sequence[Item]]]
+    ) -> list[Channel]:
+        """The channels ``resolve`` returns for the exclusions, for the
+        account verified now; they leave the latest resolution as it was."""
+        return [item.channel() for item in await resolve(await self.verified())]
+
+    async def listing(
+        self, identity: Identity, channels: Sequence[Channel]
+    ) -> Listing[Account, Item]:
+        """What a listing for ``identity`` reads: each of ``channels`` as the
+        latest resolution returned it, by its ID, checked before any
+        request, and the account the credentials act as now, which must be
+        ``identity`` and the bound one, and which it binds. A listing
+        without channels, such as one of orphaned files, is verified the
+        same way. A channel's name and kind are only labels, which a later
+        resolution of the same channel may have changed."""
+        conversations = tuple(self._require(channel) for channel in channels)
+        account = await self.verified()
+        current = self._identity_of(account)
+        if not identity.same_account(current):
+            raise self._refused("channel_identity_mismatch")
+        self.bind(current)
+        return Listing(account=account, conversations=conversations)
+
+    def _require(self, channel: Channel) -> Item:
+        found = self._latest.get(channel.id)
+        if found is None:
+            raise self._refused("channel_not_resolved")
+        return found
+
+    def among(self, channels: Iterable[Channel]) -> list[Item]:
+        """Those of ``channels`` the latest resolution returned, as it
+        returned them; the others are left out."""
+        return [
+            self._latest[channel.id]
+            for channel in channels
+            if channel.id in self._latest
+        ]
+
     async def check_owner(self, owner: object) -> None:
         """Refuse, before any change request, an item ``owner`` owns unless
-        it is the bound account, binding the account ``verify`` reads when
-        none is yet, as on a direct call.
+        it is the bound account, binding the account the credentials act as
+        now when none is yet, as on a direct call.
 
         The engine compares the plan's account before the first change and
         stays authoritative; this keeps a direct library call, or an engine
@@ -166,6 +208,6 @@ class AccountBinding:
         """
         bound = self.account
         if bound is None:
-            bound = self.bind(await self._verify())
+            bound = self.bind(self._identity_of(await self._read_account()))
         if owner != bound.user_id:
-            raise self._other_owner()
+            raise self._refused("item_owner_mismatch")

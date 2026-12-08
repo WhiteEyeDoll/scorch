@@ -19,6 +19,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
 from scorch.models import Array, ReadOnlyMap
+from scorch.providers import shares
 from scorch.providers.models import File, FileShare, RemovalOutcome, ShareMessage
 from scorch.providers.resolution import OwnerCheck
 from scorch.providers.slack.boundary import REMOVED, Echo, change
@@ -102,34 +103,19 @@ async def mark_removable(
     user_id: str,
     conversations: Sequence[Conversation],
 ) -> list[File]:
-    """``files``, each of the user's share messages in ``conversations`` of a
-    file also shared beyond them marked with whether Scorch can take the file
-    out with it (``_removable``), by one history read each. Taking a share
-    out checks again."""
-    selected = {conversation.id: conversation for conversation in conversations}
-    marked: list[File] = []
-    for file in files:
-        shares = set(file.channel_ids)
-        if (
-            not file.share_messages
-            or not shares & selected.keys()
-            or shares <= selected.keys()
-        ):
-            marked.append(file)
-            continue
-        messages: list[ShareMessage] = []
-        for message in file.share_messages:
-            conversation = selected.get(message.channel_id)
-            if conversation is None or message.author_id != user_id:
-                messages.append(message)
-                continue
-            holder = await _holder(client, message.channel_id, message.message_id)
-            removable = _removable(
-                holder, conversation, file_id=file.id, user_id=user_id
-            )
-            messages.append(message.model_copy(update={"removable": removable}))
-        marked.append(file.model_copy(update={"share_messages": tuple(messages)}))
-    return marked
+    """``files``, the user's share messages that ``shares.mark_removable``
+    asks about each judged by ``_removable``, by one history read each.
+    Taking a share out checks again."""
+
+    async def judge(
+        file: File, message: ShareMessage, conversation: Conversation
+    ) -> bool:
+        holder = await _holder(client, message.channel_id, message.message_id)
+        return _removable(holder, conversation, file_id=file.id, user_id=user_id)
+
+    return await shares.mark_removable(
+        files, conversations, user_id=user_id, judge=judge
+    )
 
 
 def _echo(channel_id: str, ts: str, code: AdapterCode) -> Echo[_Changed]:

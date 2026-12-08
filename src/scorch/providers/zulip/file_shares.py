@@ -15,7 +15,14 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from scorch.providers.models import File, FileShare, Limitation, RemovalOutcome
+from scorch.providers import shares
+from scorch.providers.models import (
+    File,
+    FileShare,
+    Limitation,
+    RemovalOutcome,
+    ShareMessage,
+)
 from scorch.providers.resolution import OwnerCheck
 from scorch.providers.zulip.boundary import call, settle
 from scorch.providers.zulip.catalog import Conversation
@@ -82,46 +89,37 @@ def _removable(
     return permissions.deletion(conversation, sent=sent, now=now) is None
 
 
-def mark_removable(
+async def mark_removable(
     uploads: Sequence[Upload],
     *,
     conversations: Sequence[Conversation],
     permissions: Permissions,
 ) -> list[File]:
-    """The uploads' files, each of the user's messages in ``conversations``
-    that links an upload also linked beyond them marked with whether Scorch
-    can take the upload out with it, judged now from the messages the
-    listing read: a share Zulip would refuse to take out is left out of the
-    plan rather than refused when the run gets to it. Taking a share out
-    checks again."""
-    selected = {conversation.id: conversation for conversation in conversations}
-    user_id = str(permissions.user_id)
+    """The uploads' files, the user's messages that ``shares.mark_removable``
+    asks about each judged by ``_removable``, now, from the messages the
+    listing read. Taking a share out checks again."""
+    by_file = {upload.file.id: upload for upload in uploads}
     now = datetime.now(UTC)
-    marked: list[File] = []
-    for upload in uploads:
-        file = upload.file
-        if set(file.channel_ids) <= selected.keys():
-            marked.append(file)
-            continue
-        rows = {str(row.id): row for row in upload.linking}
-        messages = tuple(
-            message.model_copy(
-                update={
-                    "removable": _removable(
-                        rows[message.message_id],
-                        selected[message.channel_id],
-                        upload.attachment.path_id,
-                        permissions=permissions,
-                        now=now,
-                    )
-                }
-            )
-            if message.channel_id in selected and message.author_id == user_id
-            else message
-            for message in file.share_messages
+
+    async def judge(
+        file: File, message: ShareMessage, conversation: Conversation
+    ) -> bool:
+        upload = by_file[file.id]
+        row = next(row for row in upload.linking if str(row.id) == message.message_id)
+        return _removable(
+            row,
+            conversation,
+            upload.attachment.path_id,
+            permissions=permissions,
+            now=now,
         )
-        marked.append(file.model_copy(update={"share_messages": messages}))
-    return marked
+
+    return await shares.mark_removable(
+        [upload.file for upload in uploads],
+        conversations,
+        user_id=str(permissions.user_id),
+        judge=judge,
+    )
 
 
 async def remove_file_share(

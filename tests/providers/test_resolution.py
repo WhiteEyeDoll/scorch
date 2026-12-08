@@ -3,17 +3,14 @@ ID, never an empty scope, listings of the latest resolution's channels only,
 and one provider instance for the one account it verified first, changing
 only that account's items."""
 
+from collections.abc import Awaitable
+
 import pytest
 
-from scorch.errors import RefusedInputError
+from scorch.errors import CommonCode, RefusedInputError
 from scorch.models import Record
 from scorch.providers.models import Channel, Identity
-from scorch.providers.resolution import (
-    AccountBinding,
-    ResolvedChannels,
-    matched,
-    subtract,
-)
+from scorch.providers.resolution import Resolution, matched, subtract
 
 MATCHES = {"one": {"C1"}, "both": {"C1", "C2"}, "none": set()}
 
@@ -75,78 +72,133 @@ class Room(Record):
         return Channel(id=self.id, name=self.name)
 
 
-class NotResolvedError(Exception):
-    """The provider's own refusal of a channel it did not resolve last."""
+class RefusedError(Exception):
+    """The provider's own error for a code every provider shares."""
 
-
-def test_only_the_latest_resolutions_channels_are_listed():
-    resolved = ResolvedChannels[Room](NotResolvedError)
-    general, random = Room(id="C1", name="general"), Room(id="C2", name="random")
-    assert resolved.replace([random, general]) == [random.channel(), general.channel()]
-    # A later resolution may have renamed the channel: its ID decides.
-    assert resolved.require(Channel(id="C1", name="old-name")) is general
-    assert resolved.among([Channel(id="C3", name="other"), general.channel()]) == [
-        general
-    ]
-    resolved.replace([random])
-    with pytest.raises(NotResolvedError):
-        resolved.require(general.channel())
-    resolved.replace(())
-    with pytest.raises(NotResolvedError):
-        resolved.require(random.channel())
-
-
-class OtherAccountError(Exception):
-    """The provider's own refusal of another account."""
-
-
-class OtherOwnerError(Exception):
-    """The provider's own refusal of an item another user owns."""
+    def __init__(self, code: CommonCode) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 ME = Identity(user_id="U1", workspace_id="T1", user="me")
+OTHER = Identity(user_id="U2", workspace_id="T1")
+GENERAL, RANDOM = Room(id="C1", name="general"), Room(id="C2", name="random")
 
 
-def binding_verifying(*accounts: Identity) -> AccountBinding:
-    """A binding whose ``verify`` reads ``accounts`` in turn."""
+def resolution_reading(*accounts: Identity) -> Resolution[Identity, Room]:
+    """A resolution whose account is read as each of ``accounts`` in turn,
+    then as the last again."""
     remaining = list(accounts)
 
-    async def verify() -> Identity:
-        return remaining.pop(0)
+    async def read_account() -> Identity:
+        return remaining.pop(0) if len(remaining) > 1 else remaining[0]
 
-    return AccountBinding(
-        verify=verify, mismatch=OtherAccountError, other_owner=OtherOwnerError
+    return Resolution[Identity, Room](
+        read_account=read_account,
+        identity_of=lambda account: account,
+        refused=RefusedError,
     )
 
 
+def resolving(*rooms: Room):
+    async def resolve(account: Identity) -> list[Room]:
+        assert account == ME
+        return list(rooms)
+
+    return resolve
+
+
+async def refused(code: CommonCode, operation: Awaitable[object]) -> None:
+    with pytest.raises(RefusedError) as caught:
+        await operation
+    assert caught.value.code == code
+
+
+async def test_only_the_latest_resolutions_channels_are_listed():
+    resolution = resolution_reading(ME)
+    resolved = await resolution.resolve(resolving(RANDOM, GENERAL))
+    assert resolved == [RANDOM.channel(), GENERAL.channel()]
+    # A later resolution may have renamed the channel: its ID decides.
+    listing = await resolution.listing(ME, [Channel(id="C1", name="old-name")])
+    assert listing.conversations == (GENERAL,)
+    assert resolution.among([Channel(id="C3", name="other"), GENERAL.channel()]) == [
+        GENERAL
+    ]
+    await resolution.resolve(resolving(RANDOM))
+    await refused("channel_not_resolved", resolution.listing(ME, [GENERAL.channel()]))
+
+    async def failing(account: Identity) -> list[Room]:
+        raise RuntimeError("resolution failed")
+
+    with pytest.raises(RuntimeError):
+        await resolution.resolve(failing)
+    # A failed resolution leaves nothing to list.
+    await refused("channel_not_resolved", resolution.listing(ME, [RANDOM.channel()]))
+
+
+async def test_exclusions_resolved_on_their_own_leave_the_latest_resolution():
+    resolution = resolution_reading(ME)
+    await resolution.resolve(resolving(GENERAL))
+    assert await resolution.exclusions(resolving(RANDOM)) == [RANDOM.channel()]
+    listing = await resolution.listing(ME, [GENERAL.channel()])
+    assert listing.conversations == (GENERAL,)
+    await refused("channel_not_resolved", resolution.listing(ME, [RANDOM.channel()]))
+
+
+async def test_a_resolution_binds_its_account_and_refuses_another_before_reading():
+    resolution = resolution_reading(ME, OTHER)
+    await resolution.resolve(resolving(GENERAL))
+    assert resolution.account == ME
+    read: list[Identity] = []
+
+    async def reading(account: Identity) -> list[Room]:
+        read.append(account)
+        return [GENERAL]
+
+    await refused("channel_identity_mismatch", resolution.resolve(reading))
+    await refused("channel_identity_mismatch", resolution.exclusions(reading))
+    await refused("channel_identity_mismatch", resolution.verified())
+    assert read == []
+
+
+@pytest.mark.parametrize("bound", [False, True])
+async def test_a_listing_is_for_the_account_the_credentials_act_as_now(bound):
+    resolution = resolution_reading(OTHER)
+    if bound:
+        resolution.bind(OTHER)
+    # Even with no account bound, a listing for another identity is refused.
+    await refused("channel_identity_mismatch", resolution.listing(ME, []))
+    listing = await resolution.listing(OTHER, [])
+    assert (listing.account, listing.conversations) == (OTHER, ())
+    assert resolution.account == OTHER
+
+
 def test_the_first_account_binds_and_another_is_refused():
-    binding = binding_verifying()
-    assert binding.account is None
-    assert binding.check(Identity(user_id="U2", workspace_id="T1")).user_id == "U2"
-    assert binding.bind(ME) is ME
+    resolution = resolution_reading(ME)
+    assert resolution.account is None
+    assert resolution.check(OTHER).user_id == "U2"
+    assert resolution.bind(ME) is ME
     # The same account, whatever its labels say.
-    assert binding.bind(Identity(user_id="U1", workspace_id="T1")).user is None
-    with pytest.raises(OtherAccountError):
-        binding.check(Identity(user_id="U1", workspace_id="T2"))
-    assert binding.account is not None
-    assert binding.account.workspace_id == "T1"
+    assert resolution.bind(Identity(user_id="U1", workspace_id="T1")).user is None
+    with pytest.raises(RefusedError, match="channel_identity_mismatch"):
+        resolution.check(Identity(user_id="U1", workspace_id="T2"))
+    assert resolution.account is not None
+    assert resolution.account.workspace_id == "T1"
 
 
 def test_the_identity_binds_only_when_no_account_is_bound():
-    binding = binding_verifying()
-    other = Identity(user_id="U2", workspace_id="T1")
-    assert binding.adopt(ME) is ME
+    resolution = resolution_reading(ME)
+    assert resolution.adopt(ME) is ME
     # The engine compares the identity with its plan; the bound account stays.
-    assert binding.adopt(other) is other
-    assert binding.account is ME
+    assert resolution.adopt(OTHER) is OTHER
+    assert resolution.account is ME
 
 
 async def test_a_change_binds_the_verified_account_and_refuses_another_owner():
-    binding = binding_verifying(ME, Identity(user_id="U2", workspace_id="T1"))
-    await binding.check_owner("U1")
-    assert binding.account is ME
+    resolution = resolution_reading(ME, OTHER)
+    await resolution.check_owner("U1")
+    assert resolution.account is ME
     # Bound once: the account is not read again.
-    await binding.check_owner("U1")
+    await resolution.check_owner("U1")
     for owner in ("U2", None, 1):
-        with pytest.raises(OtherOwnerError):
-            await binding.check_owner(owner)
+        await refused("item_owner_mismatch", resolution.check_owner(owner))

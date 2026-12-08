@@ -35,7 +35,7 @@ A test builds a client with every such variable and a `~/.zuliprc` present, and 
 
 ## Session ownership
 
-The factory's context creates the client and its `requests` session, and closes the session on exit, as it does when the constructor's own request fails; the SDK never closes it. A failure while opening, which can carry the address and the configuration, becomes a sanitized `request_failed`, or `redirect_rejected` for a redirect.
+The factory's context creates the client and its `requests` session, and closes the session on exit, as it does when the constructor's own request fails; the SDK never closes it. A failure while opening, which can carry the address and the configuration, becomes a sanitized `request_failed`, or `redirect_rejected` for a redirect, and so does a failure while closing, as for every provider.
 
 | Concern | Choice | Reason |
 | --- | --- | --- |

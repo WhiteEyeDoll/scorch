@@ -155,6 +155,31 @@ async def test_the_session_closes_even_when_the_caller_fails(monkeypatch):
     assert closed == [1]
 
 
+@pytest.mark.parametrize("inside", ["finished", "failed"])
+async def test_a_failure_to_close_the_session_is_reported_sanitized(
+    monkeypatch, inside
+):
+    async def close_failing(url: str) -> None:
+        async with open_client(credentials(url), timeout=5) as client:
+            assert client.session is not None
+            close = client.session.close
+
+            def failing_close() -> None:
+                close()
+                raise RuntimeError(API_KEY + url)
+
+            monkeypatch.setattr(client.session, "close", failing_close)
+            if inside == "failed":
+                raise RuntimeError("caller")
+
+    with local_server(ZulipServer()) as url, pytest.raises(ProviderError) as caught:
+        await close_failing(url)
+    # Closing failed after whatever ran inside, which a run reports as such.
+    assert caught.value.code == "request_failed"
+    assert caught.value.__cause__ is None
+    assert_sanitized(caught.value, url)
+
+
 def test_a_response_outside_a_request_records_nothing():
     # The hook only records while the boundary has a request in flight.
     assert zulip_session.CURRENT_EXCHANGE.get() is None

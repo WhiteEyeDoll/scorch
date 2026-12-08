@@ -66,7 +66,7 @@ While a run changes items, each refusal is recorded against its item in the resu
 
 The codes above mean the same for every provider; each provider's troubleshooting guide, listed under [providers](providers/README.md), adds its own and says which of them mean which.
 
-`ratelimited` means the service kept limiting the requests. Scorch waits as the service asks, within bounds the provider sets (Slack's: at most three times per request and at most 60 seconds each), and stops after that, or at once when the service asks for a longer wait or gives none it can read. Run again later; items already deleted are then reported as already gone.
+`ratelimited` means the service kept limiting the requests. Scorch waits as the service asks, within bounds the provider sets (every built-in provider's: at most three times per request and at most 60 seconds each), and stops after that, or at once when the service asks for a longer wait or gives none it can read. Run again later; items already deleted are then reported as already gone.
 
 ## After a stopped run
 

@@ -299,6 +299,17 @@ class File(Record):
             channel in channels for channel in self.channel_ids
         )
 
+    def shared_beyond(self, channels: Container[OpaqueId]) -> bool:
+        """Whether a share of this file the service places is outside the
+        selected ``channels``, so a deletion would reach beyond them."""
+        return any(channel not in channels for channel in self.channel_ids)
+
+    def held_in(self, channels: Container[OpaqueId]) -> list[ShareMessage]:
+        """The messages that hold this file in the selected ``channels``."""
+        return [
+            message for message in self.share_messages if message.channel_id in channels
+        ]
+
     def changed_since(self, planned: File) -> bool:
         """Whether this file, read again right before its deletion, is no
         longer the one ``planned`` was judged as (``FileDeleter``): it has a

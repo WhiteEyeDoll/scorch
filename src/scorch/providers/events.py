@@ -11,10 +11,13 @@ carries it as ``ObserverFailure``, past every provider's error translation,
 and the observer's scope re-raises the original exception.
 
 Beside them are the ways every provider reports alike: ``wait_out`` around a
-rate-limit wait, ``per_channel`` around a discovery that reads one channel at
-a time, and ``trace_request`` for a request that has ended.
+rate-limit wait, within the bounds ``RateLimits`` sets, ``per_channel`` around
+a discovery that reads one channel at a time, and ``trace_request`` for a
+request that has ended.
 """
 
+import math
+import re
 from collections.abc import Awaitable, Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
@@ -224,6 +227,54 @@ def notify_request(trace: RequestTrace) -> None:
 # How a provider waits out a delay the platform asked for, in seconds; tests
 # pass one that records the delay and returns at once.
 type Wait = Callable[[float], Awaitable[None]]
+
+
+class RateLimits(Record):
+    """How far a provider waits out a platform's rate limit: at most
+    ``waits`` waits for one request, each of at most ``longest`` seconds.
+
+    A provider sets its own; ``RATE_LIMITS`` are the shared ones, which
+    every built-in provider uses. A wait the platform asks for is never
+    shortened to fit, so a request is never sent again before the platform
+    allows: one longer than ``longest``, or one that cannot be read, stops
+    the request instead.
+    """
+
+    waits: int = Field(ge=0)
+    longest: int = Field(ge=0)
+
+    def seconds(self, value: object) -> int | None:
+        """``value``, a number of seconds or its text, rounded up to whole
+        seconds, as a platform that states fractions of a second asks for a
+        wait; None when it is not a number from 0 to ``longest``."""
+        if isinstance(value, bool):
+            return None
+        try:
+            seconds = float(value) if isinstance(value, (int, float, str)) else math.nan
+        except ValueError:
+            return None
+        if not 0 <= seconds <= self.longest:
+            return None
+        return math.ceil(seconds)
+
+    def header(self, values: Sequence[str]) -> int | None:
+        """The wait the one ``Retry-After`` header among ``values`` asks for,
+        written as HTTP's whole seconds; None for no header or several, which
+        could disagree, a date, or anything but the digits of a wait from 0
+        to ``longest``."""
+        if len(values) != 1:
+            return None
+        (value,) = values
+        # No more digits than the longest wait has, so a long run of them is
+        # refused before it is read as a number.
+        if len(value) > len(str(self.longest)) or not re.fullmatch(r"[0-9]+", value):
+            return None
+        return self.seconds(int(value))
+
+
+# The rate-limit bounds every built-in provider uses: three waits for one
+# request, of at most a minute each.
+RATE_LIMITS = RateLimits(waits=3, longest=60)
 
 
 async def wait_out(seconds: int, wait: Wait) -> None:

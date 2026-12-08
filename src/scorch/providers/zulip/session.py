@@ -10,7 +10,7 @@ explicitly (docs/providers/zulip/sdk-integration.md).
 
 import asyncio
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -147,7 +147,12 @@ async def open_client(
     credentials: ZulipCredentials, *, timeout: float, wait: Wait = asyncio.sleep
 ) -> AsyncGenerator[ZulipClient]:
     """The configured client, built in a worker thread because the SDK reads
-    the server's settings while it is built; its session closes on exit."""
+    the server's settings while it is built; its session closes on exit.
+
+    A failure to open or close the session is sanitized, as ``request_failed``
+    named by its kind; an exception raised inside the context is the
+    caller's, and passes through unchanged while the session still closes.
+    """
     # create_provider checked it already; library callers open this client
     # directly too, so it checks again.
     timeout = validate_timeout(timeout, label="Zulip timeout")
@@ -163,7 +168,9 @@ async def open_client(
         yield client
     finally:
         if client.session is not None:
-            # Closing frees the connections; it cannot fail in a way that
-            # changes anything, and must not replace the caller's error.
-            with suppress(Exception):
+            try:
                 client.session.close()
+            except Exception as error:  # noqa: BLE001 - Sanitization boundary: a session's failure may carry the address.
+                # Reported as every provider reports a failure to close, so
+                # a run says that closing failed after its outcomes.
+                raise transport_failure(error) from None

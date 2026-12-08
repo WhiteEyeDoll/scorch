@@ -539,6 +539,6 @@ The [systemd guide](systemd.md) sets up a user timer. Start with a preview-only 
 ## Limits
 
 - Sets and patterns cover the conversations your credential can see, including archived channels and ones you have not joined. That is not a guarantee that it can see every channel in the workspace.
-- When the service rate-limits a request, Scorch waits as told, within bounds the provider sets (Slack's: up to three times per request, at most 60 seconds each), without counting the wait as progress. A further limit, or a wait that is longer, missing, or unreadable, stops the run with `ratelimited`; running again later is safe.
+- When the service rate-limits a request, Scorch waits as told, within bounds the provider sets (every built-in provider's: up to three times per request, at most 60 seconds each), without counting the wait as progress. A further limit, or a wait that is longer, missing, or unreadable, stops the run with `ratelimited`; running again later is safe.
 
 Each provider's cleanup guide, listed under [providers](providers/README.md), adds its own limits.

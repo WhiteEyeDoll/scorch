@@ -212,20 +212,12 @@ class _Rules:
         self.selected = frozenset(channel.id for channel in plan.channels)
         self.user_id = plan.identity.user_id
 
-    def held(self, file: File) -> list[ShareMessage]:
-        """The messages that hold ``file`` in the selected channels."""
-        return [
-            message
-            for message in file.share_messages
-            if message.channel_id in self.selected
-        ]
-
     def own(self, file: File) -> list[ShareMessage]:
         """The user's own messages that hold ``file`` in the selected channels
         and that the provider has not found it cannot take the file out with."""
         return [
             message
-            for message in self.held(file)
+            for message in file.held_in(self.selected)
             if message.author_id == self.user_id and message.removable is not False
         ]
 
@@ -238,7 +230,7 @@ class _Rules:
                 return "outside"
         elif plan.files_scope == "orphaned":
             return "outside"
-        elif not self.selected.issuperset(file.channel_ids):
+        elif file.shared_beyond(self.selected):
             return self._shared_elsewhere(file)
         return "planned" if file.deletable else "ineligible"
 
@@ -251,7 +243,7 @@ class _Rules:
             file.channel_ids
         ):
             return "planned" if file.deletable else "ineligible"
-        if plan.removes_shares and self.held(file):
+        if plan.removes_shares and file.held_in(self.selected):
             return "partly_planned" if file.deletable else "ineligible"
         return "shared_elsewhere"
 
@@ -340,7 +332,9 @@ def _discovered(
             "shares": tuple(sorted(shares, key=_order)),
             "shared_elsewhere": triage.shared_elsewhere,
             "kept_in_channels": sum(
-                1 for file in partly if len(rules.own(file)) < len(rules.held(file))
+                1
+                for file in partly
+                if len(rules.own(file)) < len(file.held_in(rules.selected))
             ),
         }
     )

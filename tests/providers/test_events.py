@@ -5,8 +5,10 @@ import pytest
 from pydantic import ValidationError
 
 from scorch.providers.events import (
+    RATE_LIMITS,
     DiscoveryNote,
     DiscoveryProgress,
+    RateLimits,
     RateLimitWait,
     RequestTrace,
     notify_discovery_note,
@@ -202,3 +204,49 @@ def test_a_trace_holds_what_it_cannot_name_as_unknown():
         RequestTrace(operation="unknown", seconds=0.0, failure="unknown"),
         RequestTrace(operation="chat.delete", seconds=0.5, status=429, retry_after=7),
     ]
+
+
+@pytest.mark.parametrize(
+    ("value", "seconds"),
+    [
+        (0, 0),
+        (0.2, 1),
+        ("59.1", 60),
+        (60, 60),
+        (60.5, None),
+        (-1, None),
+        ("soon", None),
+        (True, None),
+        (None, None),
+        (float("nan"), None),
+    ],
+)
+def test_a_wait_in_seconds_is_rounded_up_within_the_longest(value, seconds):
+    assert RATE_LIMITS.seconds(value) == seconds
+
+
+@pytest.mark.parametrize(
+    ("values", "seconds"),
+    [
+        (["0"], 0),
+        (["10"], 10),
+        (["60"], 60),
+        (["61"], None),
+        (["060"], None),
+        (["1.5"], None),
+        ([" 5"], None),
+        (["-1"], None),
+        (["Wed, 21 Oct 2015 07:28:00 GMT"], None),
+        (["٥"], None),
+        ([], None),
+        (["5", "5"], None),
+    ],
+)
+def test_a_retry_after_header_is_one_whole_number_of_seconds(values, seconds):
+    assert RATE_LIMITS.header(values) == seconds
+
+
+def test_a_provider_may_set_bounds_of_its_own():
+    shorter = RateLimits(waits=1, longest=5)
+    assert (shorter.header(["5"]), shorter.header(["6"])) == (5, None)
+    assert shorter.seconds(5.5) is None

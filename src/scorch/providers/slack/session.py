@@ -7,8 +7,7 @@ are not eligible for that implicit retry. Do not use GET for mutations.
 
 import asyncio
 import logging
-import re
-from collections.abc import AsyncGenerator, Generator, Sequence
+from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
 from http import HTTPStatus
 from types import SimpleNamespace
@@ -23,13 +22,10 @@ from slack_sdk.web.async_client import AsyncWebClient
 from yarl import URL
 
 from scorch.models import Record
-from scorch.providers.events import Wait, trace_request, wait_out
+from scorch.providers.events import RATE_LIMITS, Wait, trace_request, wait_out
 from scorch.providers.slack.errors import adapter_error, transport_failure
 from scorch.providers.transport import RedirectRefusedError, environment_proxy
 from scorch.providers.values import DEFAULT_TIMEOUT, validate_timeout
-
-# The longest Retry-After delay, in seconds, that Scorch waits out.
-_LONGEST_DELAY = 60
 
 
 def _retry_delay(response: HttpResponse | None) -> int | None:
@@ -40,24 +36,14 @@ def _retry_delay(response: HttpResponse | None) -> int | None:
     for name, entry in response.headers.items():
         if name.lower() == "retry-after":
             values.extend(entry if isinstance(entry, list) else [entry])
-    return _single_delay(values)
-
-
-def _single_delay(values: Sequence[str]) -> int | None:
-    """The one Retry-After delay of at most 60 seconds, or None."""
-    if len(values) != 1:
-        return None
-    (value,) = values
-    # Never truncate a server deadline to our wait budget. Missing, ambiguous or
-    # malformed deadlines also fail closed rather than risking an early replay.
-    if not re.fullmatch(r"[0-9]{1,2}", value) or int(value) > _LONGEST_DELAY:
-        return None
-    return int(value)
+    # Slack writes its waits in HTTP's whole seconds. Missing, ambiguous, or
+    # malformed deadlines fail closed rather than risking an early replay.
+    return RATE_LIMITS.header(values)
 
 
 class _RateLimitRetryHandler(AsyncRetryHandler):
     def __init__(self, wait: Wait) -> None:
-        super().__init__(max_retry_count=3)
+        super().__init__(max_retry_count=RATE_LIMITS.waits)
         self._wait = wait
 
     async def _can_retry_async(
@@ -183,7 +169,7 @@ async def _trace_end(
         params.url,
         status=status,
         retry_after=(
-            _single_delay(params.response.headers.getall("Retry-After", []))
+            RATE_LIMITS.header(params.response.headers.getall("Retry-After", []))
             if status == HTTPStatus.TOO_MANY_REQUESTS
             else None
         ),
@@ -263,7 +249,8 @@ async def open_client(
     signed in with ``credentials``, or with none for the OAuth posts.
 
     Disable retries for one-use OAuth posts. The timeout is per HTTP attempt;
-    enabled 429 retries allow at most three additional waits of at most 60s.
+    enabled 429 retries wait within ``RATE_LIMITS``: at most three additional
+    waits of at most 60s.
     Environment proxies/NO_PROXY are honored, but .netrc credentials are not used.
     Proxy authentication must be explicit in the proxy URL.
 

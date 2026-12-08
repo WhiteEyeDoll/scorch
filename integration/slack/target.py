@@ -172,11 +172,11 @@ class SlackTarget:
         if run.setup_alias == run.alias:
             raise ConfigError("The setup alias must differ from the tested one.")
         config = load_config(config_file(self.config_dir))
-        self._selection = select_workspace(config, "slack", run.alias)
+        self._selection = select_workspace(config, run.alias)
         self._setup_selection = (
             None
             if run.setup_alias is None
-            else select_workspace(config, "slack", run.setup_alias)
+            else select_workspace(config, run.setup_alias)
         )
         directory.reset(self.config_dir, self._selection)
         self._timeout = self._selection.request_timeout
@@ -262,7 +262,7 @@ class SlackTarget:
 
     def cli(self, *args: str) -> CliRun:
         """Run the CLI in JSON mode against the tested alias."""
-        return run_cli(self.config_dir, "slack", self.alias, *args)
+        return run_cli(self.config_dir, self.alias, *args)
 
     # -- channels -------------------------------------------------------------
 

@@ -7,7 +7,7 @@ This walk-through ends with a real deletion of two test messages. First create a
 ## 1. Sign in
 
 ```sh
-scorch --provider zulip --workspace work auth login
+scorch --workspace work auth login --provider zulip
 ```
 
 Enter your organisation's address, your login email, and your API key, which Zulip shows under **Personal settings**, **Account & privacy**; the [sign-in guide](sign-in.md) explains each prompt. `work` is just a name you choose for this organisation. Scorch verifies the key, shows the account and organisation it belongs to, saves it, and adds `work` to `~/.config/scorch/config.yaml` with no channels chosen yet.

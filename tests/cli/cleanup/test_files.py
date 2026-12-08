@@ -165,8 +165,9 @@ def test_the_delete_prompt_repeats_the_hidden_shares(
     # The note in the plan and the prompt, before the provider's limitation.
     assert shown.count(HIDDEN_NOTE) == 2
     assert (
-        f"permanently delete these files. 1 file is {HIDDEN_NOTE}; deleting it "
-        f"removes it there too. {UNREPORTED_SHARES.message}"
+        "permanently delete these files in fake/work. "
+        f"1 file is {HIDDEN_NOTE}; deleting it removes it there too. "
+        f"{UNREPORTED_SHARES.message}"
     ) in shown
 
 
@@ -216,7 +217,7 @@ def test_confirmed_deletion_warns_about_every_share_and_deletes_only_the_plan(
     # own note, and not in the Action row.
     shown = unwrapped(result.stderr)
     note = UNREPORTED_SHARES.message
-    assert f"permanently delete these files. {note}" in shown
+    assert f"permanently delete these files in fake/work. {note}" in shown
     assert shown.count(note) == 2
     assert "Delete files; a deleted file disappears" in result.stderr
     # Authorization shows the channel list; the file list needs --verbose.
@@ -396,7 +397,8 @@ def test_a_confirmed_run_takes_the_shares_out_and_says_so(
         for share in with_held_files.received("remove_file_share")
     ] == [("F2", "C1"), ("F5", "C1")]
     shown = unwrapped(result.stderr)
-    assert f"permanently delete these files. 2 shares are {TAKEN_OUT}" in shown
+    prompt = f"permanently delete these files in fake/work. 2 shares are {TAKEN_OUT}"
+    assert prompt in shown
     assert "Deleted 1 · Taken out of channels 2" in result.stdout
 
 

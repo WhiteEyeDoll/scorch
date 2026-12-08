@@ -91,7 +91,7 @@ class ZulipTarget:
 
     def _start(self, run: LiveRun, state_dir: Path) -> None:
         config = load_config(config_file(self.config_dir))
-        selection = select_workspace(config, "zulip", run.alias)
+        selection = select_workspace(config, run.alias)
         directory.reset(self.config_dir, selection)
         self._timeout = selection.request_timeout
         sign_in = asyncio.run(
@@ -163,7 +163,7 @@ class ZulipTarget:
 
     def cli(self, *args: str) -> CliRun:
         """Run the CLI in JSON mode against the tested alias."""
-        return run_cli(self.config_dir, "zulip", self.alias, *args)
+        return run_cli(self.config_dir, self.alias, *args)
 
     # -- channels -------------------------------------------------------------
 

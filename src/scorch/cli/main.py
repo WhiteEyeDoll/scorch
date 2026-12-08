@@ -342,17 +342,11 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             ),
         ),
     ],
-    provider: Annotated[
-        str | None,
-        typer.Option(
-            envvar="SCORCH_PROVIDER",
-            metavar="NAME",
-            help="The provider to use.",
-        ),
-    ] = None,
     workspace: Annotated[
         str | None,
         typer.Option(
+            "--workspace",
+            "-w",
             envvar="SCORCH_WORKSPACE",
             metavar="ALIAS",
             help="The saved workspace to use, by its alias.",
@@ -430,7 +424,6 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
     """Read the root options; the app's help says what Scorch does."""
     ctx.obj = CliOptions(
         config_dir=config_dir,
-        provider=provider,
         workspace=workspace,
         timeout=timeout,
         output_format=resolve_output_format(output_format),

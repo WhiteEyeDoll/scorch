@@ -23,11 +23,6 @@ from scorch.cli.config import config_file, load_config
 def pytest_addoption(parser: pytest.Parser) -> None:
     group = parser.getgroup("integration")
     group.addoption("--integration-workspace", help="Scorch workspace alias to test.")
-    group.addoption(
-        "--integration-provider",
-        default=None,
-        help="The alias's provider, when several have one of that name.",
-    )
     group.addoption("--integration-tag", default=None, help="Channel name tag.")
     group.addoption(
         "--integration-config-dir",
@@ -68,7 +63,6 @@ def live_run(request: pytest.FixtureRequest) -> LiveRun:
         config_dir=Path(chosen) if chosen else default_directory(),
         keep=request.config.getoption("--integration-keep"),
         setup_alias=setup or None,
-        provider=request.config.getoption("--integration-provider") or None,
     )
 
 
@@ -84,6 +78,4 @@ def live_provider(live_run: LiveRun) -> str | None:
         for name, provider in config.providers.items()
         if live_run.alias in provider.workspaces
     ]
-    if live_run.provider is not None:
-        return live_run.provider if live_run.provider in owners else None
-    return owners[0] if len(owners) == 1 else None
+    return owners[0] if owners else None

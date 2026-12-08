@@ -39,6 +39,7 @@ from scorch.cli.config import (
     config_file,
     directory_lock,
     load_config,
+    matching_workspaces,
     save_config,
     upsert_workspace,
 )
@@ -57,7 +58,6 @@ from scorch.cli.invocation import CliOptions, ScorchCommand
 from scorch.cli.provider_help import (
     SignInHelpCommand,
     SignInHelpGroup,
-    selected_provider,
 )
 from scorch.cli.reports import SetupOutcome, SetupStatus
 from scorch.cli.theme import palette
@@ -329,9 +329,11 @@ def _without_browser(registered: Registration, method: SignInMethod) -> str:
 
 
 class SignInRequest(Record):
-    """What one sign-in was asked for: a method by name, else the provider's
-    first; whether to approve on another device; and whether to start over."""
+    """What one sign-in was asked for: a new workspace's provider; a method
+    by name, else the provider's first; whether to approve on another
+    device; and whether to start over."""
 
+    provider: str | None = None
     method: str | None = None
     no_browser: bool = False
     reset: bool = False
@@ -347,7 +349,7 @@ def _sign_in_and_save(invocation: CliOptions, request: SignInRequest) -> Verifie
     # its credentials are verified and saved, and config chooses its
     # channels afterwards.
     config = load_config(config_file(invocation.config_dir), missing_ok=True)
-    selection = choose_workspace(config, invocation, may_prompt=True)
+    selection = choose_workspace(config, invocation, provider=request.provider)
     # Fail before prompting or verifying when the chosen store is unusable.
     check_store(store_of(invocation.config_dir, selection))
     registered = registration_of(selection.provider)
@@ -412,7 +414,7 @@ def _add_to_config(config_dir: Path, selection: WorkspaceSelection) -> None:
     try:
         with directory_lock(config_dir):
             latest = load_config(path, missing_ok=True)
-            if selection.workspace in latest.aliases(selection.provider):
+            if matching_workspaces(latest, selection.workspace):
                 return
             save_config(
                 path,
@@ -552,18 +554,6 @@ def _sign_in(ctx: typer.Context, request: SignInRequest) -> None:
     _report(invocation, verified, status="authenticated", activity=_SIGNED_IN)
 
 
-def _offered(provider: str | None) -> tuple[SignInMethod, ...]:
-    """The sign-in methods help names: the provider's, or without one every
-    installed provider's, each name once."""
-    if provider is not None:
-        return registration_of(provider).sign_in
-    found: dict[str, SignInMethod] = {}
-    for name in provider_names():
-        for method in registration_of(name).sign_in:
-            found.setdefault(method.name, method)
-    return tuple(found.values())
-
-
 def _approves_elsewhere(method: SignInMethod) -> bool:
     return (
         isinstance(method.flow, BrowserApproval)
@@ -579,98 +569,77 @@ _SIGN_IN_COMMANDS = MappingProxyType(
     }
 )
 
-
-def _sign_in_command(name: str, provider: str | None) -> Command:
-    """``auth login`` or ``auth reset`` for ``provider``, or for every
-    installed provider when none is selected: ``--method`` names the methods
-    it offers, and ``--no-browser`` is there only when one of them can be
-    approved on another device."""
-    methods = _offered(provider)
-    method_option = typer.Option(
+_Method = Annotated[
+    str | None,
+    typer.Option(
         "--method",
-        metavar="|".join(method.name for method in methods) or "METHOD",
-        help="The sign-in method, from those listed below.",
+        metavar="METHOD",
+        help="The sign-in method; without it, the provider's default.",
         show_default=False,
-    )
+    ),
+]
+_Provider = Annotated[
+    str | None,
+    typer.Option(
+        "--provider",
+        metavar="NAME",
+        help="A new workspace's provider; a saved one keeps its own.",
+        autocompletion=lambda: list(provider_names()),
+        show_default=False,
+    ),
+]
+
+
+def _sign_in_command(name: str) -> Command:
+    """``auth login`` or ``auth reset``: ``--no-browser`` is there only when
+    an installed provider has a method that can be approved on another
+    device. The method is checked once the workspace's provider is known."""
     reset = name == "reset"
     app = typer.Typer(add_completion=False)
-    register = app.command(
-        name,
-        help=_SIGN_IN_COMMANDS[name],
-        cls=SignInHelpCommand,
-    )
-    if any(_approves_elsewhere(method) for method in methods):
+    register = app.command(name, help=_SIGN_IN_COMMANDS[name], cls=SignInHelpCommand)
+    installed = [
+        method
+        for provider in provider_names()
+        for method in registration_of(provider).sign_in
+    ]
+    if any(_approves_elsewhere(method) for method in installed):
 
         def approve(
             ctx: typer.Context,
             *,
-            method: Annotated[str | None, method_option] = None,
+            provider: _Provider = None,
+            method: _Method = None,
             no_browser: _NoBrowser = False,
         ) -> None:
-            request = SignInRequest(method=method, no_browser=no_browser, reset=reset)
-            _sign_in(ctx, request)
+            _sign_in(
+                ctx,
+                SignInRequest(
+                    provider=provider, method=method, no_browser=no_browser, reset=reset
+                ),
+            )
 
         register(approve)
     else:
 
         def enter(
-            ctx: typer.Context, *, method: Annotated[str | None, method_option] = None
+            ctx: typer.Context,
+            *,
+            provider: _Provider = None,
+            method: _Method = None,
         ) -> None:
-            _sign_in(ctx, SignInRequest(method=method, reset=reset))
+            _sign_in(ctx, SignInRequest(provider=provider, method=method, reset=reset))
 
         register(enter)
     return typer.main.get_command(app)
 
 
-def _choose_provider_command(name: str) -> Command:
-    """``auth login`` or ``auth reset`` help without a provider: its methods
-    and options are a provider's, so its help says how to see them."""
-    app = typer.Typer(add_completion=False)
-
-    def choose(ctx: typer.Context) -> None:
-        # Help only: running without a provider resolves one first.
-        del ctx
-
-    app.command(name, help=_SIGN_IN_COMMANDS[name], cls=SignInHelpCommand)(choose)
-    return typer.main.get_command(app)
-
-
-def _saved_provider(ctx: Context) -> str | None:
-    """The saved workspace's provider, when --workspace or a single saved
-    workspace names one; never read for help."""
-    invocation = ctx.find_object(CliOptions)
-    if invocation is None:
-        return None
-    try:
-        return invocation.saved_workspace().provider
-    except ConfigError:
-        # A new workspace, several, or an unreadable configuration: the sign-in
-        # asks which provider, or reports the configuration itself.
-        return None
-
-
 class _AuthGroup(SignInHelpGroup):
     """``auth``: ``login``, ``reset``, and ``check``. The first two are built
-    for the provider --provider selects, so their options are that
-    provider's. Without one, their help says to give one; a run takes the
-    saved workspace's provider, or else offers every installed provider's
-    options and checks the chosen method once the provider is known. Help
-    never reads the configuration."""
-
-    def resolve_command(
-        self, ctx: Context, args: list[str]
-    ) -> tuple[str | None, Command | None, list[str]]:
-        name, rest = args[0], args[1:]
-        if name not in _SIGN_IN_COMMANDS:
-            return super().resolve_command(ctx, args)
-        provider = selected_provider(ctx)
-        if provider is None and any(arg in ctx.help_option_names for arg in rest):
-            return name, _choose_provider_command(name), rest
-        return name, _sign_in_command(name, provider or _saved_provider(ctx)), rest
+    when asked for, with the options the installed providers' methods take."""
 
     def get_command(self, ctx: Context, cmd_name: str) -> Command | None:
         if cmd_name in _SIGN_IN_COMMANDS:
-            return _sign_in_command(cmd_name, selected_provider(ctx))
+            return _sign_in_command(cmd_name)
         return super().get_command(ctx, cmd_name)
 
     def list_commands(self, ctx: Context) -> list[str]:

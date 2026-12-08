@@ -43,7 +43,10 @@ def _setup() -> _Labelling:
     provider.channels = [Channel(id="C1", name="one"), Channel(id="C2", name="two")]
     provider.messages = [provider.messages[0]]
     merge_workspace_settings(
-        provider="custom", credentials={"api_key": TOKEN}, include=["C1", "C2"]
+        provider="custom",
+        workspace="remote",
+        credentials={"api_key": TOKEN},
+        include=["C1", "C2"],
     )
     return provider
 
@@ -51,7 +54,7 @@ def _setup() -> _Labelling:
 def test_the_table_labels_only_the_channels_it_lists(workspace_cli, isolated_registry):
     provider = _setup()
     result = workspace_cli.run(
-        "--provider", "custom", "messages", "delete", "--preview", terminal_width=160
+        "messages", "delete", "--preview", workspace="remote", terminal_width=160
     )
     assert result.exit_code == 0, result.output
     # C2 has nothing to change, so it is neither listed nor labelled.
@@ -62,7 +65,7 @@ def test_the_table_labels_only_the_channels_it_lists(workspace_cli, isolated_reg
 def test_json_never_looks_labels_up(workspace_cli, isolated_registry):
     provider = _setup()
     result = workspace_cli.run(
-        "--provider", "custom", "messages", "delete", "--preview", output_format="json"
+        "messages", "delete", "--preview", workspace="remote", output_format="json"
     )
     assert result.exit_code == 0, result.output
     assert provider.labelled == []
@@ -79,7 +82,7 @@ def test_a_labeller_that_fails_costs_only_the_labels(
     provider = _setup()
     provider.reply = error
     result = workspace_cli.run(
-        "--provider", "custom", "messages", "delete", "--preview", terminal_width=160
+        "messages", "delete", "--preview", workspace="remote", terminal_width=160
     )
     assert result.exit_code == 0, result.output
     assert provider.labelled == [["C1"]]
@@ -101,7 +104,7 @@ def test_a_malformed_label_result_is_dropped(workspace_cli, isolated_registry, r
     provider = _setup()
     provider.reply = reply
     result = workspace_cli.run(
-        "--provider", "custom", "messages", "delete", "--preview", terminal_width=160
+        "messages", "delete", "--preview", workspace="remote", terminal_width=160
     )
     assert result.exit_code == 0, result.output
     assert "Label of C1" not in result.stdout
@@ -114,7 +117,7 @@ def test_only_the_readable_labels_of_a_mixed_result_are_shown(
     provider = _setup()
     provider.reply = {7: "Seven", "C1\n": "Wrong", "C1": "Label of C1"}
     result = workspace_cli.run(
-        "--provider", "custom", "messages", "delete", "--preview", terminal_width=160
+        "messages", "delete", "--preview", workspace="remote", terminal_width=160
     )
     assert result.exit_code == 0, result.output
     assert "Label of C1" in result.stdout

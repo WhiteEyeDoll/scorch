@@ -4,12 +4,12 @@ from pydantic import ValidationError
 
 from scorch.cli.config import (
     INVALID_WORKSPACE,
-    SEVERAL_WORKSPACES,
     ConfigError,
     ScorchConfig,
+    WorkspaceConfig,
     WorkspaceSelection,
     matching_workspaces,
-    workspace_settings,
+    select_workspace,
 )
 from scorch.cli.console import interactive, read_answer
 from scorch.cli.credentials import credential_location, keychain_name
@@ -26,49 +26,62 @@ def require_terminal(instruction: str) -> None:
         raise ConfigError(instruction)
 
 
-def _chosen_provider(invocation: CliOptions) -> str:
-    """The --provider given, or the only one registered, or the one typed."""
-    if invocation.provider is not None:
-        return invocation.provider
+def _new_provider(provider: str | None) -> str:
+    """A new workspace's provider: the one given, the only one installed, or
+    the one typed."""
+    if provider is not None:
+        return provider
     registered = provider_names()
     if len(registered) == 1:
         return registered[0]
     return read_answer(f"Provider ({', '.join(registered)})")
 
 
-def choose_workspace(
-    config: ScorchConfig, invocation: CliOptions, *, may_prompt: bool
-) -> WorkspaceSelection:
-    """Select an existing workspace, or identify one to create.
+# The refusal of a provider other than the one a saved workspace has.
+ANOTHER_PROVIDER = (
+    "The workspace is saved for another provider; leave out --provider, or "
+    "sign in under a new alias."
+)
 
-    Without ``may_prompt``, several matches are refused and a new workspace
-    needs both --provider and --workspace; with it, the provider prompt
-    chooses among several, such as one alias saved under two providers.
+
+def choose_workspace(
+    config: ScorchConfig, invocation: CliOptions, *, provider: str | None
+) -> WorkspaceSelection:
+    """The saved workspace a sign-in is for, or a new one to create.
+
+    --workspace names it, else the saved default, else the only workspace
+    saved, of ``provider`` when one is given, else the one typed. A saved
+    workspace keeps its provider, which ``provider`` must match; a new one
+    takes ``provider``, else the only one installed, else the one typed.
     """
-    matches = matching_workspaces(config, invocation.provider, invocation.workspace)
-    if len(matches) == 1:
-        # An installed provider is required even for an existing workspace.
-        registration_of(matches[0].provider)
-        return matches[0]
-    if not may_prompt and (invocation.provider is None or invocation.workspace is None):
-        raise ConfigError(
-            SEVERAL_WORKSPACES
-            if matches
-            else "No matching workspace; specify both --provider and --workspace "
-            "to add one without prompts."
-        )
-    provider = _chosen_provider(invocation)
-    registration_of(provider)
     workspace = invocation.workspace
+    if workspace is None and config.default is not None:
+        workspace = select_workspace(config, None).workspace
     if workspace is None:
-        names = config.aliases(provider)
-        workspace = names[0] if len(names) == 1 else read_answer("Workspace name")
+        candidates = [
+            saved
+            for saved in matching_workspaces(config, None)
+            if provider in (None, saved.provider)
+        ]
+        workspace = (
+            candidates[0].workspace
+            if len(candidates) == 1
+            else read_answer("Workspace name")
+        )
+    for saved in matching_workspaces(config, workspace):
+        if provider not in (None, saved.provider):
+            raise ConfigError(ANOTHER_PROVIDER)
+        # An installed provider is required even for an existing workspace.
+        registration_of(saved.provider)
+        return saved
+    chosen = _new_provider(provider)
+    registration_of(chosen)
     # Validates the names before any credential entry or provider construction.
     try:
         return WorkspaceSelection(
-            provider=provider,
+            provider=chosen,
             workspace=workspace,
-            settings=workspace_settings(config, provider, workspace),
+            settings=WorkspaceConfig(),
             timeout=config.timeout,
         )
     except ValidationError:

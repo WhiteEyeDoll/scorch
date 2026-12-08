@@ -32,7 +32,7 @@ from tests.support.cli_cleanup import (
     merge_workspace_settings,
 )
 from tests.support.cli_harness import CliHarness, assert_error, json_output
-from tests.support.fake import FAKE, register_fake
+from tests.support.fake import register_fake
 from tests.support.providers import FakeProvider
 from tests.support.secrets import (
     COOKIE,
@@ -58,14 +58,7 @@ def test_an_unknown_selected_provider_is_a_safe_usage_error(
         credentials={"api_key": TOKEN},
         include=["room"],
     )
-    result = workspace_cli.run(
-        "--provider",
-        "unregistered",
-        "messages",
-        "delete",
-        "--preview",
-        workspace="remote",
-    )
+    result = workspace_cli.run("messages", "delete", "--preview", workspace="remote")
     assert result.exit_code == 2, result.output
     assert "Unknown provider" in result.output
     assert served.calls == []
@@ -76,9 +69,8 @@ def test_an_unknown_selected_provider_is_a_safe_usage_error(
     "selectors",
     [
         [],
-        ["--provider", FAKE],
         ["--workspace", "missing"],
-        ["--provider", "missing", "--workspace", "work"],
+        ["-w", "missing"],
     ],
 )
 def test_a_run_selects_exactly_one_workspace(

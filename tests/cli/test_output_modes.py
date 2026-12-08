@@ -15,7 +15,7 @@ from tests.support.cli_harness import ConfigDirCli, Terminal, json_output
 from tests.support.fake import FAKE, register_fake
 from tests.support.providers import FakeProvider
 from tests.support.registry import unreachable_factory
-from tests.support.setup import replace_config_with_workspace
+from tests.support.setup import replace_config_with_workspace, saved_files
 
 
 @pytest.fixture
@@ -58,17 +58,12 @@ def test_the_output_format_is_detected_only_when_not_chosen(
 
 
 @pytest.mark.parametrize("mode", [None, "auto", "json"])
-@pytest.mark.parametrize("existing", [False, True])
-def test_json_config_asks_nothing(*, unformatted_cli, terminal, mode, existing):
+def test_json_config_asks_nothing(*, unformatted_cli, terminal, mode):
     flags = [] if mode is None else ["--output-format", mode]
     if mode == "json":
         terminal.stdin = terminal.stdout = True
-    if existing:
-        seed_fake_config(unformatted_cli.config_dir)
-    command = [
-        *("--provider", FAKE, "--workspace", "work"),
-        *("config", "add", "include", "general"),
-    ]
+    seed_fake_config(unformatted_cli.config_dir)
+    command = ["--workspace", "work", "config", "add", "include", "general"]
     result = unformatted_cli.invoke([*flags, *command])
     assert result.exit_code == 0, result.output
     document = json_output(result)
@@ -81,21 +76,21 @@ def test_json_config_asks_nothing(*, unformatted_cli, terminal, mode, existing):
 
 
 @pytest.mark.parametrize(
-    ("flags", "message"),
-    [
-        ([], "--provider"),
-        (["--provider", FAKE, "--workspace", "work"], "config add include"),
-    ],
+    ("saved", "message"), [(False, "scorch auth login"), (True, "config add include")]
 )
 def test_json_config_missing_flags_fails_without_prompting(
-    unformatted_cli, flags, message
+    unformatted_cli, saved, message
 ):
-    result = unformatted_cli.invoke([*flags, "config"])
+    if saved:
+        # As auth login leaves a new workspace: with no channels.
+        replace_config_with_workspace(unformatted_cli.config_dir, FAKE)
+    before = saved_files(unformatted_cli.config_dir)
+    result = unformatted_cli.invoke(["config"])
     assert result.exit_code == 2
     payload = json_output(result)
     assert payload["error"]["code"] == "invalid_configuration"
     assert message in payload["error"]["message"]
-    assert not unformatted_cli.config_file.exists()
+    assert saved_files(unformatted_cli.config_dir) == before
 
 
 @pytest.mark.parametrize("mode", [None, "auto", "json"])
@@ -134,7 +129,7 @@ def test_an_invalid_output_format_is_a_json_usage_error_without_its_value(
         ["--timeout", "private-credential", "--output-format", "json", "auth", "login"],
         ["--output-format=json", "--timeout", "private-credential", "auth", "login"],
         [
-            "--provider",
+            "--workspace",
             "--output-format=table",
             "--output-format",
             "json",
@@ -230,10 +225,11 @@ def test_a_table_on_an_ascii_stream_replaces_what_it_cannot_encode(
     tmp_path, isolated_registry
 ):
     register_fake(unreachable_factory, provider_class=FakeProvider)
+    replace_config_with_workspace(tmp_path, FAKE, "w")
     result = CliRunner(charset="ascii").invoke(
         cli_main.app,
         [
-            *("--config-dir", str(tmp_path), "--provider", FAKE, "--workspace", "w"),
+            *("--config-dir", str(tmp_path), "--workspace", "w"),
             *("--output-format", "table", "config"),
             *("add", "include", "café"),
         ],

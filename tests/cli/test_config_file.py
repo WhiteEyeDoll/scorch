@@ -60,7 +60,7 @@ def document():
                 },
                 "another": {
                     "workspaces": {
-                        "work": {
+                        "lab": {
                             "include": ["!room:example.org"],
                             "exclude": ["!protected:example.org"],
                         },
@@ -120,7 +120,7 @@ def test_the_request_timeout_is_saved_once_for_every_workspace(tmp_path):
     config = document()
     assert config.timeout == 10.0
     for name in ("work", "personal"):
-        assert select_workspace(config, FAKE, name).request_timeout == 10.0
+        assert select_workspace(config, name).request_timeout == 10.0
     save_config(path, config)
     saved = yaml.safe_load(path.read_text())
     assert saved["timeout"] == 10.0
@@ -169,8 +169,8 @@ def test_a_config_without_exclusions_loads_empty_ones_and_saves_none(tmp_path):
         "      personal:\n        include: [other]\n"
     )
     config = load_config(path)
-    work = select_workspace(config, FAKE, "work").settings
-    personal = select_workspace(config, FAKE, "personal").settings
+    work = select_workspace(config, "work").settings
+    personal = select_workspace(config, "personal").settings
     assert work.exclude == personal.exclude == ()
     config = upsert_workspace(
         config,
@@ -191,17 +191,28 @@ def test_upsert_preserves_every_other_workspace_without_mutating_original():
     original = document()
     settings = WorkspaceConfig(include=("new-room",))
     changed = upsert_workspace(original, FAKE, "work", settings=settings)
-    assert select_workspace(original, FAKE, "work").settings.include == (
-        "room/general",
-    )
-    assert select_workspace(changed, FAKE, "work").settings == settings
+    assert select_workspace(original, "work").settings.include == ("room/general",)
+    assert select_workspace(changed, "work").settings == settings
     # The shared timeout is kept unless a new one is given.
     assert changed.timeout == original.timeout == 10.0
     retimed = upsert_workspace(original, FAKE, "work", settings=settings, timeout=12)
     assert retimed.timeout == 12.0
-    assert select_workspace(changed, FAKE, "personal") == select_workspace(
-        original, FAKE, "personal"
+    assert select_workspace(changed, "personal") == select_workspace(
+        original, "personal"
     )
+
+
+def test_an_alias_is_saved_under_one_provider_only(tmp_path):
+    # A workspace is selected by its alias alone.
+    with pytest.raises(ConfigError):
+        upsert_workspace(document(), "another", "work", settings=WorkspaceConfig())
+    path = tmp_path / "config.yaml"
+    data = document().model_dump(mode="json")
+    data["providers"]["another"]["workspaces"]["work"] = {"include": ["room"]}
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    path.chmod(0o600)
+    with pytest.raises(ConfigError, match="each alias under one provider only"):
+        load_config(path)
 
 
 def test_new_provider_workspace_can_be_saved_without_being_registered(tmp_path):
@@ -210,7 +221,7 @@ def test_new_provider_workspace_can_be_saved_without_being_registered(tmp_path):
     )
     path = tmp_path / "config.yaml"
     save_config(path, config)
-    selected = select_workspace(load_config(path), None, None)
+    selected = select_workspace(load_config(path), None)
     assert (selected.provider, selected.workspace) == ("future", "my-work")
     assert selected.settings.include == ()
     assert selected.settings.exclude == ()

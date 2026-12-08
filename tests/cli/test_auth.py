@@ -22,6 +22,7 @@ from scorch.providers.models import Identity
 from scorch.providers.sign_in import CredentialField, EnteredValues, SignInMethod
 from tests.support.cli_cleanup import (
     FactoryCall,
+    update_yaml,
 )
 from tests.support.cli_harness import json_output
 from tests.support.cli_services import serve_sign_in
@@ -126,7 +127,7 @@ def test_auth_operational_verification_error_exits_one_without_saving(cli, serve
 
 
 def test_auth_noninteractive_entry_refuses_even_with_the_provider_given(cli, served):
-    result = cli.run("--provider", FAKE, "auth", "login")
+    result = cli.run("auth", "login", "--provider", FAKE)
     assert result.exit_code != 0
     assert "terminal" in result.output
     assert "auth check" in result.output
@@ -141,8 +142,6 @@ def test_auth_signs_in_a_configured_workspace_using_hidden_prompts(
     config_before = cli.config_file.read_bytes()
     terminal.stdin = True
     result = cli.run(
-        "--provider",
-        FAKE,
         "auth",
         "login",
         output_format="table",
@@ -168,7 +167,7 @@ def test_auth_signs_in_a_configured_workspace_using_hidden_prompts(
 
 def test_auth_adds_a_new_workspace_once_signed_in(terminal, cli, served):
     terminal.stdin = True
-    result = cli.run("--provider", FAKE, "auth", "login", input=f"{TOKEN}\n{COOKIE}\n")
+    result = cli.run("auth", "login", "--provider", FAKE, input=f"{TOKEN}\n{COOKIE}\n")
     assert result.exit_code == 0, result.output
     assert saved_sign_in(cli.config_dir) == signed_in(
         {"token": TOKEN, "cookie": COOKIE}
@@ -179,6 +178,41 @@ def test_auth_adds_a_new_workspace_once_signed_in(terminal, cli, served):
     panel = unwrapped(result.stdout)
     assert "Next Choose the channels to clean with 'scorch config'" in panel
     assert_private(result)
+
+
+def test_a_new_workspace_without_a_provider_asks_for_one(terminal, cli, served):
+    terminal.stdin = True
+    others = [name for name in registry.provider_names() if name != FAKE]
+    assert others, "the prompt needs several installed providers"
+    result = cli.run("auth", "login", input=f"{FAKE}\n{TOKEN}\n{COOKIE}\n")
+    assert result.exit_code == 0, result.output
+    assert "Provider (" in result.output
+    assert list(load_config(cli.config_file).providers) == [FAKE]
+    assert_private(result)
+
+
+def test_signing_in_without_a_workspace_named_uses_the_default(terminal, cli, served):
+    seed_workspace(cli.config_dir, multiple=True)
+    update_yaml(cli.config_file, lambda data: data.update(default="personal"))
+    terminal.stdin = True
+    result = cli.invoke(["auth", "login"], input=f"{TOKEN}\n\n")
+    assert result.exit_code == 0, result.output
+    assert saved_credentials(cli.config_dir, workspace="personal") == {"token": TOKEN}
+    assert saved_credentials(cli.config_dir) == {"token": OLD_TOKEN, "cookie": COOKIE}
+
+
+def test_a_saved_workspace_keeps_its_provider(terminal, cli, served):
+    # A workspace is selected by its alias alone, so it cannot move to
+    # another provider; another alias can.
+    seed_workspace(cli.config_dir)
+    original = saved_files(cli.config_dir)
+    other = next(name for name in registry.provider_names() if name != FAKE)
+    terminal.stdin = True
+    result = cli.run("auth", "login", "--provider", other, input=f"{TOKEN}\n")
+    assert result.exit_code == 2, result.output
+    assert "saved for another provider" in unwrapped(result.output)
+    assert saved_files(cli.config_dir) == original
+    assert served.calls == []
 
 
 @pytest.mark.parametrize(
@@ -209,7 +243,7 @@ def test_a_failure_after_saving_never_claims_nothing_was_saved(
 
         # Another command leaves config.yaml unreadable during verification.
         served.provider.on_identity = unreadable_config
-    result = cli.run("--provider", FAKE, "auth", "login", input=f"{TOKEN}\n{COOKIE}\n")
+    result = cli.run("auth", "login", "--provider", FAKE, input=f"{TOKEN}\n{COOKIE}\n")
     assert result.exit_code in (1, 2), result.output
     assert credentials_path(cli.config_dir).exists()
     message = " ".join(result.stderr.split())
@@ -221,7 +255,7 @@ def test_a_failure_after_saving_never_claims_nothing_was_saved(
 def test_a_failed_sign_in_adds_no_workspace(terminal, cli, served):
     terminal.stdin = True
     served.fail(ProviderError("request_failed", message="Safe operational failure"))
-    result = cli.run("--provider", FAKE, "auth", "login", input=f"{TOKEN}\n{COOKIE}\n")
+    result = cli.run("auth", "login", "--provider", FAKE, input=f"{TOKEN}\n{COOKIE}\n")
     assert result.exit_code == 1, result.output
     assert not cli.config_file.exists()
     assert not credentials_path(cli.config_dir).exists()
@@ -242,7 +276,7 @@ def test_auth_blank_keeps_existing_hidden_values_and_preserves_other_workspaces(
 ):
     before = seed_workspace(cli.config_dir, multiple=True)
     terminal.stdin = True
-    result = cli.run("--provider", FAKE, "auth", "login", input="\n\n")
+    result = cli.run("auth", "login", "--provider", FAKE, input="\n\n")
     assert result.exit_code == 0, result.output
     # Kept values stay in the store the record already uses.
     assert saved_sign_in(cli.config_dir) == signed_in(
@@ -371,7 +405,7 @@ def test_auth_fresh_read_preserves_changes_during_verification(terminal, cli, se
         save_config(cli.config_file, config)
 
     served.provider.on_identity = update_during_verification
-    result = cli.run("--provider", FAKE, "auth", "login", input=f"{TOKEN}\n\n")
+    result = cli.run("auth", "login", "--provider", FAKE, input=f"{TOKEN}\n\n")
     assert result.exit_code == 0, result.output
     settings = saved_settings(cli.config_dir)
     assert settings.include == ("latest-channel",)
@@ -433,7 +467,7 @@ def test_auth_check_ambiguous_selection_does_not_prompt(cli, served):
     result = cli.invoke(["auth", "check"])
     assert result.exit_code != 0
     message = " ".join(result.output.split())
-    assert "Multiple workspaces" in message
+    assert "choose one with --workspace" in message
     assert "config list" in message  # Where to find the aliases.
     assert saved_files(cli.config_dir) == original
     assert served.calls == []
@@ -648,7 +682,7 @@ def test_auth_asks_for_the_cookie_only_after_a_browser_token(
 ):
     terminal.stdin = True
     replace_config_with_workspace(cli.config_dir, FAKE)
-    result = cli.run("--provider", FAKE, "auth", "login", input="app-token\n")
+    result = cli.run("auth", "login", "--provider", FAKE, input="app-token\n")
     assert result.exit_code == 0, result.output
     assert "Access token" in result.output
     assert "Session cookie" not in result.output
@@ -674,7 +708,7 @@ def test_auth_requires_the_cookie_for_a_browser_token(
     replace_config_with_workspace(cli.config_dir, FAKE)
     original = saved_files(cli.config_dir)
     terminal.stdin = True
-    result = cli.run("--provider", FAKE, "auth", "login", input="session-token\n\n")
+    result = cli.run("auth", "login", "--provider", FAKE, input="session-token\n\n")
     assert result.exit_code == 2, result.output
     assert "Required credentials are missing" in result.output
     assert saved_files(cli.config_dir) == original

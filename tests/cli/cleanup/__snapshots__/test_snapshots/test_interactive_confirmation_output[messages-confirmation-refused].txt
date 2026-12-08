@@ -27,6 +27,6 @@ Discovering eligible messages…
 │ general                                    │ C1                │                               2 │
 ╰────────────────────────────────────────────┴───────────────────┴─────────────────────────────────╯
 
-Type DELETE to permanently delete these messages: no
+Type DELETE to permanently delete these messages in fake/work: no
 
 Cancelled; no messages were deleted.

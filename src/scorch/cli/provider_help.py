@@ -14,7 +14,7 @@ from rich.text import Text
 
 from scorch.cli import console as consoles
 from scorch.cli._click import Context, HelpFormatter
-from scorch.cli.invocation import CliOptions, ScorchCommand, ScorchGroup
+from scorch.cli.invocation import ScorchCommand, ScorchGroup
 from scorch.cli.render.providers import examples_panel
 from scorch.cli.render.widgets import print_command
 from scorch.cli.reports import UsageExample
@@ -44,16 +44,6 @@ def render_selector_hint(provider: ProviderName) -> None:
             style=palette().muted,
         )
     )
-
-
-def selected_provider(ctx: Context) -> ProviderName | None:
-    """The --provider given. An unknown one is refused here, so help reads it
-    before writing anything."""
-    invocation = ctx.find_object(CliOptions)
-    provider = None if invocation is None else invocation.provider
-    if provider is not None:
-        registration_of(provider)
-    return provider
 
 
 def _append_rendered(

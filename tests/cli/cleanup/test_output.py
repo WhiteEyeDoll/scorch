@@ -62,7 +62,7 @@ def test_auto_mode_selects_tables_for_a_terminal_and_quiet_json_otherwise(
     [
         ["--help"],
         ["messages", "delete", "--preview", "--help"],
-        ["--provider", FAKE, "messages", "--help"],
+        ["--workspace", "work", "messages", "--help"],
     ],
 )
 def test_help_reads_no_files(workspace_cli, served: Served, args):
@@ -223,7 +223,7 @@ def test_the_module_entry_point_prints_help(github_actions):
     assert result.returncode == 0, result.stderr
     plain_help = Text.from_ansi(result.stdout).plain
     assert "messages" in plain_help
-    assert "--provider" in plain_help
+    assert "--workspace" in plain_help
 
 
 def _unprintable(*args: object, **kwargs: object) -> None:

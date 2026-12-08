@@ -19,9 +19,9 @@ The units below assume `~/.local/bin/scorch`, where uv and pipx install it. Use 
 The examples use Slack's provider (`slack`), workspace `work`, and the default configuration directory. Sign in, choose the channels and exclusions, and preview:
 
 ```sh
-scorch --config-dir ~/.config/scorch --provider slack --workspace work auth login
-scorch --config-dir ~/.config/scorch --provider slack --workspace work config
-scorch --config-dir ~/.config/scorch --provider slack --workspace work --output-format json messages delete --older-than 30d --preview
+scorch --config-dir ~/.config/scorch --workspace work auth login --provider slack
+scorch --config-dir ~/.config/scorch --workspace work config
+scorch --config-dir ~/.config/scorch --workspace work --output-format json messages delete --older-than 30d --preview
 ```
 
 Check the account, workspace, channel IDs, dates, and counts. Keep lasting exclusions in the saved `exclude`. Sets and patterns are expanded again on every run, so they can pick up new channels; see [choosing channels](configuration.md#choosing-channels).
@@ -45,7 +45,7 @@ Description=Scorch messages for work
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/scorch --config-dir %h/.config/scorch --provider slack --workspace work --output-format json messages delete --older-than 30d --preview
+ExecStart=%h/.local/bin/scorch --config-dir %h/.config/scorch --workspace work --output-format json messages delete --older-than 30d --preview
 StandardInput=null
 StandardOutput=journal
 StandardError=journal
@@ -56,7 +56,7 @@ Restart=no
 - Keep the date limit in `ExecStart`, where it stays with the command. The directory, the workspace, and the output format can come from `Environment=` lines instead, which keeps `ExecStart` short; the subcommand and its flags must stay in `ExecStart` (see [environment variables](cli.md#environment-variables)):
 
   ```ini
-  Environment=SCORCH_CONFIG_DIR=%h/.config/scorch SCORCH_PROVIDER=slack SCORCH_WORKSPACE=work
+  Environment=SCORCH_CONFIG_DIR=%h/.config/scorch SCORCH_WORKSPACE=work
   Environment=SCORCH_OUTPUT_FORMAT=json
   ExecStart=%h/.local/bin/scorch messages delete --older-than 30d --preview
   ```

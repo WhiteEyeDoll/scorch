@@ -1,7 +1,7 @@
 """Run the integration suite against a disposable environment.
 
 Usage: uv run python -m scripts.integration_tests --workspace ALIAS
-                [--provider NAME] [--config-dir DIR] [--tag TAG]
+                [--config-dir DIR] [--tag TAG]
                 [--setup-workspace ALIAS] [--keep]
                 [--acknowledge-disposable] [pytest args...]
        uv run python -m scripts.integration_tests --init [--config-dir DIR]
@@ -41,11 +41,6 @@ def main(argv: Sequence[str] | None = None, *, call: Call = subprocess.call) -> 
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workspace", help="Scorch workspace alias to test.")
     parser.add_argument(
-        "--provider",
-        default=None,
-        help="The alias's provider, needed when several have one of that name.",
-    )
-    parser.add_argument(
         "--config-dir",
         type=Path,
         default=None,
@@ -82,8 +77,8 @@ def main(argv: Sequence[str] | None = None, *, call: Call = subprocess.call) -> 
             initialize(directory)
             print(
                 f"Marked {directory} for the live suite. Sign in its aliases with "
-                f"'scorch --config-dir {directory} --provider PROVIDER --workspace "
-                "NAME auth'."
+                f"'scorch --config-dir {directory} --workspace NAME auth login "
+                "--provider PROVIDER'."
             )
             return 0
         # The suite cannot see SCORCH_CONFIG_DIR, which is cleared below.
@@ -116,7 +111,6 @@ def main(argv: Sequence[str] | None = None, *, call: Call = subprocess.call) -> 
         "-p",
         "no:cacheprovider",
         f"--integration-workspace={options.workspace}",
-        *([f"--integration-provider={options.provider}"] if options.provider else []),
         f"--integration-config-dir={directory}",
         *([f"--integration-tag={options.tag}"] if options.tag else []),
         *(

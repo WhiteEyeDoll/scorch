@@ -86,21 +86,21 @@ CONSENTS = [
     pytest.param(
         FALLBACK,
         "Delete; redact content if deletion is refused",
-        "Type DELETE to delete these messages, with content redaction if "
-        "deletion is refused",
+        "Type DELETE to delete these messages in fake/work, with content redaction "
+        "if deletion is refused",
         id="delete-or-redact",
     ),
     pytest.param(
         ("redact",),
         "Redact content only; never delete",
-        "Type REDACT to redact these messages without deleting them",
+        "Type REDACT to redact these messages in fake/work without deleting them",
         id="redact",
     ),
     pytest.param(
         ("redact", "--delete-on-failure"),
         "Redact content; permanently delete messages that cannot be edited",
-        "Type REDACT to redact these messages, and to permanently delete any that "
-        "cannot be edited",
+        "Type REDACT to redact these messages in fake/work, and to permanently "
+        "delete any that cannot be edited",
         id="redact-or-delete",
     ),
 ]

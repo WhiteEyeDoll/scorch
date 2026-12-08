@@ -10,7 +10,9 @@ from tests.support.secrets import (
     assert_private,
 )
 from tests.support.setup import (
+    replace_config_with_workspace,
     saved_credentials,
+    saved_files,
     saved_settings,
     seed_workspace,
 )
@@ -210,11 +212,12 @@ def test_auth_check_reports_the_sign_in_not_the_saved_lists(
 )
 def test_config_exclusions_cannot_supply_missing_positive_scope(cli, served, flags):
     # A new workspace needs inclusions; exclusions alone never make a scope.
-    command = ["--provider", FAKE, "config", *flags]
-    result = cli.run(*command, output_format="json")
+    replace_config_with_workspace(cli.config_dir, FAKE)
+    before = saved_files(cli.config_dir)
+    result = cli.run("config", *flags, output_format="json")
     assert result.exit_code == 2, result.output
     assert "config add include" in json_output(result)["error"]["message"]
-    assert not cli.config_file.exists()
+    assert saved_files(cli.config_dir) == before
     assert served.calls == []
     assert_private(result)
 

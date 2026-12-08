@@ -40,7 +40,7 @@ MESSAGE = Message(
     deletable=True,
     text=MESSAGE_TEXT,
 )
-ARGS = ("--provider", "custom", "--workspace", "remote", "messages")
+ARGS = ("--workspace", "remote", "messages")
 
 
 def _requires_api_key(credentials: Mapping[str, str], timeout: float) -> None:

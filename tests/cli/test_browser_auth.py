@@ -121,14 +121,14 @@ def browser(*, monkeypatch, tmp_path, isolated_registry, terminal) -> Browser:
     cli = ConfigDirCli(
         monkeypatch,
         config_dir=tmp_path,
-        global_args=("--provider", FAKE, "--workspace", "work"),
+        global_args=("--workspace", "work"),
         checks=(partial(assert_hidden, values=SECRETS),),
     )
     return Browser(sign_in=sign_in, served=served, cli=cli)
 
 
 def settings(browser: Browser, workspace: str = "work") -> WorkspaceConfig:
-    return saved_settings(browser.cli.config_dir, FAKE, workspace)
+    return saved_settings(browser.cli.config_dir, workspace)
 
 
 def configured_workspaces(browser: Browser) -> ScorchConfig:
@@ -159,13 +159,13 @@ def seed_browser_sign_in(browser: Browser) -> ScorchConfig:
 
 
 def saved_values(browser: Browser, workspace: str = "work") -> dict[str, str]:
-    values = saved_credentials(browser.cli.config_dir, FAKE, workspace)
+    values = saved_credentials(browser.cli.config_dir, workspace)
     assert values is not None
     return values
 
 
 def saved(browser: Browser) -> SignIn | None:
-    return saved_sign_in(browser.cli.config_dir, FAKE)
+    return saved_sign_in(browser.cli.config_dir)
 
 
 def verified(browser: Browser, credentials: dict[str, str]) -> list[FactoryCall]:
@@ -186,7 +186,7 @@ def test_default_browser_signs_in_without_token_or_cookie_prompts(browser):
     assert saved(browser) == SignIn(
         method="app", account=ACCOUNT, expires_at=EXPIRES, credentials=expected
     )
-    assert saved_store(browser.cli.config_dir, FAKE) == "keychain"
+    assert saved_store(browser.cli.config_dir) == "keychain"
     assert browser.served.calls == verified(browser, expected)
     assert "Access token" not in result.output
     assert "Session cookie" not in result.output
@@ -196,7 +196,9 @@ def test_default_browser_signs_in_without_token_or_cookie_prompts(browser):
 
 
 def test_browser_sign_in_adds_a_new_workspace(browser):
-    result = browser.cli.invoke(["auth", "login"], input="new-app\n\n")
+    result = browser.cli.invoke(
+        ["auth", "login", "--provider", FAKE], input="new-app\n\n"
+    )
     assert result.exit_code == 0, result.output
     assert settings(browser).include == ()
     assert saved_values(browser)["token"] == TOKEN
@@ -205,7 +207,9 @@ def test_browser_sign_in_adds_a_new_workspace(browser):
 
 def test_a_failed_browser_sign_in_adds_no_workspace(browser):
     browser.sign_in.error = AuthenticationError("authentication_failed")
-    result = browser.cli.invoke(["auth", "login"], input="new-app\n\n")
+    result = browser.cli.invoke(
+        ["auth", "login", "--provider", FAKE], input="new-app\n\n"
+    )
     assert result.exit_code == 1, result.output
     assert not browser.cli.config_file.exists()
 
@@ -688,8 +692,8 @@ def test_no_browser_is_refused_before_prompting_when_unsupported(browser):
     browser.with_hook(pasted=False)
     result = browser.cli.invoke(["auth", "login", "--no-browser"], input="")
     assert result.exit_code == 2
-    # No method of the provider can use it, so login does not offer it.
-    assert "Unknown option" in result.output
+    # No method of the provider can use it, so it is refused before any prompt.
+    assert "no approval to move to another device" in result.output
     assert "Address from the browser" not in result.output
 
 
@@ -721,9 +725,8 @@ def test_no_browser_without_any_approval_points_to_the_other_methods(browser):
     reregister(FAKE, registered.model_copy(update={"sign_in": typed}))
     result = browser.cli.invoke(["auth", "login", "--no-browser"], input="")
     assert result.exit_code == 2
-    assert "Unknown option" in result.output
-    help_ = browser.cli.invoke(["auth", "login", "--help"]).stdout
-    assert "--no-browser" not in help_
+    assert "no approval to move to another device" in result.output
+    assert f"sign in with --method {TOKEN_METHOD}" not in result.output
 
 
 def test_a_missing_browser_suggests_no_browser_only_when_supported(browser):

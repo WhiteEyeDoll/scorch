@@ -154,17 +154,12 @@ def seed_workspace(
     return config
 
 
-def selection_of(
-    directory: Path, provider=FAKE, workspace="work"
-) -> WorkspaceSelection:
-    invocation = CliOptions(
-        config_dir=directory, provider=provider, workspace=workspace
-    )
-    return invocation.saved_workspace()
+def selection_of(directory: Path, workspace="work") -> WorkspaceSelection:
+    return CliOptions(config_dir=directory, workspace=workspace).saved_workspace()
 
 
-def saved_settings(directory: Path, provider=FAKE, workspace="work"):
-    return selection_of(directory, provider, workspace).settings
+def saved_settings(directory: Path, workspace="work"):
+    return selection_of(directory, workspace).settings
 
 
 def saved_timeout(directory: Path) -> float | None:
@@ -172,19 +167,19 @@ def saved_timeout(directory: Path) -> float | None:
     return load_config(config_file(directory)).timeout
 
 
-def saved_sign_in(directory: Path, provider=FAKE, workspace="work") -> SignIn | None:
+def saved_sign_in(directory: Path, workspace="work") -> SignIn | None:
     """The sign-in as the CLI loads it for this workspace."""
-    return load_sign_in(directory, selection_of(directory, provider, workspace))
+    return load_sign_in(directory, selection_of(directory, workspace))
 
 
-def saved_credentials(directory: Path, provider=FAKE, workspace="work"):
+def saved_credentials(directory: Path, workspace="work"):
     """The saved sign-in's credentials, or None when none is saved."""
-    sign_in = saved_sign_in(directory, provider, workspace)
+    sign_in = saved_sign_in(directory, workspace)
     return None if sign_in is None else dict(sign_in.credentials)
 
 
-def saved_store(directory: Path, provider=FAKE, workspace="work") -> CredentialStore:
-    return store_of(directory, selection_of(directory, provider, workspace))
+def saved_store(directory: Path, workspace="work") -> CredentialStore:
+    return store_of(directory, selection_of(directory, workspace))
 
 
 def bind(

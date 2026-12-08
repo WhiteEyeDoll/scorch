@@ -22,8 +22,7 @@ scorch providers slack messages
 | Option                              | Default                   | Purpose                                                                                                                                     |
 | ----------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--config-dir DIR`                  | `~/.config/scorch`        | Use another [configuration directory](configuration.md#the-configuration-directory); `$XDG_CONFIG_HOME/scorch` when that variable is an absolute path |
-| `--provider NAME`                   | None                      | Select the chat service; needed when workspaces of several are saved |
-| `--workspace ALIAS`                 | None                      | Select the workspace by the alias you gave it; needed when several are saved                                                               |
+| `--workspace ALIAS`, `-w ALIAS`     | The saved `default`       | Select the workspace by the alias you gave it; needed when several are saved and none is the default                                       |
 | `--timeout SECONDS`                 | The saved timeout         | Wait this long for one request, for this run only; never saved (use `config set timeout` to save one)                                    |
 | `--output-format auto\|table\|json` | `auto`                    | `table` for people, `json` for programs, `auto` picks `table` only when both input and output are a terminal                                 |
 | `--theme auto\|dark\|light`         | The saved `theme`, else `auto` | Colours for a dark or a light terminal background; `auto` reads `COLORFGBG`, see [colours](#colours) |
@@ -33,7 +32,7 @@ scorch providers slack messages
 | `--version`                         | —                         | Print the installed version and exit; reads nothing                                                                                        |
 | `--install-completion`, `--show-completion` | —                 | Install, or print, tab completion for the current shell; left out of `--help`, see [shell completion](packaging.md#shell-completion)       |
 
-Exactly one workspace must match `--provider` and `--workspace`; either can be left out when the rest is unambiguous.
+A workspace is selected by its alias alone: an alias is saved under one provider only, which the workspace keeps. Without `--workspace`, a command uses the saved default workspace (`config set default ALIAS`), or else the only workspace saved; a default no longer saved is refused with `invalid_configuration`.
 
 ### Environment variables
 
@@ -42,7 +41,6 @@ Some options can also be set with a variable, which is convenient for [scheduled
 | Variable                                                        | Same as                                                |
 | --------------------------------------------------------------- | ------------------------------------------------------ |
 | `SCORCH_CONFIG_DIR`                                             | `--config-dir`                                         |
-| `SCORCH_PROVIDER`                                               | `--provider`                                           |
 | `SCORCH_WORKSPACE`                                              | `--workspace`                                          |
 | `SCORCH_TIMEOUT`                                                | `--timeout`                                            |
 | `SCORCH_OUTPUT_FORMAT`                                          | `--output-format`                                      |
@@ -98,18 +96,19 @@ What a provider offers is read from what it registered, without signing in: a cl
 
 | Option of `login` and `reset` | Effect |
 | ----------------------------- | ------ |
+| `--provider NAME`             | A new workspace's provider, such as `slack`; a saved workspace keeps its own. `scorch providers` lists the installed ones |
 | `--method NAME`               | The sign-in method, such as Slack's `browser-session`; the default is the provider's first, such as Slack's `app` or Zulip's `api-key` |
 | `--no-browser`                | For a method approved in the browser that allows it, such as Slack's `app`: Scorch prints the approval link, you approve on any device, and paste back the address the browser ends on. Offered only where one of the provider's methods allows it |
 
-A method is approved in the browser and then renews itself, or takes values you type, which are saved as they are and never renewed. With `--provider`, `login` and `reset` offer that provider's options. A run without `--provider` uses the saved workspace's provider, and a method that provider does not offer is refused with `invalid_options` before any prompt.
+A method is approved in the browser and then renews itself, or takes values you type, which are saved as they are and never renewed. `login` and `reset` take a saved workspace's provider from `config.yaml`; for a new workspace, `--provider NAME` after `login` or `reset` names it, and without it a terminal asks unless only one provider is installed. A saved workspace keeps its provider: another one is refused with `invalid_configuration`. A method or `--no-browser` that the provider does not offer is refused with `invalid_options` before any prompt.
 
-`auth login` comes first for a new workspace: once the credentials are verified and saved, it adds the workspace to `config.yaml` with no channels chosen, and its summary suggests `config` next. A failed sign-in adds nothing, and signing in again never changes the saved lists. For an existing workspace it changes nothing in `config.yaml`. With only one provider installed, `--provider` may be left out. Signing in needs a terminal; `auth check` does not. In JSON output mode only `auth check` is allowed, and signing in fails with `interactive_auth_required`. Because `auth check` renews nothing, an expired token from a sign-in that renews, such as a Slack app's, fails it with `authentication_failed` and the provider's own code in `provider_code` (Slack: `token_expired`); the next command renews the token, so sign in again only if that fails.
+`auth login` comes first for a new workspace: once the credentials are verified and saved, it adds the workspace to `config.yaml` with no channels chosen, and its summary suggests `config` next. A failed sign-in adds nothing, and signing in again never changes the saved lists. For an existing workspace it changes nothing in `config.yaml`. Signing in needs a terminal; `auth check` does not. In JSON output mode only `auth check` is allowed, and signing in fails with `interactive_auth_required`. Because `auth check` renews nothing, an expired token from a sign-in that renews, such as a Slack app's, fails it with `authentication_failed` and the provider's own code in `provider_code` (Slack: `token_expired`); the next command renews the token, so sign in again only if that fails.
 
 `auth` saves the credentials only after the service has confirmed them, and records the method that made them and the user and workspace they belong to. From then on every command compares that record with the account the credentials sign in as and stops with `identity_mismatch` if they differ. `auth login` refuses a sign-in for another account than the recorded one, for example the wrong workspace approved in a browser, and saves nothing; switching an alias to another account takes `auth reset`. The recorded account stays in `credentials.yaml` even for the keychain store, so this holds when the keychain entry cannot be read, as in a directory copied to another machine. Signing in with another method replaces the saved sign-in: nothing of the old one stays but an approval's app settings, such as a Slack app's client ID. A saved sign-in whose method the provider does not offer, as every sign-in saved before Scorch v0.2.0, stops the next command with a request to sign in again.
 
 ## config
 
-`config` saves two kinds of settings, each named by a key: a workspace's own, for the workspace `--provider` and `--workspace` select, and settings every workspace shares, which take no workspace. A bare `config` asks which channels to add to the workspace.
+`config` saves two kinds of settings, each named by a key: a workspace's own, for the workspace `--workspace` selects, and settings every workspace shares, which take no workspace. A bare `config` asks which channels to add to the workspace.
 
 ### Workspace settings
 
@@ -125,23 +124,26 @@ A method is approved in the browser and then renews itself, or takes values you 
 | `config set credential-store auto\|keychain\|file` | Choose where credentials live and move saved ones there; see [credential storage](configuration.md#credential-storage) |
 | `config get include\|exclude\|credential-store` | Print one setting: a list's entries one per line, or the credential store; asks nothing and writes nothing. In JSON, `{"key", "value"}` |
 | `config show` | Show the workspace's saved inclusions and exclusions, and in JSON its credential store setting; asks nothing, writes nothing, and never creates a workspace. `auth check` reports where the credentials are |
-| `config list` | List the saved workspaces in file order, with each one's saved inclusions and exclusions and where its credentials are; asks nothing, writes nothing, and contacts nothing. `--provider` and `--workspace`, when given, keep only the workspaces they name. Without `config.yaml` the list is empty |
+| `config list` | List the saved workspaces in file order, with each one's saved inclusions and exclusions and where its credentials are; asks nothing, writes nothing, and contacts nothing. `--workspace`, when given, keeps only the workspace it names. The default is marked, in JSON `default: true`. Without `config.yaml` the list is empty |
 
 ### Shared settings
 
-`timeout` is the request timeout every workspace and provider shares. A shared setting takes no workspace: `--provider` or `--workspace` on the command line is refused with `usage_error`, and a workspace chosen in the environment (`SCORCH_WORKSPACE`) is left out of it. Workspace reports, such as `config show`, do not show it.
+`timeout` is the request timeout every workspace and provider shares, and `default` the workspace a command uses when none is named. A shared setting takes no workspace: `--workspace` on the command line is refused with `usage_error`, and a workspace chosen in the environment (`SCORCH_WORKSPACE`) is left out of it. Workspace reports, such as `config show`, do not show it.
 
 | Subcommand | Effect |
 | --- | --- |
 | `config set timeout SECONDS` | Save the request timeout. Without one, requests wait 30 seconds and no timeout is written |
 | `config unset timeout` | Remove the saved timeout, so requests wait 30 seconds |
+| `config set default ALIAS` | Use this saved workspace when none is named; an alias not saved is refused |
+| `config unset default` | Remove the default, so a command needs `--workspace` when several are saved |
+| `config get default` | Print the default's alias, or nothing; in JSON `{"key", "value"}`, with `value: null` when none is saved |
 | `config get timeout` | Print the timeout in seconds; in JSON `{"key", "value"}`, with `default: true` when nothing is saved |
 
 A root `--timeout` applies to one run only and is never saved.
 
 ### Changes
 
-A change that removes saved exclusions, by `remove`, `clear`, or `set`, names them: the panel's `Unprotected` row and the JSON `removed_exclusions` list. Only those three remove an exclusion; a bare `config` only adds. A new workspace needs `--provider` and `--workspace`, and its first change must add an inclusion, such as `scorch --provider slack --workspace work config add include general`. `config` writes `config.yaml` when anything in it changes, leaving it untouched otherwise, and removes from `pins.yaml` the pins of entries it removed (its summary and the JSON `dropped_pins` count say how many); it never adds a pin. It reads `credentials.yaml` and `pins.yaml` before it saves anything, so a file it cannot use stops it before `config.yaml` changes. `config` also works offline before `auth`, for example in scripts; it then suggests `auth` next. It checks only the shape of the lists; channel names, syntax, and access are checked when a cleanup command resolves them. [Shell completion](packaging.md#shell-completion) completes the keys, and for `remove` the entries saved in `config.yaml`.
+A change that removes saved exclusions, by `remove`, `clear`, or `set`, names them: the panel's `Unprotected` row and the JSON `removed_exclusions` list. Only those three remove an exclusion; a bare `config` only adds. `config` changes only a saved workspace, which `auth login` adds; a workspace not saved is refused with `invalid_configuration`. A workspace's first change must add an inclusion, such as `scorch --workspace work config add include general`. `config` writes `config.yaml` when anything in it changes, leaving it untouched otherwise, and removes from `pins.yaml` the pins of entries it removed (its summary and the JSON `dropped_pins` count say how many); it never adds a pin. It reads `credentials.yaml` and `pins.yaml` before it saves anything, so a file it cannot use stops it before `config.yaml` changes. It checks only the shape of the lists; channel names, syntax, and access are checked when a cleanup command resolves them. [Shell completion](packaging.md#shell-completion) completes the keys, and for `remove` the entries saved in `config.yaml`.
 
 See [configuration](configuration.md) for the file format, exclusions, and channel syntax.
 
@@ -258,7 +260,7 @@ Every cleanup command first shows a plan in four parts:
 
 Below the summary, the channel table lists each selected channel with something to change: its name, ID, type, and number of qualifying items. Channels with nothing to change are left out, because a set can select hundreds of them. The summary's Scope row counts both, such as `322 eligible messages in 40 of 577 channels`, and the JSON report's `channels` lists every selected channel. A direct message shows the other member's name, such as `DM with Bo Example`, when the provider gives it; the JSON report names every channel by its ID only, so saved reports hold no channel names and no other people's names. A pinned channel whose saved name is out of date shows as `current-name (pinned as saved-name)`, and the notes ask for the saved name to be corrected. With `--verbose`, a second table lists the items themselves; IDs and full timestamps stay in the JSON report.
 
-Without `--preview`, a cleanup subcommand, such as `messages delete`, shows the plan and asks you to type the subcommand's name in capitals: `DELETE`, `REDACT`, or `REMOVE`. Anything else cancels and changes nothing, `DELETE` for a redaction included. When nothing qualifies there is nothing to confirm: Scorch prints the plan with the note `Nothing to change`, asks nothing, and exits with status `0`; the JSON report has `mode: "apply"` and no `result`. The channels and items in that plan are exactly what the run touches; sets and patterns are not expanded again after you confirm. Each invocation builds a new plan, so a preview from earlier is not a reservation.
+Without `--preview`, a cleanup subcommand, such as `messages delete`, shows the plan and asks you to type the subcommand's name in capitals: `DELETE`, `REDACT`, or `REMOVE`. The prompt names the workspace, as in `Type DELETE to permanently delete these messages in slack/work`, so a run that took the default workspace says which one at the last step. Anything else cancels and changes nothing, `DELETE` for a redaction included. When nothing qualifies there is nothing to confirm: Scorch prints the plan with the note `Nothing to change`, asks nothing, and exits with status `0`; the JSON report has `mode: "apply"` and no `result`. The channels and items in that plan are exactly what the run touches; sets and patterns are not expanded again after you confirm. Each invocation builds a new plan, so a preview from earlier is not a reservation.
 
 While Scorch works, a progress line shows the count, the elapsed time, the outcomes so far, and any rate-limit wait. It disappears at the end and leaves one result: how many items were deleted (or redacted, or removed), already gone, failed, and not attempted, then any warnings, then the time taken. The heading says whether the run finished, stopped early, or was interrupted. Under "Why they failed", the failures are grouped by reason, most frequent first, in the service's words with the code, for example `110 The workspace's time limit for changing this message has passed (message_too_old)`. A service may not tell members a workspace's time limits for editing or deleting messages, as Slack does not, so a preview cannot know them; this breakdown is where they show. `--verbose` also lists the failed items. Redirected output shows no progress line. While Scorch looks for what qualifies, a similar line names the step and counts it: searching for your messages in all selected channels at once (pages), or channel by channel (channels); confirming your messages against channel history (channels with hits); listing your files; or reading channel history for your reactions. It also shows how long a rate-limit wait has left.
 

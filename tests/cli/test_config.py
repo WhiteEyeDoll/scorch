@@ -9,8 +9,10 @@ from scorch.cli.config import (
     upsert_workspace,
 )
 from scorch.cli.credentials import credentials_path
+from tests.support.cli_cleanup import update_yaml
 from tests.support.cli_harness import json_output
 from tests.support.fake import FAKE
+from tests.support.reports import unwrapped
 from tests.support.secrets import (
     COOKIE,
     OLD_TOKEN,
@@ -30,10 +32,10 @@ from tests.support.setup import (
 pytestmark = pytest.mark.usefixtures("offline_registry")
 
 
-def test_config_bootstraps_offline_private_config_with_repeated_channels(cli, served):
+def test_config_saves_the_channels_of_a_workspace_signed_in_without_any(cli, served):
+    # As auth login leaves a new workspace: saved, with no channels.
+    replace_config_with_workspace(cli.config_dir, FAKE)
     result = cli.run(
-        "--provider",
-        FAKE,
         "config",
         "add",
         "include",
@@ -67,9 +69,7 @@ def test_an_exposed_file_stops_config_before_it_writes(cli, served, name, mode, 
         exposed.write_text("version: 1\nworkspaces: {}\n", encoding="utf-8")
     exposed.chmod(mode)
     before = cli.config_file.read_bytes()
-    result = cli.run(
-        "--provider", FAKE, "config", "set", "include", "random", output_format="json"
-    )
+    result = cli.run("config", "set", "include", "random", output_format="json")
     assert result.exit_code == 2, result.output
     error = json_output(result)["error"]
     assert error["code"] == "invalid_configuration"
@@ -83,9 +83,7 @@ def test_config_preserves_credentials_other_workspaces_and_unknown_providers(
 ):
     before = seed_workspace(cli.config_dir, multiple=True)
     credentials_before = credentials_path(cli.config_dir).read_bytes()
-    result = cli.run(
-        "--provider", FAKE, "--timeout", "11", "config", "add", "include", "new"
-    )
+    result = cli.run("--timeout", "11", "config", "add", "include", "new")
     assert result.exit_code == 0, result.output
     assert cli.run("config", "set", "timeout", "9", workspace=None).exit_code == 0
     after = load_config(cli.config_file)
@@ -108,25 +106,27 @@ def test_the_shared_timeout_applies_to_every_workspace(cli, served):
     result = cli.run("config", "set", "timeout", "21", workspace=None)
     assert result.exit_code == 0, result.output
     config = load_config(cli.config_file)
-    for provider, workspace in ((FAKE, "personal"), ("uninstalled", "archive")):
-        assert select_workspace(config, provider, workspace).request_timeout == 21
+    for workspace in ("personal", "archive"):
+        assert select_workspace(config, workspace).request_timeout == 21
     # A workspace's own report holds its own settings only.
-    shown = cli.run(
-        "--provider", FAKE, "config", "show", workspace="personal", output_format="json"
-    )
+    shown = cli.run("config", "show", workspace="personal", output_format="json")
     assert "timeout" not in json_output(shown)
 
 
 @pytest.mark.parametrize(
     "selection",
-    [
-        ["--workspace", "work"],
-        ["--provider", FAKE],
-        ["--provider", FAKE, "--workspace", "work"],
-    ],
+    [["--workspace", "work"], ["-w", "work"]],
 )
 @pytest.mark.parametrize(
-    "command", [["set", "timeout", "21"], ["unset", "timeout"], ["get", "timeout"]]
+    "command",
+    [
+        ["set", "timeout", "21"],
+        ["unset", "timeout"],
+        ["get", "timeout"],
+        ["set", "default", "work"],
+        ["unset", "default"],
+        ["get", "default"],
+    ],
 )
 def test_a_shared_setting_takes_no_workspace(*, cli, served, selection, command):
     seed_workspace(cli.config_dir)
@@ -170,44 +170,23 @@ def test_config_unique_existing_workspace_preserves_unspecified_channels(cli, se
 
 
 @pytest.mark.parametrize(
-    "selection", [[], ["--provider", FAKE], ["--workspace", "work"]]
+    "selection", [[], ["--workspace", "work"], ["--workspace", "bad/name"]]
 )
-def test_a_new_workspace_without_prompts_requires_both_provider_and_workspace(
-    cli, served, selection
-):
+def test_config_adds_no_workspace_and_points_to_signing_in(cli, served, selection):
+    # A workspace starts with its sign-in, which names its provider.
     result = cli.invoke([*selection, "config", "add", "include", "new"])
-    assert result.exit_code != 0
-    assert "--provider" in result.output
-    assert "--workspace" in result.output
+    assert result.exit_code == 2, result.output
+    assert "scorch auth login" in unwrapped(result.output)
     assert not cli.config_file.exists()
     assert served.calls == []
 
 
-def _one_alias_under_two_providers(directory):
-    replace_config_with_workspace(directory, FAKE)
-    path = directory / "config.yaml"
-    save_config(
-        path,
-        upsert_workspace(
-            load_config(path), "custom", "work", settings=WorkspaceConfig()
-        ),
-    )
-
-
-@pytest.mark.parametrize(
-    ("seed", "selection"),
-    [
-        (lambda directory: seed_workspace(directory, multiple=True), []),
-        (_one_alias_under_two_providers, ["--workspace", "work"]),
-    ],
-    ids=["several aliases", "one alias, two providers"],
-)
-def test_config_ambiguous_selection_does_not_modify_file(cli, served, seed, selection):
-    seed(cli.config_dir)
+def test_config_ambiguous_selection_does_not_modify_file(cli, served):
+    seed_workspace(cli.config_dir, multiple=True)
     original = saved_files(cli.config_dir)
-    result = cli.invoke([*selection, "config", "add", "include", "new"])
+    result = cli.invoke(["config", "add", "include", "new"])
     assert result.exit_code != 0
-    assert "Multiple workspaces" in " ".join(result.output.split())
+    assert "choose one with --workspace" in unwrapped(result.output)
     assert saved_files(cli.config_dir) == original
     assert served.calls == []
     assert_private(result)
@@ -216,9 +195,8 @@ def test_config_ambiguous_selection_does_not_modify_file(cli, served, seed, sele
 @pytest.mark.parametrize("root", [[], ["--timeout", "9"]])
 def test_a_channel_change_saves_no_timeout(*, cli, served, root):
     # The root option is for one run only.
+    replace_config_with_workspace(cli.config_dir, FAKE)
     result = cli.run(
-        "--provider",
-        FAKE,
         *root,
         "config",
         "add",
@@ -231,6 +209,71 @@ def test_a_channel_change_saves_no_timeout(*, cli, served, root):
     assert "timeout" not in cli.config_file.read_text(encoding="utf-8")
     # The workspace's report holds its own settings, not the shared timeout.
     assert "timeout" not in json_output(result)
+
+
+def _shown(cli, *root: str) -> str:
+    """The workspace ``config show`` selects with ``root``."""
+    result = cli.invoke([*root, "--output-format", "json", "config", "show"])
+    assert result.exit_code == 0, result.output
+    return json_output(result)["workspace"]
+
+
+def test_the_default_workspace_is_used_when_none_is_named(cli, served):
+    seed_workspace(cli.config_dir, multiple=True)
+    saved = cli.run(
+        "config", "set", "default", "personal", workspace=None, output_format="json"
+    )
+    assert saved.exit_code == 0, saved.output
+    assert json_output(saved) == {"version": 1, "key": "default", "value": "personal"}
+    assert load_config(cli.config_file).default == "personal"
+    assert _shown(cli) == "personal"
+    # A named workspace wins over the default.
+    assert _shown(cli, "--workspace", "work") == _shown(cli, "-w", "work") == "work"
+    listed = cli.run("config", "list", workspace=None, output_format="json")
+    defaults = {
+        entry["workspace"]: entry.get("default", False)
+        for entry in json_output(listed)["workspaces"]
+    }
+    assert defaults == {"work": False, "personal": True, "archive": False}
+    table = cli.run("config", "list", workspace=None, output_format="table")
+    assert "fake/personal (default)" in unwrapped(table.stdout)
+
+
+def test_unsetting_the_default_leaves_nothing_to_print(cli, served):
+    seed_workspace(cli.config_dir, multiple=True)
+    cli.run("config", "set", "default", "personal", workspace=None)
+    removed = cli.run("config", "unset", "default", workspace=None)
+    assert removed.exit_code == 0, removed.output
+    assert load_config(cli.config_file).default is None
+    got = cli.run("config", "get", "default", workspace=None, output_format="table")
+    assert (got.exit_code, got.stdout) == (0, "")
+    document = cli.run("config", "get", "default", workspace=None, output_format="json")
+    assert json_output(document) == {"version": 1, "key": "default", "value": None}
+
+
+def test_the_default_must_name_a_saved_workspace(cli, served):
+    seed_workspace(cli.config_dir)
+    original = saved_files(cli.config_dir)
+    result = cli.run(
+        "config", "set", "default", "missing", workspace=None, output_format="json"
+    )
+    assert result.exit_code == 2, result.output
+    assert "No matching workspace" in json_output(result)["error"]["message"]
+    assert saved_files(cli.config_dir) == original
+
+
+def test_a_default_no_longer_saved_never_falls_back_to_another(cli, served):
+    # The only workspace saved is not the default, so falling back would
+    # quietly run against it.
+    seed_workspace(cli.config_dir)
+    update_yaml(cli.config_file, lambda data: data.update(default="gone"))
+    result = cli.invoke(["--output-format", "json", "config", "show"])
+    assert result.exit_code == 2, result.output
+    assert (
+        "default workspace is no longer saved"
+        in json_output(result)["error"]["message"]
+    )
+    assert _shown(cli, "--workspace", "work") == "work"
 
 
 def test_config_set_timeout_saves_it_and_unset_removes_it(cli, served):
@@ -260,10 +303,10 @@ def test_a_bare_config_requires_a_terminal(cli, served):
 def test_config_interactively_prompts_without_credential_or_network_access(
     terminal, cli, served
 ):
+    replace_config_with_workspace(cli.config_dir, FAKE)
     terminal.stdin = True
     result = cli.invoke(
-        ["--output-format", "table", "config"],
-        input="fake\nwork\ngeneral, random\n\n",
+        ["--output-format", "table", "config"], input="general, random\n\n"
     )
     assert result.exit_code == 0, result.output
     assert saved_settings(cli.config_dir).include == ("general", "random")
@@ -280,13 +323,13 @@ def test_config_interactively_prompts_without_credential_or_network_access(
 
 
 def test_a_new_workspace_needs_channels_even_interactively(terminal, cli, served):
+    replace_config_with_workspace(cli.config_dir, FAKE)
+    original = saved_files(cli.config_dir)
     terminal.stdin = True
-    result = cli.invoke(
-        ["--output-format", "table", "config"], input="fake\nwork\n\n\n"
-    )
+    result = cli.invoke(["--output-format", "table", "config"], input="\n\n")
     assert result.exit_code == 2, result.output
     assert "Inclusions are required" in result.stderr
-    assert not cli.config_file.exists()
+    assert saved_files(cli.config_dir) == original
 
 
 def test_keeping_saved_lists_never_overwrites_a_concurrent_change(
@@ -391,23 +434,6 @@ def test_config_rejects_blank_channel_without_writes(cli, served):
     result = cli.invoke(["config", "add", "include", " "])
     assert result.exit_code != 0
     assert saved_files(cli.config_dir) == original
-    assert served.calls == []
-
-
-@pytest.mark.parametrize(
-    ("provider", "workspace"), [("unknown", "work"), (FAKE, "bad/name")]
-)
-def test_config_rejects_invalid_selection(*, cli, served, provider, workspace):
-    result = cli.run(
-        "--provider",
-        provider,
-        "config",
-        "--include",
-        "general",
-        workspace=workspace,
-    )
-    assert result.exit_code == 2, result.output
-    assert not cli.config_file.exists()
     assert served.calls == []
 
 
@@ -598,7 +624,7 @@ def test_a_keychain_gone_from_this_machine_names_a_way_back_that_works(
 
 
 def test_choosing_a_store_before_signing_in_warns_about_nothing(cli, served):
-    cli.run("--provider", FAKE, "config", "add", "include", "general")
+    replace_config_with_workspace(cli.config_dir, FAKE, include=("general",))
     for store_name in ("file", "file", "keychain"):
         result = cli.invoke(
             ["--output-format", "json", "config", "set", "credential-store", store_name]

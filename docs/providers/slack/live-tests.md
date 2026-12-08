@@ -82,7 +82,7 @@ Both aliases live in the suite's own configuration directory (see [integration t
 2. If the suite's directory is new, mark it first with `uv run python -m scripts.integration_tests --init`. Then sign in a new alias; this adds it to the suite's directory, and the tests choose their own channels. On a machine without a browser, approve on another device and paste the address back ([headless machines](sign-in.md#headless-machines)):
 
    ```sh
-   scorch --config-dir ~/.config/scorch-integration --provider slack --workspace sandbox-app auth login --no-browser
+   scorch --config-dir ~/.config/scorch-integration --workspace sandbox-app auth login --provider slack --no-browser
    scorch --config-dir ~/.config/scorch-integration --workspace sandbox-app auth check
    ```
 

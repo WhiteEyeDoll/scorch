@@ -33,4 +33,4 @@ Discovering eligible messages…
 │ general                                    │ C1                │                               2 │
 ╰────────────────────────────────────────────┴───────────────────┴─────────────────────────────────╯
 
-Type DELETE to permanently delete these messages: DELETE
+Type DELETE to permanently delete these messages in fake/work: DELETE

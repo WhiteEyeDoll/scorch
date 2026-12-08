@@ -30,12 +30,11 @@ def _palette(mode: ThemeMode | None) -> Palette:
 class CliOptions(Record):
     """The root options of one invocation, as resolved before any command runs.
 
-    ``provider`` and ``workspace`` are looked up as typed; a command validates
-    them as names only when it creates a workspace.
+    ``workspace`` is looked up as typed; ``auth`` validates it as a name only
+    when it creates a workspace.
     """
 
     config_dir: Path
-    provider: str | None = None
     workspace: str | None = None
     timeout: Timeout | None = None
     output_format: OutputFormat = "table"
@@ -65,10 +64,9 @@ class CliOptions(Record):
         return _palette(mode)
 
     def saved_workspace(self) -> WorkspaceSelection:
-        """The workspace config.yaml saves for this run's --provider and
-        --workspace."""
+        """The workspace config.yaml saves for this run's --workspace."""
         return select_workspace(
-            load_config(config_file(self.config_dir)), self.provider, self.workspace
+            load_config(config_file(self.config_dir)), self.workspace
         )
 
 

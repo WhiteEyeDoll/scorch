@@ -124,12 +124,13 @@ def test_the_report_keeps_the_selectors_as_given_to_the_provider(
     command.stock_keys(mutating.provider, "K1")
     merge_workspace_settings(
         provider="custom",
+        workspace="remote",
         credentials={"api_key": TOKEN},
         include=["general"],
         exclude=["protected"],
     )
     result = workspace_cli.run(
-        "--provider", "custom", command.name, command.change, "--preview"
+        command.name, command.change, "--preview", workspace="remote"
     )
     assert result.exit_code == 0, result.output
     plain = unwrapped(result.stdout)
@@ -148,6 +149,7 @@ def test_references_stay_opaque_to_the_cli(workspace_cli, isolated_registry, ove
     ]
     merge_workspace_settings(
         provider="opaque",
+        workspace="remote",
         credentials={"api_key": TOKEN},
         include=["!room:example.org"],
         exclude=["!protected:example.org"],
@@ -159,8 +161,6 @@ def test_references_stay_opaque_to_the_cli(workspace_cli, isolated_registry, ove
     )
     flags = [flag for reference in include for flag in ("--include", reference)]
     result = workspace_cli.run(
-        "--provider",
-        "opaque",
         "messages",
         "delete",
         "--preview",
@@ -169,6 +169,7 @@ def test_references_stay_opaque_to_the_cli(workspace_cli, isolated_registry, ove
         "!runtime:example.org",
         "--exclude",
         "first,second",
+        workspace="remote",
         output_format="json",
     )
     assert result.exit_code == 0, result.output

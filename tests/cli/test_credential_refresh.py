@@ -136,7 +136,7 @@ def flow(tmp_path: Path, isolated_registry: None) -> Flow:
     )
     return Flow(
         tmp_path,
-        select_workspace(config, FAKE, "work"),
+        select_workspace(config, "work"),
         renewal=fake_renewal,
         served=served,
     )
@@ -144,7 +144,7 @@ def flow(tmp_path: Path, isolated_registry: None) -> Flow:
 
 def saved(flow: Flow, workspace="work") -> SignIn | None:
     config = load_config(config_file(flow.config_dir))
-    return load_sign_in(flow.config_dir, select_workspace(config, FAKE, workspace))
+    return load_sign_in(flow.config_dir, select_workspace(config, workspace))
 
 
 async def prepare(flow: Flow) -> SignIn:
@@ -277,7 +277,7 @@ async def test_refresh_keeps_settings_changed_meanwhile(flow: Flow):
     flow.renewal.on_refresh = change_scope
     assert await prepare(flow) == NEW
     config = load_config(config_file(flow.config_dir))
-    assert select_workspace(config, FAKE, "work").settings.include == ("updated",)
+    assert select_workspace(config, "work").settings.include == ("updated",)
     assert config.timeout == 42
 
 

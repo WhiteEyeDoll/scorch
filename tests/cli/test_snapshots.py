@@ -23,7 +23,7 @@ from tests.support.snapshots import render_result
 
 pytestmark = pytest.mark.usefixtures("offline_registry")
 
-SELECTED = ["--provider", FAKE, "--workspace", "work"]
+SELECTED = ["--workspace", "work"]
 JSON = ["--output-format", "json"]
 CONFIG_COMMAND = ["config", "add", "include", "general", "random"]
 
@@ -48,8 +48,10 @@ def _rendered(cli, tmp_path: Path, args: list[str], **invoke) -> str:
 @pytest.mark.parametrize(
     ("args", "configured"),
     [
-        pytest.param([*SELECTED, *CONFIG_COMMAND], False, id="config-new"),
-        pytest.param([*SELECTED, *JSON, *CONFIG_COMMAND], False, id="config-new-json"),
+        pytest.param([*SELECTED, *CONFIG_COMMAND], False, id="config-first-channels"),
+        pytest.param(
+            [*SELECTED, *JSON, *CONFIG_COMMAND], False, id="config-first-channels-json"
+        ),
         pytest.param(
             [*SELECTED, "config", "clear", "exclude"],
             True,
@@ -66,6 +68,8 @@ def test_config_output(
     args: list[str],
     configured: bool,
 ) -> None:
+    # As auth login leaves a new workspace: signed in, with no channels.
+    seed_workspace(cli.config_dir, include=())
     if configured:
         cli.invoke([*SELECTED, *CONFIG_COMMAND])
         cli.invoke([*SELECTED, "config", "add", "exclude", "protected"])
@@ -104,7 +108,12 @@ def test_auth_new_workspace_output(
 ) -> None:
     terminal.stdin = True
     assert (
-        _rendered(cli, tmp_path, [*SELECTED, "auth", "login"], input=f"{TOKEN}\n\n")
+        _rendered(
+            cli,
+            tmp_path,
+            [*SELECTED, "auth", "login", "--provider", FAKE],
+            input=f"{TOKEN}\n\n",
+        )
         == snapshot
     )
 

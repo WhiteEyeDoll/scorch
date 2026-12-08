@@ -21,7 +21,6 @@ from tests.support.cli_cleanup import (
     every_command,
     merge_workspace_settings,
     serve_as,
-    update_yaml,
     workspace_provider,
 )
 from tests.support.cli_harness import json_output
@@ -195,8 +194,6 @@ def test_an_explicit_workspace_uses_only_its_own_settings(
 ):
     before = CONFIG_PATH.read_bytes()
     result = workspace_cli.run(
-        "--provider",
-        FAKE,
         "messages",
         "delete",
         "--preview",
@@ -216,50 +213,27 @@ def test_an_explicit_workspace_uses_only_its_own_settings(
     assert_private(result)
 
 
-def _drop_fake_workspaces() -> None:
-    update_yaml(CONFIG_PATH, lambda data: data["providers"].pop(FAKE))
-
-
-def test_a_provider_filter_disambiguates_a_shared_workspace_name(workspace_cli, served):
+def test_a_workspace_is_chosen_by_its_alias_whatever_its_provider(
+    workspace_cli, served
+):
     custom = serve_as("custom", workspace_provider())
     custom.provider.channels.append(Channel(id="R1", name="room/α"))
     merge_workspace_settings(
         provider="custom",
-        workspace="work",
+        workspace="remote",
         credentials={"api_key": TOKEN},
         include=["room/α"],
     )
-    ambiguous = workspace_cli.run("messages", "delete", "--no-confirm")
-    assert ambiguous.exit_code == 2, ambiguous.output
-    assert not custom.calls
-    assert not served.opened
-
-    selected = workspace_cli.invoke(
-        [
-            "--provider",
-            "custom",
-            "--output-format",
-            "json",
-            "messages",
-            "delete",
-            "--preview",
-        ]
+    result = workspace_cli.run(
+        "messages", "delete", "--preview", workspace="remote", output_format="json"
     )
-    assert selected.exit_code == 0, selected.output
-    assert json_output(selected)["provider"] == "custom"
+    assert result.exit_code == 0, result.output
+    assert json_output(result)["provider"] == "custom"
+    assert not served.opened
     # The shared request timeout applies to every provider.
     assert custom.calls == [FactoryCall(credentials={"api_key": TOKEN}, timeout=30.0)]
     assert custom.provider.resolutions == [Resolution(include=("room/α",), exclude=())]
-
-    _drop_fake_workspaces()
-    automatic = workspace_cli.invoke(
-        ["--output-format", "json", "messages", "delete", "--preview"]
-    )
-    assert automatic.exit_code == 0, automatic.output
-    assert json_output(automatic)["provider"] == "custom"
-    assert len(custom.calls) == 2
-    for result in (ambiguous, selected, automatic):
-        assert_private(result)
+    assert_private(result)
 
 
 def test_channel_and_timeout_overrides_are_not_saved(workspace_cli, served, provider):
@@ -315,7 +289,7 @@ def test_the_configuration_loader_is_provider_neutral(workspace_cli):
         credentials=credentials,
         include=[" #開発:room/α ", "#開発:room/α", "room with spaces"],
     )
-    selected = select_workspace(load_config(CONFIG_PATH), "custom", "remote")
+    selected = select_workspace(load_config(CONFIG_PATH), "remote")
     sign_in = load_sign_in(CONFIG_DIR, selected)
     assert sign_in is not None
     assert sign_in.credentials == credentials

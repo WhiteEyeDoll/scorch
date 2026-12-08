@@ -57,7 +57,8 @@ def test_only_a_limitation_marked_for_confirmation_is_repeated_there(
     shown = unwrapped(result.stderr)
     # The note in the plan and the prompt; the Action row does not repeat it.
     assert shown.count(_HISTORY.message) == 2
-    assert f"permanently delete these messages. {_HISTORY.message}" in shown
+    prompt = f"permanently delete these messages in fake/work. {_HISTORY.message}"
+    assert prompt in shown
     # The note in the plan only.
     assert shown.count(_EDITS.message) == 1
 

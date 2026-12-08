@@ -48,7 +48,7 @@ uv run python -m scripts.integration_tests --workspace zulip-local --acknowledge
 The suite also runs against another organisation, such as a disposable one on Zulip Cloud, with one member's account signed in under an alias of the suite's directory. Without the local server's members, the tests that need a second member skip, the others check only the member's own items, and the member archives the run's channels where the organisation lets it. Name the provider when the alias is also another provider's:
 
 ```sh
-uv run python -m scripts.integration_tests --workspace sandbox --provider zulip --acknowledge-disposable
+uv run python -m scripts.integration_tests --workspace sandbox --acknowledge-disposable
 ```
 
 `up --port PORT` serves on another port than 8443, and `--state-dir DIR` keeps the state elsewhere than `scorch-zulip-server` in the XDG state directory (`~/.local/state` by default). `up` refuses to start while the pod exists; run `down` first. Nothing persists between runs: `down` deletes the server's data with its containers, and every `up` starts empty.

@@ -290,10 +290,12 @@ class SetupReport(Record):
 
 class WorkspaceEntry(Record):
     """One saved workspace in ``config list``: what ``config show`` reports
-    for it, without the settings every workspace shares or the store chosen."""
+    for it, without the settings every workspace shares or the store chosen,
+    and whether it is the default workspace."""
 
     provider: ProviderName
     workspace: WorkspaceAlias
+    default: Annotated[bool, OMIT_FALSY] = False
     include: tuple[ChannelReference, ...]
     exclude: Annotated[tuple[ChannelReference, ...], OMIT_FALSY] = ()
     credentials: CredentialsEntry
@@ -309,21 +311,25 @@ class WorkspaceList(Record):
 
 
 # A setting ``config`` names: a workspace's own lists and credential store,
-# or a setting every workspace shares (``SharedKey``), the request timeout.
-type ConfigKey = Literal["include", "exclude", "credential-store", "timeout"]
-type SharedKey = Literal["timeout"]
+# or a setting every workspace shares (``SharedKey``): the request timeout,
+# and the workspace a command uses when none is named.
+type ConfigKey = Literal["include", "exclude", "credential-store", "timeout", "default"]
+type SharedKey = Literal["timeout", "default"]
 
 
 class SettingReport(Record):
     """The outcome of ``config get``: one setting's value.
 
-    A list holds its saved entries, the timeout its seconds, and the
-    credential store its setting; ``default`` marks a timeout nothing saved.
+    A list holds its saved entries, the timeout its seconds, the credential
+    store its setting, and the default workspace its alias, None when none is
+    saved; ``default`` marks a timeout nothing saved.
     """
 
     version: DocumentVersion = 1
     key: ConfigKey
-    value: tuple[ChannelReference, ...] | float | CredentialStore
+    value: (
+        tuple[ChannelReference, ...] | float | CredentialStore | WorkspaceAlias | None
+    )
     default: Annotated[bool, OMIT_FALSY] = False
 
 
@@ -484,6 +490,14 @@ class CleanupReport(Record):
     interrupted: Annotated[bool, OMIT_FALSY] = False
     error: Annotated[CodedMessage | None, OMIT_NONE] = None
     duration_seconds: Annotated[float | None, OMIT_NONE] = None
+
+    @property
+    def configuration(self) -> str:
+        """Where the plan runs, as people read it: ``provider/alias``, or the
+        provider alone when the alias is not known."""
+        if self.workspace is None:
+            return self.provider
+        return f"{self.provider}/{self.workspace}"
 
 
 class Findings(Record):
@@ -853,13 +867,17 @@ def next_step(settings: WorkspaceConfig, *, signed_in: bool) -> NextStep | None:
 
 
 def workspace_entry(
-    selection: WorkspaceSelection, *, location: CredentialLocation | None
+    selection: WorkspaceSelection,
+    *,
+    location: CredentialLocation | None,
+    default: bool = False,
 ) -> WorkspaceEntry:
     """A saved workspace's line in ``config list``, whose credentials are at
-    ``location``, or nowhere yet."""
+    ``location``, or nowhere yet; ``default`` when it is the default."""
     return WorkspaceEntry(
         provider=selection.provider,
         workspace=selection.workspace,
+        default=default,
         include=selection.settings.include,
         exclude=selection.settings.exclude,
         credentials=CredentialsEntry(location=location),

@@ -10,7 +10,6 @@ from scorch.cli import console as consoles
 from scorch.cli._click import ParameterSource
 from scorch.cli.commands.options import REFERENCE
 from scorch.cli.commands.setup import (
-    choose_workspace,
     report_setup,
     require_terminal,
 )
@@ -205,13 +204,10 @@ def _save(invocation: CliOptions, edits: ConfigEdits) -> SetupOutcome:
     if edits.may_prompt:
         require_terminal(
             "Interactive configuration requires a terminal; name the change "
-            "instead, such as 'config add include REFERENCE', with --provider and "
-            "--workspace for a new workspace."
+            "instead, such as 'config add include REFERENCE'."
         )
-    path = config_file(invocation.config_dir)
-    selection = choose_workspace(
-        load_config(path, missing_ok=True), invocation, may_prompt=edits.may_prompt
-    )
+    # A workspace starts with its sign-in, which names its provider.
+    selection = invocation.saved_workspace()
     if edits.may_prompt:
         render_selector_hint(selection.provider)
     include = _edit(
@@ -307,17 +303,12 @@ def _shared(ctx: typer.Context, invocation: CliOptions, key: str) -> None:
     """Refuse a workspace named on the command line for a setting every
     workspace shares, so it never reads as one workspace's. A workspace
     chosen in the environment is left out of it."""
-    root = ctx.find_root()
-    named = [
-        f"--{name}"
-        for name in ("provider", "workspace")
-        if root.get_parameter_source(name) is ParameterSource.COMMANDLINE
-    ]
-    if named:
+    source = ctx.find_root().get_parameter_source("workspace")
+    if source is ParameterSource.COMMANDLINE:
         report_error(
             invocation.output_format,
             "usage_error",
-            f"{key} is shared by every workspace; leave out {' and '.join(named)}.",
+            f"{key} is shared by every workspace; leave out --workspace.",
         )
 
 
@@ -332,7 +323,7 @@ def _shown(invocation: CliOptions) -> SetupOutcome:
 
 
 def _listed(invocation: CliOptions) -> WorkspaceList:
-    """The saved workspaces that --provider and --workspace name; read-only and
+    """The saved workspaces, or the one --workspace names; read-only and
     offline. Without config.yaml there are none."""
     saved = load_config(config_file(invocation.config_dir), missing_ok=True)
     return WorkspaceList(
@@ -341,19 +332,20 @@ def _listed(invocation: CliOptions) -> WorkspaceList:
             workspace_entry(
                 selection,
                 location=credential_location(invocation.config_dir, selection),
+                default=selection.workspace == saved.default,
             )
-            for selection in matching_workspaces(
-                saved, invocation.provider, invocation.workspace
-            )
+            for selection in matching_workspaces(saved, invocation.workspace)
         ),
     )
 
 
 def _setting(invocation: CliOptions, key: ConfigKey) -> SettingReport:
-    """One setting's value; read-only and offline. The timeout is every
-    workspace's, so it needs none selected."""
-    if key == "timeout":
+    """One setting's value; read-only and offline. The timeout and the
+    default workspace are every workspace's, so they need none selected."""
+    if key in ("timeout", "default"):
         saved = load_config(config_file(invocation.config_dir), missing_ok=True)
+        if key == "default":
+            return SettingReport(key=key, value=saved.default)
         if saved.timeout is None:
             return SettingReport(key=key, value=DEFAULT_TIMEOUT, default=True)
         return SettingReport(key=key, value=saved.timeout)
@@ -366,17 +358,23 @@ def _setting(invocation: CliOptions, key: ConfigKey) -> SettingReport:
     )
 
 
-def _saved_timeout(invocation: CliOptions, timeout: Timeout | None) -> SettingReport:
-    """Save the request timeout every workspace shares, or with None, remove
-    it so requests wait the default; ``config.yaml`` changes only if it must."""
+def _saved_shared(
+    invocation: CliOptions, key: SharedKey, value: Timeout | str | None
+) -> SettingReport:
+    """Save a setting every workspace shares, the request timeout or the
+    default workspace, or with None, remove it; ``config.yaml`` changes only
+    if it must. A default must name a saved workspace."""
     path = config_file(invocation.config_dir)
     with directory_lock(invocation.config_dir):
         latest = load_config(path, missing_ok=True)
-        # The timeout is validated already, or None.
-        saved = latest.model_copy(update={"timeout": timeout})
+        if key == "default" and value is not None:
+            # Validated by naming a saved alias.
+            value = select_workspace(latest, str(value)).workspace
+        # A timeout is validated already, or None.
+        saved = latest.model_copy(update={key: value})
         if saved != latest:
             save_config(path, saved)
-    return _setting(invocation, "timeout")
+    return _setting(invocation, key)
 
 
 def _change(
@@ -417,9 +415,7 @@ def _complete_saved(ctx: typer.Context, incomplete: str) -> list[str]:
             config_file(root.get("config_dir") or default_config_dir()),
             missing_ok=True,
         )
-        selection = select_workspace(
-            config, root.get("provider"), root.get("workspace")
-        )
+        selection = select_workspace(config, root.get("workspace"))
     except ConfigError:
         return []
     saved = (
@@ -606,13 +602,20 @@ def set_value(
         return
     if len(values) != 1:
         report_error(invocation.output_format, "usage_error", f"{key} takes one value.")
-    if key == "timeout":
+    shared = SHARED_KEYS.find(key)
+    if shared is not None:
         _shared(ctx, invocation, key)
-        timeout = _parsed(invocation, values[0], parse=parse_timeout, key=key)
+        value = (
+            _parsed(invocation, values[0], parse=parse_timeout, key=key)
+            if shared == "timeout"
+            else values[0]
+        )
         guarded(
             invocation,
             _CONFIG_RUN,
-            lambda: emit(_saved_timeout(invocation, timeout), invocation.output_format),
+            lambda: emit(
+                _saved_shared(invocation, shared, value), invocation.output_format
+            ),
         )
         return
     store = _parsed(invocation, values[0], parse=CREDENTIAL_STORES.parse, key=key)
@@ -653,5 +656,5 @@ def unset(
     guarded(
         invocation,
         _CONFIG_RUN,
-        lambda: emit(_saved_timeout(invocation, None), invocation.output_format),
+        lambda: emit(_saved_shared(invocation, key, None), invocation.output_format),
     )

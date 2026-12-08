@@ -88,7 +88,7 @@ One app can serve everyone in the workspace: other members sign in with the same
 ### Sign in
 
 ```sh
-scorch --provider slack --workspace work auth login
+scorch --workspace work auth login --provider slack
 ```
 
 Enter the Client ID when asked and press Enter at the redirect prompt to accept the default URL. Your browser opens Slack's approval page. Approve, and Scorch finishes on its own. Port 8765 on your machine must be free during this step. A different port works if you register the same URL in the app and enter it at the redirect prompt; it must be an `http://localhost` address with a port from 1024 to 65535. Scorch waits three minutes for the approval.
@@ -102,7 +102,7 @@ If your workspace requires administrator approval for apps, Slack says so on the
 On a server without a browser, add `--no-browser` to the `app` method:
 
 ```sh
-scorch --provider slack --workspace work auth login --no-browser
+scorch --workspace work auth login --provider slack --no-browser
 ```
 
 1. Scorch asks for the Client ID as usual, then prints the approval link.
@@ -128,7 +128,7 @@ Keep these points in mind before you use them:
 ### Sign in
 
 ```sh
-scorch --provider slack --workspace work auth login --method browser-session
+scorch --workspace work auth login --provider slack --method browser-session
 ```
 
 Scorch asks for the token first, then for the cookie. Enter only the cookie's value, the part after `d=`: not the name, not a whole `Cookie:` header, and not several cookies at once. Both prompts hide what you type.

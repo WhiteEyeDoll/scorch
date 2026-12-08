@@ -49,6 +49,7 @@ from scorch.cli.config import (
     config_file,
     directory_lock,
     load_config,
+    matching_workspaces,
     save_config,
     upsert_workspace,
     write_private_atomically,
@@ -512,7 +513,7 @@ def sign_in(
         with directory_lock(config_dir):
             path = config_file(config_dir)
             config = load_config(path, missing_ok=True)
-            if alias not in config.aliases("zulip"):
+            if not matching_workspaces(config, alias):
                 save_config(
                     path,
                     upsert_workspace(

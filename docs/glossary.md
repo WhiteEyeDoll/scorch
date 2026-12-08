@@ -8,7 +8,8 @@ Code, CLI output, and documents use these terms with these meanings.
 
 | Term                 | Meaning                                                                                                                                   |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Workspace alias      | The local name (`--workspace work`) for one signed-in workspace; it selects settings and credentials, never a remote identity.          |
+| Workspace alias      | The local name (`--workspace work`) for one signed-in workspace; it selects settings and credentials, never a remote identity. An alias is saved under one provider only. |
+| Default workspace    | The workspace alias a command uses when `--workspace` names none (`config set default`).                                                  |
 | Channel reference    | One string naming channels, in `include`, `exclude`, `--include`, or `--exclude`, in the provider's syntax (`ChannelReference`). Shared code never interprets it. |
 | Entry                | A channel reference saved in `config.yaml`; `config` adds and removes entries, and `pin` pins them exactly as written.               |
 | Selector             | A channel reference as the provider parsed it: a literal (a name or an ID), a set, or a pattern.                                        |

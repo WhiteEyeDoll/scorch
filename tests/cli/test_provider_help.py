@@ -36,7 +36,7 @@ from tests.support.registry import (
     unreachable_factory,
 )
 from tests.support.reports import unwrapped
-from tests.support.setup import SETUP_REPORT
+from tests.support.setup import SETUP_REPORT, replace_config_with_workspace
 
 EXAMPLE_HELP = SelectorHelp(
     display_name="Example [literal]",
@@ -148,7 +148,7 @@ def _reference(cli: ConfigDirCli, *arguments: str) -> dict:
 )
 @pytest.mark.parametrize(
     "selected",
-    [[], ["--workspace", "private-local-alias"], ["--provider", FAKE]],
+    [[], ["--workspace", "private-local-alias"]],
 )
 def test_command_help_is_the_same_for_every_provider_and_points_to_the_reference(
     offline_help, command, pointer, selected
@@ -419,9 +419,10 @@ def test_configuration_hint_describes_only_advertised_forms(
 def test_interactive_config_hint_is_provider_owned_and_stays_on_stderr(
     *, terminal, cli, served
 ):
+    replace_config_with_workspace(cli.config_dir, FAKE)
     terminal.stdin = True
     _add_example_help()
-    result = cli.run("--provider", FAKE, "config", input="!room/one\n!room/two\n\n")
+    result = cli.run("config", input="!room/one\n!room/two\n\n")
     assert result.exit_code == 0, result.output
     assert "Example [literal] channel selectors accept" in result.stderr
     assert "scorch providers fake" in result.stderr
@@ -445,17 +446,17 @@ def test_config_omits_hint_when_no_target_entry_is_needed(
 ):
     terminal.stdin = True
     _add_example_help()
-    result = cli.run("--provider", FAKE, "config", *arguments, input=input_text)
+    replace_config_with_workspace(cli.config_dir, FAKE)
+    result = cli.run("config", *arguments, input=input_text)
     assert result.exit_code == 0, result.output
     assert "channel selectors accept" not in result.output
     assert served.calls == []
 
 
 def test_json_configuration_has_no_provider_hint_or_added_report_fields(cli, served):
+    replace_config_with_workspace(cli.config_dir, FAKE)
     _add_example_help()
-    result = cli.run(
-        "--provider", FAKE, "config", "add", "include", "room", output_format="json"
-    )
+    result = cli.run("config", "add", "include", "room", output_format="json")
     assert result.exit_code == 0, result.output
     assert json_output(result) == {
         **SETUP_REPORT,
@@ -482,9 +483,8 @@ def test_json_configuration_has_no_provider_hint_or_added_report_fields(cli, ser
         ["files", "delete"],
         ["reactions"],
         ["reactions", "remove"],
-        ["--provider", FAKE, "messages"],
-        ["--provider", FAKE, "messages", "delete"],
         ["providers"],
+        ["providers", FAKE],
     ],
 )
 def test_h_is_the_same_offline_help_as_help(offline_help, arguments):

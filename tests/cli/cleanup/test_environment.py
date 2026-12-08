@@ -169,7 +169,6 @@ def test_an_invalid_flag_is_not_blamed_on_its_variable(workspace_cli, served):
         "cap",
         "SCORCH_VERBOSE",
         "SCORCH_CONFIG_DIR",
-        "SCORCH_PROVIDER",
         "SCORCH_WORKSPACE",
         "SCORCH_TIMEOUT",
         "SCORCH_OUTPUT_FORMAT",

@@ -172,7 +172,7 @@ scorch-container() {
 Sign in: approve the Slack app on any device, then paste back the address.
 
 ```sh
-scorch-container --provider slack --workspace work auth login --no-browser
+scorch-container --workspace work auth login --provider slack --no-browser
 ```
 
 Choose the channels and exclusions, answering the prompts.

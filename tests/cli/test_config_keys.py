@@ -74,6 +74,7 @@ def test_completion_offers_the_keys_and_the_saved_entries(cli, served):
         "exclude",
         "credential-store",
         "timeout",
+        "default",
     ]
     assert _completed(cli, ["config", "add", "ex"]) == ["exclude"]
     assert _completed(

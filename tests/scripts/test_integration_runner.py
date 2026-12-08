@@ -68,7 +68,6 @@ def test_runner_passes_its_options_through(
     _run(
         calls,
         *("--workspace", "app", "--tag", "abc", "--keep", "--setup-workspace", "s"),
-        *("--provider", "zulip"),
     )
     _run(calls, "--workspace", "app")
     passed, plain = calls.commands
@@ -76,7 +75,6 @@ def test_runner_passes_its_options_through(
         "--integration-tag=abc",
         "--integration-keep",
         "--integration-setup-workspace=s",
-        "--integration-provider=zulip",
     ):
         assert option in passed
         assert option.split("=")[0] not in " ".join(plain)

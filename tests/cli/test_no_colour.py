@@ -184,8 +184,8 @@ def plain(stream: str) -> str:
         ["--no-colour", "messages", "--help"],
         ["--no-colour", "config", "--help"],
         ["--no-colour", "auth", "--help"],
-        ["--no-colour", "--provider", FAKE, "messages", "--help"],
-        ["--no-colour", "--provider", FAKE, "config", "--help"],
+        ["--no-colour", "providers", "--help"],
+        ["--no-colour", "-w", "work", "config", "--help"],
     ],
     ids=[
         "root-flag-first",
@@ -193,8 +193,8 @@ def plain(stream: str) -> str:
         "messages",
         "config",
         "auth",
-        "provider-messages",
-        "provider-config",
+        "providers",
+        "workspace-config",
     ],
 )
 def test_no_colour_covers_eager_help_and_does_not_taint_the_next_invocation(
@@ -407,9 +407,7 @@ def test_no_color_wins_over_a_chosen_palette(colour_cli, monkeypatch):
 def test_help_never_reads_the_configured_palette(colour_cli):
     # An unreadable configuration cannot stop help, and its theme is not used.
     colour_cli.config_file.write_text("theme: light\nversion: 2\n")
-    result = colour_cli.invoke(
-        ["--provider", FAKE, "messages", "delete", "--preview", "--help"]
-    )
+    result = colour_cli.invoke(["messages", "delete", "--preview", "--help"])
     assert result.exit_code == 0, result.output
     colours = {style.color for style in colour_styles(result.stdout)}
     assert Style.parse(LIGHT.border).color not in colours

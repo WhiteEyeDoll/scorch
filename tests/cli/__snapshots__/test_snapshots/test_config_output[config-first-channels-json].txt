@@ -9,13 +9,13 @@ exit code: 0
     "general",
     "random"
   ],
-  "credential_store": "auto",
-  "directory": "<tmp>/nested",
-  "next_step": "auth"
+  "credential_store": "file",
+  "directory": "<tmp>/nested"
 }
 --- stderr ---
 --- config.yaml ---
 version: 1
+timeout: 14.0
 providers:
   fake:
     workspaces:

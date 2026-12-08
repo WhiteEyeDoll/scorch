@@ -45,8 +45,9 @@ class ActionWords(Record):
     """What every view of a run says about its action on each item."""
 
     # The word to type to confirm, the subcommand's verb, such as REDACT;
-    # what the prompt asks it for, after "Type REDACT to"; and what a refused
-    # prompt or an early cancel says.
+    # what the prompt asks it for, after "Type REDACT to", naming the
+    # workspace where it says {workspace}; and what a refused prompt or an
+    # early cancel says.
     confirm: str
     prompt: str
     cancelled_message: str
@@ -69,10 +70,10 @@ class ActionWords(Record):
     def redacts(self) -> bool:
         return "redacted" in self.counted_outcomes
 
-    @property
-    def confirmation(self) -> str:
-        """The prompt, such as ``Type DELETE to permanently delete these files``."""
-        return f"Type {self.confirm} to {self.prompt}"
+    def confirmation(self, workspace: str) -> str:
+        """The prompt for ``workspace``, such as ``Type DELETE to permanently
+        delete these files in slack/work``."""
+        return f"Type {self.confirm} to {self.prompt.format(workspace=workspace)}"
 
 
 def with_limitations(text: str, limitations: Sequence[str]) -> str:
@@ -209,7 +210,7 @@ MESSAGES = CleanupSubject[MessagePlan](
     wording={
         "delete": ActionWords(
             confirm="DELETE",
-            prompt="permanently delete these messages",
+            prompt="permanently delete these messages in {workspace}",
             cancelled_message="Cancelled; no messages were deleted.",
             changed_noun="deletions",
             title="Deletion plan",
@@ -222,7 +223,7 @@ MESSAGES = CleanupSubject[MessagePlan](
         ),
         "redact": ActionWords(
             confirm="REDACT",
-            prompt="redact these messages without deleting them",
+            prompt="redact these messages in {workspace} without deleting them",
             cancelled_message="Cancelled; no messages were deleted or redacted.",
             changed_noun="deletions or redactions",
             title="Redaction plan",
@@ -236,7 +237,8 @@ MESSAGES = CleanupSubject[MessagePlan](
         "delete_or_redact": ActionWords(
             confirm="DELETE",
             prompt=(
-                "delete these messages, with content redaction if deletion is refused"
+                "delete these messages in {workspace}, with content redaction if "
+                "deletion is refused"
             ),
             cancelled_message="Cancelled; no messages were deleted or redacted.",
             changed_noun="deletions or redactions",
@@ -251,8 +253,8 @@ MESSAGES = CleanupSubject[MessagePlan](
         "redact_or_delete": ActionWords(
             confirm="REDACT",
             prompt=(
-                "redact these messages, and to permanently delete any that cannot "
-                "be edited"
+                "redact these messages in {workspace}, and to permanently delete "
+                "any that cannot be edited"
             ),
             cancelled_message="Cancelled; no messages were deleted or redacted.",
             changed_noun="deletions or redactions",
@@ -305,7 +307,7 @@ FILES = CleanupSubject[FilePlan](
             # The Action row says a deleted file leaves every conversation;
             # with --orphaned only the files have no reported shares to name here.
             confirm="DELETE",
-            prompt="permanently delete these files",
+            prompt="permanently delete these files in {workspace}",
             cancelled_message="Cancelled; no files were deleted.",
             changed_noun="deletions",
             title="Deletion plan",
@@ -360,7 +362,7 @@ REACTIONS = CleanupSubject[ReactionPlan](
     wording={
         "delete": ActionWords(
             confirm="REMOVE",
-            prompt="remove these reactions",
+            prompt="remove these reactions in {workspace}",
             cancelled_message="Cancelled; no reactions were removed.",
             changed_noun="removals",
             title="Removal plan",

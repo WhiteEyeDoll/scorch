@@ -105,10 +105,21 @@ class ProviderConfig(ConfigModel):
     )
 
 
+def _one_provider_per_alias(
+    providers: ReadOnlyMap[ProviderName, ProviderConfig],
+) -> ReadOnlyMap[ProviderName, ProviderConfig]:
+    """``providers``, when no alias is saved under two of them: a workspace
+    is selected by its alias alone."""
+    aliases = [alias for saved in providers.values() for alias in saved.workspaces]
+    if len(aliases) != len(set(aliases)):
+        raise ValueError("A workspace alias is saved under several providers.")
+    return providers
+
+
 # The refusal of a workspace whose names or settings are invalid.
 INVALID_WORKSPACE = "Invalid provider/workspace name or settings."
 SEVERAL_WORKSPACES = (
-    "Multiple workspaces match; specify --provider and --workspace "
+    "Several workspaces are saved; choose one with --workspace "
     "('scorch config list' lists them)."
 )
 
@@ -118,22 +129,23 @@ class ScorchConfig(ConfigModel):
 
     ``timeout`` is the request timeout every provider and workspace shares. It
     is None until ``config set timeout`` sets it; requests then use
-    DEFAULT_TIMEOUT, and nothing is written to the file. ``theme`` is written
-    by hand; Scorch keeps it when it saves the file.
+    DEFAULT_TIMEOUT, and nothing is written to the file. ``default`` is the
+    workspace a command uses when none is named, until ``config unset
+    default``; it may name a workspace no longer saved, which selection then
+    refuses. ``theme`` is written by hand; Scorch keeps it when it saves the
+    file.
     """
 
     version: FormatVersion = 1
+    default: WorkspaceAlias | None = None
     timeout: Timeout | None = None
     # The colours of the table views, unless --theme or SCORCH_THEME says.
     theme: ThemeMode | None = None
-    providers: ReadOnlyMap[ProviderName, ProviderConfig] = Field(
-        default_factory=empty_map
-    )
-
-    def aliases(self, provider: ProviderName) -> tuple[WorkspaceAlias, ...]:
-        """The workspace aliases saved for ``provider``, in file order."""
-        saved = self.providers.get(provider)
-        return () if saved is None else tuple(saved.workspaces)
+    # Each alias under one provider only.
+    providers: Annotated[
+        ReadOnlyMap[ProviderName, ProviderConfig],
+        AfterValidator(_one_provider_per_alias),
+    ] = Field(default_factory=empty_map)
 
 
 class WorkspaceSelection(Record):
@@ -328,7 +340,8 @@ def load_yaml_model[Model: ConfigModel](
 
 _INVALID_CONFIGURATION = (
     "Invalid YAML configuration; check for unknown or misspelled keys, the "
-    "version, provider and workspace names, the include and exclude lists, "
+    "version, provider and workspace names, each alias under one provider "
+    "only, the include and exclude lists, "
     "positive timeouts, and the theme (auto, dark, or light)."
 )
 
@@ -456,6 +469,8 @@ def save_config(path: Path, config: ScorchConfig) -> None:
     except ValidationError:
         raise ConfigError("Cannot safely write the YAML configuration.") from None
     payload: dict[str, object] = {"version": config.version}
+    if config.default is not None:
+        payload["default"] = config.default
     # Only an explicitly configured timeout is written; the default stays implicit.
     if config.timeout is not None:
         payload["timeout"] = config.timeout
@@ -519,10 +534,10 @@ def write_private_atomically(
 
 
 def matching_workspaces(
-    config: ScorchConfig, provider: str | None, workspace: str | None
+    config: ScorchConfig, workspace: str | None
 ) -> tuple[WorkspaceSelection, ...]:
-    """The saved workspaces that --provider and --workspace, when given, name;
-    in file order."""
+    """The saved workspace that --workspace names, at most one, or without
+    it every saved one; in file order."""
     return tuple(
         WorkspaceSelection(
             provider=provider_name,
@@ -532,20 +547,32 @@ def matching_workspaces(
         )
         for provider_name, provider_config in config.providers.items()
         for name, settings in provider_config.workspaces.items()
-        if (provider is None or provider == provider_name)
-        and (workspace is None or workspace == name)
+        if workspace is None or workspace == name
     )
 
 
-def select_workspace(
-    config: ScorchConfig, provider: str | None, workspace: str | None
-) -> WorkspaceSelection:
-    matches = matching_workspaces(config, provider, workspace)
+# The refusal of a workspace that is not saved.
+NO_SUCH_WORKSPACE = (
+    "No matching workspace; run 'scorch auth login' to add one, or check "
+    "--workspace against 'scorch config list'."
+)
+
+
+# The refusal of a saved default that names no saved workspace; never a
+# fall-through to another workspace.
+DEFAULT_NOT_SAVED = (
+    "The default workspace is no longer saved; choose another with 'scorch "
+    "config set default ALIAS', or name one with --workspace."
+)
+
+
+def select_workspace(config: ScorchConfig, workspace: str | None) -> WorkspaceSelection:
+    """The saved workspace --workspace names, else the saved default, else
+    the only one saved."""
+    default = workspace is None and config.default is not None
+    matches = matching_workspaces(config, config.default if default else workspace)
     if not matches:
-        raise ConfigError(
-            "No matching workspace; run 'scorch auth login' to add one, or check "
-            "--provider/--workspace against 'scorch config list'."
-        )
+        raise ConfigError(DEFAULT_NOT_SAVED if default else NO_SUCH_WORKSPACE)
     if len(matches) != 1:
         raise ConfigError(SEVERAL_WORKSPACES)
     return matches[0]
@@ -577,6 +604,7 @@ def upsert_workspace(
     try:
         return ScorchConfig(
             version=config.version,
+            default=config.default,
             timeout=config.timeout if timeout is None else timeout,
             theme=config.theme,
             providers={

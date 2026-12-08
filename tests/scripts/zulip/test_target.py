@@ -15,7 +15,7 @@ from integration import directory
 from integration.support import LiveRun
 from integration.zulip import server
 from integration.zulip.target import SeedError, Upload, ZulipTarget
-from scorch.cli.config import ConfigError, config_file, load_config
+from scorch.cli.config import ConfigError, config_file, load_config, matching_workspaces
 from scorch.cli.credentials import credentials_path
 from scorch.providers.models import Identity
 from scorch.providers.zulip.session import ZulipClient, ZulipCredentials, open_client
@@ -135,7 +135,8 @@ def test_sign_in_saves_me_under_the_alias_in_the_credentials_file(
     for _ in range(2):
         account = server.sign_in(state_dir, suite, "local", identify=_me)
     assert account.user_id == str(USER_ID)
-    assert load_config(config_file(suite)).aliases("zulip") == ("local",)
+    (saved,) = matching_workspaces(load_config(config_file(suite)), None)
+    assert (saved.provider, saved.workspace) == ("zulip", "local")
     saved = credentials_path(suite).read_text()
     assert "me-key" in saved
     assert "other-key" not in saved

@@ -153,7 +153,8 @@ def render_workspaces(report: WorkspaceList, console: Console) -> None:
             console,
             [
                 WorkspaceRow(
-                    configuration=f"{entry.provider}/{entry.workspace}",
+                    configuration=f"{entry.provider}/{entry.workspace}"
+                    + (" (default)" if entry.default else ""),
                     credentials=_credentials_words(entry.credentials),
                     include=", ".join(entry.include) or "none",
                     exclude=", ".join(entry.exclude) or "none",
@@ -182,7 +183,9 @@ def render_workspaces(report: WorkspaceList, console: Console) -> None:
 def render_setting(report: SettingReport, console: Console) -> None:
     """The value alone, one list entry per line, for a script to read."""
     value = report.value
-    if isinstance(value, tuple):
+    if value is None:
+        lines = []
+    elif isinstance(value, tuple):
         lines = [str(entry) for entry in value]
     elif isinstance(value, str):
         lines = [value]

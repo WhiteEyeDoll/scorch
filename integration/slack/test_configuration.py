@@ -25,9 +25,7 @@ from scorch.cli.reports import PinReport, PinResult
 
 
 def selection(live: SlackTarget) -> WorkspaceSelection:
-    return select_workspace(
-        load_config(config_file(live.config_dir)), "slack", live.alias
-    )
+    return select_workspace(load_config(config_file(live.config_dir)), live.alias)
 
 
 def results(report: PinReport) -> dict[str, PinResult]:

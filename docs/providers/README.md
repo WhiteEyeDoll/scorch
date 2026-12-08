@@ -4,7 +4,7 @@
 
 Scorch reaches each chat service through a provider. What holds for one service only, such as how to sign in, its channel syntax, its limits, its error codes, and how its provider is built, is documented here, one directory per provider. The rest of the documentation holds for every provider ([provider neutrality](../conventions.md#provider-neutrality)).
 
-| Provider | Name in `--provider` | Documents         |
+| Provider | Name                 | Documents         |
 | -------- | -------------------- | ----------------- |
 | Slack    | `slack`              | [Slack](slack/README.md) |
 | Zulip    | `zulip`              | [Zulip](zulip/README.md) |

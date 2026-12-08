@@ -62,10 +62,8 @@ class CliRun(Record):
         return f'"{key}":' not in self.stdout
 
 
-def run_cli(config_dir: Path, provider: str, alias: str, *args: str) -> CliRun:
-    """Run the CLI in JSON mode against ``provider``'s ``alias`` in
-    ``config_dir``; naming the provider keeps an alias two providers share
-    unambiguous.
+def run_cli(config_dir: Path, alias: str, *args: str) -> CliRun:
+    """Run the CLI in JSON mode against ``alias`` in ``config_dir``.
 
     Scorch's own variables are cleared for the call (CliRunner removes a
     variable mapped to None), so only ``args`` steer the command.
@@ -75,8 +73,6 @@ def run_cli(config_dir: Path, provider: str, alias: str, *args: str) -> CliRun:
         [
             "--config-dir",
             str(config_dir),
-            "--provider",
-            provider,
             "--workspace",
             alias,
             "--output-format",

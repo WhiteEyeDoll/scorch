@@ -59,14 +59,12 @@ def test_list_says_what_a_workspace_still_needs(cli, served):
 @pytest.mark.parametrize(
     ("root", "expected"),
     [
-        (["--provider", FAKE], [(FAKE, "work"), (FAKE, "personal")]),
+        ([], [(FAKE, "work"), (FAKE, "personal"), ("uninstalled", "archive")]),
         (["--workspace", "archive"], [("uninstalled", "archive")]),
-        (["--provider", FAKE, "--workspace", "archive"], []),
+        (["--workspace", "missing"], []),
     ],
 )
-def test_list_shows_only_the_workspaces_matching_provider_and_alias(
-    *, cli, served, root, expected
-):
+def test_list_shows_every_workspace_or_the_one_named(*, cli, served, root, expected):
     seed_workspace(cli.config_dir, multiple=True)
     result = cli.run(*root, "config", "list", workspace=None, output_format="json")
     assert result.exit_code == 0, result.output

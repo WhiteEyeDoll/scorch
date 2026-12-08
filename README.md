@@ -103,7 +103,7 @@ Each provider's guide, listed under [providers](docs/providers/README.md), walks
 1. **Sign in,** naming the provider of the service, such as `slack` or `zulip`; later commands need only the workspace's name. Scorch verifies the credentials, shows the account and workspace they belong to, saves them in your operating system's keychain when one is available, otherwise in `credentials.yaml`, and adds `work` to `config.yaml` with no channels chosen yet.
 
    ```sh
-   scorch --provider slack --workspace work auth login
+   scorch --workspace work auth login --provider slack
    ```
 
 2. **Choose the channels** to clean and the ones that must never be touched. Nothing is sent to the service.

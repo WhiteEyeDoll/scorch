@@ -15,7 +15,7 @@ A bot's API key is refused (`bot_unsupported`): a bot can neither find nor chang
 ## Sign in
 
 ```sh
-scorch --provider zulip --workspace work auth login
+scorch --workspace work auth login --provider zulip
 ```
 
 Scorch asks for:

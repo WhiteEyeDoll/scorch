@@ -158,7 +158,9 @@ def _authorize(subject: Subject, request: RunRequest, report: CleanupReport) -> 
         # exact word confirms; anything else, or Ctrl-C, cancels.
         console.print()
         words = subject.words(options.own.action)
-        prompt = with_limitations(words.confirmation, confirmation_warnings(report))
+        prompt = with_limitations(
+            words.confirmation(report.configuration), confirmation_warnings(report)
+        )
         if read_confirmation(prompt) != words.confirm:
             console.print()
             raise typer.Abort

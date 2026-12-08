@@ -25,8 +25,6 @@ class LiveRun(Record):
     keep: bool = False
     # An alias of the same person that makes the suite's own provider calls.
     setup_alias: str | None = None
-    # The alias's provider, when several have one of that name.
-    provider: str | None = None
 
 
 def scorch_variables(environment: Mapping[str, str]) -> frozenset[str]:

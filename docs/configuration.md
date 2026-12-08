@@ -20,6 +20,7 @@ A `config.yaml` with two workspaces:
 
 ```yaml
 version: 1
+default: work
 timeout: 60
 providers:
   slack:
@@ -39,6 +40,7 @@ providers:
 
 | Field              | Where             | Default | Meaning                                                                       |
 | ------------------ | ----------------- | ------- | ----------------------------------------------------------------------------- |
+| `default`          | Top level         | None    | The workspace a command uses when `--workspace` names none, by its alias. Written by `config set default`; a default no longer saved is refused, never replaced by another workspace. |
 | `timeout`          | Top level         | `30`    | Seconds to wait for one request to the service, for every provider and workspace. Written only when you set it with `config set timeout`; a root `--timeout` overrides it for one run. |
 | `theme`            | Top level         | `auto`  | The colours of table output: `auto`, `dark`, or `light`, as for [`--theme`](cli.md#colours), which overrides it, as `SCORCH_THEME` does. Written by hand; Scorch keeps it when it saves the file. |
 | `include`          | Each workspace    | Empty   | What to clean, as channel references: for Slack, names, IDs, sets, and patterns. |
@@ -63,7 +65,7 @@ Copying the whole directory also copies `credentials.yaml`, so the copy signs in
 
 ## Several workspaces
 
-Each alias under a provider is a separate workspace with its own channels, exclusions, and credentials; nothing is shared between them. Select one with `--provider NAME --workspace NAME` before the command, such as `--provider slack --workspace work`. When only one workspace matches, you may leave out either option or both. `scorch config list` lists the saved workspaces and whether each is signed in. There is no "all workspaces" mode.
+Each alias under a provider is a separate workspace with its own channels, exclusions, and credentials; nothing is shared between them. Select one with `--workspace NAME`, or `-w NAME`, before the command, such as `--workspace work`; an alias is saved under one provider only, so it alone names the workspace. Without the option, a command uses the default workspace, which `scorch config set default work` saves and `config unset default` removes, or else the only workspace saved; a default whose workspace is no longer saved is refused, never replaced by another. The plan and the confirmation prompt of a change name the workspace, as `slack/work`. `scorch config list` lists the saved workspaces, marks the default, and says whether each is signed in. There is no "all workspaces" mode.
 
 ## Choosing channels
 
@@ -165,16 +167,16 @@ How selections are resolved, for every provider:
 
 ## Configuring without prompts
 
-Each `config` subcommand changes one setting and asks nothing; only a bare `config` prompts, and not in JSON output mode. A workspace's own settings name it; a new workspace needs `--provider` and `--workspace`, and its first change must add an inclusion:
+Each `config` subcommand changes one setting and asks nothing; only a bare `config` prompts, and not in JSON output mode. A workspace's own settings name it; `auth login` adds a workspace, and its first change must add an inclusion:
 
 ```sh
-scorch --provider slack --workspace work config add include set:public_channels 'project-*'
+scorch --workspace work config add include set:public_channels 'project-*'
 scorch --workspace work config add exclude protected 'archive-*'
 ```
 
 Each change keeps every setting it does not name. To replace a list, `config set include general` replaces the inclusions in one step; a workspace must keep at least one inclusion. `config get` prints one setting for a script to read, such as `config get exclude`, one entry per line.
 
-The request timeout is shared by every workspace, so it takes no workspace, and `--provider` or `--workspace` with it is refused:
+The request timeout is shared by every workspace, so it takes no workspace, and `--workspace` with it is refused:
 
 ```sh
 scorch config set timeout 45

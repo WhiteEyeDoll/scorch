@@ -582,7 +582,7 @@ def write_cleanup_config() -> None:
 
 def saved_pins(workspace: str = "work") -> WorkspacePins | None:
     """One workspace's pins.yaml record; None without one."""
-    return load_pins(CONFIG_DIR, selection_of(CONFIG_DIR, FAKE, workspace))
+    return load_pins(CONFIG_DIR, selection_of(CONFIG_DIR, workspace))
 
 
 @pytest.fixture

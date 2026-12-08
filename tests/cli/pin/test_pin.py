@@ -23,7 +23,6 @@ from tests.support.cli_cleanup import (
     write_pins,
 )
 from tests.support.cli_harness import TtyStream, json_output
-from tests.support.fake import FAKE
 from tests.support.items import GENERAL, LABELLED_ME
 from tests.support.secrets import (
     TOKEN,
@@ -477,7 +476,7 @@ def test_pin_refuses_to_write_for_lists_that_changed_meanwhile(
     result = run_json(workspace_cli, "pin", "--no-confirm")
     assert result.exit_code == 2, result.output
     assert "changed while pinning" in result.output
-    assert saved_settings(CONFIG_DIR, FAKE).exclude == ("protected",)
+    assert saved_settings(CONFIG_DIR).exclude == ("protected",)
     assert not PINS_PATH.exists()
     assert_private(result)
 

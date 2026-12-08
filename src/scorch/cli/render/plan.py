@@ -347,12 +347,7 @@ def render_plan_panel(report: CleanupReport, console: Console) -> None:
     subject = subject_named(report.subject)
     words = subject.words(report.action)
     preview = report.mode == "preview"
-    configuration = (
-        f"{report.provider}/{report.workspace}"
-        if report.workspace is not None
-        else report.provider
-    )
-    details = account_grid(configuration, report.identity)
+    details = account_grid(report.configuration, report.identity)
     details.add_row("", "")
     _add_request_rows(details, report)
     details.add_row("", "")

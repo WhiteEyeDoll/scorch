@@ -308,7 +308,7 @@ if __name__ == "__main__":
     app()
 ```
 
-The example treats every reference as a literal ID; it does not inherit Slack's syntax. Registration lasts only for the running process, and there is no plugin discovery: run your embedding script instead of the `scorch` executable. To use it from that CLI, sign in with `--provider custom --workspace NAME auth`, which asks for the API key with the provider's first sign-in method, then run `config` and the cleanup commands with the same options.
+The example treats every reference as a literal ID; it does not inherit Slack's syntax. Registration lasts only for the running process, and there is no plugin discovery: run your embedding script instead of the `scorch` executable. To use it from that CLI, sign in with `--workspace NAME auth login --provider custom`, which asks for the API key with the provider's first sign-in method, then run `config` and the cleanup commands with `--workspace NAME`.
 
 ### Sign-in methods
 

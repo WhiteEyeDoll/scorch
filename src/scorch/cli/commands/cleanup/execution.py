@@ -15,6 +15,7 @@ from rich.text import Text
 
 from scorch.cleanup import (
     CleanupCancelledError,
+    CleanupInterruptedError,
     CleanupProgress,
     CleanupResult,
     CleanupStoppedError,
@@ -55,7 +56,7 @@ from scorch.providers.events import observe_rate_limits
 from scorch.providers.models import Channel, OpaqueId
 
 # What apply raises once it has recorded the known outcomes on the error.
-_STOPS = (CleanupStoppedError, CleanupCancelledError)
+_STOPS = (CleanupStoppedError, CleanupCancelledError, CleanupInterruptedError)
 
 
 class RunState:
@@ -207,7 +208,10 @@ async def _apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
             result = await subject.apply(provider, plan, observe)
         except _STOPS as error:
             state.record(
-                error.result, interrupted=isinstance(error, CleanupCancelledError)
+                error.result,
+                interrupted=isinstance(
+                    error, (CleanupCancelledError, CleanupInterruptedError)
+                ),
             )
             raise
         state.record(result)

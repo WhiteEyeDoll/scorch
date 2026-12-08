@@ -114,7 +114,7 @@ A rate-limit wait is reported before it starts and is not progress: outcome coun
 
 In the engine:
 
-- A cancellation during a change records that item as uncertain (`interrupted`) and raises `CleanupCancelledError` with the known results in `.result`, keeping `asyncio.CancelledError` semantics. The remaining items are not attempted, and nothing is rolled back.
+- A cancellation during a change records that item as uncertain (`interrupted`) and raises `CleanupCancelledError` with the known results in `.result`, keeping `asyncio.CancelledError` semantics. A `KeyboardInterrupt` that reaches the run, such as a second Ctrl-C, does the same but raises `CleanupInterruptedError`, a `KeyboardInterrupt`: nothing cancelled the task, so a task group must not take it for a cancellation of its own and end as if the run had finished. The remaining items are not attempted, and nothing is rolled back.
 - Progress callbacks are synchronous and run between requests. `apply()` yields to the event loop at every progress step, with or without a callback, so a pending cancellation stops the run before the next change or fallback, or before returning, without inventing an uncertain request.
 - A callback that raises stops the run with the counts so far and is not called again; a pending cancellation takes precedence over it.
 - A rate-limit observer that raises during a wait does the same. Providers notify before a wait and before sending the request again, never after sending, so the item is unattempted, never a failed or uncertain request. Its exception travels past the provider's error translation as an `ObserverFailure`.

@@ -194,7 +194,9 @@ The engine adds its own errors:
 
 - `CleanupStoppedError` is a `ChatError` with the partial `CleanupResult` in `.result`. Catch it before a general `ChatError` handler.
 - `PlanIdentityError` is a `ChatError` raised by `apply()` before any change when the provider now signs in as another user or workspace than the plan was made for.
-- `CleanupCancelledError` has the same `.result` but subclasses `asyncio.CancelledError`, so `except Exception` does not catch it. A change in flight when the cancellation or a `KeyboardInterrupt` arrived is in it as an uncertain `interrupted` failure. Record the result, then re-raise.
+- `CleanupCancelledError` has the same `.result` but subclasses `asyncio.CancelledError`, and is raised when the run's task was cancelled. It keeps asyncio's semantics: a task group or `asyncio.timeout` that cancelled the task handles it as its own, and a timeout's `TimeoutError` carries it as its `__cause__`.
+- `CleanupInterruptedError` has the same `.result` but subclasses `KeyboardInterrupt`, and is raised when a `KeyboardInterrupt`, such as a second Ctrl-C, reaches the run. Nothing cancelled the task, so it is never taken for a cancellation: like any `KeyboardInterrupt` in a task, it ends the event loop, and `asyncio.run` raises it with the result, also from inside a task group.
+- Neither is caught by `except Exception`. A change in flight when either arrived is in `.result` as an uncertain `interrupted` failure. Record the result, then re-raise.
 - Cancellation during discovery or the pre-change identity check propagates as plain `asyncio.CancelledError`, because nothing has changed yet.
 
 ## Observing a run

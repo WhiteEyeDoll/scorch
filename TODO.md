@@ -191,12 +191,6 @@ Slack and Zulip ship. Each further provider shows where the boundary still leaks
 
 Each starts with the design note [adding a provider](docs/design/adding-a-provider.md#how-one-is-added) asks for, and nothing of it ships before it is complete.
 
-## The provider contract before a second provider
-
-Some rules of the provider contract hold for Slack's provider but are not shaped or checked for others yet. Settle them before a second provider is added:
-
-- **Cancellation inside a task group.** `CleanupCancelledError` subclasses `asyncio.CancelledError` and is raised for a Ctrl-C as well, so a library caller that runs `apply()` in a `TaskGroup` sees the group end without an error, and finds the partial result only through the task's own `result()`. Decide whether that is right and document it.
-
 ## Scopes larger than a search returns
 
 A service's search can cap its results, as Slack's does at about 10,000, and Scorch stops rather than work from a cut-off list, leaving the person to narrow the channels or the dates by hand. A provider could split the date range itself, into windows that each stay under the cap, with every hit still confirmed and the whole still one frozen plan. A window that cannot be split further must still stop the run, and the plan should say that the search was split.

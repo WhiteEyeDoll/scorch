@@ -6,13 +6,19 @@ interface. Progress, stops, and refused applies are in test_progress.py; each
 subject's own discovery rules stay in its module.
 """
 
+import asyncio
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import cast
+from typing import NoReturn, cast
 
 import pytest
 
-from scorch.cleanup import CleanupCancelledError, PlanIdentityError, TimeBounds
+from scorch.cleanup import (
+    CleanupCancelledError,
+    CleanupInterruptedError,
+    PlanIdentityError,
+    TimeBounds,
+)
 from scorch.errors import ChatError, ProviderError
 from scorch.providers.models import Identity
 from tests.support.items import GENERAL, ME, RANDOM
@@ -45,7 +51,9 @@ async def test_a_refusal_keeps_the_providers_own_words(subject):
 
 @pytest.mark.parametrize("where", ["request", "observer"])
 @subjects
-async def test_a_keyboard_interrupt_ends_apply_like_cancellation(subject, where):
+async def test_a_keyboard_interrupt_ends_apply_keeping_the_known_outcomes(
+    subject, where
+):
     # A second Ctrl-C raises KeyboardInterrupt in whichever frame is running.
     provider, plan = await planned(subject)
 
@@ -55,7 +63,7 @@ async def test_a_keyboard_interrupt_ends_apply_like_cancellation(subject, where)
 
     if where == "request":
         provider.replies[subject.change("2")] = KeyboardInterrupt()
-    with pytest.raises(CleanupCancelledError) as caught:
+    with pytest.raises(CleanupInterruptedError) as caught:
         await subject.engine(provider).apply(plan, on_progress=observer)
     result = caught.value.result
     if where == "request":
@@ -65,6 +73,43 @@ async def test_a_keyboard_interrupt_ends_apply_like_cancellation(subject, where)
     else:
         assert provider.changes == changes(subject, "1")
         assert (result.deleted, result.failed) == (1, 0)
+
+
+async def suspending_forever() -> NoReturn:
+    """A reply that never answers, until the task is cancelled."""
+    await asyncio.Event().wait()
+    raise AssertionError("unreachable")
+
+
+@subjects
+def test_an_interrupted_run_is_never_lost_in_a_task_group(subject):
+    # Nothing cancelled the task: a group must not take the interrupt for a
+    # cancellation of its own and end as if the run had finished. Like any
+    # KeyboardInterrupt in a task, it ends the event loop itself, so the run
+    # gets a loop of its own here.
+    async def run() -> None:
+        provider, plan = await planned(subject)
+        provider.replies[subject.change("2")] = KeyboardInterrupt()
+        async with asyncio.TaskGroup() as group:
+            group.create_task(subject.engine(provider).apply(plan))
+
+    with pytest.raises(CleanupInterruptedError) as caught:
+        asyncio.run(run())
+    assert caught.value.result.deleted == 1
+
+
+@subjects
+async def test_a_cancelled_run_stays_a_cancellation_its_canceller_handles(subject):
+    # A timeout cancels the task and turns the cancellation into its own
+    # TimeoutError; the known outcomes are on the error it came from.
+    provider, plan = await planned(subject)
+    provider.replies[subject.change("2")] = suspending_forever
+    with pytest.raises(TimeoutError) as caught:
+        async with asyncio.timeout(0.01):
+            await subject.engine(provider).apply(plan)
+    cancelled = caught.value.__cause__
+    assert isinstance(cancelled, CleanupCancelledError)
+    assert cancelled.result.deleted == 1
 
 
 @pytest.mark.parametrize(

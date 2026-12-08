@@ -76,11 +76,41 @@ class CleanupStoppedError(ChatError):
 
 
 class CleanupCancelledError(asyncio.CancelledError):
-    """Cancellation preserving known results, including any uncertain outcome."""
+    """The run's task was cancelled; the known results, including any
+    uncertain outcome, are in ``result``.
+
+    It keeps asyncio's cancellation semantics, so a timeout or a task group
+    that cancelled the task handles it as its own.
+    """
 
     def __init__(self, result: CleanupResult):
         self.result = result
         super().__init__("Cleanup cancelled; reporting known partial results.")
+
+
+class CleanupInterruptedError(KeyboardInterrupt):
+    """A ``KeyboardInterrupt``, such as Ctrl-C, stopped the run; the known
+    results, including any uncertain outcome, are in ``result``.
+
+    It stays a ``KeyboardInterrupt``, not a cancellation: nothing cancelled
+    the task, so a task group must not take it for one of its own and end
+    as if the run had finished.
+    """
+
+    def __init__(self, result: CleanupResult):
+        self.result = result
+        super().__init__("Cleanup interrupted; reporting known partial results.")
+
+
+type Interruption = CleanupCancelledError | CleanupInterruptedError
+
+
+def _stopped_by(cause: BaseException, result: CleanupResult) -> Interruption:
+    """The error that ends a run ``cause`` stopped: a cancellation stays a
+    cancellation, and anything else, a ``KeyboardInterrupt``, an interrupt."""
+    if isinstance(cause, asyncio.CancelledError):
+        return CleanupCancelledError(result)
+    return CleanupInterruptedError(result)
 
 
 type ChangeOutcome = DeleteOutcome | RedactionOutcome | RemovalOutcome
@@ -218,7 +248,8 @@ class _Run[Item: (Message, File | FileShare, Reaction)]:
     Mutable on purpose: each outcome replaces the run's frozen result as it
     happens, so a stopped or cancelled run still reports everything known.
     Every exception boundary here converts to ``CleanupStoppedError`` or
-    ``CleanupCancelledError`` carrying that result.
+    ``CleanupCancelledError`` or ``CleanupInterruptedError`` carrying that
+    result.
     """
 
     def __init__(
@@ -261,8 +292,8 @@ class _Run[Item: (Message, File | FileShare, Reaction)]:
                 # cancellation even if an observer also raised, before another
                 # mutation or return, outside the mutation exception boundary.
                 await asyncio.sleep(0)
-        except asyncio.CancelledError, KeyboardInterrupt:
-            raise CleanupCancelledError(self.result()) from None
+        except (asyncio.CancelledError, KeyboardInterrupt) as cause:
+            raise _stopped_by(cause, self.result()) from None
         except Exception:  # noqa: BLE001 - Sanitization boundary: observers may raise private errors.
             # Observer failures are not failed requests, and their potentially
             # sensitive details must not escape as chat errors.
@@ -312,8 +343,8 @@ class _Run[Item: (Message, File | FileShare, Reaction)]:
                 # request was sent again: nothing changed, and an observer
                 # failure is not a failed request.
                 raise CleanupStoppedError(self.result()) from None
-            except asyncio.CancelledError, KeyboardInterrupt:
-                await self._interrupted(item)
+            except (asyncio.CancelledError, KeyboardInterrupt) as cause:
+                await self._interrupted(item, cause)
             except Exception:  # noqa: BLE001 - Uncertain-outcome boundary: an unknown failure may hide a change.
                 await self._unclassified(item)
             else:
@@ -340,14 +371,14 @@ class _Run[Item: (Message, File | FileShare, Reaction)]:
             raise CleanupStoppedError(self.result()) from None
         await self.emit("failed", item)
 
-    async def _interrupted(self, item: Item) -> None:
+    async def _interrupted(self, item: Item, cause: BaseException) -> None:
         # The request was in flight: the item may already have changed.
         self.record_failure(item, _INTERRUPTED, uncertain=True)
         # A broken observer must not turn provider cancellation into an
         # ordinary exception and lose its BaseException cancellation semantics.
         with suppress(CleanupStoppedError):
             await self.emit("cancelled", item)
-        raise CleanupCancelledError(self.result()) from None
+        raise _stopped_by(cause, self.result()) from None
 
     async def _count(self, item: Item, outcome: ChangeOutcome) -> None:
         # Step.attempt is the one check of a provider's answer, so only its
@@ -389,8 +420,11 @@ async def execute[Item: (Message, File | FileShare, Reaction)](
         for item in items:
             await run.change(item, first(item))
         await run.emit("complete")
+    except CleanupInterruptedError:
+        # Already carries the outcomes known when it was raised.
+        raise
     except KeyboardInterrupt:
-        # A second Ctrl-C raises in whatever frame runs; it ends the run as
-        # cancellation does, keeping every outcome already known.
-        raise CleanupCancelledError(run.result()) from None
+        # A second Ctrl-C raises in whatever frame runs; it ends the run,
+        # keeping every outcome already known.
+        raise CleanupInterruptedError(run.result()) from None
     return run.result()

@@ -1,5 +1,9 @@
 from scorch.cleanup._engine import PlanIdentityError
-from scorch.cleanup._execution import CleanupCancelledError, CleanupStoppedError
+from scorch.cleanup._execution import (
+    CleanupCancelledError,
+    CleanupInterruptedError,
+    CleanupStoppedError,
+)
 from scorch.cleanup.files import FileCleanup, FilePlan
 from scorch.cleanup.messages import MessageCleanup, MessagePlan
 from scorch.cleanup.models import (
@@ -31,6 +35,7 @@ from scorch.providers.models import FileReach, FileScope, FileShare
 __all__ = [
     "ALL_DATES",
     "CleanupCancelledError",
+    "CleanupInterruptedError",
     "CleanupProgress",
     "CleanupProgressStatus",
     "CleanupResult",

@@ -15,6 +15,7 @@ from typing import Protocol
 
 from scorch.errors import CommonCode, RefusedInputError
 from scorch.models import Record
+from scorch.providers.events import ResolvedScope, notify_scope
 from scorch.providers.models import Channel, Identity, OpaqueId
 
 # A provider's own refusal, built when a rule fails.
@@ -52,7 +53,8 @@ def subtract[Selector](
     An inclusion that matches nothing is a mistake and raises ``unmatched``;
     an exclusion may match nothing. An empty result never means every
     channel (``ChatProvider``), so it is refused; the engine refuses one too
-    and stays authoritative.
+    and stays authoritative. The scope is reported as counts
+    (``notify_scope``) before anything is listed in it.
     """
     selected: set[OpaqueId] = set()
     for selector in included:
@@ -60,12 +62,14 @@ def subtract[Selector](
         if not found:
             raise unmatched()
         selected |= found
-    selected -= matched(excluded, matches=matches)
+    removed = selected & matched(excluded, matches=matches)
+    selected -= removed
     if not selected:
         raise RefusedInputError(
             "The channel selection is empty: the exclusions remove every "
             "selected channel."
         )
+    notify_scope(ResolvedScope(channels=len(selected), excluded=len(removed)))
     return selected
 
 

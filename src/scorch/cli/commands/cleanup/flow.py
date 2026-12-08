@@ -29,6 +29,7 @@ from scorch.cli.commands.cleanup.request import (
 from scorch.cli.failures import CONNECTION_CLOSE_FAILED, Activity, guarded
 from scorch.cli.invocation import CliOptions
 from scorch.cli.output import emit
+from scorch.cli.progress import RunStages
 from scorch.cli.render.cleanup import render_change_command, unprinted
 from scorch.cli.reports import CleanupReport, with_result
 from scorch.cli.subjects import CleanupSubject, Subject
@@ -121,14 +122,7 @@ def run_cleanup_command[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
         invocation, activity, lambda: time_bounds(invocation, options.dates)
     )
     require_confirmable(invocation, subject, options)
-    prepared = guarded(
-        invocation,
-        activity,
-        lambda: _prepared(invocation, subject, options, bounds=bounds),
-    )
-    run = CommandRun(
-        subject, prepared, options=options, output_format=invocation.output_format
-    )
+    table = invocation.output_format == "table"
     # Created before the event loop, so outcomes recorded before a teardown
     # failure still reach the report.
     state = RunState[PlanT]()
@@ -136,12 +130,22 @@ def run_cleanup_command[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
     def changed_noun() -> str | None:
         return words.changed_noun if state.applying else None
 
-    report = guarded(
-        invocation,
-        activity,
-        lambda: _run(run, state, invocation),
-        changed_noun=changed_noun,
-    )
+    stages = RunStages(consoles.error_console if table else None)
+    with stages.following():
+        prepared = guarded(
+            invocation,
+            activity,
+            lambda: _prepared(invocation, subject, options, bounds=bounds),
+        )
+        run = CommandRun(
+            subject, prepared, options=options, output_format=invocation.output_format
+        )
+        report = guarded(
+            invocation,
+            activity,
+            lambda: _run(run, state, invocation),
+            changed_noun=changed_noun,
+        )
     report = report.model_copy(
         update={"duration_seconds": round(perf_counter() - started, 3)}
     )
@@ -153,6 +157,10 @@ def run_cleanup_command[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
         lambda: _print(report, invocation, options),
         changed_noun=changed_noun,
     )
+    if table and options.verbose:
+        consoles.error_console.print(
+            Text(f"Time by phase: {stages.phases()}", style=palette().muted)
+        )
     if report.stopped or report.interrupted or report.error is not None:
         raise typer.Exit(1)
     if report.result is not None and report.result.failed:

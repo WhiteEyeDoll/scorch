@@ -11,6 +11,7 @@ import asyncio
 from collections.abc import Coroutine
 from contextlib import AbstractContextManager, nullcontext
 from functools import partial
+from time import monotonic
 
 from scorch.application.runs import (
     ChangeObserver,
@@ -92,9 +93,12 @@ class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
         console = None if self._machine else consoles.error_console
         return RunCallbacks[PlanT](
             showing_discovery=partial(
-                discovery_shown, partial(discovery_label, self.subject), console
+                discovery_shown,
+                partial(discovery_label, self.subject),
+                console,
+                waiting="Resolving channels",
             ),
-            on_note=None if console is None else LiveNotes(console),
+            on_note=LiveNotes(console),
             authorize=self._authorize,
             showing_changes=self._showing_changes,
             on_teardown_failure=trace_if_unexpected,
@@ -102,6 +106,7 @@ class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
 
     def _authorize(self, discovery: Discovery[PlanT]) -> bool:
         """Refuse an oversized plan, show it, and confirm, all before any change."""
+        planned = monotonic()
         options = self.options
         subject = self.subject
         report = self.report(discovery)
@@ -121,7 +126,9 @@ class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
             console.print()
             words = subject.words(options.own.action)
             prompt = confirmation_prompt(
-                report, words.confirmation(report.configuration)
+                report,
+                words.confirmation(report.configuration),
+                planned_seconds_ago=monotonic() - planned,
             )
             if read_confirmation(prompt) != words.confirm:
                 console.print()

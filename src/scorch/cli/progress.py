@@ -1,6 +1,7 @@
-"""Transient stderr progress displays for discovery and for applying changes,
-and the live notes discovery prints while it runs."""
+"""Transient stderr progress displays: the stages of a run, discovery, and
+applying changes, and the live notes discovery prints while it runs."""
 
+from collections import deque
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, nullcontext
 from math import ceil
@@ -21,9 +22,11 @@ from rich.progress import (
 from rich.table import Column, Table
 from rich.text import Text
 
+from scorch.application.events import RunStage, StageReached, observe_stages
 from scorch.cleanup import CleanupProgress
 from scorch.cleanup.models import CleanupProgressStatus
 from scorch.cli.console import escape_controls
+from scorch.cli.debug import running_trace
 from scorch.cli.render.items import item_text
 from scorch.cli.render.widgets import (
     OUTCOME_LABELS,
@@ -40,8 +43,10 @@ from scorch.providers.events import (
     DiscoveryStep,
     DiscoveryUnit,
     RateLimitWait,
+    ResolvedScope,
     observe_discovery_progress,
     observe_rate_limits,
+    observe_scope,
 )
 
 # The labels of the statuses whose words depend neither on the subject nor,
@@ -76,6 +81,10 @@ def _status_style(status: CleanupProgressStatus) -> str:
 _FINAL_STATUSES = frozenset({"stopped", "cancelled", "complete"})
 # The longest in-flight item shown, in cells.
 _ITEM_WIDTH = 120
+# An estimate of the time left needs this many items done first, and reads
+# the pace of at most the latest this many, rate-limit waits included.
+_ESTIMATE_AFTER = 5
+_PACE_WINDOW = 20
 
 
 class ProgressState(Record):
@@ -140,6 +149,27 @@ def _interactive(console: Console) -> bool:
     return (
         console.file.isatty() and console.is_terminal and not console.is_dumb_terminal
     )
+
+
+_MINUTE = 60
+
+
+def duration_text(seconds: float) -> str:
+    """``seconds`` as a person reads a duration: ``4.2 s``, or ``3 min 5 s``."""
+    if seconds < _MINUTE:
+        return f"{seconds:.1f} s"
+    minutes, rest = divmod(round(seconds), _MINUTE)
+    return f"{minutes} min {rest} s" if rest else f"{minutes} min"
+
+
+def _estimate_text(seconds: float) -> str:
+    """Time left, rounded up, and said to be an estimate."""
+    left = (
+        f"{max(1, ceil(seconds))} s"
+        if seconds < _MINUTE
+        else f"{ceil(seconds / _MINUTE)} min"
+    )
+    return f"about {left} left (estimate)"
 
 
 def _retry_text(retry_at: float) -> Text:
@@ -238,6 +268,8 @@ class ChangeDisplay:
         self._active = False
         self._closed = False
         self._started = False
+        # When each recent count of processed items was reached.
+        self._paces: deque[tuple[float, int]] = deque(maxlen=_PACE_WINDOW)
         self._display = _Display(
             TextColumn("▶ Cleaning up", style=palette().apply, markup=False),
             _CountColumn(),
@@ -264,7 +296,11 @@ class ChangeDisplay:
         details = Table.grid(padding=(0, 1), expand=True)
         details.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
         details.add_column(no_wrap=True, overflow="ellipsis")
-        details.add_row(self._counts_text(), self._status_text())
+        status = self._status_text()
+        estimate = self.estimate()
+        if estimate is not None and self._state.retry_at is None:
+            status.append(f" · {_estimate_text(estimate)}", style=palette().muted)
+        details.add_row(self._counts_text(), status)
         yield details
         if self._state.item:
             yield _one_line(self._state.item)
@@ -282,6 +318,18 @@ class ChangeDisplay:
             deleted_label=self._subject.done_label,
             final=False,
         )
+
+    def estimate(self) -> float | None:
+        """Seconds left at the recent pace, rate-limit waits included; None
+        until enough items are done, or once none are left."""
+        counts = self._state.counts
+        left = counts.eligible - counts.processed
+        if counts.processed < _ESTIMATE_AFTER or left <= 0 or not self._paces:
+            return None
+        (first_at, first_done), (last_at, last_done) = self._paces[0], self._paces[-1]
+        if last_done <= first_done:
+            return None
+        return (last_at - first_at) / (last_done - first_done) * left
 
     def _status(self, status: CleanupProgressStatus) -> str:
         outcome = OUTCOMES.find(status)
@@ -314,6 +362,10 @@ class ChangeDisplay:
             status_style=_status_style(event.status),
             item=self._state.item if item is None else item,
         )
+        if event.status == "starting" or (
+            self._paces and event.processed > self._paces[-1][1]
+        ):
+            self._paces.append((monotonic(), event.processed))
         self._display.update(
             self._task_id, total=event.eligible, completed=event.processed
         )
@@ -382,37 +434,57 @@ def discovery_label(subject: Subject, step: DiscoveryStep, unit: DiscoveryUnit) 
 
 
 class _UnitCountColumn(MofNCompleteColumn):
-    """``done/total``, or ``done`` alone without a total, then what is counted."""
+    """``done/total``, or ``done`` alone without a total, then what is
+    counted, and the channel being read, when a step names one."""
 
     def render(self, task: Task) -> Text:
         count = super().render(task)
         if task.total is None:
             count = Text(str(int(task.completed)), style=count.style)
         unit = task.fields.get("unit")
-        if unit:
-            count.append(f" {unit}", style=palette().muted)
+        if not unit:
+            return Text()
+        count.append(f" {unit}", style=palette().muted)
+        reading = task.fields.get("reading")
+        if reading:
+            count.append(f" · {escape_controls(reading)}", style=palette().muted)
         return count
+
+
+def _scope_text(scope: ResolvedScope) -> str:
+    """``12 channels (2 excluded)``: the scope as counts."""
+    noun = "channel" if scope.channels == 1 else "channels"
+    excluded = f" ({scope.excluded:,} excluded)" if scope.excluded else ""
+    return f"{scope.channels:,} {noun}{excluded}"
 
 
 class DiscoveryDisplay:
     """Show transient discovery progress and rate-limit waits on a terminal.
 
     Providers report the step they are on and how many pages or channels of
-    it they have finished; until the first report or wait, nothing is drawn.
-    Redirected and dumb terminals receive nothing.
+    it they have finished, and the scope once it is resolved. With
+    ``waiting``, what the display says from the start, it is drawn at once,
+    and the scope replaces that text until the first step; without it,
+    nothing is drawn until the first report or wait. Redirected and dumb
+    terminals receive nothing.
     """
 
-    def __init__(self, *, label: StepLabel, console: Console) -> None:
+    def __init__(
+        self, *, label: StepLabel, console: Console, waiting: str | None = None
+    ) -> None:
         self._label = label
         self._step: tuple[DiscoveryStep, DiscoveryUnit] | None = None
         self._retry_at: float | None = None
+        self._waiting = waiting
         self._display = _Display(
             TextColumn("{task.description}", style=palette().preview, markup=False),
             _UnitCountColumn(),
             details=self._details,
             console=console,
         )
-        self._task_id = self._display.add_task("", total=None, unit="")
+        self._task_id = self._display.add_task(
+            "" if waiting is None else f"▶ {waiting}…", total=None, unit=""
+        )
 
     def renderable(self) -> RenderableType:
         """The display as it would be drawn now, even where it is not drawn."""
@@ -423,6 +495,8 @@ class DiscoveryDisplay:
             yield _retry_text(self._retry_at)
 
     def __enter__(self) -> Self:
+        if self._waiting is not None:
+            self._display.show()
         return self
 
     def progress(self, event: DiscoveryProgress) -> None:
@@ -436,8 +510,21 @@ class DiscoveryDisplay:
             self._task_id = self._display.add_task(
                 f"▶ {self._label(*step)}", total=event.total, unit=event.unit
             )
-        self._display.update(self._task_id, total=event.total, completed=event.done)
+        self._display.update(
+            self._task_id,
+            total=event.total,
+            completed=event.done,
+            reading=event.channel_id,
+        )
         self._display.show()
+
+    def scope(self, event: ResolvedScope) -> None:
+        """Say how many channels discovery reads, until its first step."""
+        if self._step is None and self._waiting is not None:
+            self._display.update(
+                self._task_id, description=f"▶ {_scope_text(event)} · reading…"
+            )
+            self._display.show()
 
     def rate_limited(self, wait: RateLimitWait) -> None:
         """Show a countdown until the provider sends the request again."""
@@ -453,19 +540,49 @@ class DiscoveryDisplay:
         self._display.close()
 
 
+def _both[Event](
+    shown: Callable[[Event], None] | None, traced: Callable[[Event], None] | None
+) -> Callable[[Event], None] | None:
+    """An observer that shows an event and traces it, either, or None."""
+    if shown is None or traced is None:
+        return shown or traced
+
+    def observe(event: Event) -> None:
+        traced(event)
+        shown(event)
+
+    return observe
+
+
 @contextmanager
-def discovery_shown(label: StepLabel, console: Console | None) -> Generator[None]:
-    """Show a provider's discovery progress and rate-limit waits on ``console``
-    while the block runs; with None, as in JSON mode, nothing observes them."""
+def discovery_shown(
+    label: StepLabel, console: Console | None, *, waiting: str | None = None
+) -> Generator[None]:
+    """Show a provider's discovery progress, its scope, and rate-limit waits
+    on ``console`` while the block runs, saying ``waiting`` until then, and
+    trace its steps and scope when a debug trace runs; with no console, as
+    in JSON mode, only the trace observes them."""
     display = (
         nullcontext(None)
         if console is None
-        else DiscoveryDisplay(label=label, console=console)
+        else DiscoveryDisplay(label=label, console=console, waiting=waiting)
     )
+    trace = running_trace()
     with (
         display as shown,
         observe_rate_limits(None if shown is None else shown.rate_limited),
-        observe_discovery_progress(None if shown is None else shown.progress),
+        observe_discovery_progress(
+            _both(
+                None if shown is None else shown.progress,
+                None if trace is None else trace.discovery,
+            )
+        ),
+        observe_scope(
+            _both(
+                None if shown is None else shown.scope,
+                None if trace is None else trace.scope,
+            )
+        ),
     ):
         yield
 
@@ -474,15 +591,22 @@ class LiveNotes:
     """Live status for long-running discovery choices; other notes land on the plan.
 
     One instance serves one discovery: a reaction scan is announced once, and
-    the progress line then counts the messages it reads.
+    the progress line then counts the messages it reads. Without a console,
+    as in JSON mode, nothing is printed. A running debug trace records each
+    note's kind.
     """
 
-    def __init__(self, console: Console) -> None:
+    def __init__(self, console: Console | None) -> None:
         self._console = console
         self._scanning = False
+        self._trace = running_trace()
 
     def __call__(self, note: DiscoveryNote) -> None:
         """Print ``note``; its channel is None for a search across every channel."""
+        if self._trace is not None:
+            self._trace.note(note)
+        if self._console is None:
+            return
         if note.kind == "search_retry":
             searched = (
                 "Search results"
@@ -506,3 +630,115 @@ class LiveNotes:
                     style=palette().muted,
                 )
             )
+
+
+# What the line says at each stage that has no display of its own;
+# discovery and the changes show their own progress.
+_STAGE_LABELS: Mapping[RunStage, str] = MappingProxyType(
+    {
+        "signing_in": "Signing in",
+        "keychain": "Waiting for the OS keychain; unlock it if it asks",
+        "renewing": "Renewing the sign-in",
+        "checking_account": "Checking the account",
+        "stopping": "Stopping; the outcomes so far are kept",
+    }
+)
+
+# The phases a --verbose run's timings name, by the stages they span.
+_PHASES: Mapping[RunStage, str] = MappingProxyType(
+    {
+        "signing_in": "signing in",
+        "keychain": "signing in",
+        "renewing": "signing in",
+        "checking_account": "finding",
+        "discovering": "finding",
+        "confirming": "waiting for you",
+        "applying": "changing",
+        "stopping": "changing",
+    }
+)
+
+
+class _StageLine:
+    """One stage's transient line: its words, a pulsing bar, and the time."""
+
+    def __init__(self, text: str, console: Console) -> None:
+        self._display = _Display(
+            TextColumn("{task.description}", style=palette().muted, markup=False),
+            TextColumn(""),
+            details=lambda: (),
+            console=console,
+        )
+        self._task_id = self._display.add_task(f"▶ {text}…", total=None)
+        self._display.show()
+
+    def say(self, text: str) -> None:
+        self._display.update(self._task_id, description=f"▶ {text}…")
+        self._display.show()
+
+    def close(self) -> None:
+        self._display.close()
+
+
+class RunStages:
+    """Follows the stages of one run: says each one that has no display of
+    its own on a transient line, traces it when a debug trace runs, and
+    times the run's phases.
+
+    Used as a context manager around the whole run, it observes the
+    application's stages and erases its line at the end. Only one live
+    display can be drawn at a time, so its line is erased as soon as a stage
+    with a display of its own starts. Without a console, as in JSON mode,
+    nothing is drawn.
+    """
+
+    def __init__(self, console: Console | None) -> None:
+        self._console = console
+        self._trace = running_trace()
+        self._line: _StageLine | None = None
+        self._stage: RunStage | None = None
+        self._since = monotonic()
+        self._spent: dict[str, float] = {}
+
+    def __call__(self, event: StageReached) -> None:
+        if self._trace is not None:
+            self._trace.stage(event)
+        self._lap()
+        self._stage = event.stage
+        text = _STAGE_LABELS.get(event.stage)
+        if text is None or self._console is None:
+            self._erase()
+        elif self._line is None:
+            self._line = _StageLine(text, self._console)
+        else:
+            self._line.say(text)
+
+    def _lap(self) -> None:
+        now = monotonic()
+        if self._stage is not None:
+            phase = _PHASES[self._stage]
+            self._spent[phase] = self._spent.get(phase, 0.0) + now - self._since
+        self._since = now
+
+    def _erase(self) -> None:
+        if self._line is not None:
+            self._line.close()
+            self._line = None
+
+    def phases(self) -> str:
+        """The time each phase took, in order: ``signing in 0.8 s · …``."""
+        return " · ".join(
+            f"{phase} {duration_text(seconds)}"
+            for phase, seconds in self._spent.items()
+        )
+
+    @contextmanager
+    def following(self) -> Generator[Self]:
+        """Observe the stages while the block runs; erase the line after."""
+        try:
+            with observe_stages(self):
+                yield self
+        finally:
+            self._lap()
+            self._stage = None
+            self._erase()

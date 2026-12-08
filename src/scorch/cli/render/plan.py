@@ -240,11 +240,23 @@ def _confirmation_warnings(
     return tuple(warnings)
 
 
-def confirmation_prompt(report: CleanupReport, request: str) -> str:
+# How long after its plan was found a prompt says how old the plan is: long
+# enough for the plan to have been read, such as page by page.
+_PLAN_AGE_SHOWN_AFTER = 180
+
+
+def confirmation_prompt(
+    report: CleanupReport, request: str, *, planned_seconds_ago: float = 0
+) -> str:
     """``request``, such as ``Type DELETE to ...``, then each warning the
     plan repeats where the change is confirmed, the provider's limitations
-    in their own words."""
-    return ". ".join([request, *_confirmation_warnings(report)])
+    in their own words; first how long ago the plan was found, when that is
+    a few minutes or more."""
+    parts = [request, *_confirmation_warnings(report)]
+    if planned_seconds_ago >= _PLAN_AGE_SHOWN_AFTER:
+        minutes = int(planned_seconds_ago // 60)
+        parts.insert(0, f"Planned {minutes} min ago; nothing has been found again")
+    return ". ".join(parts)
 
 
 def _ineligible_note(report: CleanupReport, subject: Subject) -> str:

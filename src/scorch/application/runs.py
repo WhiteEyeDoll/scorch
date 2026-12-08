@@ -19,6 +19,7 @@ from pydantic import Field, TypeAdapter, ValidationError
 from scorch.application.authentication import signed_in_provider
 from scorch.application.config import ConfigError, WorkspaceSelection, saved_workspace
 from scorch.application.errors import Declined, add_inclusions
+from scorch.application.events import notify_stage
 from scorch.application.pins import SentReferences, apply_pins, load_pins
 from scorch.application.subjects import (
     DiscoveryRequest,
@@ -146,6 +147,7 @@ async def prepare_run(
     # its advice, before any credential work.
     if not orphaned and (not sent.include or channel_references(sent.include) is None):
         raise InclusionsRequiredError(selection.workspace)
+    notify_stage("signing_in")
     provider_context = await signed_in_provider(
         selection, config_dir, timeout, pinned_workspace=sent.workspace_id
     )
@@ -243,31 +245,37 @@ async def _apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
     """Apply the plan with the front end's observer, if any, watching it.
 
     The outcomes are recorded in ``state`` before the observer's scope
-    closes, so a failure to close it cannot lose them.
+    closes, so a failure to close it cannot lose them. Once that scope has
+    closed, an interrupted run reaches the ``stopping`` stage while it ends.
     """
-    with (
-        front.showing_changes(subject.size(plan)) as progress,
-        observe_rate_limits(None if progress is None else progress.rate_limited),
-    ):
+    notify_stage("applying")
+    try:
+        with (
+            front.showing_changes(subject.size(plan)) as progress,
+            observe_rate_limits(None if progress is None else progress.rate_limited),
+        ):
 
-        def observe(event: CleanupProgress) -> None:
-            # The engine reports "starting" after its checks, right before its
-            # first change.
-            state.applying = True
-            if progress is not None:
-                progress.update(event)
+            def observe(event: CleanupProgress) -> None:
+                # The engine reports "starting" after its checks, right before
+                # its first change.
+                state.applying = True
+                if progress is not None:
+                    progress.update(event)
 
-        try:
-            result = await subject.apply(provider, plan, observe)
-        except _STOPS as error:
-            state.record(
-                error.result,
-                interrupted=isinstance(
-                    error, (CleanupCancelledError, CleanupInterruptedError)
-                ),
-            )
-            raise
-        state.record(result)
+            try:
+                result = await subject.apply(provider, plan, observe)
+            except _STOPS as error:
+                state.record(
+                    error.result,
+                    interrupted=isinstance(
+                        error, (CleanupCancelledError, CleanupInterruptedError)
+                    ),
+                )
+                raise
+            state.record(result)
+    except CleanupCancelledError, CleanupInterruptedError:
+        notify_stage("stopping")
+        raise
 
 
 async def _discover_and_apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
@@ -286,6 +294,7 @@ async def _discover_and_apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
             # discovery and the front end's authorization; apply() checks
             # again.
             subject.check_changes(provider, discovery)
+        notify_stage("discovering")
         with front.showing_discovery():
             plan = await subject.discover(provider, discovery, front.on_note)
             # Labels are for people to read, and only the channels with an
@@ -312,6 +321,7 @@ async def _discover_and_apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
         # plan is the whole outcome.
         if request.mode == "preview" or not subject.size(plan):
             return
+        notify_stage("confirming")
         if not front.authorize(state.discovery):
             raise Declined
         # Outcomes are captured in the caller's state before any teardown.

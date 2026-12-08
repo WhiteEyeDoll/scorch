@@ -18,6 +18,7 @@ from scorch.application.errors import (
     ApplicationCode,
     ApplicationError,
 )
+from scorch.application.events import notify_stage
 from scorch.providers.base import ChatProvider
 from scorch.providers.models import Identity, OpaqueId, ProviderName
 from scorch.providers.registry import create_provider, registration_of
@@ -81,6 +82,7 @@ async def bound_provider(
     """
     async with context as provider:
         if account.has_ids or pinned_workspace is not None:
+            notify_stage("checking_account")
             identity = await provider.get_identity()
             check_identity(account, identity)
             if pinned_workspace is not None and pinned_workspace != (
@@ -131,6 +133,7 @@ async def prepare_sign_in(
     if method is None or not isinstance(method.flow, BrowserApproval):
         return original
     flow = method.flow
+    notify_stage("renewing")
     try:
         grant = await _refresh(flow, original.grant(), timeout)
     except Exception:

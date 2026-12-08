@@ -809,3 +809,60 @@ def test_transient_terminal_rows_are_erased_before_the_final_result(status, verb
 def progress_console(stream: StringIO) -> Console:
     """A second console on the progress line's terminal, as the CLI's stderr."""
     return Console(file=stream, force_terminal=True, color_system=None, width=180)
+
+
+class _Clock:
+    """A ``monotonic`` the test moves on."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.mark.parametrize(
+    ("done", "seconds_each", "shown"),
+    [
+        (4, 1.0, None),
+        (5, 1.0, "about 15 s left (estimate)"),
+        (10, 30.0, "about 5 min left (estimate)"),
+        (20, 1.0, None),
+    ],
+    ids=["too-few", "seconds", "minutes", "none-left"],
+)
+def test_the_time_left_is_estimated_from_the_recent_pace_once_enough_are_done(
+    monkeypatch, done, seconds_each, shown
+):
+    clock = _Clock()
+    monkeypatch.setattr("scorch.cli.progress.monotonic", clock)
+    progress, _ = line(eligible=20)
+    with progress:
+        progress.update(event(eligible=20))
+        for count in range(1, done + 1):
+            clock.now += seconds_each
+            progress.update(
+                event("deleted", eligible=20, processed=count, deleted=count)
+            )
+        rendered = frame(progress)
+    if shown is None:
+        assert "estimate" not in rendered
+    else:
+        assert shown in rendered
+
+
+def test_a_rate_limit_wait_counts_in_the_pace_and_hides_the_estimate(monkeypatch):
+    clock = _Clock()
+    monkeypatch.setattr("scorch.cli.progress.monotonic", clock)
+    progress, _ = line(eligible=20)
+    with progress:
+        progress.update(event(eligible=20))
+        for count in range(1, 6):
+            # The fifth item waited 25 seconds for the rate limit.
+            clock.now += 25.0 if count == 5 else 1.0
+            progress.update(
+                event("deleted", eligible=20, processed=count, deleted=count)
+            )
+        assert progress.estimate() == pytest.approx(29.0 / 5 * 15)
+        progress.rate_limited(RateLimitWait(seconds=30))
+        assert "estimate" not in frame(progress)

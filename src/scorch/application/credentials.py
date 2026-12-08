@@ -48,6 +48,7 @@ from scorch.application.config import (
     write_private_yaml,
 )
 from scorch.application.errors import SIGN_IN, SIGN_IN_AGAIN, command
+from scorch.application.events import notify_stage
 from scorch.models import Record
 from scorch.providers.models import Credentials, Identity, OpaqueId, UtcTimestamp
 from scorch.providers.sign_in import Grant, MethodName
@@ -303,6 +304,8 @@ def _record(
 
 def _read_entry(backend: KeychainBackend, locator: str) -> SignIn:
     """The sign-in one keychain entry holds."""
+    # The backend may wait for its user to unlock it, which a run says.
+    notify_stage("keychain")
     try:
         raw = backend.get_password(KEYCHAIN_SERVICE, locator)
     except KeyringLocked:
@@ -479,6 +482,7 @@ def _save(
     else:
         locator = f"credential/{secrets.token_hex(16)}"
         entry = sign_in.model_dump_json()
+        notify_stage("keychain")
         try:
             backend.set_password(KEYCHAIN_SERVICE, locator, entry)
         except KeyringLocked:

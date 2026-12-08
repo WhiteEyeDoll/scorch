@@ -1,9 +1,11 @@
 """``--debug``: what Scorch did, for a bug report, never what anyone wrote.
 
 The trace holds Scorch's own events only: each request a provider sent (its
-operation, status, and time, from ``RequestTrace``) and where in Scorch's code
-an unexpected error happened. It never holds credentials, URLs, parameters,
-answers, exception text, local variables, message text, or names.
+operation, status, and time, from ``RequestTrace``), each stage a run
+reached with its time, what discovery decided (the steps it took, the scope
+as counts, and the kinds of its notes), and where in Scorch's code an
+unexpected error happened. It never holds credentials, URLs, parameters,
+answers, exception text, local variables, message text, names, or IDs.
 """
 
 import os
@@ -11,15 +13,24 @@ from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
+from time import monotonic
 from types import TracebackType
 from typing import TextIO
 
 from rich.text import Text
 
 import scorch
+from scorch.application.events import StageReached
 from scorch.cli import console as consoles
 from scorch.cli.theme import palette
-from scorch.providers.events import RequestTrace, observe_requests
+from scorch.cli.wording import counted
+from scorch.providers.events import (
+    DiscoveryNote,
+    DiscoveryProgress,
+    RequestTrace,
+    ResolvedScope,
+    observe_requests,
+)
 
 # Scorch's own source files, the only ones a location names.
 _PACKAGE = Path(scorch.__file__).resolve().parent
@@ -37,6 +48,9 @@ class DebugTrace:
     def __init__(self, write: Callable[[str], None]) -> None:
         self._write = write
         self._broken = False
+        self._started = monotonic()
+        # The discovery step traced last: a step is traced once, as it starts.
+        self._step: tuple[str, str] | None = None
 
     def line(self, text: str) -> None:
         if self._broken:
@@ -58,6 +72,26 @@ class DebugTrace:
             if trace.retry_after is not None:
                 ended += f", retry after {trace.retry_after} s"
         self.line(f"request {trace.operation}: {ended}")
+
+    def stage(self, event: StageReached) -> None:
+        """The stage a run reached, and when, since the trace started."""
+        self.line(f"stage {event.stage} at {monotonic() - self._started:.2f} s")
+
+    def scope(self, event: ResolvedScope) -> None:
+        channels = counted(event.channels, "channel", "channels")
+        self.line(f"scope {channels}, {event.excluded:,} taken out by exclusions")
+
+    def discovery(self, event: DiscoveryProgress) -> None:
+        """A discovery step as it starts, by what it counts: one listing
+        across every channel counts pages, one per channel counts channels."""
+        step = (event.step, event.unit)
+        if step != self._step:
+            self._step = step
+            self.line(f"discovery {event.step} by {event.unit}")
+
+    def note(self, event: DiscoveryNote) -> None:
+        """A discovery note by its kind, never the channel it concerns."""
+        self.line(f"discovery note {event.kind}")
 
     def unexpected(self, error: BaseException) -> None:
         """The chain of ``error``'s types, each with its frames in Scorch."""
@@ -141,6 +175,12 @@ def trace_unexpected(error: BaseException) -> None:
     trace = _current.get()
     if trace is not None:
         trace.unexpected(error)
+
+
+def running_trace() -> DebugTrace | None:
+    """The invocation's trace, when one is running, for what a command
+    traces besides requests: the stages, discovery's steps, scope, and notes."""
+    return _current.get()
 
 
 def to_error_console() -> DebugTrace:

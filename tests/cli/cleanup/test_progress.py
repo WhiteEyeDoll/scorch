@@ -12,12 +12,18 @@ from rich.console import Console
 from scorch.errors import ProviderError
 from scorch.providers.models import DeleteOutcome
 from tests.support.cli_cleanup import (
+    CleanupProvider,
     CommandSubject,
+    ReportingProvider,
     every_command,
+    merge_workspace_settings,
+    workspace_provider,
 )
 from tests.support.cli_harness import TtyStream, json_output, use_consoles
+from tests.support.items import ME
 from tests.support.providers import Item
 from tests.support.secrets import (
+    TOKEN,
     assert_private,
 )
 
@@ -179,3 +185,121 @@ def test_a_json_run_reports_the_events_without_a_line(
         (failure,) = data["result"]["failures"]
         assert command.key(items[1]) in failure.values()
     assert_private(result)
+
+
+@pytest.fixture
+def reading() -> ReportingProvider:
+    return workspace_provider(ReportingProvider)
+
+
+def _drawn(terminal: TtyStream) -> str:
+    return "\n".join(terminal.frames())
+
+
+@pytest.mark.parametrize("provider", ["reading"], indirect=True)
+def test_a_terminal_says_each_stage_the_scope_and_the_channel_being_read(
+    *, workspace_cli, served, provider, tty_errors
+):
+    # A recorded account is checked before anything is read.
+    merge_workspace_settings(
+        credentials={"token": TOKEN},
+        account={"user_id": ME.user_id, "workspace_id": ME.workspace_id},
+    )
+    result = workspace_cli.run("messages", "delete", "--no-confirm")
+    assert result.exit_code == 0, result.output
+    drawn = _drawn(tty_errors)
+    for said in (
+        "▶ Signing in…",
+        "▶ Checking the account…",
+        "▶ Resolving channels…",
+        "▶ 1 channel (2 excluded) · reading…",
+        "0/1 channels · C1",
+        "▶ Cleaning up",
+    ):
+        assert said in drawn
+    # Every line is erased: the screen ends with the result's own output.
+    assert "▶" not in tty_errors.screen()
+    assert_private(result)
+
+
+@pytest.fixture
+def provider(request) -> CleanupProvider:
+    """The suite's provider, or the one a test names by its fixture."""
+    if hasattr(request, "param"):
+        return request.getfixturevalue(request.param)
+    return workspace_provider()
+
+
+@every_command
+def test_an_interrupted_run_says_it_is_stopping_until_it_has_ended(
+    *, workspace_cli, served, provider, tty_errors, command: CommandSubject
+):
+    _stock_three(provider, command, "cancelled")
+    result = workspace_cli.run(command.name, command.change, "--no-confirm")
+    assert result.exit_code == 1, result.output
+    assert "▶ Stopping; the outcomes so far are kept…" in _drawn(tty_errors)
+    assert "▶" not in tty_errors.screen()
+    assert result.stdout.count("Cleanup interrupted") == 1
+
+
+@pytest.mark.parametrize(
+    ("flags", "output_format", "shown"),
+    [
+        (["--verbose"], "table", True),
+        ([], "table", False),
+        (["--verbose"], "json", False),
+    ],
+    ids=["verbose", "lean", "json"],
+)
+def test_a_verbose_table_run_ends_with_the_time_each_phase_took(
+    *, workspace_cli, served, provider, flags, output_format, shown
+):
+    result = workspace_cli.run(
+        "messages",
+        "delete",
+        "--no-confirm",
+        *flags,
+        output_format=output_format,
+        terminal_width=120,
+    )
+    assert result.exit_code == 0, result.output
+    phases = [line for line in result.stderr.splitlines() if "Time by phase" in line]
+    if not shown:
+        assert phases == []
+        return
+    (line,) = phases
+    assert [part.rsplit(" ", 2)[0] for part in line.split(": ", 1)[1].split(" · ")] == [
+        "signing in",
+        "finding",
+        "waiting for you",
+        "changing",
+    ]
+
+
+class _Clock:
+    """A ``monotonic`` that jumps four minutes at each reading after the first."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        now = self.now
+        self.now += 240.0
+        return now
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["prompt-at-once", "prompt-late"])
+def test_a_prompt_long_after_the_plan_says_how_old_the_plan_is(
+    *, terminal, workspace_cli, served, provider, monkeypatch, late
+):
+    terminal.stdin = terminal.stdout = True
+    if late:
+        monkeypatch.setattr("scorch.cli.commands.cleanup.execution.monotonic", _Clock())
+    result = workspace_cli.run("messages", "delete", input="DELETE\n")
+    assert result.exit_code == 0, result.output
+    assert ("Planned" in result.stderr) == late
+    if late:
+        assert "Planned 4 min ago; nothing has been found again. Type DELETE" in (
+            result.stderr
+        )
+    assert len(provider.changes) == 2

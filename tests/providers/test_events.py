@@ -4,6 +4,7 @@ from collections.abc import Callable
 import pytest
 from pydantic import ValidationError
 
+from scorch.models import Record
 from scorch.providers.events import (
     RATE_LIMITS,
     DiscoveryNote,
@@ -159,31 +160,46 @@ def test_discovery_progress_may_reach_its_total_or_have_none():
     assert DiscoveryProgress(step="channels", unit="pages", done=7).total is None
 
 
+class Place(Record):
+    """A provider's record of a channel, as ``per_channel`` reads it."""
+
+    id: str
+
+
 @pytest.mark.parametrize("step", ["search", "scan"])
-async def test_a_channel_by_channel_read_reports_each_channel_once_it_was_read(step):
+async def test_a_channel_by_channel_read_names_each_channel_as_it_starts(step):
     events: list[str | DiscoveryProgress] = []
 
-    async def read(channel: str) -> list[str]:
-        events.append(f"read {channel}")
-        if channel == "C3":
+    async def read(channel: Place) -> list[str]:
+        events.append(f"read {channel.id}")
+        if channel.id == "C3":
             raise RuntimeError("read failed")
-        return [f"{channel}-1", f"{channel}-2"]
+        return [f"{channel.id}-1", f"{channel.id}-2"]
+
+    def reading(done: int, total: int, channel_id: str | None) -> DiscoveryProgress:
+        return DiscoveryProgress(
+            step=step, unit="channels", done=done, total=total, channel_id=channel_id
+        )
 
     with observe_discovery_progress(events.append):
-        assert await per_channel(["C1", "C2"], read, step=step) == [
+        assert await per_channel([Place(id="C1"), Place(id="C2")], read, step=step) == [
             "C1-1",
             "C1-2",
             "C2-1",
             "C2-2",
         ]
-        # A failed read reports nothing for its channel.
+        # A failed read ends nothing: no step's end follows it.
         with pytest.raises(RuntimeError):
-            await per_channel(["C3"], read, step=step)
+            await per_channel([Place(id="C3")], read, step=step)
+        # Nothing to read reports nothing.
+        assert await per_channel([], read, step=step) == []
     assert events == [
+        reading(0, 2, "C1"),
         "read C1",
-        DiscoveryProgress(step=step, unit="channels", done=1, total=2),
+        reading(1, 2, "C2"),
         "read C2",
-        DiscoveryProgress(step=step, unit="channels", done=2, total=2),
+        reading(2, 2, None),
+        reading(0, 1, "C3"),
         "read C3",
     ]
 

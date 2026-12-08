@@ -10,8 +10,14 @@ import scorch
 from scorch.cli.debug import DebugTrace
 from scorch.providers.events import RequestTrace, notify_request
 from tests.support import cli_cleanup
-from tests.support.cli_cleanup import PinningProvider, serve, workspace_provider
+from tests.support.cli_cleanup import (
+    PinningProvider,
+    ReportingProvider,
+    serve,
+    workspace_provider,
+)
 from tests.support.cli_harness import CliHarness, forbid_provider_requests, json_output
+from tests.support.items import GENERAL
 from tests.support.process import run_python
 from tests.support.secrets import TOKEN, assert_private
 
@@ -52,8 +58,28 @@ def _fails_unexpectedly(provider: PinningProvider) -> None:
     provider.on_identity = resolve
 
 
-def _debug_lines(text: str) -> list[str]:
-    return [line for line in text.splitlines() if line.startswith("debug:")]
+def _debug_lines(text: str, *kinds: str) -> list[str]:
+    """The trace's lines, or with ``kinds`` only the lines of those kinds,
+    such as ``request``."""
+    return [
+        line
+        for line in text.splitlines()
+        if line.startswith("debug:")
+        and (not kinds or line.removeprefix("debug: ").startswith(kinds))
+    ]
+
+
+# What a run decided, which every trace of a run holds besides its requests
+# and errors.
+_DECISIONS = ("stage ", "scope ", "discovery ")
+
+
+def _without_decisions(lines: list[str]) -> list[str]:
+    return [
+        line
+        for line in lines
+        if not line.removeprefix("debug: ").startswith(_DECISIONS)
+    ]
 
 
 def test_requests_are_traced_on_standard_error_in_table_mode(
@@ -62,7 +88,7 @@ def test_requests_are_traced_on_standard_error_in_table_mode(
     _requests(provider)
     result = workspace_cli.run("--debug", "messages", "delete", "--preview")
     assert result.exit_code == 0, result.output
-    assert _debug_lines(result.stderr) == [
+    assert _debug_lines(result.stderr, "request") == [
         "debug: request auth.test: 429 in 0.25 s, retry after 3 s",
         "debug: request auth.test: no answer (TimeoutError) after 30.00 s",
     ]
@@ -86,7 +112,7 @@ def test_an_unexpected_error_is_located_in_scorch_without_its_text(
     result = workspace_cli.run("--debug", "messages", "delete", "--preview")
     # The report itself is the same with or without the trace.
     assert (result.exit_code, result.stdout) == (plain.exit_code, plain.stdout)
-    lines = _debug_lines(result.stderr)
+    lines = _without_decisions(_debug_lines(result.stderr))
     cause = lines.index("debug: from KeyError")
     raised, caused = lines[1:cause], lines[cause + 1 :]
     assert lines[0] == "debug: unexpected RuntimeError"
@@ -129,7 +155,7 @@ def test_a_debug_file_holds_the_trace_owner_only_in_json_mode(
     assert json_output(result)["version"] == 1
     assert result.stderr == ""
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert path.read_text().splitlines() == [
+    assert _debug_lines(path.read_text(), "request") == [
         "debug: request auth.test: 429 in 0.25 s, retry after 3 s",
         "debug: request auth.test: no answer (TimeoutError) after 30.00 s",
     ]
@@ -163,7 +189,9 @@ def test_the_environment_turns_debug_on(
     result = workspace_cli.run(
         "messages", "delete", "--preview", env={"SCORCH_DEBUG": "1"}
     )
-    assert _debug_lines(result.stderr)[0].startswith("debug: request auth.test")
+    assert _debug_lines(result.stderr, "request")[0].startswith(
+        "debug: request auth.test"
+    )
 
 
 @pytest.mark.parametrize("failure", [OSError, ValueError, UnicodeEncodeError])
@@ -221,4 +249,47 @@ def test_a_teardown_failure_the_report_keeps_is_traced(
     assert result.exit_code == 1, result.output
     assert "Closing the connection failed" in result.stdout
     assert "debug: unexpected RuntimeError" in _debug_lines(result.stderr)
+    assert_private(result)
+
+
+@pytest.mark.parametrize("output_format", ["table", "json"])
+def test_a_run_traces_its_stages_and_decisions_without_ids_or_names(
+    workspace_cli: CliHarness,
+    isolated_registry: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    output_format: str,
+):
+    forbid_provider_requests(monkeypatch, "Debug tests must not use the network")
+    provider = workspace_provider(ReportingProvider)
+    provider.notes = {GENERAL.id: ["history_limited"]}
+    serve(provider)
+    path = tmp_path / "debug.log"
+    result = workspace_cli.run(
+        "--debug-file",
+        str(path),
+        "messages",
+        "delete",
+        "--no-confirm",
+        output_format=output_format,
+    )
+    assert result.exit_code == 0, result.output
+    lines = _debug_lines(path.read_text(), *_DECISIONS)
+    stages = [line.split()[2] for line in lines if line.startswith("debug: stage ")]
+    assert stages == ["signing_in", "discovering", "confirming", "applying"]
+    assert all(
+        re.fullmatch(r"debug: stage [a-z_]+ at \d+\.\d\d s", line)
+        for line in lines
+        if line.startswith("debug: stage ")
+    )
+    assert [line for line in lines if not line.startswith("debug: stage ")] == [
+        "debug: scope 1 channel, 2 taken out by exclusions",
+        "debug: discovery search by channels",
+        "debug: discovery note history_limited",
+    ]
+    # Counts, kinds, and stages only: no channel, user, or workspace, by ID
+    # or by name, and nothing anyone wrote.
+    trace = path.read_text()
+    for private in (GENERAL.id, GENERAL.name, provider.identity.user_id, "work"):
+        assert private not in trace
     assert_private(result)

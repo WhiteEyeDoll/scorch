@@ -5,14 +5,16 @@ The commands' tests show the same through the CLI's own callbacks; these
 show the callbacks' contract itself.
 """
 
+import asyncio
 from collections.abc import AsyncGenerator, Callable
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager, nullcontext, suppress
 
 import pytest
 
 from scorch.application import subjects as runs
 from scorch.application.config import WorkspaceConfig, WorkspaceSelection
 from scorch.application.errors import Declined
+from scorch.application.events import RunStage, StageReached, observe_stages
 from scorch.application.pins import SentReferences
 from scorch.application.runs import (
     Discovery,
@@ -139,3 +141,51 @@ def test_a_teardown_failure_is_marked_only_once_outcomes_are_recorded():
     state.mark_teardown_failed()
     assert state.teardown_failed
     assert state.result == CleanupResult(eligible=0)
+
+
+class _Stages:
+    """Records each stage a run reaches; fails on each when ``failing``."""
+
+    def __init__(self, *, failing: bool = False) -> None:
+        self.reached: list[RunStage] = []
+        self._failing = failing
+
+    def __call__(self, event: StageReached) -> None:
+        self.reached.append(event.stage)
+        if self._failing:
+            raise RuntimeError("the display failed")
+
+
+@pytest.mark.parametrize("failing", [False, True], ids=["shown", "display-fails"])
+@pytest.mark.parametrize(
+    ("reply", "confirmed", "stages", "deleted"),
+    [
+        (None, True, ["discovering", "confirming", "applying"], 2),
+        (None, False, ["discovering", "confirming"], 0),
+        (
+            asyncio.CancelledError(),
+            True,
+            ["discovering", "confirming", "applying", "stopping"],
+            1,
+        ),
+    ],
+    ids=["applied", "declined", "interrupted"],
+)
+async def test_a_run_reports_each_stage_and_a_failing_display_changes_nothing(
+    *, reply, confirmed, stages, deleted, failing
+):
+    provider = _provider()
+    if reply is not None:
+        provider.replies[deletion("2")] = reply
+    state = RunState[MessagePlan]()
+    observer = _Stages(failing=failing)
+    with observe_stages(observer), suppress(Declined, asyncio.CancelledError):
+        await run_cleanup(
+            runs.MESSAGES,
+            _prepared(provider),
+            state,
+            front=_front(lambda discovery: confirmed),
+        )
+    assert observer.reached == stages
+    assert (state.result.deleted if state.result else 0) == deleted
+    assert state.interrupted == (reply is not None)

@@ -1,10 +1,13 @@
 """Context-local synchronous observers for rate-limit waits, discovery notes
-and progress, and the requests a provider sends.
+and progress, the scope a resolution selected, and the requests a provider
+sends.
 
-Each kind of event is one record and has one observer slot: ``observe_*``
-scopes a callback (or disables it with None) and restores the previous one on
-exit; ``notify_*`` calls the current callback synchronously with the record.
-Async tasks inherit the current observer, but changes stay task-local.
+Each kind of event is one record and has one observer slot (``Observer``):
+``observe_*`` scopes a callback (or disables it with None) and restores the
+previous one on exit; ``notify_*`` calls the current callback synchronously
+with the record. Async tasks inherit the current observer, but changes stay
+task-local. Every record holds counts, kinds, codes, and IDs, never a name or
+anything anyone wrote.
 
 A callback's exception is the caller's, not the platform's. ``notify_*``
 carries it as ``ObserverFailure``, past every provider's error translation,
@@ -21,7 +24,7 @@ import re
 from collections.abc import Awaitable, Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, Protocol, Self
 
 from pydantic import Field, TypeAdapter, ValidationError, model_validator
 
@@ -77,19 +80,31 @@ class DiscoveryProgress(Record):
     one step. A provider may report a step more than once as it goes.
 
     ``total`` is None when the platform does not say how many there are, as
-    for a listing that only names its next page.
+    for a listing that only names its next page. ``channel_id`` is the
+    channel a step that reads one channel at a time is reading now, None
+    once it has read them all.
     """
 
     step: DiscoveryStep
     unit: DiscoveryUnit
     done: int = Field(ge=0)
     total: int | None = Field(default=None, ge=1)
+    channel_id: OpaqueId | None = None
 
     @model_validator(mode="after")
     def _within_total(self) -> Self:
         if self.total is not None and self.done > self.total:
             raise ValueError("Discovery progress cannot pass its total.")
         return self
+
+
+class ResolvedScope(Record):
+    """The channels a resolution selected: ``channels`` after exclusions, and
+    ``excluded``, those the inclusions matched that exclusions then took out.
+    """
+
+    channels: int = Field(ge=1)
+    excluded: int = Field(ge=0)
 
 
 # How a provider names a request it sends, such as Slack's "search.messages".
@@ -129,8 +144,11 @@ class ObserverFailure(BaseException):
         self.error = error
 
 
-class _Observer[**Event]:
-    """One context-local observer slot."""
+class Observer[**Event]:
+    """One context-local observer slot, of one kind of event.
+
+    The application layer keeps its own events in slots of this kind too.
+    """
 
     def __init__(self, name: str) -> None:
         self._current: ContextVar[Callable[Event, None] | None] = ContextVar(
@@ -161,10 +179,11 @@ class _Observer[**Event]:
             raise ObserverFailure(error) from None
 
 
-_rate_limits = _Observer[[RateLimitWait]]("rate_limit_observer")
-_discovery_notes = _Observer[[DiscoveryNote]]("discovery_observer")
-_progress = _Observer[[DiscoveryProgress]]("discovery_progress_observer")
-_requests = _Observer[[RequestTrace]]("request_observer")
+_rate_limits = Observer[[RateLimitWait]]("rate_limit_observer")
+_discovery_notes = Observer[[DiscoveryNote]]("discovery_observer")
+_progress = Observer[[DiscoveryProgress]]("discovery_progress_observer")
+_scopes = Observer[[ResolvedScope]]("scope_observer")
+_requests = Observer[[RequestTrace]]("request_observer")
 
 # Rate-limit waits: the callback receives a ``RateLimitWait`` with the seconds
 # before a wait and one without them when it ends. A provider notifies before
@@ -183,26 +202,50 @@ observe_discovery_notes = _discovery_notes.observe
 notify_discovery_note = _discovery_notes.notify
 
 # Discovery progress, informational: the callback receives a
-# ``DiscoveryProgress`` after each page or channel a provider has finished.
+# ``DiscoveryProgress`` after each page or channel a provider has finished,
+# and before each channel a step reads one at a time.
 observe_discovery_progress = _progress.observe
 notify_discovery_progress = _progress.notify
 
+# The scope a resolution selected, informational: the callback receives a
+# ``ResolvedScope`` once the channels are known, before anything is listed
+# in them.
+observe_scope = _scopes.observe
+notify_scope = _scopes.notify
 
-async def per_channel[Place, Item](
+
+class Conversation(Protocol):
+    """A provider's record of one channel it reads, which names its ID."""
+
+    @property
+    def id(self) -> OpaqueId: ...
+
+
+async def per_channel[Place: Conversation, Item](
     channels: Sequence[Place],
     read: Callable[[Place], Awaitable[Iterable[Item]]],
     *,
     step: DiscoveryStep,
 ) -> list[Item]:
-    """What ``read`` finds in each channel, in order; each channel read is
-    reported as discovery progress of ``step``, once the read has ended."""
+    """What ``read`` finds in each channel, in order; each channel is
+    reported as discovery progress of ``step`` as its read starts, naming
+    it, and the step's end once every read has ended."""
     found: list[Item] = []
-    for done, channel in enumerate(channels, 1):
-        found.extend(await read(channel))
+    total = len(channels)
+    for done, channel in enumerate(channels):
         notify_discovery_progress(
             DiscoveryProgress(
-                step=step, unit="channels", done=done, total=len(channels)
+                step=step,
+                unit="channels",
+                done=done,
+                total=total,
+                channel_id=channel.id,
             )
+        )
+        found.extend(await read(channel))
+    if total:
+        notify_discovery_progress(
+            DiscoveryProgress(step=step, unit="channels", done=total, total=total)
         )
     return found
 

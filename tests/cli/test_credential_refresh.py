@@ -25,6 +25,7 @@ from scorch.application.credentials import (
     store_of,
 )
 from scorch.application.errors import SIGN_IN_AGAIN, ApplicationError
+from scorch.application.events import observe_stages
 from scorch.errors import ChatError, ProviderError
 from scorch.providers import registry
 from scorch.providers.models import Identity
@@ -341,6 +342,25 @@ async def test_rotated_keychain_credentials_get_a_new_entry(
     assert "new-private" not in credentials_path(flow.config_dir).read_text(
         encoding="utf-8"
     )
+
+
+@pytest.mark.parametrize(
+    ("store", "stages"),
+    [
+        ("file", ["renewing"]),
+        # The keychain is read before the renewal, read again to compare,
+        # and written.
+        ("keychain", ["keychain", "renewing", "keychain", "keychain"]),
+    ],
+)
+async def test_renewing_and_waiting_for_the_keychain_are_stages_of_their_own(
+    flow: Flow, fake_keychain: FakeKeychain, store, stages
+):
+    save(flow.config_dir, OLD, store=store)
+    reached: list[str] = []
+    with observe_stages(lambda event: reached.append(event.stage)):
+        assert await prepare(flow) == NEW
+    assert reached == stages
 
 
 THEIRS = browser_sign_in("their-private", "theirs", expires=9000)

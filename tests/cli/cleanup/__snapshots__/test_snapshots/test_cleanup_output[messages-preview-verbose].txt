@@ -37,3 +37,4 @@ To make this change, run it without --preview:
 scorch --output-format table --workspace work messages delete --verbose --all-dates
 --- stderr ---
 Discovering eligible messages…
+Time by phase: signing in 0.0 s · finding 0.0 s

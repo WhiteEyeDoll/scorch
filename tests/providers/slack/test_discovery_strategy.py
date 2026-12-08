@@ -49,12 +49,17 @@ CHANNELS = [CONVERSATION, RANDOM]
 MANY = [search_hit(f"1700000001.{n:06d}", channel="C999") for n in range(100)]
 
 
-def channels_done(
-    total: int, step: DiscoveryStep = "search"
+def channels_read(
+    *channel_ids: str, step: DiscoveryStep = "search"
 ) -> list[DiscoveryProgress]:
+    """A channel-by-channel step: each channel named as its read starts,
+    then the step's end."""
+    total = len(channel_ids)
     return [
-        DiscoveryProgress(step=step, unit="channels", done=done, total=total)
-        for done in range(1, total + 1)
+        DiscoveryProgress(
+            step=step, unit="channels", done=done, total=total, channel_id=channel_id
+        )
+        for done, channel_id in enumerate([*channel_ids, None])
     ]
 
 
@@ -161,8 +166,14 @@ async def test_each_channel_is_searched_when_that_takes_fewer_requests(first_pag
     ]
     # The abandoned search reports no pages; each channel's candidates are
     # confirmed before the channel counts as searched.
-    first, second = channels_done(2)
-    assert progress == [*candidates_done(1), first, *candidates_done(1), second]
+    first, second, end = channels_read("C123", "C456")
+    assert progress == [
+        first,
+        *candidates_done(1),
+        second,
+        *candidates_done(1),
+        end,
+    ]
 
 
 async def test_a_single_channel_is_searched_with_its_own_scope():
@@ -172,7 +183,8 @@ async def test_a_single_channel_is_searched_with_its_own_scope():
     found, progress = await discover_with_progress(client, [CONVERSATION])
     assert [item.id for item in found] == [FIRST]
     assert queries(client) == ["from:<@U123> in:<#C123>"]
-    assert progress == [*candidates_done(1), *channels_done(1)]
+    start, end = channels_read("C123")
+    assert progress == [start, *candidates_done(1), end]
 
 
 async def test_a_candidate_that_is_gone_still_counts_as_confirmed():
@@ -185,7 +197,8 @@ async def test_a_candidate_that_is_gone_still_counts_as_confirmed():
     client.conversations_history.return_value = history_response([history_row(FIRST)])
     found, progress = await discover_with_progress(client, [CONVERSATION])
     assert [item.id for item in found] == [FIRST]
-    assert progress == [*candidates_done(2), *channels_done(1)]
+    start, end = channels_read("C123")
+    assert progress == [start, *candidates_done(2), end]
 
 
 async def test_an_inconsistent_workspace_search_is_restarted_without_a_channel():
@@ -270,7 +283,7 @@ async def test_each_channel_is_listed_when_the_users_files_take_more_pages():
     assert [file.id for file in found] == ["F1", "F2"]
     listed = [call.kwargs["channel"] for call in client.files_list.await_args_list]
     assert listed == [None, "C123", "C456"]
-    assert progress == channels_done(2)
+    assert progress == channels_read("C123", "C456")
 
 
 async def test_a_reaction_scan_counts_the_messages_it_reads_across_channels():

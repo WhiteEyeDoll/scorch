@@ -31,17 +31,25 @@ from scorch.application.pins import WorkspacePins, load_pins
 from scorch.models import Record
 from scorch.providers import registry
 from scorch.providers.base import ChatProvider
-from scorch.providers.events import ObserverFailure
+from scorch.providers.events import (
+    ObserverFailure,
+    ResolvedScope,
+    notify_scope,
+    per_channel,
+)
 from scorch.providers.models import (
+    ALL_DATES,
     Channel,
     ChannelReference,
     DeleteOutcome,
     File,
     FileShare,
+    Identity,
     Limitation,
     Message,
     ProviderName,
     Reaction,
+    TimeBounds,
 )
 from tests.support import items
 from tests.support.cli_harness import (
@@ -192,6 +200,35 @@ class RedactingCleanupProvider(CleanupProvider, MessageRedacting):
 
 class PinningProvider(CleanupProvider, LiteralResolving):
     """The cleanup fake that can also pin channel references."""
+
+
+class ReportingProvider(PinningProvider):
+    """Reports its scope, two channels taken out by exclusions among them,
+    and reads its channels one at a time, as a real provider's discovery
+    does."""
+
+    async def resolve_channels(
+        self,
+        include: Sequence[ChannelReference],
+        *,
+        exclude: Sequence[ChannelReference],
+    ) -> list[Channel]:
+        channels = await super().resolve_channels(include, exclude=exclude)
+        notify_scope(ResolvedScope(channels=len(channels), excluded=2))
+        return channels
+
+    async def list_messages(
+        self,
+        identity: Identity,
+        channels: Sequence[Channel],
+        *,
+        bounds: TimeBounds = ALL_DATES,
+    ) -> list[Message]:
+        async def nothing(channel: Channel) -> list[Message]:
+            return []
+
+        await per_channel(channels, nothing, step="search")
+        return await super().list_messages(identity, channels, bounds=bounds)
 
 
 def message(

@@ -9,6 +9,7 @@ import pytest
 
 from scorch.errors import CommonCode, RefusedInputError
 from scorch.models import Record
+from scorch.providers.events import ResolvedScope, observe_scope
 from scorch.providers.models import Channel, Identity
 from scorch.providers.resolution import Resolution, matched, subtract
 
@@ -52,6 +53,22 @@ def test_an_inclusion_that_matches_nothing_is_the_providers_refusal():
 def test_exclusions_that_remove_everything_are_refused_for_every_provider(excluded):
     with pytest.raises(RefusedInputError, match="selection is empty"):
         scope(["both"], excluded)
+
+
+def test_the_scope_is_reported_as_counts_once_it_is_known():
+    reported: list[ResolvedScope] = []
+    with observe_scope(reported.append):
+        scope(["one", "both"], ["one", "none"])
+        scope(["both"], [])
+        # A refused scope reports nothing.
+        with pytest.raises(RefusedInputError):
+            scope(["one"], ["both"])
+        with pytest.raises(UnmatchedError):
+            scope(["none"], [])
+    assert reported == [
+        ResolvedScope(channels=1, excluded=1),
+        ResolvedScope(channels=2, excluded=0),
+    ]
 
 
 def test_exclusions_resolved_on_their_own_are_what_subtraction_removes():

@@ -19,7 +19,7 @@ from pydantic import ValidationError
 from scorch.errors import FailureOutcome, ProviderError
 from scorch.models import Payload
 from scorch.providers.capabilities import ProviderCapability
-from scorch.providers.events import trace_request, wait_out
+from scorch.providers.events import ObserverFailure, trace_request, wait_out
 from scorch.providers.transport import RedirectRefusedError
 from scorch.providers.zulip.errors import (
     MUTATIONS,
@@ -201,7 +201,11 @@ async def settle(
     A refusal that does not say whether the item is gone changed nothing,
     so ``gone`` reads the item back; a read that fails cannot tell, and
     counts it as there. Only that refusal of an item still there permits a
-    fallback.
+    fallback. The read-back comes after the change was sent, so a
+    rate-limit observer's failure while it waits is dropped and the read
+    counts as failed, as a request trace's failure is dropped
+    (``notify_request``): carried past the provider, it would count a sent
+    change as not attempted.
     """
     rules = MUTATIONS[capability]
     code = answer.code
@@ -218,7 +222,8 @@ async def settle(
     if code in rules.ambiguous:
         try:
             already = await gone()
-        except ProviderError:
+        except ProviderError, ObserverFailure:
+            # Observer boundary after a sent change: the read cannot tell.
             already = False
         if already:
             return "gone"

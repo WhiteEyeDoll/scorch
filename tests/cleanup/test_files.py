@@ -397,6 +397,41 @@ async def test_share_messages_count_only_when_every_listing_names_them():
         assert (plan.shares, plan.shared_elsewhere) == ((), 1)
 
 
+@pytest.mark.parametrize(
+    ("described", "kept_in_channels", "shared_elsewhere"),
+    [
+        # One listing found the provider cannot take the file out with it.
+        ({"removable": False}, 1, 0),
+        # The listings disagree on who wrote it.
+        ({"author_id": "someone"}, 0, 1),
+    ],
+    ids=["not-removable", "other-author"],
+)
+async def test_versions_of_one_share_message_that_disagree_never_take_the_file_out(
+    described, kept_in_channels, shared_elsewhere
+):
+    listed = file("F1", "C1", "C3", held=True)
+    other = listed.model_copy(
+        update={
+            "share_messages": tuple(
+                message.model_copy(update={"removable": True})
+                if message.channel_id != "C1"
+                else message.model_copy(update=described)
+                for message in listed.share_messages
+            )
+        }
+    )
+    for first, second in ((listed, other), (other, listed)):
+        provider = removing()
+        provider.file_versions = {"C1": [first], "C2": [second]}
+        plan = await FileCleanup(provider).discover(["C1", "C2"])
+        assert plan.shares == ()
+        assert (plan.kept_in_channels, plan.shared_elsewhere) == (
+            kept_in_channels,
+            shared_elsewhere,
+        )
+
+
 _TAKE_OUT_GAP = Limitation(
     code="take_out_gap",
     message="Taking a file out leaves something behind",

@@ -125,9 +125,11 @@ async def test_a_message_scorch_does_not_edit_is_refused_unsent(client):
     [
         ({"message_id": "1e9"}, "invalid_message_id"),
         ({"channel_id": "not-a-channel"}, "invalid_channel_id"),
+        # The listing found Scorch cannot take the file out with it.
+        ({"removable": False}, "share_not_removable"),
     ],
 )
-async def test_a_share_message_no_listing_names_is_refused_before_any_request(
+async def test_a_share_message_no_listing_offers_is_refused_before_any_request(
     changes, code
 ):
     client = client_holding()
@@ -138,7 +140,7 @@ async def test_a_share_message_no_listing_names_is_refused_before_any_request(
             SHARE.model_copy(update={"message": held}),
             check_owner=owned_by_identity,
         )
-    assert caught.value.code == code
+    assert (caught.value.code, caught.value.outcome) == (code, "stopped")
     assert client.files_info.await_count == writes(client) == 0
 
 
@@ -246,7 +248,7 @@ async def test_discovery_marks_the_shares_scorch_can_take_out(holder, removable)
         [] if holder is None else [holder]
     )
     [marked] = await mark_removable(
-        client, [SHARE.file], user_id="U123", selected={"C123"}
+        client, [SHARE.file], user_id="U123", conversations=[CONVERSATION]
     )
     assert [(m.channel_id, m.removable) for m in marked.share_messages] == [
         ("C123", removable),
@@ -254,6 +256,24 @@ async def test_discovery_marks_the_shares_scorch_can_take_out(holder, removable)
         ("C999", None),
     ]
     assert client.conversations_history.await_count == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "removable"), [("see this", False), ("", True)], ids=["edit", "delete"]
+)
+async def test_in_an_archived_channel_only_a_message_holding_nothing_else_is_marked(
+    text, removable
+):
+    # Slack refuses edits there (is_inactive); the message can still be deleted.
+    client = mock_client()
+    client.conversations_history.return_value = history_response(
+        [history_row("1.0", text=text, files=[{"id": "F1"}])]
+    )
+    archived = CONVERSATION.model_copy(update={"archived": True})
+    [marked] = await mark_removable(
+        client, [SHARE.file], user_id="U123", conversations=[archived]
+    )
+    assert marked.share_messages[0].removable is removable
 
 
 @pytest.mark.parametrize(
@@ -269,7 +289,7 @@ async def test_discovery_reads_no_message_of_a_file_not_taken_out(shared_in):
             ),
         }
     )
-    assert await mark_removable(client, [file], user_id="U123", selected={"C123"}) == [
-        file
-    ]
+    assert await mark_removable(
+        client, [file], user_id="U123", conversations=[CONVERSATION]
+    ) == [file]
     client.conversations_history.assert_not_awaited()

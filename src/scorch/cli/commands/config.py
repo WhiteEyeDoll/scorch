@@ -110,10 +110,6 @@ class ListEdit(Record):
     remove: tuple[ChannelReference, ...] = ()
     add: tuple[ChannelReference, ...] = ()
 
-    @property
-    def given(self) -> bool:
-        return self.clear or bool(self.remove) or bool(self.add)
-
     def applied(
         self, saved: Sequence[ChannelReference], *, list_name: ListName
     ) -> tuple[ChannelReference, ...]:
@@ -166,25 +162,26 @@ def _edit(
     return ListEdit(add=_checked(answer.split(","), list_name=list_name))
 
 
-def _updated(
-    current: WorkspaceConfig,
-    *,
-    include: ListEdit,
-    exclude: ListEdit,
-) -> WorkspaceConfig:
-    """The workspace's settings after this config run."""
+def _updated(current: WorkspaceConfig, edits: ConfigEdits) -> WorkspaceConfig:
+    """The workspace's settings after this config run.
+
+    A run may not empty the inclusions a workspace has. One without any yet,
+    as ``auth login`` adds it, may take exclusions or a credential store
+    first; a cleanup refuses it until it has inclusions.
+    """
     try:
         settings = WorkspaceConfig(
-            include=include.applied(current.include, list_name="include"),
-            exclude=exclude.applied(current.exclude, list_name="exclude"),
+            include=edits.include.applied(current.include, list_name="include"),
+            exclude=edits.exclude.applied(current.exclude, list_name="exclude"),
         )
     except ValidationError:
         raise ConfigError(
             "Invalid workspace configuration; check inclusions and exclusions."
         ) from None
-    if not settings.include:
+    if current.include and not settings.include:
         raise ConfigError(
-            "Inclusions are required; add one with 'config add include REFERENCE'."
+            "This change would leave no inclusions; replace them with "
+            "'config set include REFERENCE' instead."
         )
     return settings
 
@@ -241,9 +238,7 @@ def _commit(
     # Re-read after prompting so other workspaces edited meanwhile survive.
     latest = load_config(path, missing_ok=True)
     settings = _updated(
-        workspace_settings(latest, selection.provider, selection.workspace),
-        include=edits.include,
-        exclude=edits.exclude,
+        workspace_settings(latest, selection.provider, selection.workspace), edits
     )
     saved = upsert_workspace(
         latest, selection.provider, selection.workspace, settings=settings

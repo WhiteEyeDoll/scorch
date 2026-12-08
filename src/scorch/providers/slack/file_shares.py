@@ -8,11 +8,11 @@ edit sends the message's text and its rich-text blocks back with its other
 files, so only this file goes and the formatting stays: from the text alone,
 Slack rebuilds the blocks and turns a link into its literal markup
 (docs/providers/slack/behaviour.md). A message that holds nothing but the
-file is deleted instead.
+file is deleted instead, which also works in an archived channel, where
+Slack refuses edits.
 """
 
 from collections.abc import Sequence
-from collections.abc import Set as AbstractSet
 
 from pydantic import MISSING, JsonValue, StrictStr
 from slack_sdk.web.async_client import AsyncWebClient
@@ -22,6 +22,7 @@ from scorch.models import Array, ReadOnlyMap
 from scorch.providers.models import File, FileShare, RemovalOutcome, ShareMessage
 from scorch.providers.resolution import OwnerCheck
 from scorch.providers.slack.boundary import REMOVED, Echo, change
+from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.errors import FILE_GONE, AdapterCode, adapter_error
 from scorch.providers.slack.files import check_file, reread
 from scorch.providers.slack.history import HistoryPage, HistoryWindow, history_pages
@@ -80,34 +81,51 @@ def _refused(holder: _Holder, file_id: str) -> bool:
     return len(others) == len(holder.files) or (not holder.text and bool(others))
 
 
+def _removable(
+    holder: _Holder | None, conversation: Conversation, *, file_id: str, user_id: str
+) -> bool:
+    """Whether Scorch can take the file out with ``holder``, the user's
+    message in ``conversation``, as ``remove_file_share`` would: a thread
+    reply (None), which history does not hold, and a message ``_refused``
+    names cannot. Slack refuses edits in an archived channel (is_inactive),
+    so only a message that holds nothing but the file, which is deleted,
+    can there."""
+    if holder is None or holder.user != user_id or _refused(holder, file_id):
+        return False
+    return not holder.text or conversation.archived is not True
+
+
 async def mark_removable(
     client: AsyncWebClient,
     files: Sequence[File],
     *,
     user_id: str,
-    selected: AbstractSet[str],
+    conversations: Sequence[Conversation],
 ) -> list[File]:
-    """``files``, each of the user's share messages in ``selected`` of a file
-    also shared beyond them marked with whether Scorch can take the file out
-    with it, by one history read each: a thread reply, which history does
-    not hold, and a message ``_refused`` names cannot. Taking a share out
-    checks again."""
+    """``files``, each of the user's share messages in ``conversations`` of a
+    file also shared beyond them marked with whether Scorch can take the file
+    out with it (``_removable``), by one history read each. Taking a share
+    out checks again."""
+    selected = {conversation.id: conversation for conversation in conversations}
     marked: list[File] = []
     for file in files:
         shares = set(file.channel_ids)
-        if not file.share_messages or not shares & selected or shares <= selected:
+        if (
+            not file.share_messages
+            or not shares & selected.keys()
+            or shares <= selected.keys()
+        ):
             marked.append(file)
             continue
         messages: list[ShareMessage] = []
         for message in file.share_messages:
-            if message.channel_id not in selected or message.author_id != user_id:
+            conversation = selected.get(message.channel_id)
+            if conversation is None or message.author_id != user_id:
                 messages.append(message)
                 continue
             holder = await _holder(client, message.channel_id, message.message_id)
-            removable = (
-                holder is not None
-                and holder.user == user_id
-                and not _refused(holder, file.id)
+            removable = _removable(
+                holder, conversation, file_id=file.id, user_id=user_id
             )
             messages.append(message.model_copy(update={"removable": removable}))
         marked.append(file.model_copy(update={"share_messages": tuple(messages)}))
@@ -126,11 +144,14 @@ async def remove_file_share(
     client: AsyncWebClient, share: FileShare, *, check_owner: OwnerCheck
 ) -> RemovalOutcome:
     """Take ``share``'s file out of its conversation, after reading the file
-    and the message again right before."""
+    and the message again right before; a share the listing found Scorch
+    cannot take out is refused before any request."""
     file, held = share.file, share.message
     check_file(file)
     CHANNEL_ID.require(held.channel_id)
     check_message_id(held.message_id)
+    if held.removable is False:
+        raise adapter_error("share_not_removable")
     await check_owner(file.owner_id)
     await check_owner(held.author_id)
     try:

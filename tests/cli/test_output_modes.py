@@ -75,21 +75,15 @@ def test_json_config_asks_nothing(*, unformatted_cli, terminal, mode):
     assert "general" in saved["work"].include
 
 
-@pytest.mark.parametrize(
-    ("saved", "message"), [(False, "scorch auth login"), (True, "config add include")]
-)
-def test_json_config_missing_flags_fails_without_prompting(
-    unformatted_cli, saved, message
-):
-    if saved:
-        # As auth login leaves a new workspace: with no channels.
-        replace_config_with_workspace(unformatted_cli.config_dir, FAKE)
+def test_json_config_of_an_unsaved_workspace_fails_without_prompting(unformatted_cli):
+    # A bare config of a saved workspace without channels, which JSON mode
+    # leaves as they are, is test_config_exclusions.py's.
     before = saved_files(unformatted_cli.config_dir)
     result = unformatted_cli.invoke(["config"])
     assert result.exit_code == 2
     payload = json_output(result)
     assert payload["error"]["code"] == "invalid_configuration"
-    assert message in payload["error"]["message"]
+    assert "scorch auth login" in payload["error"]["message"]
     assert saved_files(unformatted_cli.config_dir) == before
 
 

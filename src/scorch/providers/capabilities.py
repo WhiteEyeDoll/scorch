@@ -185,13 +185,16 @@ class FileShareRemover(Protocol):
     leaves the share's conversation and stays wherever else it is shared.
 
     The provider changes only the share's message, and only the user's own;
-    it never deletes the file. Right before the change, it reads the file
-    again, as a deletion does: a file now gone, or a message that no longer
-    holds it, returns ``"already_gone"``; a file whose re-read disagrees on
-    the file itself stops the run. The same sanitized error and no-replay
-    rules as deletion apply. A file listed with a share message is one the
-    provider can remove this way, so a provider that implements this protocol
-    lists them (``File.share_messages``).
+    it never deletes the file. Before any request, a share whose message the
+    listing marked not ``removable`` is refused with ``share_not_removable``,
+    as a file not marked ``deletable`` is with ``file_not_deletable``. Right
+    before the change, it reads the file again, as a deletion does: a file
+    now gone, or a message that no longer holds it, returns
+    ``"already_gone"``; a file whose re-read disagrees on the file itself
+    stops the run. The same sanitized error and no-replay rules as deletion
+    apply. A file listed with a share message is one the provider can remove
+    this way, so a provider that implements this protocol lists them
+    (``File.share_messages``).
     """
 
     async def remove_file_share(self, share: FileShare) -> RemovalOutcome: ...

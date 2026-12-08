@@ -141,16 +141,18 @@ async def test_a_message_scorch_must_not_edit_is_never_sent(
         # A channel's bare Zulip ID, which reads as a name: not an ID Scorch
         # writes, and never one the upload's listing names.
         ({"channel_id": "3"}, "invalid_channel_id"),
+        # The listing found Scorch cannot take the upload out with it.
+        ({"removable": False}, "share_not_removable"),
     ],
 )
-async def test_a_share_message_no_listing_names_is_refused_before_any_request(
+async def test_a_share_message_no_listing_offers_is_refused_before_any_request(
     provider, zulip, changes, code
 ):
     opened = len(zulip.sent)
     held = SHARE.message.model_copy(update=changes)
     with pytest.raises(ProviderError) as caught:
         await provider.remove_file_share(SHARE.model_copy(update={"message": held}))
-    assert caught.value.code == code
+    assert (caught.value.code, caught.value.outcome) == (code, "stopped")
     assert zulip.routes()[opened:] == []
 
 

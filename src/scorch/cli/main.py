@@ -1,6 +1,6 @@
 import os
 import sys
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as installed_version
@@ -166,7 +166,6 @@ class RootGroup(TyperGroup):
             help_without_arguments(self, ctx, args)
             try:
                 remaining = super().parse_args(ctx, args)
-                self._refuse_empty_variables()
             except UsageError as error:
                 self._report_usage_error(ctx, error)
             except (CliError, ApplicationError) as error:
@@ -175,14 +174,16 @@ class RootGroup(TyperGroup):
                 report_failure(_output_format_of(ctx), coded_failure(error))
         return remaining
 
-    def _refuse_empty_variables(self) -> None:
-        """Refuse a Scorch variable that is set but empty, for every command.
+    def _refuse_empty_variables(self, ctx: ClickContext, args: Sequence[str]) -> None:
+        """Refuse a Scorch variable that is set but empty when the root or
+        the command ``args`` invoke takes its option.
 
         Click reads an empty variable as unset, so ``SCORCH_OLDER_THAN=`` from
-        an unset shell variable would quietly run without a date limit. Root
-        help and --version answer before this check.
+        an unset shell variable would quietly run without a date limit. A
+        command without the option ignores the variable, as it ignores one
+        with a value. Root help and --version answer before this check.
         """
-        for command in _every_command(self):
+        for command in _invoked(self, ctx, args):
             for parameter in command.params:
                 name = parameter.envvar
                 if (
@@ -200,6 +201,9 @@ class RootGroup(TyperGroup):
         self, ctx: ClickContext, args: list[str]
     ) -> tuple[str | None, Command | None, list[str]]:
         refuse_unknown(self, ctx, args[0])
+        # Before the root callback runs: the command and its arguments, which
+        # parsing the root options left, are known only now.
+        self._refuse_empty_variables(ctx, args)
         return super().resolve_command(ctx, args)
 
     def invoke(self, ctx: ClickContext) -> Any:
@@ -232,12 +236,22 @@ class RootGroup(TyperGroup):
         report_error(_output_format_of(ctx), "usage_error", message)
 
 
-def _every_command(command: Command) -> Generator[Command]:
-    """``command`` and every command below it."""
+def _invoked(
+    group: TyperGroup, ctx: ClickContext, args: Sequence[str]
+) -> Generator[Command]:
+    """``group`` and each command ``args`` name below it, in order, as far as
+    they name one: what Click will invoke. ``args`` follow the root's
+    options, and no other group takes any, so the names come first."""
+    command: Command = group
     yield command
-    if isinstance(command, TyperGroup):
-        for child in command.commands.values():
-            yield from _every_command(child)
+    for name in args:
+        if not isinstance(command, TyperGroup):
+            return
+        found = command.get_command(ctx, name)
+        if found is None:
+            return
+        command = found
+        yield command
 
 
 def _output_format_of(ctx: ClickContext) -> OutputFormat:

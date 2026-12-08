@@ -12,7 +12,7 @@ does not place (``File.hidden_shares``) cannot be judged by scope; the file
 stays the user's to delete, and the plan carries the count for the warning.
 """
 
-from collections.abc import Awaitable, Callable, Hashable, Sequence
+from collections.abc import Awaitable, Callable, Hashable, Iterable, Sequence
 from datetime import datetime
 from typing import Annotated, Self
 
@@ -123,12 +123,35 @@ class FilePlan(Plan):
         return self
 
 
+def _cautious(removable: Iterable[bool | None]) -> bool | None:
+    """Whether a message every version describes can take the file out:
+    not when any version says it cannot, unknown when any could not tell."""
+    seen = set(removable)
+    if False in seen:
+        return False
+    return None if None in seen else True
+
+
 def _share_messages(versions: Sequence[File]) -> tuple[ShareMessage, ...]:
-    """The share messages of every version, or none when a shared version
-    did not list its own: a part could not take the file out of a channel."""
+    """The share messages of every version, each message once, or none when
+    a shared version did not list its own, or versions disagree on who wrote
+    a message: a part could not take the file out of a channel. A message is
+    removable only as every version describes it (``_cautious``)."""
     if any(version.channel_ids and not version.share_messages for version in versions):
         return ()
-    return unique(message for version in versions for message in version.share_messages)
+    by_message: dict[tuple[OpaqueId, OpaqueId], list[ShareMessage]] = {}
+    for version in versions:
+        for message in version.share_messages:
+            key = (message.channel_id, message.message_id)
+            by_message.setdefault(key, []).append(message)
+    merged: list[ShareMessage] = []
+    for described in by_message.values():
+        first = described[0]
+        if any(message.author_id != first.author_id for message in described):
+            return ()
+        removable = _cautious(message.removable for message in described)
+        merged.append(first.model_copy(update={"removable": removable}))
+    return tuple(merged)
 
 
 def _reconcile(versions: Sequence[FileItem]) -> FileItem | None:
@@ -136,6 +159,7 @@ def _reconcile(versions: Sequence[FileItem]) -> FileItem | None:
 
     Listings through different channels can describe the same file at different
     moments. Shares and their messages are the union of everything observed,
+    each message judged from every version of it (``_share_messages``),
     hidden shares the largest count, deletability needs every version to
     agree, and a file whose identity-level facts differ is unverifiable
     (None). Listings return files only.

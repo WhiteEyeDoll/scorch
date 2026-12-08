@@ -275,6 +275,9 @@ def _cases() -> list[Case]:
         Case(state="signed", args=(*WS, "pin")),
         Case(state="stale", args=(*WS, "pin")),
         Case(state="none", args=(*WS, "pin")),
+        Case(state="none", args=("providers",)),
+        Case(state="none", args=("providers", FAKE)),
+        Case(state="none", args=("providers", "nonsense")),
         Case(state="none", args=("--frobnicate",)),
         Case(state="none", args=("nonsense",)),
         Case(state="none", args=()),
@@ -389,8 +392,12 @@ def test_every_command_path_keeps_the_shared_contract(
     assert result.exit_code in (0, 1, 2), output
     is_help = case.shows_help or "--help" in case.args or "--version" in case.args
     if mode == "json" and not is_help and case.args:
-        # Exactly one JSON document, and nothing on stderr.
-        error = json_output(result).get("error")
+        # Exactly one JSON document, and nothing on stderr, which starts
+        # with its format version.
+        document = json_output(result)
+        assert next(iter(document)) == "version", document
+        assert document["version"] == 1
+        error = document.get("error")
         if error is not None:
             # Each case runs in both modes; JSON names the failure's code.
             assert error["code"] != "unexpected_error", error

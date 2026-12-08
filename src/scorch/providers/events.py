@@ -167,8 +167,10 @@ _requests = _Observer[[RequestTrace]]("request_observer")
 # before a wait and one without them when it ends. A provider notifies before
 # it waits and before it sends the request again, never after sending: the
 # cleanup engine counts an observer failure during a change as "not
-# attempted", which is true only if the request was not sent. ``wait_out``
-# does both around a wait.
+# attempted", which is true only if the request was not sent. A read after a
+# change was sent drops an observer failure during its wait instead, as
+# ``notify_request`` does, and counts as a read that failed. ``wait_out``
+# does both notifications around a wait.
 observe_rate_limits = _rate_limits.observe
 notify_rate_limit = _rate_limits.notify
 

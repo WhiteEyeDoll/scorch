@@ -37,7 +37,6 @@ async def test_the_account_and_its_organisation_by_their_ids():
         workspace_id=REALM_UUID,
         user=EMAIL,
         workspace="Scorch Test",
-        may_delete_others=False,
     )
     [register] = [sent for sent in server.sent if sent.route == "POST /api/v1/register"]
     assert json.loads(register.params["event_types"]) == []
@@ -52,14 +51,16 @@ async def test_the_account_and_its_organisation_by_their_ids():
 @pytest.mark.parametrize(
     ("setting", "may_delete_others"),
     [
-        # The default, administrators: the test user is a full member.
-        (11, False),
+        # Not granted by the organisation, which leaves it unknown: a
+        # channel's own setting may grant it. The default, administrators:
+        # the test user is a full member.
+        (11, None),
         # Full members, whom the test user is among.
         (13, True),
         # Named directly, or through a subgroup, in an inline group.
         ({"direct_members": [9], "direct_subgroups": []}, True),
         ({"direct_members": [], "direct_subgroups": [14]}, True),
-        ({"direct_members": [8], "direct_subgroups": [10]}, False),
+        ({"direct_members": [8], "direct_subgroups": [10]}, None),
     ],
 )
 async def test_the_account_may_delete_others_messages_as_the_organisation_says(

@@ -167,14 +167,14 @@ How selections are resolved, for every provider:
 
 ## Configuring without prompts
 
-Each `config` subcommand changes one setting and asks nothing; only a bare `config` prompts, and not in JSON output mode. A workspace's own settings name it; `auth login` adds a workspace, and its first change must add an inclusion:
+Each `config` subcommand changes one setting and asks nothing; only a bare `config` prompts, and not in JSON output mode. A workspace's own settings name it; `auth login` adds a workspace without inclusions, and a cleanup needs at least one:
 
 ```sh
 scorch --workspace work config add include set:public_channels 'project-*'
 scorch --workspace work config add exclude protected 'archive-*'
 ```
 
-Each change keeps every setting it does not name. To replace a list, `config set include general` replaces the inclusions in one step; a workspace must keep at least one inclusion. `config get` prints one setting for a script to read, such as `config get exclude`, one entry per line.
+Each change keeps every setting it does not name. To replace a list, `config set include general` replaces the inclusions in one step; a change that would leave a workspace that has inclusions without any, such as `config clear include`, is refused. `config get` prints one setting for a script to read, such as `config get exclude`, one entry per line.
 
 The request timeout is shared by every workspace, so it takes no workspace, and `--workspace` with it is refused:
 

@@ -1,5 +1,6 @@
-"""Labels of direct messages made from the other participants' names, and
-labelling that ends quietly when the server refuses the names."""
+"""Labels of direct messages made from the other participants' names, only
+for conversations the provider resolved, and labelling that ends quietly
+when the server refuses the names."""
 
 import pytest
 
@@ -15,16 +16,32 @@ def zulip() -> ZulipServer:
 
 
 async def test_direct_messages_are_labelled_by_the_other_people(provider):
-    resolved = await provider.resolve_channels(["set:all"])
-    labels = await provider.label_channels(
-        [*resolved, Channel(id="dm:9", name="dm:9"), Channel(id="dm:9,99", name="x")]
-    )
+    resolved = await provider.resolve_channels(["set:all", "dm:9"])
+    labels = await provider.label_channels(resolved)
     assert labels == {
         "dm:8,9,10": "Test Owner, Test Other",
         "dm:9,10": "Test Other",
         "dm:9": "Test Me",
     }
-    assert await provider.label_channels([Channel(id="3", name="general")]) == {}
+
+
+@pytest.mark.parametrize(
+    "channel",
+    [
+        Channel(id="dm:9,10", name="dm:9,10"),
+        # Not an ID Zulip's provider gives: never parsed as one.
+        Channel(id="dm:abc", name="dm:abc"),
+    ],
+    ids=["unresolved", "malformed"],
+)
+async def test_only_channels_the_latest_resolution_returned_are_labelled(
+    provider, zulip, channel
+):
+    # Before anything is resolved, no account is bound: nothing is asked.
+    assert await provider.label_channels([channel]) == {}
+    assert USERS not in zulip.routes()
+    await provider.resolve_channels(["general"])
+    assert await provider.label_channels([channel]) == {}
 
 
 async def test_a_refusal_of_the_names_costs_the_labels_never_the_run(provider, zulip):

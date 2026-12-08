@@ -200,7 +200,7 @@ class SlackProvider:
             self._client,
             listed,
             user_id=listing.user_id,
-            selected={conversation.id for conversation in listing.conversations},
+            conversations=listing.conversations,
         )
 
     async def delete_file(self, file: File) -> DeleteOutcome:

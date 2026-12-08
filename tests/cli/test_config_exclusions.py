@@ -10,9 +10,7 @@ from tests.support.secrets import (
     assert_private,
 )
 from tests.support.setup import (
-    replace_config_with_workspace,
     saved_credentials,
-    saved_files,
     saved_settings,
     seed_workspace,
 )
@@ -211,13 +209,14 @@ def test_auth_check_reports_the_sign_in_not_the_saved_lists(
     "flags", [["add", "exclude", "protected"], []], ids=["exclusions", "nothing"]
 )
 def test_config_exclusions_cannot_supply_missing_positive_scope(cli, served, flags):
-    # A new workspace needs inclusions; exclusions alone never make a scope.
-    replace_config_with_workspace(cli.config_dir, FAKE)
-    before = saved_files(cli.config_dir)
+    # A workspace signed in without inclusions may take exclusions first, but
+    # they never make a scope: it still has none, and config is still to run.
+    seed_workspace(cli.config_dir, include=[])
     result = cli.run("config", *flags, output_format="json")
-    assert result.exit_code == 2, result.output
-    assert "config add include" in json_output(result)["error"]["message"]
-    assert saved_files(cli.config_dir) == before
+    assert result.exit_code == 0, result.output
+    report = json_output(result)
+    assert (report["include"], report["next_step"]) == ([], "config")
+    assert saved_settings(cli.config_dir).exclude == tuple(flags[2:])
     assert served.calls == []
     assert_private(result)
 
@@ -266,5 +265,5 @@ def test_clearing_every_inclusion_without_adding_one_is_refused(
 ):
     result = cli.run("config", "clear", "include")
     assert result.exit_code == 2, result.output
-    assert "Inclusions are required" in result.output
+    assert "would leave no inclusions" in result.output
     assert saved_settings(cli.config_dir).include == ("room*", "!inline-only")

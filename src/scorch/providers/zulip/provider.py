@@ -229,11 +229,11 @@ class ZulipProvider:
         )
 
     async def label_channels(self, channels: Sequence[Channel]) -> dict[OpaqueId, str]:
-        """Labels for the direct messages among ``channels``; see
-        ``people.channel_labels``."""
+        """Labels for the direct messages among ``channels`` that this
+        provider resolved; see ``people.channel_labels``."""
         bound = self._binding.account
+        if bound is None:
+            return {}
         return await channel_labels(
-            self._client,
-            channels,
-            me=int(bound.user_id) if bound is not None else None,
+            self._client, self._resolved.among(channels), me=int(bound.user_id)
         )

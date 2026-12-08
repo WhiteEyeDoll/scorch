@@ -194,3 +194,29 @@ def test_an_empty_variable_is_refused_before_sign_in(
     assert name in error["message"]
     assert not served.calls
     assert provider.changes == []
+
+
+@pytest.mark.parametrize(
+    ("args", "variables"),
+    [
+        (
+            ("messages", "delete", "--preview"),
+            ("SCORCH_MAX_FILES", "SCORCH_MAX_REACTIONS"),
+        ),
+        (("reactions", "remove", "--preview"), ("SCORCH_MAX_MESSAGES",)),
+        (
+            ("config", "list"),
+            ("SCORCH_OLDER_THAN", "SCORCH_MAX_MESSAGES", "SCORCH_VERBOSE"),
+        ),
+        (("providers",), ("SCORCH_BEFORE", "SCORCH_AFTER")),
+    ],
+    ids=["other-caps", "messages-cap", "config-list", "providers"],
+)
+def test_an_empty_variable_of_an_option_the_command_does_not_take_is_ignored(
+    *, workspace_cli, served, args, variables
+):
+    # As a variable with a value is: only the invoked command reads it.
+    result = workspace_cli.run(
+        *args, output_format="json", env=dict.fromkeys(variables, "")
+    )
+    assert result.exit_code == 0, result.output

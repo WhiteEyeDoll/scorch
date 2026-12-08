@@ -319,13 +319,16 @@ def test_config_interactively_prompts_without_credential_or_network_access(
     assert served.calls == []
 
 
-def test_a_new_workspace_needs_channels_even_interactively(terminal, cli, served):
+def test_a_bare_config_that_adds_nothing_to_a_new_workspace_writes_nothing(
+    terminal, cli, served
+):
+    # Nothing is emptied: the workspace keeps no inclusions, as auth login
+    # left it, and a cleanup refuses it until it has some.
     replace_config_with_workspace(cli.config_dir, FAKE)
     original = saved_files(cli.config_dir)
     terminal.stdin = True
     result = cli.invoke(["--output-format", "table", "config"], input="\n\n")
-    assert result.exit_code == 2, result.output
-    assert "Inclusions are required" in result.stderr
+    assert result.exit_code == 0, result.output
     assert saved_files(cli.config_dir) == original
 
 
@@ -506,17 +509,26 @@ def test_config_credential_store_moves_saved_credentials_locally(
     assert_private(result)
 
 
-@pytest.mark.parametrize(
-    ("channels", "pins"),
-    [([], None), (None, "version: 1\nworkspaces: [\n")],
-    ids=["no-inclusions", "malformed-pins"],
-)
+def test_moving_the_credentials_needs_no_inclusions(cli, served, fake_keychain):
+    # A workspace that was signed in to and not configured yet has none.
+    seed_workspace(cli.config_dir, include=[])
+    config_before = cli.config_file.read_bytes()
+    result = cli.run(
+        "config", "set", "credential-store", "keychain", output_format="json"
+    )
+    assert result.exit_code == 0, result.output
+    assert saved_store(cli.config_dir) == "keychain"
+    assert saved_settings(cli.config_dir).include == ()
+    assert cli.config_file.read_bytes() == config_before
+
+
 def test_a_refused_edit_leaves_the_credential_store_untouched(
-    *, cli, served, fake_keychain, channels, pins
+    cli, served, fake_keychain
 ):
-    seed_workspace(cli.config_dir, include=channels)
-    if pins is not None:
-        (cli.config_dir / "pins.yaml").write_text(pins, encoding="utf-8")
+    seed_workspace(cli.config_dir)
+    (cli.config_dir / "pins.yaml").write_text(
+        "version: 1\nworkspaces: [\n", encoding="utf-8"
+    )
     before = saved_files(cli.config_dir)
     result = cli.run(
         "config", "set", "credential-store", "keychain", output_format="json"

@@ -90,13 +90,6 @@ def direct_message(participants: set[int]) -> Conversation:
     )
 
 
-def participants_of(channel_id: str) -> tuple[int, ...] | None:
-    """A direct message's participants from its ID, None for a channel's."""
-    if not channel_id.startswith(_DM_PREFIX):
-        return None
-    return tuple(int(user_id) for user_id in channel_id[len(_DM_PREFIX) :].split(","))
-
-
 async def list_channels(client: ZulipClient) -> list[Conversation]:
     """Every channel the user can see, archived ones included."""
     listed = await read(

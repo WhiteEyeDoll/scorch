@@ -13,6 +13,7 @@ import pytest
 
 from scorch.errors import AuthenticationError, ChangeKind, ProviderError
 from scorch.models import Record
+from scorch.providers.events import RateLimitWait, observe_rate_limits
 from scorch.providers.models import File, Message, Reaction
 from tests.support.wire import Answer
 from tests.support.zulip import (
@@ -27,6 +28,7 @@ from tests.support.zulip import (
     by_ids,
     error,
     message_row,
+    rate_limited,
     stream,
     streams,
     success,
@@ -190,24 +192,35 @@ async def test_a_refused_change_of_an_item_gone_is_already_gone(
     assert zulip.routes()[-1] == subject.read_back.route
 
 
+def _failing_observer(wait: RateLimitWait) -> None:
+    raise RuntimeError
+
+
 @pytest.mark.parametrize(
-    "read_back", ["present", "refused", "unreadable", "malformed", "not-asked"]
+    "read_back",
+    ["present", "refused", "unreadable", "malformed", "not-asked", "rate-limited"],
 )
 async def test_a_refusal_of_an_item_still_there_lets_the_run_go_on(
     provider, zulip, subject, read_back
 ):
     # A read that cannot tell counts the item as there: an ID Zulip could not
     # have sent, or a message it was not asked for, is no sign of one gone.
+    # So does one whose rate-limit wait an observer fails to report: the
+    # change was sent, so the failure must not make it unattempted.
     found = {
         "present": subject.read_back.present,
         "refused": error("BAD_REQUEST"),
         "unreadable": Answer(status=200, body=b"x"),
         "malformed": success(messages=[{"id": 0}], attachments=[{"id": 0}]),
         "not-asked": success(messages=[message_row(12)], attachments=[{"id": 0}]),
+        "rate-limited": rate_limited(),
     }[read_back]
     zulip.answers[subject.route] = error("BAD_REQUEST")
     reading_back(zulip, subject, found)
-    with pytest.raises(ProviderError) as caught:
+    with (
+        observe_rate_limits(_failing_observer),
+        pytest.raises(ProviderError) as caught,
+    ):
         await make(provider, subject)
     refused = caught.value
     assert (refused.code, refused.outcome, refused.fallback) == (

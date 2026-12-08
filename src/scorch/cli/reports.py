@@ -953,6 +953,7 @@ class ProviderEntry(Record):
 class ProviderList(Record):
     """The outcome of ``providers``: every installed provider."""
 
+    version: DocumentVersion = 1
     providers: tuple[ProviderEntry, ...]
 
 
@@ -963,6 +964,7 @@ class ProviderReference(Record):
     limit, and a few examples of the usual runs.
     """
 
+    version: DocumentVersion = 1
     name: ProviderName
     display_name: DisplayText
     sign_in: tuple[SignInEntry, ...] = ()

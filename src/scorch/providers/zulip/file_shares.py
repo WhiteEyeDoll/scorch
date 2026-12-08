@@ -128,11 +128,14 @@ async def remove_file_share(
     client: ZulipClient, share: FileShare, *, check_owner: OwnerCheck
 ) -> RemovalOutcome:
     """Take ``share``'s upload out of its conversation, after reading the
-    upload and the message again right before."""
+    upload and the message again right before; a share the listing found
+    Scorch cannot take out is refused before any request."""
     file, held = share.file, share.message
     check_file(file)
     require_conversation(held.channel_id)
     message_id = require_id(held.message_id, "invalid_message_id")
+    if held.removable is False:
+        raise adapter_error("share_not_removable")
     await check_owner(file.owner_id)
     await check_owner(held.author_id)
     upload = await current_upload(client, file, int(file.owner_id))

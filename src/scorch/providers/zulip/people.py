@@ -4,9 +4,9 @@ direct messages made from them."""
 from collections.abc import Sequence
 
 from scorch.errors import ProviderError
-from scorch.providers.models import Channel, OpaqueId
+from scorch.providers.models import OpaqueId
 from scorch.providers.zulip.boundary import read
-from scorch.providers.zulip.catalog import participants_of
+from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.payloads import Members
 from scorch.providers.zulip.session import ZulipClient
 
@@ -18,19 +18,17 @@ async def people(client: ZulipClient) -> dict[int, str]:
 
 
 async def channel_labels(
-    client: ZulipClient, channels: Sequence[Channel], *, me: int | None
+    client: ZulipClient, conversations: Sequence[Conversation], *, me: int
 ) -> dict[OpaqueId, str]:
     """The other participants' names for each direct message among
-    ``channels``, or the user's own, ``me``, for a message to themselves.
+    ``conversations``, or the user's own, ``me``, for a message to themselves.
 
     One listing names everyone, so a refusal of it ends the labelling with
     no labels.
     """
-    direct = {
-        channel.id: participants
-        for channel in channels
-        if (participants := participants_of(channel.id)) is not None
-    }
+    direct = [
+        conversation for conversation in conversations if conversation.participants
+    ]
     if not direct:
         return {}
     try:
@@ -40,10 +38,11 @@ async def channel_labels(
         # run.
         return {}
     labels: dict[OpaqueId, str] = {}
-    for channel_id, participants in direct.items():
+    for conversation in direct:
+        participants = conversation.participants
         others = [user_id for user_id in participants if user_id != me] or list(
             participants
         )
         if all(user_id in names for user_id in others):
-            labels[channel_id] = ", ".join(names[user_id] for user_id in others)
+            labels[conversation.id] = ", ".join(names[user_id] for user_id in others)
     return labels

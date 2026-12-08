@@ -73,10 +73,10 @@ async def read_account(client: ZulipClient) -> Account:
             workspace_id=realm.realm_uuid,
             user=own.delivery_email or own.full_name,
             workspace=realm.realm_name,
-            # The organisation's setting only: a channel's own setting may let
-            # the account delete anyone's messages there too, which discovery
-            # reads.
-            may_delete_others=permissions.deletes_any,
+            # Granted by the organisation, or unknown: a channel's own setting
+            # may let the account delete anyone's messages there, and which
+            # channels a run covers is not known yet.
+            may_delete_others=True if permissions.deletes_any else None,
         ),
         permissions=permissions,
     )

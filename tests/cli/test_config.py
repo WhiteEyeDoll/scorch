@@ -183,11 +183,31 @@ def test_a_new_workspace_without_prompts_requires_both_provider_and_workspace(
     assert served.calls == []
 
 
-def test_config_ambiguous_selection_does_not_modify_file(cli, served):
-    seed_workspace(cli.config_dir, multiple=True)
+def _one_alias_under_two_providers(directory):
+    replace_config_with_workspace(directory, FAKE)
+    path = directory / "config.yaml"
+    save_config(
+        path,
+        upsert_workspace(
+            load_config(path), "custom", "work", settings=WorkspaceConfig()
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("seed", "selection"),
+    [
+        (lambda directory: seed_workspace(directory, multiple=True), []),
+        (_one_alias_under_two_providers, ["--workspace", "work"]),
+    ],
+    ids=["several aliases", "one alias, two providers"],
+)
+def test_config_ambiguous_selection_does_not_modify_file(cli, served, seed, selection):
+    seed(cli.config_dir)
     original = saved_files(cli.config_dir)
-    result = cli.invoke(["config", "add", "include", "new"])
+    result = cli.invoke([*selection, "config", "add", "include", "new"])
     assert result.exit_code != 0
+    assert "Multiple workspaces" in " ".join(result.output.split())
     assert saved_files(cli.config_dir) == original
     assert served.calls == []
     assert_private(result)
@@ -420,9 +440,7 @@ def test_config_reloads_latest_settings_before_save(
     assert_private(result)
 
 
-@pytest.mark.parametrize(
-    "command", [["config", "clear", "exclude"], ["auth", "--check"]]
-)
+@pytest.mark.parametrize("command", [["config", "clear", "exclude"], ["auth", "check"]])
 def test_malformed_config_error_hides_raw_values_and_paths(cli, served, command):
     cli.config_dir.mkdir(parents=True)
     cli.config_file.write_text(f"version: 1\nproviders: {TOKEN}\n", encoding="utf-8")
@@ -548,7 +566,7 @@ def test_config_json_reports_an_unreadable_previous_store_as_a_warning(
     assert data["status"] == "configured"
     assert data["credential_store"] == "file"
     assert data["warning"]["code"] == "credentials_unavailable"
-    assert "run 'scorch auth'" in data["warning"]["message"]
+    assert "run 'scorch auth login'" in data["warning"]["message"]
     # The record no longer names the entry, so the warning does, to delete it
     # where that keychain is.
     assert locator not in credentials_path(cli.config_dir).read_text(encoding="utf-8")
@@ -563,7 +581,7 @@ def test_a_keychain_gone_from_this_machine_names_a_way_back_that_works(
     seed_workspace(cli.config_dir)
     cli.invoke(["config", "set", "credential-store", "keychain"])
     fake_keychain.available = False
-    checked = cli.invoke(["--output-format", "json", "auth", "--check"])
+    checked = cli.invoke(["--output-format", "json", "auth", "check"])
     assert checked.exit_code == 2, checked.output
     message = json_output(checked)["error"]["message"]
     assert "scorch config set credential-store file" in message
@@ -571,7 +589,9 @@ def test_a_keychain_gone_from_this_machine_names_a_way_back_that_works(
     moved = cli.invoke(["config", "set", "credential-store", "file"])
     assert moved.exit_code == 0, moved.output
     terminal.stdin = True
-    signed_in = cli.run("auth", "--manual", input=f"{TOKEN}\n{COOKIE}\n")
+    signed_in = cli.run(
+        "auth", "login", "--method", "token", input=f"{TOKEN}\n{COOKIE}\n"
+    )
     assert signed_in.exit_code == 0, signed_in.output
     assert saved_store(cli.config_dir) == "file"
     assert_private(signed_in)

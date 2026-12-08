@@ -238,8 +238,8 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
             "be applied"
         ),
         "bot_token_unsupported": (
-            "This is a Slack bot token, which acts as the app rather than as you; use "
-            "a user token (xoxp-) or a browser session token (xoxc-)"
+            "This is a Slack bot token, which acts as the app rather than as you; "
+            "sign in with the Slack app or a browser session"
         ),
         "channel_identity_mismatch": (
             "The channels were resolved, or the listing asked, for another Slack "

@@ -492,7 +492,7 @@ def merge_workspace_settings(
     workspace: str = "work",
     credentials: object = _UNSET,
     account: Mapping[str, str] | None = None,
-    method: str = "manual",
+    method: str = "token",
     **settings: object,
 ) -> None:
     """Update config.yaml settings; ``credentials`` goes to credentials.yaml.

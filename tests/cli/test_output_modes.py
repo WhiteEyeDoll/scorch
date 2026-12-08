@@ -71,7 +71,10 @@ def test_json_config_asks_nothing(*, unformatted_cli, terminal, mode, existing):
     result = unformatted_cli.invoke([*flags, *command])
     assert result.exit_code == 0, result.output
     document = json_output(result)
-    assert (document["status"], document["next_step"]) == ("configured", "auth")
+    assert (document["status"], document["next_step"]) == (
+        "configured",
+        "auth",
+    )
     saved = load_config(unformatted_cli.config_file).providers[FAKE].workspaces
     assert "general" in saved["work"].include
 
@@ -99,11 +102,11 @@ def test_json_auth_never_enters_browser_or_prompts(unformatted_cli, terminal, mo
     flags = [] if mode is None else ["--output-format", mode]
     if mode == "json":
         terminal.stdin = terminal.stdout = True
-    result = unformatted_cli.invoke([*flags, "auth"])
+    result = unformatted_cli.invoke([*flags, "auth", "login"])
     assert result.exit_code == 2
     payload = json_output(result)
     assert payload["error"]["code"] == "interactive_auth_required"
-    assert "--check" in payload["error"]["message"]
+    assert "auth check" in payload["error"]["message"]
     assert not unformatted_cli.config_file.exists()
 
 
@@ -113,7 +116,7 @@ def test_an_invalid_output_format_is_a_json_usage_error_without_its_value(
     # The value cannot choose the format, so detection does: no terminal, JSON.
     # Other usage errors are in tests/cli/test_usage_privacy.py.
     result = unformatted_cli.invoke(
-        ["--output-format", "private-credential", "auth", "--check"]
+        ["--output-format", "private-credential", "auth", "check"]
     )
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == "usage_error"
@@ -125,16 +128,17 @@ def test_an_invalid_output_format_is_a_json_usage_error_without_its_value(
 @pytest.mark.parametrize(
     "args",
     [
-        ["--invalid", "--output-format", "json", "auth"],
+        ["--invalid", "--output-format", "json", "auth", "login"],
         ["--invalid", "private-credential", "--output-format=json", "messages"],
-        ["--timeout", "private-credential", "--output-format", "json", "auth"],
-        ["--output-format=json", "--timeout", "private-credential", "auth"],
+        ["--timeout", "private-credential", "--output-format", "json", "auth", "login"],
+        ["--output-format=json", "--timeout", "private-credential", "auth", "login"],
         [
             "--provider",
             "--output-format=table",
             "--output-format",
             "json",
             "auth",
+            "check",
             "--unknown",
         ],
     ],
@@ -182,7 +186,7 @@ def test_help_leaves_out_the_tab_completion_options_it_still_takes():
     assert "Unknown option" not in result.output
 
 
-@pytest.mark.parametrize("command", [["config"], ["auth", "--check"]])
+@pytest.mark.parametrize("command", [["config"], ["auth", "check"]])
 def test_json_setup_validation_errors_never_echo_raw_values(unformatted_cli, command):
     unformatted_cli.config_file.write_text(
         "version: 1\ntimeout: private-credential\n"

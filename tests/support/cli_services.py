@@ -1,4 +1,4 @@
-"""Fake providers for the setup commands: sign-in, ``auth --check``, and renewal.
+"""Fake providers for the setup commands: sign-in, ``auth check``, and renewal.
 
 The provider is the engine tests' ``FakeProvider``, registered as ``fake`` (or
 under another name) in the isolated registry, so the CLI reaches it only
@@ -14,7 +14,7 @@ import pytest
 
 from scorch.models import Record
 from scorch.providers.models import Identity, ProviderName
-from scorch.providers.sign_in import BrowserAuth, CredentialField, Grant
+from scorch.providers.sign_in import BrowserApproval, CredentialField, Grant
 from tests.support.cli_cleanup import FactoryCheck, Served
 from tests.support.fake import FAKE, FAKE_FIELDS, check_credentials, register_fake
 from tests.support.items import LABELLED_ME
@@ -40,15 +40,15 @@ class ServedSignIn(Served[FakeProvider]):
 def serve_sign_in(
     name: ProviderName = FAKE,
     *,
-    credential_fields: tuple[CredentialField, ...] = FAKE_FIELDS,
-    browser_auth: BrowserAuth | None = None,
+    fields: tuple[CredentialField, ...] = FAKE_FIELDS,
+    approval: BrowserApproval | None = None,
     identity: Identity = LABELLED_ME,
     check: FactoryCheck | None = check_credentials,
 ) -> ServedSignIn:
     """Register a fake provider as ``name``; only inside ``isolated_registry``.
 
     Its factory runs ``check``, the fake's credential checks unless a test of
-    other ``credential_fields`` replaces them. It has no selector help, so
+    other ``fields`` replaces them. It has no selector help, so
     ``config`` shows no syntax hint.
     """
     provider = FakeProvider(identity=identity, channels=())
@@ -57,8 +57,8 @@ def serve_sign_in(
     register_fake(
         served.factory,
         name=name,
-        credential_fields=credential_fields,
-        browser_auth=browser_auth,
+        fields=fields,
+        approval=approval,
         selector_help=None,
     )
     return served
@@ -102,10 +102,10 @@ class FakeBrowserSignIn:
         self.pasted: list[str] = []
         self.finished: list[float] = []
 
-    def browser_auth(self, *, pasted: bool = True) -> BrowserAuth:
-        """The registration's browser sign-in; without ``pasted``, it has no
-        --no-browser."""
-        return BrowserAuth(
+    def approval(self, *, pasted: bool = True) -> BrowserApproval:
+        """The registration's approval in the browser; without ``pasted``, it
+        has no --no-browser."""
+        return BrowserApproval(
             fields=self.fields,
             authorize=self._authorize,
             refresh=unreachable_refresh,
@@ -175,8 +175,8 @@ class FakeRenewal:
         self.on_refresh: Callable[[], None] | None = None
         self.calls: list[RenewalCall] = []
 
-    def browser_auth(self) -> BrowserAuth:
-        return BrowserAuth(
+    def approval(self) -> BrowserApproval:
+        return BrowserApproval(
             fields=(), authorize=unreachable_authorize, refresh=self._refresh
         )
 

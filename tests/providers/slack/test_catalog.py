@@ -320,7 +320,9 @@ async def test_broad_selectors_require_a_verified_remote_team_id(team_id):
     assert_no_conversation_read(client)
 
 
-@pytest.mark.parametrize("location", ["auth", "page", "row", "info", "info_response"])
+@pytest.mark.parametrize(
+    "location", ["auth", "login", "page", "row", "info", "info_response"]
+)
 @pytest.mark.parametrize("context", ["T999", None, 123, "T123 "])
 async def test_context_team_must_match_verified_request_workspace(location, context):
     client = mock_client()

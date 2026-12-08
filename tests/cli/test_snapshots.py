@@ -75,9 +75,9 @@ def test_config_output(
 @pytest.mark.parametrize(
     "args",
     [
-        pytest.param([*SELECTED, "auth", "--check"], id="auth-check"),
-        pytest.param([*SELECTED, *JSON, "auth", "--check"], id="auth-check-json"),
-        pytest.param([*SELECTED, "auth"], id="auth-without-terminal"),
+        pytest.param([*SELECTED, "auth", "check"], id="auth-check"),
+        pytest.param([*SELECTED, *JSON, "auth", "check"], id="auth-check-json"),
+        pytest.param([*SELECTED, "auth", "login"], id="auth-without-terminal"),
     ],
 )
 def test_auth_output(
@@ -94,7 +94,7 @@ def test_auth_sign_in_output(
     seed_workspace(cli.config_dir)
     terminal.stdin = True
     rendered = _rendered(
-        cli, tmp_path, [*SELECTED, "auth"], input=f"{TOKEN}\n{COOKIE}\n"
+        cli, tmp_path, [*SELECTED, "auth", "login"], input=f"{TOKEN}\n{COOKIE}\n"
     )
     assert rendered == snapshot
 
@@ -104,7 +104,8 @@ def test_auth_new_workspace_output(
 ) -> None:
     terminal.stdin = True
     assert (
-        _rendered(cli, tmp_path, [*SELECTED, "auth"], input=f"{TOKEN}\n\n") == snapshot
+        _rendered(cli, tmp_path, [*SELECTED, "auth", "login"], input=f"{TOKEN}\n\n")
+        == snapshot
     )
 
 

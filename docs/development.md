@@ -114,7 +114,7 @@ The suite runs against its own configuration directory, never yours: by default 
 
 ```sh
 uv run python -m scripts.integration_tests --init
-scorch --config-dir ~/.config/scorch-integration --provider slack --workspace sandbox auth --manual
+scorch --config-dir ~/.config/scorch-integration --provider slack --workspace sandbox auth login --method browser-session
 ```
 
 Then run the suite:

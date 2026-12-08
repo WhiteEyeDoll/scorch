@@ -194,7 +194,7 @@ def test_config_with_changes_as_options_asks_nothing(
 def test_auth_check_reports_the_sign_in_not_the_saved_lists(
     *, cli, served, protected_workspace, mode
 ):
-    result = cli.run("auth", "--check", output_format=mode)
+    result = cli.run("auth", "check", output_format=mode)
     assert result.exit_code == 0, result.output
     if mode == "json":
         assert not {"include", "exclude", "timeout"} & set(json_output(result))

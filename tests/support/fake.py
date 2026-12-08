@@ -13,11 +13,19 @@ from scorch.providers import registry
 from scorch.providers.models import ProviderName
 from scorch.providers.registration import ProviderFactory, Registration
 from scorch.providers.selector_help import SelectorHelp, SelectorSet
-from scorch.providers.sign_in import BrowserAuth, CredentialField
+from scorch.providers.sign_in import (
+    BrowserApproval,
+    CredentialField,
+    EnteredValues,
+    SignInMethod,
+)
 from scorch.values import has_controls
 from tests.support.registry import PROTECTED_EXAMPLE, unregister
 
 FAKE: ProviderName = "fake"
+# The fake's sign-in methods: an approval in the browser, and a typed token.
+APP_METHOD = "app"
+TOKEN_METHOD = "token"
 
 # A token, and a cookie that only some sign-ins have.
 FAKE_FIELDS = (
@@ -53,24 +61,45 @@ def register_fake(
     factory: ProviderFactory,
     *,
     name: ProviderName = FAKE,
-    credential_fields: tuple[CredentialField, ...] = FAKE_FIELDS,
-    browser_auth: BrowserAuth | None = None,
+    fields: tuple[CredentialField, ...] = FAKE_FIELDS,
+    approval: BrowserApproval | None = None,
     selector_help: SelectorHelp | None = SELECTOR_HELP,
 ) -> None:
     """Register ``factory`` with the fake's metadata unless told otherwise, in
     place of any registration under ``name`` earlier in the test.
 
-    Only inside ``isolated_registry``. ``name`` registers the same fake under
-    another name, for a test of several providers.
+    Its sign-in methods are ``app``, an approval in the browser, when
+    ``approval`` is given, then ``token``, ``fields`` typed at prompts, when
+    there are any; the first is the default. Only inside
+    ``isolated_registry``. ``name`` registers the same fake under another
+    name, for a test of several providers.
     """
     if name in registry.provider_names():
         unregister(name)
+    methods = (
+        *(
+            ()
+            if approval is None
+            else (
+                SignInMethod(
+                    name=APP_METHOD, summary="Approve the app.", flow=approval
+                ),
+            )
+        ),
+        *(
+            (
+                SignInMethod(
+                    name=TOKEN_METHOD,
+                    summary="Paste the access token.",
+                    flow=EnteredValues(fields=fields),
+                ),
+            )
+            if fields
+            else ()
+        ),
+    )
     registry.register_provider(
         Registration(
-            name=name,
-            factory=factory,
-            credential_fields=credential_fields,
-            browser_auth=browser_auth,
-            selector_help=selector_help,
+            name=name, factory=factory, sign_in=methods, selector_help=selector_help
         )
     )

@@ -4,10 +4,11 @@ from pydantic import ValidationError
 
 from scorch.cli.config import (
     INVALID_WORKSPACE,
+    SEVERAL_WORKSPACES,
     ConfigError,
     ScorchConfig,
     WorkspaceSelection,
-    select_workspace,
+    matching_workspaces,
     workspace_settings,
 )
 from scorch.cli.console import interactive, read_answer
@@ -40,21 +41,21 @@ def choose_workspace(
 ) -> WorkspaceSelection:
     """Select an existing workspace, or identify one to create.
 
-    Without ``may_prompt``, a new workspace needs both --provider and
-    --workspace.
+    Without ``may_prompt``, several matches are refused and a new workspace
+    needs both --provider and --workspace; with it, the provider prompt
+    chooses among several, such as one alias saved under two providers.
     """
-    try:
-        selection = select_workspace(config, invocation.provider, invocation.workspace)
-    except ConfigError:
-        selection = None
-    if selection is not None:
+    matches = matching_workspaces(config, invocation.provider, invocation.workspace)
+    if len(matches) == 1:
         # An installed provider is required even for an existing workspace.
-        registration_of(selection.provider)
-        return selection
+        registration_of(matches[0].provider)
+        return matches[0]
     if not may_prompt and (invocation.provider is None or invocation.workspace is None):
         raise ConfigError(
-            "Select a unique existing workspace, or specify both --provider and "
-            "--workspace to create one without prompts."
+            SEVERAL_WORKSPACES
+            if matches
+            else "No matching workspace; specify both --provider and --workspace "
+            "to add one without prompts."
         )
     provider = _chosen_provider(invocation)
     registration_of(provider)

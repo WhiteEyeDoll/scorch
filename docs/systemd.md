@@ -19,7 +19,7 @@ The units below assume `~/.local/bin/scorch`, where uv and pipx install it. Use 
 The examples use Slack's provider (`slack`), workspace `work`, and the default configuration directory. Sign in, choose the channels and exclusions, and preview:
 
 ```sh
-scorch --config-dir ~/.config/scorch --provider slack --workspace work auth
+scorch --config-dir ~/.config/scorch --provider slack --workspace work auth login
 scorch --config-dir ~/.config/scorch --provider slack --workspace work config
 scorch --config-dir ~/.config/scorch --provider slack --workspace work --output-format json messages delete --older-than 30d --preview
 ```

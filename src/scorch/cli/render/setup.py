@@ -1,4 +1,4 @@
-"""The outcome panel of ``config``, ``auth``, and ``auth --check``, the
+"""The outcome panel of ``config``, ``auth``, and ``auth check``, the
 table of ``config list``, and the value ``config get`` prints."""
 
 from collections.abc import Mapping, Sequence
@@ -49,7 +49,7 @@ _SUBTITLES: Mapping[SetupStatus, str] = MappingProxyType(
 )
 _NEXT_STEPS: Mapping[NextStep, str] = MappingProxyType(
     {
-        "auth": "Sign in with 'scorch auth'",
+        "auth": "Sign in with 'scorch auth login'",
         "config": "Choose the channels to clean with 'scorch config'",
     }
 )
@@ -164,7 +164,7 @@ def render_workspaces(report: WorkspaceList, console: Console) -> None:
     else:
         console.print(
             Text(
-                "No saved workspaces match; add one with 'scorch auth'.",
+                "No saved workspaces match; add one with 'scorch auth login'.",
                 style=palette().muted,
             )
         )

@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Providers](providers/README.md) · [CLI reference](cli.md) · [Troubleshooting](troubleshooting.md)
 
-Scorch keeps one set of settings per workspace, the channels to clean and the channels to protect, and one request timeout that every workspace shares. `scorch auth` signs in and adds a new workspace, `scorch config` chooses its channels, and `scorch pin` records which channel each saved name means. None of them deletes anything.
+Scorch keeps one set of settings per workspace, the channels to clean and the channels to protect, and one request timeout that every workspace shares. `scorch auth login` signs in and adds a new workspace, `scorch config` chooses its channels, and `scorch pin` records which channel each saved name means. None of them deletes anything.
 
 ## The configuration directory
 
@@ -57,7 +57,7 @@ Leave `credentials.yaml` and `pins.yaml` to Scorch. Each provider's sign-in guid
 
 ### Sharing and copying the directory
 
-`config.yaml` holds no credentials and no account or workspace IDs (channel IDs only where you typed them), so it can live in a dotfiles repository or be copied between machines; its channel names and aliases may still be private to you. If `config.yaml` is a symbolic link, `config` writes through it and keeps the link. When Scorch saves `credentials.yaml` or `pins.yaml`, it replaces a symbolic link with a local file, so a save never lands in a linked directory. Reading follows the link, so a linked file keeps working until the next save replaces it. On a new machine, run `scorch --workspace NAME auth` for each workspace you use there; `pin` again if you use pins.
+`config.yaml` holds no credentials and no account or workspace IDs (channel IDs only where you typed them), so it can live in a dotfiles repository or be copied between machines; its channel names and aliases may still be private to you. If `config.yaml` is a symbolic link, `config` writes through it and keeps the link. When Scorch saves `credentials.yaml` or `pins.yaml`, it replaces a symbolic link with a local file, so a save never lands in a linked directory. Reading follows the link, so a linked file keeps working until the next save replaces it. On a new machine, run `scorch --workspace NAME auth login` for each workspace you use there; `pin` again if you use pins.
 
 Copying the whole directory also copies `credentials.yaml`, so the copy signs in as the original does; treat it like the original. With the keychain store, both name the same keychain entry. When either one signs in again, or renews a token, such as a Slack app's, it replaces that entry, and the other then stops with `No credentials for this workspace in the OS keychain` until you run `auth` in it.
 
@@ -205,7 +205,7 @@ This moves the saved credentials locally without contacting the service. Asking 
 
 When the record says `keychain` but no keychain is available, for example over SSH, commands stop with an error instead of falling back to the file. Switch to `file` with the command above and sign in again, or run Scorch where the keychain is.
 
-`auth` records which user and workspace the credential belongs to. If the credential later signs in as someone else, every command stops with `identity_mismatch`. Sign in to the recorded account with `auth`, or run `auth --reset` if the workspace alias should switch to the new account.
+`auth` records which user and workspace the credential belongs to. If the credential later signs in as someone else, every command stops with `identity_mismatch`. Sign in to the recorded account with `auth login`, or run `auth reset` if the workspace alias should switch to the new account.
 
 To remove a workspace's sign-in, delete its record from `credentials.yaml` and, for the keychain, the `scorch` entry the record names. If `config set credential-store` could not reach the keychain to delete the old entry, the record no longer names it, but the `credentials_unavailable` warning did: delete the entry with that account name, under the service `scorch`, on the machine where that keychain is. Remove the workspace from `config.yaml` too if you no longer use it.
 

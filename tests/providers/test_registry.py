@@ -23,7 +23,12 @@ from scorch.providers.models import (
 )
 from scorch.providers.registration import Registration
 from scorch.providers.selector_help import SelectorHelp
-from scorch.providers.sign_in import BrowserAuth, CredentialField
+from scorch.providers.sign_in import (
+    BrowserApproval,
+    CredentialField,
+    EnteredValues,
+    SignInMethod,
+)
 from tests.support.builtins import builtin_names
 from tests.support.items import message
 from tests.support.registry import (
@@ -172,29 +177,36 @@ def test_registry_validates_timeout_before_custom_factory(timeout):
 # A valid part of every kind; each case below makes one of them invalid.
 _VALID_PARTS: dict[str, object] = {
     "factory": unreachable_factory,
-    "credential_fields": (CredentialField(key="api_key", label="API key"),),
-    "browser_auth": BrowserAuth(
-        fields=(), authorize=unreachable_authorize, refresh=unreachable_refresh
+    "sign_in": (
+        SignInMethod(
+            name="app",
+            summary="Approve the app.",
+            flow=BrowserApproval(
+                fields=(), authorize=unreachable_authorize, refresh=unreachable_refresh
+            ),
+        ),
+        SignInMethod(
+            name="api-key",
+            summary="Paste the key.",
+            flow=EnteredValues(fields=(CredentialField(key="api_key", label="Key"),)),
+        ),
     ),
     "selector_help": SelectorHelp(display_name="Example", literals="References."),
 }
+
+
+_SIGN_IN = _VALID_PARTS["sign_in"]
+assert isinstance(_SIGN_IN, tuple)
 
 
 @pytest.mark.parametrize(
     ("part", "value"),
     [
         ("factory", "private-invalid-factory"),
-        ("credential_fields", [CredentialField(key="key", label="Key")]),
-        ("credential_fields", ("private-invalid-field",)),
-        ("credential_fields", ({"key": "private-key", "label": "Key"},)),
-        (
-            "credential_fields",
-            (
-                CredentialField(key="key", label="Key"),
-                CredentialField(key="key", label="Duplicate"),
-            ),
-        ),
-        ("browser_auth", "private-invalid-hook"),
+        ("sign_in", list(_SIGN_IN)),
+        ("sign_in", ("private-invalid-method",)),
+        ("sign_in", ({"name": "private-method", "summary": "S."},)),
+        ("sign_in", (_SIGN_IN[0], _SIGN_IN[0])),
         ("selector_help", "private-invalid-metadata"),
         ("selector_help", {}),
     ],

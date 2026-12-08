@@ -82,15 +82,15 @@ Both aliases live in the suite's own configuration directory (see [integration t
 2. If the suite's directory is new, mark it first with `uv run python -m scripts.integration_tests --init`. Then sign in a new alias; this adds it to the suite's directory, and the tests choose their own channels. On a machine without a browser, approve on another device and paste the address back ([headless machines](sign-in.md#headless-machines)):
 
    ```sh
-   scorch --config-dir ~/.config/scorch-integration --provider slack --workspace sandbox-app auth --no-browser
-   scorch --config-dir ~/.config/scorch-integration --workspace sandbox-app auth --check
+   scorch --config-dir ~/.config/scorch-integration --provider slack --workspace sandbox-app auth login --no-browser
+   scorch --config-dir ~/.config/scorch-integration --workspace sandbox-app auth check
    ```
 
-   `auth --check` should show the same user and workspace IDs as the setup alias.
+   `auth check` should show the same user and workspace IDs as the setup alias.
 
 ## Choose a setup alias
 
-**A browser session of the same person** works without anything else to create: sign in an alias for it in the suite's directory with `auth --manual`. Slack can end a browser session at any time, and the suite then stops at start with `invalid_auth`; sign that alias in again with `auth --manual`.
+**A browser session of the same person** works without anything else to create: sign in an alias for it in the suite's directory with `auth login --method browser-session`. Slack can end a browser session at any time, and the suite then stops at start with `invalid_auth`; sign that alias in again with `auth login --method browser-session`.
 
 **A setup app** lasts longer. Create a second app from this manifest. It has Scorch's scopes plus the three the suite needs, two to manage channels and one to pin a seeded message, and it is only for tests: never give it to users.
 
@@ -147,7 +147,7 @@ Run a browser-session alias on its own, without `--setup-workspace`. One run use
 
 ## Testing renewal
 
-A fresh sign-in has about 12 hours left, so on its own a run renews nothing. `test_an_app_token_due_for_renewal_is_renewed_in_place` therefore moves the saved expiry to one minute ahead and runs a preview: the command must renew through Slack's refresh (`oauth.v2.access`), rotate both the access and the refresh token, keep the recorded account, and leave a sign-in that `auth --check` accepts without renewing again. Each run spends one refresh token; if Slack refuses the refresh, sign the alias in again. A browser-session alias skips the test, since such sessions do not renew. A Slack-app refresh token also expires after 30 days, as Slack's [PKCE documentation](https://docs.slack.dev/authentication/using-pkce/) states; after that, sign the alias in again.
+A fresh sign-in has about 12 hours left, so on its own a run renews nothing. `test_an_app_token_due_for_renewal_is_renewed_in_place` therefore moves the saved expiry to one minute ahead and runs a preview: the command must renew through Slack's refresh (`oauth.v2.access`), rotate both the access and the refresh token, keep the recorded account, and leave a sign-in that `auth check` accepts without renewing again. Each run spends one refresh token; if Slack refuses the refresh, sign the alias in again. A browser-session alias skips the test, since such sessions do not renew. A Slack-app refresh token also expires after 30 days, as Slack's [PKCE documentation](https://docs.slack.dev/authentication/using-pkce/) states; after that, sign the alias in again.
 
 ## When something goes wrong
 

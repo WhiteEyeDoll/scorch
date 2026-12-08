@@ -92,15 +92,15 @@ _ADVICE: Mapping[FailureMeaning, _Advice] = MappingProxyType(
             code="invalid_configuration",
             hint=(
                 "Free the port, or register another localhost redirect URI in the "
-                "app, then run 'scorch auth' again."
+                "app, then run 'scorch auth login' again."
             ),
         ),
         "callback_not_received": _Advice(
             code="authentication_failed",
             hint=(
-                "Run 'scorch auth' again. If the browser showed an error after you "
-                "approved, run 'scorch auth --no-browser' and paste the address "
-                "instead."
+                "Run 'scorch auth login' again. If the browser showed an error after "
+                "you approved, run 'scorch auth login --no-browser' and paste the "
+                "address instead."
             ),
         ),
         "dates_required": _Advice(
@@ -109,7 +109,7 @@ _ADVICE: Mapping[FailureMeaning, _Advice] = MappingProxyType(
         ),
         "app_sign_in_required": _Advice(
             code="invalid_configuration",
-            hint="Run 'scorch auth' to sign in with an app.",
+            hint="Run 'scorch auth login' to sign in with an app.",
         ),
         "other_account": _Advice(code="identity_mismatch"),
         "sign_in_other_account": _Advice(code="identity_mismatch", hint=_SIGN_IN_AGAIN),

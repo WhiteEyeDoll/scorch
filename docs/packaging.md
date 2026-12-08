@@ -172,7 +172,7 @@ scorch-container() {
 Sign in: approve the Slack app on any device, then paste back the address.
 
 ```sh
-scorch-container --provider slack --workspace work auth --no-browser
+scorch-container --provider slack --workspace work auth login --no-browser
 ```
 
 Choose the channels and exclusions, answering the prompts.
@@ -184,7 +184,7 @@ scorch-container --workspace work config
 Check the sign-in:
 
 ```sh
-scorch-container --workspace work auth --check
+scorch-container --workspace work auth check
 ```
 
 Then preview:
@@ -193,7 +193,7 @@ Then preview:
 scorch-container --workspace work messages delete --older-than 30d --preview
 ```
 
-- Plain `auth` cannot open a browser from the container and stops, suggesting `--no-browser`, when the provider can approve on another device, or `--manual`. For Slack, [headless machines](providers/slack/sign-in.md#headless-machines) walks through the approval and the address to paste back.
-- To paste credentials instead, such as a Slack [browser session](providers/slack/sign-in.md#browser-session-sign-in)'s token and cookie, use `auth --manual`. Each provider's [sign-in guide](providers/README.md) says which methods it offers.
+- Plain `auth login` cannot open a browser from the container and stops, suggesting the method's `--no-browser` when the provider can approve on another device, and its other sign-in methods. For Slack, [headless machines](providers/slack/sign-in.md#headless-machines) walks through the approval and the address to paste back.
+- To paste credentials instead, such as a Slack [browser session](providers/slack/sign-in.md#browser-session-sign-in)'s token and cookie, use `auth login --method browser-session`. Each provider's [sign-in guide](providers/README.md) says which methods it offers.
 - Everything is saved in the mounted directory on the host, so the next container run, or Scorch installed on the host, uses the same sign-in and settings.
 - Add the function to your shell's startup file to keep it. For Docker, change `podman` to `docker` and the `--userns` option to `--user "$(id -u):$(id -g)"`.

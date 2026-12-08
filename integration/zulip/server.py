@@ -503,7 +503,7 @@ def sign_in(
             config_dir,
             selection,
             SignIn(
-                method="manual",
+                method="api-key",
                 account=RecordedAccount.of(account),
                 credentials=credentials,
             ),

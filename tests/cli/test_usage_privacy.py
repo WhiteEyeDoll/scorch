@@ -14,7 +14,7 @@ PRIVATE_ARGUMENT = "synthetic_private_argument"
     [
         ["--timeout", PRIVATE_ARGUMENT, "messages", "delete", "--preview"],
         ["config", "set", "timeout", PRIVATE_ARGUMENT],
-        ["auth", "--check", PRIVATE_ARGUMENT],
+        ["auth", "check", PRIVATE_ARGUMENT],
         [PRIVATE_ARGUMENT],
         [f"--{PRIVATE_ARGUMENT}"],
         ["messages", f"--{PRIVATE_ARGUMENT}"],
@@ -56,7 +56,7 @@ def test_usage_failures_do_not_echo_private_arguments(
             "--workspace is an option for scorch itself; put it before the command",
         ),
         (
-            ["auth", "--no-colour"],
+            ["auth", "login", "--no-colour"],
             "--no-colour is an option for scorch itself; put it before the command",
         ),
         (

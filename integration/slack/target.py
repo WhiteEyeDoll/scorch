@@ -43,6 +43,7 @@ from scorch.cli.credentials import SignIn
 from scorch.errors import ProviderError
 from scorch.models import Array
 from scorch.providers.models import Identity
+from scorch.providers.registry import registration_of
 from scorch.providers.slack.boundary import ok_response, read
 from scorch.providers.slack.errors import FILE_GONE
 from scorch.providers.slack.files import FilePage, FileRecord
@@ -57,7 +58,6 @@ from scorch.providers.slack.payloads import (
     SlackTimestamp,
     UserId,
 )
-from scorch.providers.slack.registration import needs_cookie
 
 # Definitive conversations.rename refusals that leave the channel unchanged.
 _RENAME_REFUSALS = frozenset(
@@ -130,7 +130,8 @@ def _renewal_near(sign_in: SignIn) -> bool:
     Only decides when to ask; the provider's renewal hook decides whether to
     renew, so this margin is deliberately wider than its own.
     """
-    if sign_in.method != "browser" or sign_in.expires_at is None:
+    method = registration_of("slack").method(sign_in.method)
+    if method is None or not method.renews or sign_in.expires_at is None:
         return False
     return sign_in.expires_at.timestamp() < time.time() + 900
 
@@ -185,7 +186,7 @@ class SlackTarget:
         )
         self._credentials = sign_in.credentials
         # Browser sessions scan history for reactions and do not renew.
-        self.browser_session = needs_cookie(sign_in.credentials)
+        self.browser_session = sign_in.method == "browser-session"
         identity = asyncio.run(self._identity(self._credentials))
         # Like the CLI, refuse credentials that now sign in as another account
         # before creating, posting, or archiving anything.

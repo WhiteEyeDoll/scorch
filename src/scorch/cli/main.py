@@ -19,7 +19,7 @@ from scorch.cli._click import (
 )
 from scorch.cli._click import Context as ClickContext
 from scorch.cli.codes import CliError
-from scorch.cli.commands.auth import auth
+from scorch.cli.commands.auth import auth_app
 from scorch.cli.commands.cleanup.files import files_app
 from scorch.cli.commands.cleanup.messages import messages_app
 from scorch.cli.commands.cleanup.reactions import reactions_app
@@ -463,7 +463,7 @@ def _debug_trace(invocation: CliOptions, path: Path | None) -> Generator[None]:
 
 # --help lists the commands in this order: setup in the order a new workspace
 # needs it, then the three cleanup commands.
-app.command("auth", cls=ScorchCommand)(auth)
+app.add_typer(auth_app, name="auth")
 app.add_typer(config_app, name="config")
 app.command("pin", cls=ScorchCommand)(pin)
 app.add_typer(messages_app, name="messages")

@@ -214,7 +214,7 @@ A provider is any object that satisfies `scorch.providers.base.ChatProvider` plu
 1. Implement `name`, `capabilities`, `limitations`, `get_identity()`, and `resolve_channels()`.
 2. Implement the protocols you support (`MessageLister`/`MessageDeleter`/`MessageRedactor`, `FileLister`/`FileDeleter`/`FileShareRemover`, `ReactionLister`/`ReactionDeleter`, `LiteralResolver`, `ExclusionResolver`, `ChannelLabeler`) and declare the capability of each change among them; reads have none.
 3. Write a synchronous factory `factory(credentials, timeout)` that validates the credentials and returns an async context manager yielding the provider. `create_provider` validates the timeout before calling it, so the factory receives a finite, positive float. The context owns network resources; the provider object needs no `__aenter__` or `__aexit__`.
-4. Register it with `register_provider(Registration(name=..., factory=..., ...))`, from `scorch.providers.registry` and `scorch.providers.registration`, optionally with credential prompts, a browser sign-in, and channel-syntax help.
+4. Register it with `register_provider(Registration(name=..., factory=..., ...))`, from `scorch.providers.registry` and `scorch.providers.registration`, optionally with sign-in methods and channel-syntax help.
 
 This in-memory example deletes only from its own list:
 
@@ -235,7 +235,7 @@ from scorch.providers.models import (
 )
 from scorch.providers.registration import Registration
 from scorch.providers.registry import register_provider
-from scorch.providers.sign_in import CredentialField
+from scorch.providers.sign_in import CredentialField, EnteredValues, SignInMethod
 
 
 class MemoryProvider:
@@ -288,7 +288,15 @@ register_provider(
     Registration(
         name="custom",
         factory=factory,
-        credential_fields=(CredentialField(key="api_key", label="API key"),),
+        sign_in=(
+            SignInMethod(
+                name="api-key",
+                summary="Paste the account's API key.",
+                flow=EnteredValues(
+                    fields=(CredentialField(key="api_key", label="API key"),)
+                ),
+            ),
+        ),
     )
 )
 
@@ -296,27 +304,32 @@ if __name__ == "__main__":
     app()
 ```
 
-The example treats every reference as a literal ID; it does not inherit Slack's syntax. Registration lasts only for the running process, and there is no plugin discovery: run your embedding script instead of the `scorch` executable. To use it from that CLI, sign in with `--provider custom --workspace NAME auth --manual`, which asks for the API key, then run `config` and the cleanup commands with the same options.
+The example treats every reference as a literal ID; it does not inherit Slack's syntax. Registration lasts only for the running process, and there is no plugin discovery: run your embedding script instead of the `scorch` executable. To use it from that CLI, sign in with `--provider custom --workspace NAME auth`, which asks for the API key with the provider's first sign-in method, then run `config` and the cleanup commands with the same options.
 
-### Credential prompts and browser sign-in
+### Sign-in methods
 
-A `Registration` takes two optional descriptions of how users sign in. Without either, users must write the provider's credentials into `credentials.yaml` themselves.
+A `Registration` lists the provider's sign-in methods in `sign_in`, the first its default. Without any, users must write the provider's credentials into `credentials.yaml` themselves, and Scorch never renews them. Each `SignInMethod(name=..., summary=..., flow=...)` has:
 
-`credential_fields=(CredentialField(key=..., label=..., required=True, secret=True, prompt_when=None), ...)` drives `scorch auth --manual`:
+- a `name`: lowercase letters and digits, words joined by hyphens, at most 30 characters, unique within the provider. `scorch auth login --method NAME` signs in with it, and plain `scorch auth login` with the first;
+- a `summary`: one line of the provider's own facts about the method, which the CLI shows as its help; it names no CLI option;
+- a `flow`, of a kind the CLI runs: values typed at prompts (`EnteredValues`), or an approval in the browser (`BrowserApproval`). A method renews its credentials when its flow is an approval (`SignInMethod.renews`).
+
+`EnteredValues(fields=(CredentialField(key=..., label=..., required=True, secret=True, prompt_when=None), ...))`, at least one field:
 
 - The CLI asks for the fields in order, hides input for secret fields, and offers a saved non-secret value as the default. `secret` does nothing else.
-- `prompt_when` receives the values entered so far; a field for which it returns `False` is skipped, not required, and its saved value dropped. Slack uses this to ask for the `d` cookie only after an `xoxc-` token.
+- `prompt_when` receives the values entered so far; a field for which it returns `False` is skipped, not required, and its saved value dropped.
+- The typed values are the provider's credentials, saved as they are and never renewed.
 
-`browser_auth=BrowserAuth(fields=..., authorize=..., refresh=...)` drives plain `scorch auth`:
+`BrowserApproval(fields=..., authorize=..., refresh=..., start_pasted=None)`:
 
 - The CLI asks for `fields` (app settings such as a client ID), then awaits `authorize(settings, timeout)`. It returns a `Grant`: the provider's `credentials` (a nonempty string mapping that keeps any app setting a renewal needs), `expires_at` (when the access token stops working, or `None`), and optionally the `identity` the platform named while signing in.
 - Before every later command the CLI awaits `refresh(grant, timeout)` with the saved grant, whose `identity` is the account recorded at sign-in. It returns the grant unchanged until a renewal is due, then the renewed grant for the same account. If another command saved a renewal meanwhile, the CLI keeps that one when it belongs to the same account and expires later than the grant it started from.
-- The optional `start_pasted(settings)` supports `scorch auth --no-browser`. It returns a `PastedSignIn` with the approval `url`, the `redirect_uri` the browser will be sent to, and `valid_for` seconds. The CLI shows them, then prompts and calls the synchronous `check(pasted)` until it returns `None`: a string is a safe hint to show before asking again, and a `ChatError` ends the attempt. The CLI then awaits `finish(timeout)` once for the grant.
-- Raise `BrowserUnavailableError` from `authorize` when no browser could be opened; the CLI then suggests `--no-browser` if `start_pasted` is set, and `--manual` either way.
+- The optional `start_pasted(settings)` lets the approval happen in a browser on another device, which the CLI offers as `--no-browser` on that method. It returns a `PastedSignIn` with the approval `url`, the `redirect_uri` the browser will be sent to, and `valid_for` seconds. The CLI shows them, then prompts and calls the synchronous `check(pasted)` until it returns `None`: a string is a safe hint to show before asking again, and a `ChatError` ends the attempt. The CLI then awaits `finish(timeout)` once for the grant.
+- Raise `BrowserUnavailableError` from `authorize` when no browser could be opened; the CLI then suggests `--no-browser` if `start_pasted` is set, and the provider's other methods.
 
-The provider never prints or prompts. The CLI saves each sign-in as one record in `credentials.yaml` or the OS keychain: how it was made (`browser` or `manual`), the user and workspace IDs that `get_identity()` confirmed, the expiry, and the provider's credentials. Only the credentials reach the provider. A grant whose `identity` differs from the one `get_identity()` then reports is refused, and a later manual sign-in keeps only the browser's app settings.
+The provider never prints or prompts. The CLI saves each sign-in as one record in `credentials.yaml` or the OS keychain: the name of the method that made it, the user and workspace IDs that `get_identity()` confirmed, the expiry, and the provider's credentials. Only the credentials reach the provider. A grant whose `identity` differs from the one `get_identity()` then reports is refused. A saved sign-in whose method the provider no longer offers is refused before the next command sends anything, with a request to sign in again; signing in again with another method keeps nothing of the old one but an approval's app settings.
 
-`CredentialField`, `BrowserAuth`, and `Grant`, from `scorch.providers.sign_in`, are frozen pydantic models built with keyword arguments. They validate on construction and raise `pydantic.ValidationError` without echoing the values or accepting unknown fields, and a grant's credentials never appear in its `repr`. Keys and labels must be nonblank printable strings, flags booleans, hooks callable, and `fields` a tuple of `CredentialField` records with unique keys. `Registration` is built the same way and raises `pydantic.ValidationError` for anything else passed in their place, a look-alike such as a dict included; `register_provider` raises `RefusedInputError` for anything but a `Registration`.
+`SignInMethod`, `EnteredValues`, `BrowserApproval`, `CredentialField`, and `Grant`, from `scorch.providers.sign_in`, are frozen pydantic models built with keyword arguments. They validate on construction and raise `pydantic.ValidationError` without echoing the values or accepting unknown fields, and a grant's credentials never appear in its `repr`. Keys, labels, and summaries must be nonblank printable strings, flags booleans, hooks callable, `fields` a tuple of `CredentialField` records with unique keys, and `sign_in` a tuple of `SignInMethod` records with unique names. `Registration` is built the same way and raises `pydantic.ValidationError` for anything else passed in their place, a look-alike such as a dict included; `register_provider` raises `RefusedInputError` for anything but a `Registration`. `Registration.method(name)` returns the method with that name, or `None`.
 
 ### Channel-syntax help
 
@@ -334,7 +347,7 @@ For the example above, replace its registration with:
 from scorch.providers.registration import Registration
 from scorch.providers.registry import register_provider, registration_of
 from scorch.providers.selector_help import SelectorExample, SelectorHelp
-from scorch.providers.sign_in import CredentialField
+from scorch.providers.sign_in import CredentialField, EnteredValues, SignInMethod
 
 help_details = SelectorHelp(
     display_name="Custom",
@@ -349,7 +362,15 @@ register_provider(
     Registration(
         name="custom",
         factory=factory,
-        credential_fields=(CredentialField(key="api_key", label="API key"),),
+        sign_in=(
+            SignInMethod(
+                name="api-key",
+                summary="Paste the account's API key.",
+                flow=EnteredValues(
+                    fields=(CredentialField(key="api_key", label="API key"),)
+                ),
+            ),
+        ),
         selector_help=help_details,
     )
 )
@@ -358,7 +379,7 @@ assert registration_of("custom").selector_help is help_details
 
 The help is documentation only: `patterns=None` advertises nothing and does not forbid patterns, and none of it grants permissions or affects resolution.
 
-Registrations last for the running process and are shared by everything in it, including the CLI. A name registers once: `register_provider` refuses a second registration of it with `RefusedInputError`. `registration_of(name)` returns the provider's `Registration` record (`name`, `factory`, `credential_fields`, `browser_auth`, `selector_help`) without calling the factory, `provider_names()` lists the registered names, and an unknown name raises `RefusedInputError`. The built-in providers are registered when `scorch.providers.registry` is first imported.
+Registrations last for the running process and are shared by everything in it, including the CLI. A name registers once: `register_provider` refuses a second registration of it with `RefusedInputError`. `registration_of(name)` returns the provider's `Registration` record (`name`, `factory`, `sign_in`, `selector_help`) without calling the factory, `provider_names()` lists the registered names, and an unknown name raises `RefusedInputError`. The built-in providers are registered when `scorch.providers.registry` is first imported.
 
 ### Adapter responsibilities
 

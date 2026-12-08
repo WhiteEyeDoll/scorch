@@ -19,7 +19,7 @@ from scorch.errors import (
 )
 from scorch.providers import registry
 from scorch.providers.models import Identity
-from scorch.providers.sign_in import CredentialField
+from scorch.providers.sign_in import CredentialField, SignInMethod
 from tests.support.cli_cleanup import FactoryCall
 from tests.support.cli_harness import (
     ConfigDirCli,
@@ -34,7 +34,7 @@ from tests.support.cli_services import (
     SignInCall,
     serve_sign_in,
 )
-from tests.support.fake import FAKE
+from tests.support.fake import APP_METHOD, FAKE, TOKEN_METHOD
 from tests.support.registry import reregister
 from tests.support.reports import unwrapped
 from tests.support.secrets import COOKIE, REFRESH_TOKEN, TOKEN
@@ -82,12 +82,14 @@ class Browser:
 
     def with_hook(self, *, pasted: bool) -> None:
         """Register the same sign-in, with or without --no-browser support."""
-        reregister(
-            FAKE,
-            registry.registration_of(FAKE).model_copy(
-                update={"browser_auth": self.sign_in.browser_auth(pasted=pasted)}
-            ),
+        registered = registry.registration_of(FAKE)
+        app = SignInMethod(
+            name=APP_METHOD,
+            summary="Approve the app.",
+            flow=self.sign_in.approval(pasted=pasted),
         )
+        rest = tuple(m for m in registered.sign_in if m.name != APP_METHOD)
+        reregister(FAKE, registered.model_copy(update={"sign_in": (app, *rest)}))
 
 
 @pytest.fixture
@@ -111,7 +113,7 @@ def browser(*, monkeypatch, tmp_path, isolated_registry, terminal) -> Browser:
     terminal.stdin = True
     forbid_provider_requests(monkeypatch, "Fake browser tests must not make requests")
     served = serve_sign_in(
-        browser_auth=sign_in.browser_auth(),
+        approval=sign_in.approval(),
         identity=Identity(
             user_id="U1", workspace_id="W1", user="bob@example.com", workspace="Team"
         ),
@@ -149,7 +151,7 @@ def seed_browser_sign_in(browser: Browser) -> ScorchConfig:
         },
         provider=FAKE,
         workspace="work",
-        method="browser",
+        method="app",
         account=ACCOUNT,
         expires_at=EXPIRES,
     )
@@ -174,7 +176,7 @@ def verified(browser: Browser, credentials: dict[str, str]) -> list[FactoryCall]
 def test_default_browser_signs_in_without_token_or_cookie_prompts(browser):
     configured_workspaces(browser)
     result = browser.cli.invoke(
-        ["--output-format", "table", "auth"], input="new-app\n\n"
+        ["--output-format", "table", "auth", "login"], input="new-app\n\n"
     )
     assert result.exit_code == 0, result.output
     assert browser.sign_in.authorized == [
@@ -182,7 +184,7 @@ def test_default_browser_signs_in_without_token_or_cookie_prompts(browser):
     ]
     expected = {**browser.sign_in.granted, browser.fields[0].key: "new-app"}
     assert saved(browser) == SignIn(
-        method="browser", account=ACCOUNT, expires_at=EXPIRES, credentials=expected
+        method="app", account=ACCOUNT, expires_at=EXPIRES, credentials=expected
     )
     assert saved_store(browser.cli.config_dir, FAKE) == "keychain"
     assert browser.served.calls == verified(browser, expected)
@@ -194,7 +196,7 @@ def test_default_browser_signs_in_without_token_or_cookie_prompts(browser):
 
 
 def test_browser_sign_in_adds_a_new_workspace(browser):
-    result = browser.cli.invoke(["auth"], input="new-app\n\n")
+    result = browser.cli.invoke(["auth", "login"], input="new-app\n\n")
     assert result.exit_code == 0, result.output
     assert settings(browser).include == ()
     assert saved_values(browser)["token"] == TOKEN
@@ -203,7 +205,7 @@ def test_browser_sign_in_adds_a_new_workspace(browser):
 
 def test_a_failed_browser_sign_in_adds_no_workspace(browser):
     browser.sign_in.error = AuthenticationError("authentication_failed")
-    result = browser.cli.invoke(["auth"], input="new-app\n\n")
+    result = browser.cli.invoke(["auth", "login"], input="new-app\n\n")
     assert result.exit_code == 1, result.output
     assert not browser.cli.config_file.exists()
 
@@ -215,7 +217,8 @@ def test_browser_reuses_visible_app_settings_but_replaces_entire_session(
     seed_browser_sign_in(browser)
     config_before = browser.cli.config_file.read_bytes()
     result = browser.cli.invoke(
-        ["--timeout", "7", "auth", *(["--reset"] if reset else [])], input="\n\n"
+        ["--timeout", "7", "auth", "reset" if reset else "login"],
+        input="\n\n",
     )
     assert result.exit_code == 0, result.output
     app_settings = {
@@ -241,10 +244,10 @@ def test_browser_prompt_escapes_saved_app_settings_but_retains_raw_values(browse
         saved_values(browser) | app_settings,
         provider=FAKE,
         workspace="work",
-        method="browser",
+        method="app",
         account=ACCOUNT,
     )
-    result = browser.cli.invoke(["auth"], input="\n\n")
+    result = browser.cli.invoke(["auth", "login"], input="\n\n")
     assert result.exit_code == 0, result.output
     assert browser.sign_in.authorized == [SignInCall(settings=app_settings, timeout=14)]
     saved = saved_values(browser)
@@ -256,27 +259,23 @@ def test_browser_prompt_escapes_saved_app_settings_but_retains_raw_values(browse
 
 
 @pytest.mark.parametrize("reset", [False, True])
-def test_manual_removes_oauth_lifecycle_preserves_app_settings_and_hides_input(
+def test_a_typed_sign_in_after_an_approval_keeps_none_of_it_and_hides_input(
     browser, reset
 ):
     seed_browser_sign_in(browser)
     result = browser.cli.invoke(
-        ["auth", "--manual", *(["--reset"] if reset else [])],
+        ["auth", "reset" if reset else "login", "--method", "token"],
         input=f"{MANUAL_TOKEN}\n{MANUAL_COOKIE}\n",
     )
     assert result.exit_code == 0, result.output
     sign_in = saved(browser)
-    # Only the manual values and the app settings stay; the browser sign-in's
-    # renewal details go, and the verified account is recorded afresh.
+    # Only the typed values stay: the approval's app settings and renewal
+    # details belong to its own method, and the verified account is recorded
+    # afresh.
     assert sign_in == SignIn(
-        method="manual",
+        method="token",
         account=ACCOUNT,
-        credentials={
-            "token": MANUAL_TOKEN,
-            "cookie": MANUAL_COOKIE,
-            browser.fields[0].key: "saved-app",
-            browser.fields[1].key: "http://localhost:9876/callback",
-        },
+        credentials={"token": MANUAL_TOKEN, "cookie": MANUAL_COOKIE},
     )
     assert browser.sign_in.authorized == []
     assert browser.served.calls == verified(browser, dict(sign_in.credentials))
@@ -291,11 +290,11 @@ def test_manual_after_an_app_sign_in_never_keeps_the_renewing_token(browser):
     seed_browser_sign_in(browser)
     sign_in = saved(browser)
     assert sign_in is not None
-    assert sign_in.method == "browser"
+    assert sign_in.method == "app"
     original = saved_files(browser.cli.config_dir)
-    result = browser.cli.invoke(["auth", "--manual"], input="\n\n")
+    result = browser.cli.invoke(["auth", "login", "--method", "token"], input="\n\n")
     assert result.exit_code == 2, result.output
-    assert "renews itself only through the app" in result.stderr
+    assert "renews itself through its own method" in result.stderr
     assert "Enter to keep existing" not in result.output
     assert saved_files(browser.cli.config_dir) == original
     assert browser.served.calls == []
@@ -304,12 +303,12 @@ def test_manual_after_an_app_sign_in_never_keeps_the_renewing_token(browser):
 def test_manual_reset_requires_new_token_and_clears_optional_cookie(browser):
     seed_browser_sign_in(browser)
     original = saved_files(browser.cli.config_dir)
-    result = browser.cli.invoke(["auth", "--manual", "--reset"], input="\n\n")
+    result = browser.cli.invoke(["auth", "reset", "--method", "token"], input="\n\n")
     assert result.exit_code == 2
     assert saved_files(browser.cli.config_dir) == original
     assert browser.served.calls == browser.sign_in.authorized == []
     result = browser.cli.invoke(
-        ["auth", "--manual", "--reset"], input=f"{MANUAL_TOKEN}\n\n"
+        ["auth", "reset", "--method", "token"], input=f"{MANUAL_TOKEN}\n\n"
     )
     assert result.exit_code == 0, result.output
     assert "cookie" not in saved_values(browser)
@@ -322,7 +321,7 @@ def test_check_is_read_only_noninteractive_and_uses_saved_credentials(
     original = saved_files(browser.cli.config_dir)
     # Without a terminal, any prompt would cancel the check.
     terminal.stdin = False
-    result = browser.cli.invoke(["--output-format", "json", "auth", "--check"])
+    result = browser.cli.invoke(["--output-format", "json", "auth", "check"])
     assert result.exit_code == 0, result.output
     payload = json_output(result)
     assert payload["status"] == "verified"
@@ -337,7 +336,15 @@ def test_check_is_read_only_noninteractive_and_uses_saved_credentials(
     assert browser.served.calls == verified(browser, saved_values(browser))
 
 
-@pytest.mark.parametrize("flags", [[], ["--manual"], ["--reset"]])
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["login"],
+        ["login", "--method", "token"],
+        ["reset"],
+        ["login", "--method", "app"],
+    ],
+)
 def test_json_auth_refuses_entry_without_prompts_or_browser(browser, flags):
     seed_browser_sign_in(browser)
     original = saved_files(browser.cli.config_dir)
@@ -346,7 +353,7 @@ def test_json_auth_refuses_entry_without_prompts_or_browser(browser, flags):
     assert result.exit_code == 2
     payload = json_output(result)
     assert payload["error"]["code"] == "interactive_auth_required"
-    assert "--check" in payload["error"]["message"]
+    assert "auth check" in payload["error"]["message"]
     assert saved_files(browser.cli.config_dir) == original
     assert browser.sign_in.authorized == browser.served.calls == []
 
@@ -377,7 +384,7 @@ def test_json_auth_check_reports_safe_errors(*, browser, error, code, message):
     seed_browser_sign_in(browser)
     original = saved_files(browser.cli.config_dir)
     browser.served.fail(error)
-    result = browser.cli.invoke(["--output-format", "json", "auth", "--check"])
+    result = browser.cli.invoke(["--output-format", "json", "auth", "check"])
     assert result.exit_code == EXIT_STATUS[code]
     payload = json_output(result)
     assert payload["error"]["code"] == code
@@ -400,7 +407,7 @@ def test_check_explains_an_expired_browser_token_is_renewed_by_the_next_run(
         )
     original = saved_files(browser.cli.config_dir)
     browser.served.fail(AuthenticationError("token_expired", message="Expired"))
-    result = browser.cli.invoke(["--output-format", "json", "auth", "--check"])
+    result = browser.cli.invoke(["--output-format", "json", "auth", "check"])
     assert result.exit_code == 1
     error = json_output(result)["error"]
     assert error["code"] == "authentication_failed"
@@ -421,7 +428,7 @@ def test_check_requires_saved_token_not_browser_app_fields(browser):
         workspace="work",
     )
     original = saved_files(browser.cli.config_dir)
-    result = browser.cli.invoke(["auth", "--check"])
+    result = browser.cli.invoke(["auth", "check"])
     assert result.exit_code == 2
     assert "Required credentials" in result.output
     assert browser.served.calls == browser.sign_in.authorized == []
@@ -429,23 +436,43 @@ def test_check_requires_saved_token_not_browser_app_fields(browser):
 
 
 @pytest.mark.parametrize(
-    ("first", "second"),
+    ("args", "code"),
     [
-        ("--check", "--manual"),
-        ("--check", "--reset"),
-        ("--no-browser", "--check"),
-        ("--no-browser", "--manual"),
+        # Options only signing in takes.
+        (["check", "--method", "token"], "usage_error"),
+        (["check", "--no-browser"], "usage_error"),
+        # Starting over is a command of its own, and auth itself takes none.
+        (["login", "--reset"], "usage_error"),
+        (["--reset", "login"], "usage_error"),
     ],
 )
-def test_conflicting_modes_are_refused_without_writes(browser, first, second):
+def test_options_of_another_command_are_refused_without_writes(browser, args, code):
     seed_browser_sign_in(browser)
     original = saved_files(browser.cli.config_dir)
-    result = browser.cli.invoke(["--output-format", "json", "auth", first, second])
+    result = browser.cli.invoke(["--output-format", "json", "auth", *args])
     assert result.exit_code == 2
-    error = json_output(result)["error"]
-    # A combination of options, like every other conflict, not a bad configuration.
-    assert error["code"] == "invalid_options"
-    assert f"{first} and {second} cannot be used together." == error["message"]
+    assert json_output(result)["error"]["code"] == code
+    assert browser.sign_in.authorized == browser.served.calls == []
+    assert browser.sign_in.finished == []
+    assert saved_files(browser.cli.config_dir) == original
+
+
+@pytest.mark.parametrize(
+    ("args", "says"),
+    [
+        # Only an approval that can move to another device takes --no-browser.
+        (["--method", "token", "--no-browser"], "has no approval to move"),
+        (["--method", "nonsense"], "no sign-in method by that name"),
+    ],
+)
+def test_a_method_that_does_not_fit_is_refused_before_any_prompt(browser, args, says):
+    seed_browser_sign_in(browser)
+    original = saved_files(browser.cli.config_dir)
+    result = browser.cli.invoke(["auth", "login", *args], input="")
+    assert result.exit_code == 2
+    assert says in unwrapped(result.output)
+    assert "Enter to keep" not in result.output
+    assert saved_files(browser.cli.config_dir) == original
     assert browser.sign_in.authorized == browser.served.calls == []
     assert browser.sign_in.finished == []
     assert saved_files(browser.cli.config_dir) == original
@@ -487,7 +514,7 @@ def test_browser_failure_and_cancellation_leave_original_bytes_unchanged(
     seed_browser_sign_in(browser)
     original = saved_files(browser.cli.config_dir)
     browser.sign_in.error = error
-    result = browser.cli.invoke(["auth"], input="\n\n")
+    result = browser.cli.invoke(["auth", "login"], input="\n\n")
     assert result.exit_code == code, result.output
     assert message in result.output
     assert saved_files(browser.cli.config_dir) == original
@@ -506,7 +533,7 @@ def test_oauth_claim_mismatch_never_saves(browser, claimed):
     seed_browser_sign_in(browser)
     original = saved_files(browser.cli.config_dir)
     browser.sign_in.claimed = claimed
-    result = browser.cli.invoke(["auth"], input="\n\n")
+    result = browser.cli.invoke(["auth", "login"], input="\n\n")
     assert result.exit_code == 1
     assert "identity did not match" in result.output
     assert saved_files(browser.cli.config_dir) == original
@@ -525,7 +552,7 @@ def test_browser_verification_failure_never_saves(browser, error):
     seed_browser_sign_in(browser)
     original = saved_files(browser.cli.config_dir)
     browser.served.fail(error)
-    result = browser.cli.invoke(["auth"], input="\n\n")
+    result = browser.cli.invoke(["auth", "login"], input="\n\n")
     assert result.exit_code == 1, result.output
     # The sign-in finished, and its verification is what failed.
     assert len(browser.sign_in.authorized) == len(browser.served.calls) == 1
@@ -538,7 +565,7 @@ def test_invalid_browser_result_is_safe_and_never_saves_credentials(browser, res
     configured_workspaces(browser)
     original = saved_files(browser.cli.config_dir)
     browser.sign_in.reply = result
-    outcome = browser.cli.invoke(["auth"], input="new-app\n\n")
+    outcome = browser.cli.invoke(["auth", "login"], input="new-app\n\n")
     assert outcome.exit_code == 1
     assert saved_files(browser.cli.config_dir) == original
     assert browser.served.calls == []
@@ -547,7 +574,7 @@ def test_invalid_browser_result_is_safe_and_never_saves_credentials(browser, res
 def test_browser_prompt_eof_never_modifies_saved_config(browser):
     seed_browser_sign_in(browser)
     original = saved_files(browser.cli.config_dir)
-    result = browser.cli.invoke(["auth"], input="new-app\n")
+    result = browser.cli.invoke(["auth", "login"], input="new-app\n")
     assert result.exit_code == 1
     assert "Cancelled" in result.output
     assert saved_files(browser.cli.config_dir) == original
@@ -557,7 +584,7 @@ def test_browser_prompt_eof_never_modifies_saved_config(browser):
 def test_missing_required_browser_app_setting_never_authorizes(browser):
     configured_workspaces(browser)
     original = saved_files(browser.cli.config_dir)
-    result = browser.cli.invoke(["auth"], input="\n\n")
+    result = browser.cli.invoke(["auth", "login"], input="\n\n")
     assert result.exit_code == 2
     assert "Required credentials" in result.output
     assert saved_files(browser.cli.config_dir) == original
@@ -568,7 +595,7 @@ def test_missing_required_browser_app_setting_never_authorizes(browser):
     "flag", ["--token", "--cookie", "--cookie-value", "--client-secret", "--client-id"]
 )
 def test_auth_rejects_credentials_on_command_line(browser, flag):
-    result = browser.cli.invoke(["auth", flag, "not-a-secret"])
+    result = browser.cli.invoke(["auth", "login", flag, "not-a-secret"])
     assert result.exit_code == 2
     assert not browser.cli.config_file.exists()
     assert browser.sign_in.authorized == browser.served.calls == []
@@ -576,7 +603,9 @@ def test_auth_rejects_credentials_on_command_line(browser, flag):
 
 def test_no_browser_shows_the_whole_link_and_finishes_from_a_paste(browser):
     seed_browser_sign_in(browser)
-    result = browser.cli.invoke(["auth", "--no-browser"], input=f"\n\n{PASTED}\n")
+    result = browser.cli.invoke(
+        ["auth", "login", "--no-browser"], input=f"\n\n{PASTED}\n"
+    )
     assert result.exit_code == 0, result.output
     assert browser.sign_in.authorized == []
     assert len(browser.sign_in.finished) == 1
@@ -614,7 +643,9 @@ def test_an_invalid_pasted_sign_in_is_refused_before_it_is_shown(
     seed_browser_sign_in(browser)
     original = saved_files(browser.cli.config_dir)
     monkeypatch.setattr(PastedAttempt, attribute, value)
-    result = browser.cli.invoke(["auth", "--no-browser"], input=f"\n\n{PASTED}\n")
+    result = browser.cli.invoke(
+        ["auth", "login", "--no-browser"], input=f"\n\n{PASTED}\n"
+    )
     assert result.exit_code == 1
     assert "invalid sign-in link" in result.stderr
     assert "Address from the browser" not in result.stderr
@@ -628,7 +659,7 @@ def test_an_unusable_paste_is_explained_before_asking_again(browser):
     seed_browser_sign_in(browser)
     browser.sign_in.paste_attempts = 2
     result = browser.cli.invoke(
-        ["auth", "--no-browser"], input="\n\nnot it\n" + PASTED + "\n"
+        ["auth", "login", "--no-browser"], input="\n\nnot it\n" + PASTED + "\n"
     )
     assert result.exit_code == 0, result.output
     assert browser.sign_in.pasted == ["not it", PASTED]
@@ -642,7 +673,9 @@ def test_a_failed_pasted_sign_in_never_repeats_the_address(browser):
         "oauth_authorization_denied",
         message="The browser sign-in was cancelled or denied",
     )
-    result = browser.cli.invoke(["auth", "--no-browser"], input=f"\n\n{PASTED}\n")
+    result = browser.cli.invoke(
+        ["auth", "login", "--no-browser"], input=f"\n\n{PASTED}\n"
+    )
     assert result.exit_code == 1
     assert "cancelled or denied" in result.stderr
     # Only the terminal's echo of the paste itself may show it, once.
@@ -653,48 +686,51 @@ def test_a_failed_pasted_sign_in_never_repeats_the_address(browser):
 def test_no_browser_is_refused_before_prompting_when_unsupported(browser):
     configured_workspaces(browser)
     browser.with_hook(pasted=False)
-    result = browser.cli.invoke(["auth", "--no-browser"], input="")
+    result = browser.cli.invoke(["auth", "login", "--no-browser"], input="")
     assert result.exit_code == 2
-    assert "cannot finish a browser sign-in on another device" in result.output
+    # No method of the provider can use it, so login does not offer it.
+    assert "Unknown option" in result.output
     assert "Address from the browser" not in result.output
 
 
 def test_a_missing_browser_points_at_no_browser(browser):
     seed_browser_sign_in(browser)
     browser.sign_in.error = BrowserUnavailableError("Could not open a browser here.")
-    result = browser.cli.invoke(["auth"], input="\n\n")
+    result = browser.cli.invoke(["auth", "login"], input="\n\n")
     assert result.exit_code == 2
-    assert "auth --no-browser" in result.output
-    assert "auth --manual" in result.output
+    hint = unwrapped(result.output)
+    assert f"scorch auth login --method {APP_METHOD} --no-browser" in hint
+    assert f"sign in with --method {TOKEN_METHOD}" in hint
 
 
 def test_a_single_ctrl_c_at_the_paste_prompt_cancels(browser):
     seed_browser_sign_in(browser)
     original = saved_files(browser.cli.config_dir)
     # End of input at the prompt is how CliRunner delivers an abort.
-    result = browser.cli.invoke(["auth", "--no-browser"], input="\n\n")
+    result = browser.cli.invoke(["auth", "login", "--no-browser"], input="\n\n")
     assert result.exit_code == 1
     assert "Cancelled" in result.output
     assert browser.sign_in.finished == []
     assert saved_files(browser.cli.config_dir) == original
 
 
-def test_no_browser_without_any_browser_sign_in_points_to_manual(browser):
+def test_no_browser_without_any_approval_points_to_the_other_methods(browser):
     configured_workspaces(browser)
-    reregister(
-        FAKE,
-        registry.registration_of(FAKE).model_copy(update={"browser_auth": None}),
-    )
-    result = browser.cli.invoke(["auth", "--no-browser"], input="")
+    registered = registry.registration_of(FAKE)
+    typed = tuple(m for m in registered.sign_in if m.name != APP_METHOD)
+    reregister(FAKE, registered.model_copy(update={"sign_in": typed}))
+    result = browser.cli.invoke(["auth", "login", "--no-browser"], input="")
     assert result.exit_code == 2
-    assert "has no browser sign-in; use auth --manual" in result.output
+    assert "Unknown option" in result.output
+    help_ = browser.cli.invoke(["auth", "login", "--help"]).stdout
+    assert "--no-browser" not in help_
 
 
 def test_a_missing_browser_suggests_no_browser_only_when_supported(browser):
     seed_browser_sign_in(browser)
     browser.with_hook(pasted=False)
     browser.sign_in.error = BrowserUnavailableError("Could not open a browser here.")
-    result = browser.cli.invoke(["auth"], input="\n\n")
+    result = browser.cli.invoke(["auth", "login"], input="\n\n")
     assert result.exit_code == 2
-    assert "auth --manual" in result.output
+    assert f"sign in with --method {TOKEN_METHOD}" in unwrapped(result.output)
     assert "--no-browser" not in result.output

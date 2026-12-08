@@ -18,7 +18,6 @@ from scorch.cli.config import (
 from scorch.cli.credentials import (
     RecordedAccount,
     SignIn,
-    SignInMethod,
     credentials_path,
     load_sign_in,
     save_sign_in,
@@ -48,7 +47,9 @@ def write_credentials(
     provider: str,
     workspace: str,
     store: CredentialStore = "file",
-    method: SignInMethod = "manual",
+    # The name of the provider's sign-in method, the fake's typed token
+    # unless a test says otherwise.
+    method: str = "token",
     account: RecordedAccount | None = None,
     expires_at: datetime | None = None,
 ) -> None:

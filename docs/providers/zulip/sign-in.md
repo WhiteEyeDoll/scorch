@@ -15,7 +15,7 @@ A bot's API key is refused (`bot_unsupported`): a bot can neither find nor chang
 ## Sign in
 
 ```sh
-scorch --provider zulip --workspace work auth
+scorch --provider zulip --workspace work auth login
 ```
 
 Scorch asks for:
@@ -29,8 +29,8 @@ Scorch asks for:
 
 Scorch asks the server who the key belongs to, shows the account and organisation, and saves the credentials in your operating system's keychain when one is available, otherwise in `~/.config/scorch/credentials.yaml`, privately. The certificate path is not a secret and is stored with them. `work` is a name you choose; [configuration](../../configuration.md#the-configuration-directory) describes the files.
 
-`scorch --workspace work auth --check` verifies the saved key without changing anything.
+`scorch --workspace work auth check` verifies the saved key without changing anything.
 
 ## Keeping the key safe
 
-The API key acts as you: anyone who has it can read and change everything you can. Scorch never prints it, never puts it in logs or reports, and never reads it from the environment. To revoke it, generate a new key in the same Zulip settings; the old one stops working at once, and `scorch auth` asks for the new one.
+The API key acts as you: anyone who has it can read and change everything you can. Scorch never prints it, never puts it in logs or reports, and never reads it from the environment. To revoke it, generate a new key in the same Zulip settings; the old one stops working at once, and `scorch auth login` asks for the new one.

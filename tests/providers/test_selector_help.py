@@ -73,8 +73,7 @@ def test_provider_owned_descriptions_and_examples_are_not_interpreted():
     assert metadata is not None
     assert metadata is _HELP
     assert metadata.examples == _HELP.examples
-    assert registry.registration_of("example").credential_fields == ()
-    assert registry.registration_of("example").browser_auth is None
+    assert registry.registration_of("example").sign_in == ()
 
 
 @pytest.mark.parametrize(

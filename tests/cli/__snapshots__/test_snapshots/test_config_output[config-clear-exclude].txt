@@ -11,7 +11,7 @@ exit code: 0
 │  Directory      ~/nested                                                     │
 │  Unprotected    No longer excluded: protected                                │
 │                                                                              │
-│  Next           Sign in with 'scorch auth'                                   │
+│  Next           Sign in with 'scorch auth login'                             │
 │                                                                              │
 ╰─ Saved locally · nothing in the chat service changed ────────────────────────╯
 --- stderr ---

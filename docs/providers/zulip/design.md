@@ -14,7 +14,7 @@ Unsupported at first: selecting topics inside a channel, scheduled messages and 
 
 ## Sign-in and credentials
 
-Credentials are entered by hand, as `auth --manual` does for Slack:
+Zulip's one sign-in method, `api-key`, asks for the credentials at prompts:
 
 | Field | Secret | Holds |
 | --- | --- | --- |

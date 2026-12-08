@@ -9,7 +9,12 @@ from scorch.errors import ChatError, RefusedInputError
 from scorch.models import Record
 from scorch.providers.base import ChatProvider
 from scorch.providers.registration import Registration
-from scorch.providers.sign_in import BrowserAuth, CredentialField
+from scorch.providers.sign_in import (
+    BrowserApproval,
+    CredentialField,
+    EnteredValues,
+    SignInMethod,
+)
 from scorch.providers.slack import oauth
 from scorch.providers.slack.errors import adapter_error, transport_failure
 from scorch.providers.slack.provider import SlackProvider
@@ -88,39 +93,53 @@ def _browser_token(token: str) -> bool:
     return token.startswith("xoxc-")
 
 
-def needs_cookie(credentials: Mapping[str, str]) -> bool:
-    """Whether the entered token is a browser-session token, so a cookie is asked."""
-    return _browser_token(credentials.get("token", "").strip())
-
-
 # What the registry adds for Slack.
 REGISTRATION = Registration(
     name="slack",
     factory=create,
     selector_help=SELECTOR_HELP,
-    credential_fields=(
-        CredentialField(
-            key="token",
-            label="Slack token (xoxp-… app token or xoxc-… browser token)",
-        ),
-        CredentialField(
-            key="cookie",
-            label="Browser session cookie: the value of the d cookie (xoxd-…)",
-            prompt_when=needs_cookie,
-        ),
-    ),
-    browser_auth=BrowserAuth(
-        fields=(
-            CredentialField(key="client_id", label="Slack app client ID", secret=False),
-            CredentialField(
-                key="redirect_uri",
-                label="Registered localhost redirect URI",
-                required=False,
-                secret=False,
+    sign_in=(
+        SignInMethod(
+            name="app",
+            summary=(
+                "Approve Scorch's Slack app in a browser; the sign-in renews "
+                "itself, and Slack supports it."
+            ),
+            flow=BrowserApproval(
+                fields=(
+                    CredentialField(
+                        key="client_id", label="Slack app client ID", secret=False
+                    ),
+                    CredentialField(
+                        key="redirect_uri",
+                        label="Registered localhost redirect URI",
+                        required=False,
+                        secret=False,
+                    ),
+                ),
+                authorize=oauth.authorize,
+                start_pasted=oauth.PastedAuthorization,
+                refresh=oauth.refresh,
             ),
         ),
-        authorize=oauth.authorize,
-        start_pasted=oauth.PastedAuthorization,
-        refresh=oauth.refresh,
+        SignInMethod(
+            name="browser-session",
+            summary=(
+                "Paste the token (xoxc-) and d cookie a Slack web browser session "
+                "uses; it needs no app, but Slack does not support this use."
+            ),
+            flow=EnteredValues(
+                fields=(
+                    CredentialField(
+                        key="token", label="Browser session token (xoxc-…)"
+                    ),
+                    CredentialField(
+                        key="cookie",
+                        label="Browser session cookie: the value of the d cookie "
+                        "(xoxd-…)",
+                    ),
+                )
+            ),
+        ),
     ),
 )

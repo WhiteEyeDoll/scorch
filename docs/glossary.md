@@ -57,7 +57,8 @@ Code, CLI output, and documents use these terms with these meanings.
 | Term                 | Meaning                                                                                                                                   |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Credentials          | What a provider needs to act as the user, such as Slack's tokens, cookie, and app settings. User-facing text says "credentials", not "secrets". |
-| Sign-in              | The saved record in `credentials.yaml` (`SignIn`): how it was made, the recorded account, the expiry, and the credentials or their keychain entry. |
-| Grant                | What a provider's browser sign-in or renewal returns (`Grant`): its credentials, the token's expiry, and the account the service named. |
+| Sign-in              | The saved record in `credentials.yaml` (`SignIn`): the sign-in method that made it, the recorded account, the expiry, and the credentials or their keychain entry. |
+| Sign-in method       | One way to sign in to a provider (`SignInMethod`), such as Slack's `app` or Zulip's `api-key`: a name, a summary, and a flow of a kind the CLI runs, typed values (`EnteredValues`) or an approval in the browser (`BrowserApproval`), which renews. `auth login --method NAME` uses one, and `auth login` the provider's first. |
+| Grant                | What a provider's approval in the browser, or its renewal, returns (`Grant`): its credentials, the token's expiry, and the account the service named. |
 | Recorded account     | The user and workspace IDs `auth` verified; every command compares the live account with it (`identity_mismatch`).                       |
 | Error code           | The short `snake_case` code a failure reports; the CLI's codes and their exit statuses are in `cli/codes.py`, the provider's own in `provider_code`. Codes that mean the same for every provider are `CommonCode` in `errors.py`. |

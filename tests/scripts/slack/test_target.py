@@ -50,7 +50,7 @@ def _sign_in(path: Path, alias: str, token: str, *, renewing: bool = False) -> N
         else {"token": token},
         provider="slack",
         workspace=alias,
-        method="browser" if renewing else "manual",
+        method="app" if renewing else "browser-session",
         account=RecordedAccount(user_id="U123", workspace_id="T123"),
         expires_at=datetime.now(UTC) + timedelta(seconds=700) if renewing else None,
     )

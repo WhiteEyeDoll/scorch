@@ -134,7 +134,12 @@ CASES: dict[ErrorCode, Case] = {
         )
     ),
     "confirmation_required": Case(args=("messages", "delete")),
-    "interactive_auth_required": Case(args=("auth",)),
+    "interactive_auth_required": Case(
+        args=(
+            "auth",
+            "login",
+        )
+    ),
     "invalid_configuration": Case(
         args=("messages", "delete", "--preview"),
         setup=_resolution_fails(
@@ -244,7 +249,7 @@ COMMANDS = [
     ("files", "delete", "--preview"),
     ("reactions", "remove", "--preview", "--after", "2020-01-01"),
     ("pin", "--no-confirm"),
-    ("auth", "--check"),
+    ("auth", "check"),
 ]
 
 
@@ -306,19 +311,19 @@ RESOLUTION_FAILURES = [
         AuthenticationError("account_inactive"),
         "authentication_failed",
         "account_inactive",
-        "Run 'scorch auth' to sign in again.",
+        "Run 'scorch auth login' to sign in again.",
     ),
     (
         ProviderError("oauth_callback_unavailable", meaning="callback_unavailable"),
         "invalid_configuration",
         "oauth_callback_unavailable",
-        "then run 'scorch auth' again.",
+        "then run 'scorch auth login' again.",
     ),
     (
         ProviderError("oauth_callback_timeout", meaning="callback_not_received"),
         "authentication_failed",
         "oauth_callback_timeout",
-        "run 'scorch auth --no-browser' and paste the address instead.",
+        "run 'scorch auth login --no-browser' and paste the address instead.",
     ),
 ]
 

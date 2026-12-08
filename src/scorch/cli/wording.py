@@ -5,9 +5,9 @@ advice names the command the same way wherever it appears. A clause starts
 in lowercase to follow a semicolon; ``sentence`` makes one stand alone.
 """
 
-SIGN_IN_AGAIN = "run 'scorch auth' to sign in again"
+SIGN_IN_AGAIN = "run 'scorch auth login' to sign in again"
 # Switching a workspace's recorded account is a deliberate step of its own.
-RESET_ACCOUNT = "run 'scorch auth --reset'"
+RESET_ACCOUNT = "run 'scorch auth reset'"
 
 
 def sentence(clause: str) -> str:

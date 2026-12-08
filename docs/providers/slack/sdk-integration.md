@@ -75,7 +75,7 @@ In the evaluated SDK version, `oauth_v2_access` and `AsyncTokenRotator` require 
 
 1. takes the base authorization URL and user scopes from `AuthorizeUrlGenerator`;
 2. re-encodes the query when adding the redirect URI and the PKCE fields;
-3. generates fresh state and verifier values and runs a bounded loopback callback listener, or, with `auth --no-browser`, reads the redirect address the user pastes instead;
+3. generates fresh state and verifier values and runs a bounded loopback callback listener, or, with `auth login --no-browser`, reads the redirect address the user pastes instead;
 4. exchanges codes and refresh tokens with one explicit `api_call("oauth.v2.access", http_verb="POST", data=form)` on a client opened with `open_client(retries=False)` and no token or cookie;
 5. validates the returned user, workspace, and token metadata before handing the credentials to the CLI, which verifies and saves them.
 

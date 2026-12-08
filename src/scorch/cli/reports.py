@@ -257,7 +257,7 @@ class CredentialsEntry(Record):
 
 
 class SetupReport(Record):
-    """The outcome of ``config``, ``auth``, or ``auth --check``."""
+    """The outcome of ``config``, ``auth``, or ``auth check``."""
 
     version: DocumentVersion = 1
     provider: ProviderName

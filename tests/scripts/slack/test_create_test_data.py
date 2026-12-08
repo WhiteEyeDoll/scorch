@@ -35,6 +35,7 @@ def _sign_in(
         {"token": TOKEN},
         provider="slack",
         workspace="lab",
+        method="browser-session",
         store=store,
         account=RecordedAccount(user_id=user, workspace_id="T123"),
     )

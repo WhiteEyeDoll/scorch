@@ -1,20 +1,30 @@
-"""Sign in and save verified credentials, or check the saved ones."""
+"""Sign in and save verified credentials, or check the saved ones.
+
+``auth`` is a group: ``check`` verifies the saved sign-in, and every other
+subcommand is one of the selected provider's sign-in methods, such as
+Slack's ``app``. Without a subcommand it signs in with the provider's first
+method. The CLI runs each method's flow by its kind: values typed at
+prompts, or an approval in the browser, here or on another device.
+"""
 
 import asyncio
 from collections.abc import Callable, Mapping, MutableMapping
 from pathlib import Path
-from typing import Annotated, Literal
+from types import MappingProxyType
+from typing import Annotated
 
 import typer
 from pydantic import Field
 from rich.text import Text
 
 from scorch.cli import console as consoles
+from scorch.cli._click import Command, Context, HelpFormatter
 from scorch.cli.authentication import (
     NOT_SIGNED_IN,
     check_identity,
     checked_grant,
     live_identity,
+    saved_method,
 )
 from scorch.cli.codes import CliError
 from scorch.cli.commands.setup import (
@@ -36,7 +46,6 @@ from scorch.cli.console import escape_controls, read_answer
 from scorch.cli.credentials import (
     RecordedAccount,
     SignIn,
-    SignInMethod,
     check_store,
     load_sign_in,
     recorded_account,
@@ -44,7 +53,7 @@ from scorch.cli.credentials import (
     store_of,
 )
 from scorch.cli.failures import Activity, guarded, provider_code, report_error
-from scorch.cli.invocation import CliOptions
+from scorch.cli.invocation import CliOptions, ScorchCommand, ScorchGroup
 from scorch.cli.reports import SetupOutcome, SetupStatus
 from scorch.cli.theme import palette
 from scorch.cli.wording import RESET_ACCOUNT, SIGN_IN_AGAIN
@@ -54,14 +63,17 @@ from scorch.errors import (
 )
 from scorch.models import Record
 from scorch.providers.models import Identity
-from scorch.providers.registry import registration_of
-from scorch.providers.sign_in import BrowserAuth, CredentialField, Grant, PastedSignIn
+from scorch.providers.registration import Registration
+from scorch.providers.registry import provider_names, registration_of
+from scorch.providers.sign_in import (
+    BrowserApproval,
+    CredentialField,
+    EnteredValues,
+    Grant,
+    PastedSignIn,
+    SignInMethod,
+)
 from scorch.values import DisplayText
-
-# How auth signs in: the browser flow, the browser flow with the final address
-# pasted (--no-browser), or pasted credentials (--manual). The saved
-# ``SignInMethod`` records only whether the sign-in renews: browser or manual.
-type SignInFlow = Literal["browser", "pasted", "manual"]
 
 
 class Verified(Record):
@@ -87,15 +99,10 @@ class _SignedIn(Record):
     identity: Identity
 
 
-_NO_BROWSER_SIGN_IN = "This provider has no browser sign-in; use auth --manual."
-_NO_PASTED_SIGN_IN = (
-    "This provider cannot finish a browser sign-in on another device; sign in on "
-    "a machine with a browser, or use auth --manual."
-)
 _NOT_RENEWED = (
-    "The saved access token was refused, possibly because it expired, and --check "
-    "does not renew it. The next command renews it automatically; if that fails, "
-    f"{SIGN_IN_AGAIN}."
+    "The saved access token was refused, possibly because it expired, and "
+    "'auth check' does not renew it. The next command renews it automatically; "
+    f"if that fails, {SIGN_IN_AGAIN}."
 )
 
 
@@ -157,18 +164,18 @@ def _paste(
 
 
 def _browser_grant(
-    browser_auth: BrowserAuth,
+    approval: BrowserApproval,
     settings: Mapping[str, str],
     timeout: float,
     *,
     pasted: bool,
 ) -> Grant:
-    """Run the provider's browser sign-in; refuse anything but a grant."""
-    if pasted and browser_auth.start_pasted is not None:
-        attempt = _paste(browser_auth.start_pasted, settings)
+    """Run the provider's approval in the browser; refuse anything but a grant."""
+    if pasted and approval.start_pasted is not None:
+        attempt = _paste(approval.start_pasted, settings)
         grant = asyncio.run(attempt.finish(timeout))
     else:
-        grant = asyncio.run(browser_auth.authorize(settings, timeout))
+        grant = asyncio.run(approval.authorize(settings, timeout))
     return checked_grant(grant, "Browser authentication returned invalid credentials.")
 
 
@@ -176,7 +183,7 @@ def _verified_sign_in(
     selection: WorkspaceSelection,
     grant: Grant,
     *,
-    method: SignInMethod,
+    method: str,
     timeout: float,
 ) -> _SignedIn:
     """The sign-in a grant makes, once the provider verified its account.
@@ -213,16 +220,16 @@ def _check_saved(invocation: CliOptions) -> Verified:
     sign_in = load_sign_in(invocation.config_dir, selection)
     if sign_in is None:
         raise ConfigError(NOT_SIGNED_IN)
-    _require_fields(
-        registration_of(selection.provider).credential_fields, sign_in.credentials
-    )
+    method = saved_method(selection, sign_in)
+    if method is not None and isinstance(method.flow, EnteredValues):
+        _require_fields(method.flow.fields, sign_in.credentials)
     timeout = invocation.request_timeout(selection)
     try:
         identity = asyncio.run(
             live_identity(selection.provider, sign_in.credentials, timeout)
         )
     except AuthenticationError as error:
-        if sign_in.method != "browser":
+        if method is None or not method.renews:
             raise
         # --check renews nothing by design; every other command renews a
         # browser sign-in's token first, so this is not yet a failed sign-in,
@@ -236,64 +243,107 @@ def _check_saved(invocation: CliOptions) -> Verified:
     return Verified(selection=selection, identity=identity)
 
 
-def _app_settings(
-    saved: SignIn | None, browser_auth: BrowserAuth | None
-) -> dict[str, str]:
-    """The saved values that are the browser sign-in's app settings: never a
-    session's secrets."""
-    if saved is None or browser_auth is None:
+def _app_settings(saved: SignIn | None, approval: BrowserApproval) -> dict[str, str]:
+    """The saved values that are an approval's app settings, such as a client
+    ID: never a session's secrets."""
+    if saved is None:
         return {}
     kept = saved.credentials
     return {
-        field.key: kept[field.key] for field in browser_auth.fields if field.key in kept
+        field.key: kept[field.key] for field in approval.fields if field.key in kept
     }
 
 
-def _browser_auth_for(
-    selection: WorkspaceSelection, flow: SignInFlow
-) -> BrowserAuth | None:
-    """The browser sign-in the flow uses; None for a manual sign-in."""
-    browser_auth = registration_of(selection.provider).browser_auth
-    if flow == "pasted" and browser_auth is None:
-        raise ConfigError(_NO_BROWSER_SIGN_IN)
-    if (
-        flow == "pasted"
-        and browser_auth is not None
-        and browser_auth.start_pasted is None
-    ):
-        raise ConfigError(_NO_PASTED_SIGN_IN)
-    return None if flow == "manual" else browser_auth
+def _starting_values(
+    saved: SignIn | None, method: SignInMethod, *, reset: bool
+) -> dict[str, str]:
+    """The saved values a sign-in starts from, before any prompt.
+
+    Signing in again with the same method keeps its values, so Enter keeps
+    each one; an approval keeps only its app settings, also with --reset,
+    never a session's secrets. Another method, or --reset, starts typed
+    values from nothing: a renewing sign-in's secrets expire without their
+    renewal.
+    """
+    flow = method.flow
+    if isinstance(flow, BrowserApproval):
+        return _app_settings(saved, flow)
+    if saved is None or reset:
+        return {}
+    if saved.method == method.name:
+        return dict(saved.credentials)
+    return {}
+
+
+def _chosen_method(registered: Registration, name: str | None) -> SignInMethod:
+    """The method ``name`` names, else the provider's first."""
+    if not registered.sign_in:
+        raise ConfigError(
+            "This provider has no interactive sign-in. Write its credentials into "
+            "credentials.yaml, then use auth check."
+        )
+    if name is None:
+        return registered.sign_in[0]
+    method = registered.method(name)
+    if method is None:
+        raise CliError(
+            "The workspace's provider has no sign-in method by that name; its "
+            f"methods are {_method_names(registered)}.",
+            code="invalid_options",
+        )
+    return method
+
+
+def _method_names(registered: Registration) -> str:
+    return ", ".join(method.name for method in registered.sign_in)
 
 
 def _grant(
-    browser_auth: BrowserAuth | None,
+    registered: Registration,
+    method: SignInMethod,
     values: Mapping[str, str],
     *,
-    flow: SignInFlow,
+    pasted: bool,
     timeout: float,
 ) -> Grant:
-    """Sign in through the browser, or take the entered values as they are."""
-    if browser_auth is None:
+    """Approve in the browser, or take the typed values as they are."""
+    flow = method.flow
+    if isinstance(flow, EnteredValues):
         return Grant(credentials=values)
     try:
-        return _browser_grant(browser_auth, values, timeout, pasted=flow == "pasted")
+        return _browser_grant(flow, values, timeout, pasted=pasted)
     except BrowserUnavailableError as error:
-        hint = (
-            "Run auth --no-browser to approve on another device, or auth --manual "
-            "to paste credentials."
-            if browser_auth.start_pasted is not None
-            else "Run auth --manual to paste credentials."
+        raise ConfigError(f"{error} {_without_browser(registered, method)}") from None
+
+
+def _without_browser(registered: Registration, method: SignInMethod) -> str:
+    """What to do when no browser opens: approve elsewhere, or another method."""
+    others = [other.name for other in registered.sign_in if other is not method]
+    hints = []
+    if _approves_elsewhere(method):
+        hints.append(
+            f"run 'scorch auth login --method {method.name} --no-browser' to "
+            "approve on another device"
         )
-        raise ConfigError(f"{error} {hint}") from None
+    if others:
+        hints.append(f"sign in with --method {' or '.join(others)}")
+    return f"Instead, {' or '.join(hints)}." if hints else ""
 
 
-def _sign_in_and_save(
-    invocation: CliOptions, *, flow: SignInFlow, reset: bool
-) -> Verified:
-    """Ask for credentials or sign in through the browser, verify, and save them."""
+class SignInRequest(Record):
+    """What one sign-in was asked for: a method by name, else the provider's
+    first; whether to approve on another device; and whether to start over."""
+
+    method: str | None = None
+    no_browser: bool = False
+    reset: bool = False
+
+
+def _sign_in_and_save(invocation: CliOptions, request: SignInRequest) -> Verified:
+    """Ask for credentials or approve in the browser, verify, and save them."""
     require_terminal(
-        "Credential entry requires an interactive terminal; use auth --check "
-        "to verify credentials already saved."
+        "Credential entry requires an interactive terminal; use auth check to "
+        "verify credentials already saved."
     )
     # Signing in comes first: auth adds a new workspace to config.yaml once
     # its credentials are verified and saved, and config chooses its
@@ -302,43 +352,44 @@ def _sign_in_and_save(
     selection = choose_workspace(config, invocation, may_prompt=True)
     # Fail before prompting or verifying when the chosen store is unusable.
     check_store(store_of(invocation.config_dir, selection))
-    browser_auth = _browser_auth_for(selection, flow)
     registered = registration_of(selection.provider)
-    fields = (
-        browser_auth.fields
-        if browser_auth is not None
-        else registered.credential_fields
-    )
-    if not fields and browser_auth is None:
-        raise ConfigError(
-            "This provider has no interactive credential schema. Write its "
-            "credentials into credentials.yaml, then use auth --check."
+    method = _chosen_method(registered, request.method)
+    flow = method.flow
+    if request.no_browser and not (
+        isinstance(flow, BrowserApproval) and flow.start_pasted is not None
+    ):
+        raise CliError(
+            f"The {method.name} sign-in has no approval to move to another device. "
+            f"{_without_browser(registered, method)}",
+            code="invalid_options",
         )
     # Secrets in an unavailable store cannot be kept; new ones replace them.
     saved = load_sign_in(invocation.config_dir, selection, missing_ok=True)
     # Read from credentials.yaml itself, so an unreadable entry still has one.
     recorded = recorded_account(invocation.config_dir, selection)
+    if saved is not None and saved.method != method.name and _renews(saved, registered):
+        consoles.error_console.print(
+            Text(
+                "The saved sign-in renews itself through its own method; signing "
+                "in with another one replaces it.",
+                style=palette().warning,
+            )
+        )
     # The values the prompts start from: kept settings, never an old session.
-    if browser_auth is None:
-        values = _manual_values(saved, registered.browser_auth, reset=reset)
-    else:
-        values = _app_settings(saved, browser_auth)
-    _prompt_fields(fields, values)
-    _require_fields(fields, values)
+    values = _starting_values(saved, method, reset=request.reset)
+    _prompt_fields(flow.fields, values)
+    _require_fields(flow.fields, values)
     timeout = invocation.request_timeout(selection)
-    grant = _grant(browser_auth, values, flow=flow, timeout=timeout)
-    signed_in = _verified_sign_in(
-        selection,
-        grant,
-        method="manual" if browser_auth is None else "browser",
-        timeout=timeout,
+    grant = _grant(
+        registered, method, values, pasted=request.no_browser, timeout=timeout
     )
+    signed_in = _verified_sign_in(selection, grant, method=method.name, timeout=timeout)
     # A sign-in for another account than the one recorded, such as the wrong
     # workspace approved in a browser, would silently move the alias and every
     # saved selector with it; switching takes --reset.
     account = signed_in.sign_in.account
     known = (recorded, None if saved is None else saved.account)
-    if not reset and any(
+    if not request.reset and any(
         previous is not None and previous.conflicts_with(account) for previous in known
     ):
         raise CliError(
@@ -346,6 +397,11 @@ def _sign_in_and_save(
         )
     save_sign_in(invocation.config_dir, selection, signed_in.sign_in)
     return Verified(selection=selection, identity=signed_in.identity)
+
+
+def _renews(saved: SignIn, registered: Registration) -> bool:
+    method = registered.method(saved.method)
+    return method is not None and method.renews
 
 
 def _add_to_config(config_dir: Path, selection: WorkspaceSelection) -> None:
@@ -398,31 +454,6 @@ def _switch_refusal(selection: WorkspaceSelection, identity: Identity) -> str:
         "signed in to; no credentials were saved. Sign in to the original "
         f"account, or {RESET_ACCOUNT} to switch this alias."
     )
-
-
-def _manual_values(
-    saved: SignIn | None, browser_auth: BrowserAuth | None, *, reset: bool
-) -> dict[str, str]:
-    """The saved values a manual sign-in starts from, before any prompt.
-
-    A manual sign-in keeps its own saved values, so Enter keeps each one. From
-    a browser sign-in, or with --reset, only the browser's app settings stay,
-    for a later browser sign-in: a renewing sign-in's secrets expire without
-    their renewal, which a manual sign-in does not do.
-    """
-    if saved is None:
-        return {}
-    if saved.method == "manual" and not reset:
-        return dict(saved.credentials)
-    if saved.method == "browser":
-        consoles.error_console.print(
-            Text(
-                "The saved sign-in renews itself only through the app; enter new "
-                "credentials to replace it.",
-                style=palette().warning,
-            )
-        )
-    return _app_settings(saved, browser_auth)
 
 
 def _prompt_fields(
@@ -492,92 +523,32 @@ def _report(
     report_setup(invocation, outcome, activity=activity, with_credentials=True)
 
 
-def _check_flags(
-    invocation: CliOptions, *, check: bool, reset: bool, manual: bool, no_browser: bool
-) -> None:
-    conflicts = (
-        (check and reset, "--check and --reset"),
-        (check and manual, "--check and --manual"),
-        (no_browser and check, "--no-browser and --check"),
-        (no_browser and manual, "--no-browser and --manual"),
-    )
-    for conflicting, flags in conflicts:
-        if conflicting:
-            report_error(
-                invocation.output_format,
-                "invalid_options",
-                f"{flags} cannot be used together.",
-            )
+_NoBrowser = Annotated[
+    bool,
+    typer.Option(
+        "--no-browser",
+        help=(
+            "Approve in a browser on any device, then paste the address it ends "
+            "on; for machines without a browser, and only for a method approved "
+            "in a browser that allows it."
+        ),
+    ),
+]
 
 
-def auth(
-    ctx: typer.Context,
-    *,
-    check: Annotated[
-        bool,
-        typer.Option(
-            "--check",
-            help="Only check that the saved credentials work; change nothing.",
-        ),
-    ] = False,
-    reset: Annotated[
-        bool,
-        typer.Option(
-            "--reset",
-            help=(
-                "Start over: ignore the saved credentials, and let this alias "
-                "switch to another account."
-            ),
-        ),
-    ] = False,
-    manual: Annotated[
-        bool,
-        typer.Option(
-            "--manual",
-            help="Paste credentials instead of signing in through the browser.",
-        ),
-    ] = False,
-    no_browser: Annotated[
-        bool,
-        typer.Option(
-            "--no-browser",
-            help=(
-                "Approve the app in a browser on any device, then paste the address "
-                "it ends on; for machines without a browser."
-            ),
-        ),
-    ] = False,
-) -> None:
-    """Sign in through the browser or paste credentials, or check the saved ones."""
+def _sign_in(ctx: typer.Context, request: SignInRequest) -> None:
+    """Sign in as ``request`` asks, then add the workspace and report."""
     invocation: CliOptions = ctx.obj
-    _check_flags(
-        invocation, check=check, reset=reset, manual=manual, no_browser=no_browser
-    )
-    if check:
-        _report(
-            invocation,
-            guarded(invocation, _CHECK, lambda: _check_saved(invocation)),
-            status="verified",
-            activity=_CHECK,
-        )
-        return
     if invocation.output_format == "json":
         report_error(
             invocation.output_format,
             "interactive_auth_required",
-            "JSON authentication requires --check; use --output-format table "
-            "in an interactive terminal to enter credentials or open a browser.",
+            "In JSON mode, auth only checks the saved sign-in: use auth check, or "
+            "--output-format table in an interactive terminal to enter "
+            "credentials or open a browser.",
         )
-    if manual:
-        flow: SignInFlow = "manual"
-    elif no_browser:
-        flow = "pasted"
-    else:
-        flow = "browser"
     verified = guarded(
-        invocation,
-        _SIGN_IN,
-        lambda: _sign_in_and_save(invocation, flow=flow, reset=reset),
+        invocation, _SIGN_IN, lambda: _sign_in_and_save(invocation, request)
     )
     guarded(
         invocation,
@@ -585,3 +556,157 @@ def auth(
         lambda: _add_to_config(invocation.config_dir, verified.selection),
     )
     _report(invocation, verified, status="authenticated", activity=_SIGNED_IN)
+
+
+def _offered(provider: str | None) -> tuple[SignInMethod, ...]:
+    """The sign-in methods help names: the provider's, or without one every
+    installed provider's, each name once."""
+    if provider is not None:
+        return registration_of(provider).sign_in
+    found: dict[str, SignInMethod] = {}
+    for name in provider_names():
+        for method in registration_of(name).sign_in:
+            found.setdefault(method.name, method)
+    return tuple(found.values())
+
+
+def _approves_elsewhere(method: SignInMethod) -> bool:
+    return (
+        isinstance(method.flow, BrowserApproval)
+        and method.flow.start_pasted is not None
+    )
+
+
+# What login and reset do: reset starts over and may switch the account.
+_SIGN_IN_COMMANDS = MappingProxyType(
+    {
+        "login": "Sign in with one of the provider's sign-in methods.",
+        "reset": (
+            "Sign in again from nothing: ignore the saved credentials, and let "
+            "this alias switch to another account."
+        ),
+    }
+)
+
+
+def _sign_in_command(name: str, provider: str | None) -> Command:
+    """``auth login`` or ``auth reset`` for ``provider``, or for every
+    installed provider when none is selected: ``--method`` names the methods
+    it offers, and ``--no-browser`` is there only when one of them can be
+    approved on another device."""
+    methods = _offered(provider)
+    default = (
+        f"the default is {methods[0].name}"
+        if provider is not None and methods
+        else "the default is the provider's first"
+    )
+    method_option = typer.Option(
+        "--method",
+        metavar="|".join(method.name for method in methods) or "METHOD",
+        help=f"The sign-in method; {default}.",
+        show_default=False,
+    )
+    reset = name == "reset"
+    app = typer.Typer(add_completion=False)
+    register = app.command(
+        name,
+        help=_SIGN_IN_COMMANDS[name],
+        epilog=_methods_text(provider),
+        cls=ScorchCommand,
+    )
+    if any(_approves_elsewhere(method) for method in methods):
+
+        def approve(
+            ctx: typer.Context,
+            *,
+            method: Annotated[str | None, method_option] = None,
+            no_browser: _NoBrowser = False,
+        ) -> None:
+            request = SignInRequest(method=method, no_browser=no_browser, reset=reset)
+            _sign_in(ctx, request)
+
+        register(approve)
+    else:
+
+        def enter(
+            ctx: typer.Context, *, method: Annotated[str | None, method_option] = None
+        ) -> None:
+            _sign_in(ctx, SignInRequest(method=method, reset=reset))
+
+        register(enter)
+    return typer.main.get_command(app)
+
+
+def _provider_of(ctx: Context) -> str | None:
+    invocation = ctx.find_object(CliOptions)
+    return None if invocation is None else invocation.provider
+
+
+def _methods_text(provider: str | None) -> str:
+    """What ``auth``'s help ends with: the sign-in methods, by provider."""
+    if provider is not None:
+        registered = registration_of(provider)
+        if not registered.sign_in:
+            return "This provider has no interactive sign-in."
+        # One paragraph each: help keeps paragraphs apart.
+        return "\n\n".join(
+            [
+                "Sign-in methods, the first the default:",
+                *(f"{method.name}: {method.summary}" for method in registered.sign_in),
+            ]
+        )
+    listed = "; ".join(
+        f"{name}: {_method_names(registration_of(name))}"
+        for name in provider_names()
+        if registration_of(name).sign_in
+    )
+    return (
+        f"Sign-in methods, the first each provider's default: {listed}. Put "
+        "--provider NAME before auth for a provider's methods and options."
+    )
+
+
+class _AuthGroup(ScorchGroup):
+    """``auth``: ``login``, ``reset``, and ``check``. The first two are built
+    for the provider --provider selects, so their options are that
+    provider's; without one, they offer every installed provider's. Help never
+    reads the configuration."""
+
+    def get_command(self, ctx: Context, cmd_name: str) -> Command | None:
+        if cmd_name in _SIGN_IN_COMMANDS:
+            return _sign_in_command(cmd_name, _provider_of(ctx))
+        return super().get_command(ctx, cmd_name)
+
+    def list_commands(self, ctx: Context) -> list[str]:
+        return [*_SIGN_IN_COMMANDS, *super().list_commands(ctx)]
+
+    def format_help(self, ctx: Context, formatter: HelpFormatter) -> None:
+        # Read before any help is written, so an unknown provider is refused
+        # first.
+        text = _methods_text(_provider_of(ctx))
+        super().format_help(ctx, formatter)
+        formatter.write_paragraph()
+        formatter.write_text(text)
+
+
+auth_app = typer.Typer(
+    cls=_AuthGroup,
+    no_args_is_help=True,
+    add_completion=False,
+    help=(
+        "Sign in to a workspace with one of its provider's sign-in methods, start "
+        "over, or check the saved sign-in."
+    ),
+)
+
+
+@auth_app.command("check", cls=ScorchCommand)
+def check(ctx: typer.Context) -> None:
+    """Check that the saved credentials work; change nothing."""
+    invocation: CliOptions = ctx.obj
+    _report(
+        invocation,
+        guarded(invocation, _CHECK, lambda: _check_saved(invocation)),
+        status="verified",
+        activity=_CHECK,
+    )

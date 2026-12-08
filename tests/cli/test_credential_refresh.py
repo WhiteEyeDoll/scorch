@@ -38,7 +38,7 @@ from tests.support.cli_services import (
     ServedSignIn,
     serve_sign_in,
 )
-from tests.support.fake import FAKE
+from tests.support.fake import APP_METHOD, FAKE
 from tests.support.keychain import FakeKeychain
 from tests.support.registry import reregister
 from tests.support.setup import saved_files, write_credentials
@@ -54,7 +54,7 @@ def browser_sign_in(
     token: str, refresh: str, *, expires: int, account: RecordedAccount = ACCOUNT
 ) -> SignIn:
     return SignIn(
-        method="browser",
+        method="app",
         account=account,
         expires_at=at(expires),
         credentials={"token": token, "refresh_token": refresh},
@@ -131,8 +131,7 @@ def flow(tmp_path: Path, isolated_registry: None) -> Flow:
     fake_renewal = FakeRenewal(renewal(NEW))
     served = serve_sign_in(
         FAKE,
-        credential_fields=(),
-        browser_auth=fake_renewal.browser_auth(),
+        approval=fake_renewal.approval(),
         identity=Identity(user_id="U1", workspace_id="T1"),
     )
     return Flow(
@@ -252,7 +251,7 @@ async def test_unconfirmed_rotation_is_kept_for_the_retry(flow: Flow, error):
     assert saved(flow) == NEW
 
 
-ANOTHER_LOGIN = SignIn(method="manual", credentials={"token": "another-login"})
+ANOTHER_LOGIN = SignIn(method="token", credentials={"token": "another-login"})
 
 
 @pytest.mark.parametrize("confirmed", [True, False], ids=["confirmed", "unconfirmed"])
@@ -292,7 +291,7 @@ async def test_invalid_hook_result_is_rejected(flow: Flow, result):
 
 
 async def test_manual_sign_ins_never_consult_browser_hooks(flow: Flow):
-    manual = SignIn(method="manual", credentials={"token": "session-a", "cookie": "d"})
+    manual = SignIn(method="token", credentials={"token": "session-a", "cookie": "d"})
     save(flow.config_dir, manual)
     assert await prepare(flow) == manual
     assert not flow.renewal.calls
@@ -301,17 +300,30 @@ async def test_manual_sign_ins_never_consult_browser_hooks(flow: Flow):
 
 async def test_a_workspace_without_a_sign_in_points_at_auth(flow: Flow):
     credentials_path(flow.config_dir).unlink()
-    with pytest.raises(ConfigError, match="run 'scorch auth'"):
+    with pytest.raises(ConfigError, match="run 'scorch auth login'"):
         await prepare(flow)
 
 
-async def test_browser_sign_in_without_refresh_hook_has_actionable_error(flow: Flow):
-    reregister(
-        FAKE,
-        registry.registration_of(FAKE).model_copy(update={"browser_auth": None}),
-    )
+async def test_a_sign_in_by_a_method_the_provider_dropped_asks_to_sign_in_again(
+    flow: Flow,
+):
+    registered = registry.registration_of(FAKE)
+    typed = tuple(m for m in registered.sign_in if m.name != APP_METHOD)
+    reregister(FAKE, registered.model_copy(update={"sign_in": typed}))
     with pytest.raises(ConfigError, match=SIGN_IN_AGAIN):
         await prepare(flow)
+    assert not flow.renewal.calls
+
+
+@pytest.mark.parametrize("method", ["browser", "manual"])
+async def test_a_sign_in_saved_before_methods_had_names_asks_to_sign_in_again(
+    flow: Flow, method: str
+):
+    save(flow.config_dir, OLD.model_copy(update={"method": method}))
+    with pytest.raises(ConfigError, match=SIGN_IN_AGAIN):
+        await prepare(flow)
+    assert not flow.renewal.calls
+    assert not flow.served.calls
 
 
 async def test_rotated_keychain_credentials_get_a_new_entry(
@@ -383,6 +395,6 @@ async def test_a_renewal_that_cannot_be_saved_says_to_sign_in_again(
     with pytest.raises(ConfigError) as caught:
         await prepare(flow)
     message = str(caught.value)
-    assert "run 'scorch auth'" in message
+    assert "run 'scorch auth login'" in message
     assert "nothing was changed" not in message
     assert "new-private" not in message

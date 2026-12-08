@@ -141,7 +141,7 @@ PERSONAL = WorkspaceSelection(
     provider=FAKE, workspace="personal", settings=WorkspaceConfig()
 )
 RECORD = SignIn(
-    method="browser",
+    method="app",
     account=RecordedAccount(user_id="U1", workspace_id="T1"),
     expires_at=datetime(2030, 1, 1, tzinfo=UTC),
     credentials={
@@ -165,7 +165,7 @@ def loaded(directory: Path, selection: WorkspaceSelection) -> SignIn:
 
 
 def manual(token: str) -> SignIn:
-    return SignIn(method="manual", credentials={"token": token})
+    return SignIn(method="token", credentials={"token": token})
 
 
 def raw(directory: Path) -> dict:
@@ -381,11 +381,11 @@ def test_an_unavailable_keychain_is_an_error_not_a_fallback(tmp_path, fake_keych
     [
         "not json",
         "[1]",
-        json.dumps({"method": "manual"}),
-        json.dumps({"method": "manual", "credentials": {}}),
-        json.dumps({"method": "manual", "credentials": {"token": 1}}),
-        json.dumps({"method": "manual", "credentials": ["token"]}),
-        json.dumps({"method": "other", "credentials": {"token": "x"}}),
+        json.dumps({"method": "token"}),
+        json.dumps({"method": "token", "credentials": {}}),
+        json.dumps({"method": "token", "credentials": {"token": 1}}),
+        json.dumps({"method": "token", "credentials": ["token"]}),
+        json.dumps({"method": "Not A Method", "credentials": {"token": "x"}}),
         json.dumps({"unknown": "private-elsewhere", **RECORD.model_dump(mode="json")}),
     ],
 )
@@ -441,11 +441,11 @@ def test_missing_entries_and_backend_errors_are_sanitized(tmp_path, fake_keychai
         "- not a mapping\n",
         "version: 2\nworkspaces: {}\n",
         (
-            "workspaces: {fake: {work: {store: file, sign_in: {method: manual, "
+            "workspaces: {fake: {work: {store: file, sign_in: {method: token, "
             "credentials: {token: [PLANTED]}}}}}\n"
         ),
         (
-            "workspaces: {fake: {work: {store: file, sign_in: {method: manual, "
+            "workspaces: {fake: {work: {store: file, sign_in: {method: token, "
             "credentials: {token: PLANTED}, account: {user_id: ''}}}}}\n"
         ),
         "workspaces: {fake: {work: {store: cloud}}}\n",
@@ -454,17 +454,17 @@ def test_missing_entries_and_backend_errors_are_sanitized(tmp_path, fake_keychai
         "version: true\nworkspaces: {}\n",
         # Contradictory records: one place must hold the credentials.
         (
-            "workspaces: {fake: {work: {store: file, sign_in: {method: manual, "
+            "workspaces: {fake: {work: {store: file, sign_in: {method: token, "
             "credentials: {token: PLANTED}}, "
             "locator: credential/0123456789abcdef0123456789abcdef}}}\n"
         ),
         (
-            "workspaces: {fake: {work: {store: keychain, sign_in: {method: manual, "
+            "workspaces: {fake: {work: {store: keychain, sign_in: {method: token, "
             "credentials: {token: PLANTED}}, "
             "locator: credential/0123456789abcdef0123456789abcdef}}}\n"
         ),
         (
-            "workspaces: {fake: {work: {store: auto, sign_in: {method: manual, "
+            "workspaces: {fake: {work: {store: auto, sign_in: {method: token, "
             "credentials: {token: PLANTED}}}}}\n"
         ),
     ],

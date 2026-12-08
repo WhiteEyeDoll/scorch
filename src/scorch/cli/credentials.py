@@ -50,7 +50,7 @@ from scorch.cli.config import (
 from scorch.cli.wording import SIGN_IN_AGAIN
 from scorch.models import Record
 from scorch.providers.models import Credentials, Identity, OpaqueId, UtcTimestamp
-from scorch.providers.sign_in import Grant
+from scorch.providers.sign_in import Grant, MethodName
 
 KEYCHAIN_SERVICE = "scorch"
 CREDENTIALS_FILENAME = "credentials.yaml"
@@ -141,20 +141,16 @@ class RecordedAccount(Record):
         )
 
 
-# "browser": a provider's browser sign-in, renewed through its ``refresh``
-# before every command. "manual": credentials entered by hand, never renewed.
-type SignInMethod = Literal["browser", "manual"]
-
-
 class SignIn(Record):
     """One workspace's saved sign-in.
 
-    ``credentials`` are the provider's own, the only part a provider sees.
-    ``account`` is what ``get_identity`` confirmed at sign-in; every command
-    checks the live account against it.
+    ``method`` names the provider's sign-in method that made it, which says
+    whether it renews. ``credentials`` are the provider's own, the only part a
+    provider sees. ``account`` is what ``get_identity`` confirmed at sign-in;
+    every command checks the live account against it.
     """
 
-    method: SignInMethod
+    method: MethodName
     account: RecordedAccount = RecordedAccount()
     expires_at: UtcTimestamp | None = None
     credentials: Credentials = Field(repr=False)
@@ -275,7 +271,7 @@ def _read_file(config_dir: Path) -> _CredentialsFile:
         credentials_path(config_dir),
         label=_LABEL,
         mode_bits=OPEN_TO_OTHERS,
-        owner_fix="Sign in again with 'scorch auth' in your own directory.",
+        owner_fix="Sign in again with 'scorch auth login' in your own directory.",
         exposed_fix=f"If others could read it, {SIGN_IN_AGAIN}.",
     )
     parsed = load_yaml_model(
@@ -418,7 +414,7 @@ def _from_record(record: _CredentialsRecord | None) -> SignIn | None:
         raise ConfigError(
             "This workspace's credentials are in the OS keychain, which is "
             "unavailable here. Run 'scorch config set credential-store file', "
-            "then 'scorch auth' to sign in again on this machine."
+            "then 'scorch auth login' to sign in again on this machine."
         )
     return _read_entry(backend, locator)
 
@@ -510,7 +506,7 @@ def _save(
         # entry, and a crash could restore the old file: keep both entries.
         raise ConfigError(
             "The credentials were saved, but the save could not be confirmed as "
-            "durable; both keychain entries were kept. Run 'scorch auth --check'."
+            "durable; both keychain entries were kept. Run 'scorch auth check'."
         ) from None
     _discard(previous, record.locator)
 

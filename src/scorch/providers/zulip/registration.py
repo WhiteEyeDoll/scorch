@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from scorch.errors import RefusedInputError
 from scorch.providers.base import ChatProvider
 from scorch.providers.registration import Registration
-from scorch.providers.sign_in import CredentialField
+from scorch.providers.sign_in import CredentialField, EnteredValues, SignInMethod
 from scorch.providers.zulip.provider import ZulipProvider
 from scorch.providers.zulip.selector_help import SELECTOR_HELP
 from scorch.providers.zulip.session import ZulipCredentials, open_client
@@ -83,29 +83,41 @@ def create(
     return _open(validate_credentials(credentials), timeout)
 
 
+# What the API-key sign-in asks for.
+_API_KEY_FIELDS = (
+    CredentialField(
+        key="site",
+        label="Zulip organization address, such as https://chat.example.com",
+        secret=False,
+    ),
+    CredentialField(key="email", label="Your Zulip login email", secret=False),
+    CredentialField(
+        key="api_key",
+        label="Your Zulip API key (Personal settings, Account & privacy)",
+    ),
+    CredentialField(
+        key="ca_file",
+        label=(
+            "CA certificate file for a self-hosted server, as a full path "
+            "(Enter for none)"
+        ),
+        required=False,
+        secret=False,
+    ),
+)
+
 REGISTRATION = Registration(
     name="zulip",
     factory=create,
     selector_help=SELECTOR_HELP,
-    credential_fields=(
-        CredentialField(
-            key="site",
-            label="Zulip organization address, such as https://chat.example.com",
-            secret=False,
-        ),
-        CredentialField(key="email", label="Your Zulip login email", secret=False),
-        CredentialField(
-            key="api_key",
-            label="Your Zulip API key (Personal settings, Account & privacy)",
-        ),
-        CredentialField(
-            key="ca_file",
-            label=(
-                "CA certificate file for a self-hosted server, as a full path "
-                "(Enter for none)"
+    sign_in=(
+        SignInMethod(
+            name="api-key",
+            summary=(
+                "Paste your account's API key, from Personal settings, Account & "
+                "privacy; it is not renewed."
             ),
-            required=False,
-            secret=False,
+            flow=EnteredValues(fields=_API_KEY_FIELDS),
         ),
     ),
 )

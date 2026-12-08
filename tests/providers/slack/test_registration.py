@@ -9,6 +9,7 @@ import pytest
 
 from scorch.errors import ChatError, ProviderError, RefusedInputError
 from scorch.providers import registry
+from scorch.providers.sign_in import BrowserApproval, EnteredValues
 from scorch.providers.slack import oauth, registration
 from scorch.providers.slack import session as slack_session
 from scorch.providers.slack.provider import SlackProvider
@@ -210,35 +211,40 @@ async def test_slack_factory_passes_session_chat_errors_through_unchanged(
     assert caught.value is error
 
 
-def test_slack_manual_credentials_are_hidden_and_cookie_follows_the_token():
-    token, cookie = registry.registration_of("slack").credential_fields
-    assert (token.key, cookie.key) == ("token", "cookie")
-    assert token.required
-    assert cookie.required
-    assert token.secret
-    assert cookie.secret
-    assert token.applies({})
-    assert token.applies({"token": "xoxp-x"})
-    # The d cookie belongs to a browser-session token only.
-    assert cookie.applies({"token": "xoxc-session"})
-    assert cookie.applies({"token": "  xoxc-session "})
-    assert not cookie.applies({})
-    assert not cookie.applies({"token": "xoxp-app"})
-    assert not cookie.applies({"token": "xoxe.xoxp-rotating"})
-    assert "xoxc" in token.label
+def test_slack_offers_the_app_then_a_token_then_a_browser_session():
+    registered = registry.registration_of("slack")
+    assert [method.name for method in registered.sign_in] == [
+        "app",
+        "browser-session",
+    ]
+    assert [method.renews for method in registered.sign_in] == [True, False]
+
+
+def test_slack_browser_session_asks_for_its_token_and_cookie_hidden():
+    registered = registry.registration_of("slack")
+    session = registered.method("browser-session")
+    assert session is not None
+    assert isinstance(session.flow, EnteredValues)
+    session_token, cookie = session.flow.fields
+    assert (session_token.key, cookie.key) == ("token", "cookie")
+    assert all(
+        field.required and field.secret and field.applies({})
+        for field in (session_token, cookie)
+    )
+    assert "xoxc" in session_token.label
     assert "xoxd" in cookie.label
 
 
-def test_slack_browser_metadata_names_the_slack_sign_in_hooks():
-    browser_auth = registry.registration_of("slack").browser_auth
-    assert browser_auth is not None
+def test_slack_app_method_names_the_slack_sign_in_hooks():
+    app = registry.registration_of("slack").method("app")
+    assert app is not None
+    approval = app.flow
+    assert isinstance(approval, BrowserApproval)
     # The app's settings, neither secret; the redirect URI may be left out.
-    assert [
-        (field.key, field.required, field.secret) for field in browser_auth.fields
-    ] == [
+    assert [(field.key, field.required, field.secret) for field in approval.fields] == [
         ("client_id", True, False),
         ("redirect_uri", False, False),
     ]
-    assert browser_auth.authorize is oauth.authorize
-    assert browser_auth.refresh is oauth.refresh
-    assert browser_auth.start_pasted is oauth.PastedAuthorization
+    assert approval.authorize is oauth.authorize
+    assert approval.refresh is oauth.refresh
+    assert approval.start_pasted is oauth.PastedAuthorization

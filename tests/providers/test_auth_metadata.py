@@ -3,7 +3,12 @@ from pydantic import ValidationError
 
 from scorch.providers import registry
 from scorch.providers.registration import Registration
-from scorch.providers.sign_in import BrowserAuth, CredentialField
+from scorch.providers.sign_in import (
+    BrowserApproval,
+    CredentialField,
+    EnteredValues,
+    SignInMethod,
+)
 from tests.support.builtins import builtin_names
 from tests.support.registry import (
     unreachable_authorize,
@@ -41,26 +46,26 @@ def test_optional_auth_metadata_does_not_construct_a_provider():
     def factory(*args):
         pytest.fail("Metadata lookup must not construct a provider")
 
-    registry.register_provider(Registration(name="manual", factory=factory))
-    assert registry.registration_of("manual").credential_fields == ()
-    assert registry.registration_of("manual").browser_auth is None
-    assert registry.registration_of("manual").selector_help is None
+    registry.register_provider(Registration(name="by-hand", factory=factory))
+    assert registry.registration_of("by-hand").sign_in == ()
+    assert registry.registration_of("by-hand").method("token") is None
+    assert registry.registration_of("by-hand").selector_help is None
     fields = (
         CredentialField(key="account", label="Account", secret=False),
         CredentialField(key="key", label="Clé d’accès"),
     )
+    method = SignInMethod(
+        name="api-key", summary="Paste the key.", flow=EnteredValues(fields=fields)
+    )
     registry.register_provider(
         Registration(
-            name="example",
-            factory=factory,
-            credential_fields=fields,
-            selector_help=None,
+            name="example", factory=factory, sign_in=(method,), selector_help=None
         )
     )
-    assert registry.registration_of("example").credential_fields == fields
+    assert registry.registration_of("example").method("api-key") is method
     assert registry.registration_of("example").selector_help is None
     assert registry.provider_names() == tuple(
-        sorted(("example", "manual", *builtin_names()))
+        sorted(("by-hand", "example", *builtin_names()))
     )
 
 
@@ -72,23 +77,22 @@ def test_credential_field_texts_are_display_text(attribute, text):
     assert_refused(lambda: CredentialField(key=values["key"], label=values["label"]))
 
 
-def test_browser_auth_is_frozen_and_registration_is_side_effect_free():
-    browser_auth = BrowserAuth(
+def test_an_approval_is_frozen_and_registration_is_side_effect_free():
+    approval = BrowserApproval(
         fields=(), authorize=unreachable_authorize, refresh=unreachable_refresh
     )
     with pytest.raises(ValidationError, match="frozen"):
-        setattr(browser_auth, "fields", ())  # noqa: B010 - exercise frozen mutation
+        setattr(approval, "fields", ())  # noqa: B010 - exercise frozen mutation
+    method = SignInMethod(name="app", summary="Approve the app.", flow=approval)
+    assert method.renews
     registry.register_provider(
-        Registration(
-            name="browser", factory=unreachable_factory, browser_auth=browser_auth
-        )
+        Registration(name="browser", factory=unreachable_factory, sign_in=(method,))
     )
-    assert registry.registration_of("browser").browser_auth is browser_auth
-    assert registry.registration_of("browser").credential_fields == ()
+    assert registry.registration_of("browser").sign_in == (method,)
 
 
-# Each case overrides one part of a valid browser sign-in. Deliberately ill-typed, to
-# exercise runtime validation.
+# Each case overrides one part of a valid approval. Deliberately ill-typed,
+# to exercise runtime validation.
 @pytest.mark.parametrize(
     "override",
     [
@@ -101,9 +105,35 @@ def test_browser_auth_is_frozen_and_registration_is_side_effect_free():
     ],
 )
 def test_invalid_browser_metadata_is_refused_on_construction(override):
-    browser_auth = {
+    approval = {
         "fields": (),
         "authorize": unreachable_authorize,
         "refresh": unreachable_refresh,
     } | override
-    assert_refused(lambda: BrowserAuth(**browser_auth))
+    assert_refused(lambda: BrowserApproval(**approval))
+
+
+TYPED = EnteredValues(fields=(CredentialField(key="key", label="Key"),))
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["", "App", "app_key", "-app", "app-", "a--b", "app key", "a" * 31],
+)
+def test_a_method_name_is_a_lowercase_slug(name):
+    assert_refused(lambda: SignInMethod(name=name, summary="S.", flow=TYPED))
+
+
+def test_typed_values_need_a_field_and_methods_need_unique_names():
+    assert_refused(lambda: EnteredValues(fields=()))
+    method = SignInMethod(name="token", summary="Paste it.", flow=TYPED)
+    assert not method.renews
+    assert_refused(
+        lambda: Registration(
+            name="twice", factory=unreachable_factory, sign_in=(method, method)
+        )
+    )
+    # Deliberately ill-typed: a look-alike flow is refused.
+    assert_refused(
+        lambda: SignInMethod(name="token", summary="S.", flow={"fields": ()})  # ty: ignore[invalid-argument-type]
+    )

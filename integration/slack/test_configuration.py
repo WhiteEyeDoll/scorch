@@ -144,7 +144,7 @@ def test_credential_store_switches_and_verifies(live: SlackTarget):
         assert moved.exit_code == 0, moved
         assert moved.setup().credential_store == "file", moved
         assert credentials_path(directory).stat().st_mode & 0o777 == 0o600
-        checked = live.cli("auth", "--check")
+        checked = live.cli("auth", "check")
         assert checked.exit_code == 0, checked
         assert checked.setup().credential_store == "file", checked
         if keychain_backend() is None:
@@ -152,7 +152,7 @@ def test_credential_store_switches_and_verifies(live: SlackTarget):
         moved = live.cli("config", "set", "credential-store", "keychain")
         assert moved.exit_code == 0, moved
         assert moved.setup().credential_store == "keychain", moved
-        checked = live.cli("auth", "--check")
+        checked = live.cli("auth", "check")
         assert checked.exit_code == 0, checked
     finally:
         # Put the credentials back in the store they started in, through the
@@ -178,7 +178,7 @@ def test_an_app_token_due_for_renewal_is_renewed_in_place(
         before = load_sign_in(live.config_dir, store)
         if (
             before is None
-            or before.method != "browser"
+            or before.method != "app"
             or "refresh_token" not in before.credentials
         ):
             pytest.skip("this alias has no renewable Slack-app sign-in")
@@ -204,7 +204,7 @@ def test_an_app_token_due_for_renewal_is_renewed_in_place(
     assert after.expires_at > datetime.now(UTC) + timedelta(hours=1)
     assert after.account == before.account
     # The renewed sign-in works, and is not renewed again.
-    checked = live.cli("auth", "--check")
+    checked = live.cli("auth", "check")
     assert checked.exit_code == 0, checked
     current = load_sign_in(live.config_dir, store)
     assert current is not None

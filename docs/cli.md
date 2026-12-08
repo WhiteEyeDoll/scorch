@@ -60,8 +60,8 @@ Nothing that changes data has a variable. A change is a subcommand, such as `mes
 
 | Command        | Does                                                                              | Changes anything?                                    |
 | -------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `auth`         | Signs in and saves verified credentials; `--manual` to paste them, `--reset` to start over | `credentials.yaml` and the keychain; `config.yaml` for a new workspace |
-| `auth --check` | Verifies the saved credentials                                                    | Nothing                                              |
+| `auth login`, `auth reset` | Sign in with one of the provider's sign-in methods and save verified credentials, or start over | `credentials.yaml` and the keychain; `config.yaml` for a new workspace |
+| `auth check`   | Verifies the saved credentials                                                    | Nothing                                              |
 | `config`       | Saves a workspace's channels, exclusions, and credential store, and the timeout every workspace shares; works offline | `config.yaml`; `pins.yaml` when it removes pinned entries; `credentials.yaml` and the keychain with `set credential-store` |
 | `config get`, `config show`, `config list` | Print one setting, show one workspace's saved settings, or list the saved workspaces | Nothing                                              |
 | `pin`          | Records the channel ID behind each saved name                                     | `pins.yaml`, after confirmation                      |
@@ -83,17 +83,24 @@ Help is offline. It never reads the configuration or credentials, never infers t
 
 ## auth
 
-| Option     | Effect                                                                                                   |
-| ---------- | -------------------------------------------------------------------------------------------------------- |
-| (none)     | Sign in through the browser: Scorch opens it so you can approve the sign-in (Slack: approve the Slack app) |
-| `--no-browser` | Sign in through the browser without one on this machine: Scorch prints the approval link, you approve on any device and paste back the address the browser ends on |
-| `--manual` | Paste the credentials instead; for Slack a token, and the cookie only after a browser-session token (`xoxc-`) |
-| `--reset`  | Ignore the saved credentials (after a browser sign-in, sign in again using its saved app settings), and allow the alias to switch to another account |
-| `--check`  | Verify the saved credentials and show the account they belong to; asks nothing, renews and writes nothing |
+`auth` signs in to a workspace with one of its provider's sign-in methods, starts over, or checks the saved sign-in. Each provider offers its own methods: `scorch auth --help` lists every provider's, and `scorch --provider NAME auth login --help` one provider's, with what each is and the options they take. Each provider's sign-in guide, listed under [providers](providers/README.md), explains its methods. `auth` on its own shows its help.
 
-`auth` comes first for a new workspace: once the credentials are verified and saved, it adds the workspace to `config.yaml` with no channels chosen, and its summary suggests `config` next. A failed sign-in adds nothing, and signing in again never changes the saved lists. For an existing workspace it changes nothing in `config.yaml`. With only one provider installed, `--provider` may be left out. Signing in needs a terminal; `auth --check` does not. In JSON output mode only `--check` is allowed, and anything else fails with `interactive_auth_required`. `--check` cannot be combined with `--manual` or `--reset`, and `--no-browser` cannot be combined with `--check` or `--manual`. Because `--check` renews nothing, an expired token from a browser sign-in, such as a Slack app's, fails it with `authentication_failed` and the provider's own code in `provider_code` (Slack: `token_expired`); the next command renews the token, so sign in again only if that fails.
+| Command        | Effect                                                                                                           |
+| -------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `auth login`   | Sign in, with the provider's first method unless `--method` names another                                         |
+| `auth reset`   | Sign in from nothing: ignore the saved credentials (an approval in the browser keeps its app settings), and let the alias switch to another account |
+| `auth check`   | Verify the saved credentials and show the account they belong to; asks nothing, renews and writes nothing        |
 
-`auth` saves the credentials only after the service has confirmed them, and records the user and workspace they belong to. From then on every command compares that record with the account the credentials sign in as and stops with `identity_mismatch` if they differ. `auth` itself refuses a sign-in for another account than the recorded one, for example the wrong workspace approved in a browser, and saves nothing; switching an alias to another account takes `auth --reset`. The recorded account stays in `credentials.yaml` even for the keychain store, so this holds when the keychain entry cannot be read, as in a directory copied to another machine. Switching to `--manual` drops the browser sign-in's renewal details, and switching back drops what was pasted, such as Slack's browser cookie. Each provider's sign-in guide, listed under [providers](providers/README.md), explains its methods.
+| Option of `login` and `reset` | Effect |
+| ----------------------------- | ------ |
+| `--method NAME`               | The sign-in method, such as Slack's `browser-session`; the default is the provider's first, such as Slack's `app` or Zulip's `api-key` |
+| `--no-browser`                | For a method approved in the browser that allows it, such as Slack's `app`: Scorch prints the approval link, you approve on any device, and paste back the address the browser ends on. Offered only where one of the provider's methods allows it |
+
+A method is approved in the browser and then renews itself, or takes values you type, which are saved as they are and never renewed. With `--provider`, `login` and `reset` offer that provider's methods and options; without it, those of every installed provider, and a method the workspace's provider does not offer is refused with `invalid_options` before any prompt.
+
+`auth login` comes first for a new workspace: once the credentials are verified and saved, it adds the workspace to `config.yaml` with no channels chosen, and its summary suggests `config` next. A failed sign-in adds nothing, and signing in again never changes the saved lists. For an existing workspace it changes nothing in `config.yaml`. With only one provider installed, `--provider` may be left out. Signing in needs a terminal; `auth check` does not. In JSON output mode only `auth check` is allowed, and signing in fails with `interactive_auth_required`. Because `auth check` renews nothing, an expired token from a sign-in that renews, such as a Slack app's, fails it with `authentication_failed` and the provider's own code in `provider_code` (Slack: `token_expired`); the next command renews the token, so sign in again only if that fails.
+
+`auth` saves the credentials only after the service has confirmed them, and records the method that made them and the user and workspace they belong to. From then on every command compares that record with the account the credentials sign in as and stops with `identity_mismatch` if they differ. `auth login` refuses a sign-in for another account than the recorded one, for example the wrong workspace approved in a browser, and saves nothing; switching an alias to another account takes `auth reset`. The recorded account stays in `credentials.yaml` even for the keychain store, so this holds when the keychain entry cannot be read, as in a directory copied to another machine. Signing in with another method replaces the saved sign-in: nothing of the old one stays but an approval's app settings, such as a Slack app's client ID. A saved sign-in whose method the provider does not offer, as every sign-in saved before Scorch v0.2.0, stops the next command with a request to sign in again.
 
 ## config
 
@@ -112,7 +119,7 @@ Help is offline. It never reads the configuration or credentials, never infers t
 | `config set include\|exclude REFERENCE...` | Replace the saved list with these entries |
 | `config set credential-store auto\|keychain\|file` | Choose where credentials live and move saved ones there; see [credential storage](configuration.md#credential-storage) |
 | `config get include\|exclude\|credential-store` | Print one setting: a list's entries one per line, or the credential store; asks nothing and writes nothing. In JSON, `{"key", "value"}` |
-| `config show` | Show the workspace's saved inclusions and exclusions, and in JSON its credential store setting; asks nothing, writes nothing, and never creates a workspace. `auth --check` reports where the credentials are |
+| `config show` | Show the workspace's saved inclusions and exclusions, and in JSON its credential store setting; asks nothing, writes nothing, and never creates a workspace. `auth check` reports where the credentials are |
 | `config list` | List the saved workspaces in file order, with each one's saved inclusions and exclusions and where its credentials are; asks nothing, writes nothing, and contacts nothing. `--provider` and `--workspace`, when given, keep only the workspaces they name. Without `config.yaml` the list is empty |
 
 ### Shared settings
@@ -310,7 +317,7 @@ Reports contain metadata even without `--verbose`: plan reports hold account, ch
 
 ### Setup reports
 
-`config`, `auth`, and `auth --check` print one object. In table mode they show the same facts, from the same report, in a panel titled `Workspace configured`, `Workspace configuration` (`config show`), `Signed in`, or `Sign-in verified`.
+`config`, `auth`, and `auth check` print one object. In table mode they show the same facts, from the same report, in a panel titled `Workspace configured`, `Workspace configuration` (`config show`), `Signed in`, or `Sign-in verified`.
 
 | Field                   | Meaning                                                                                                                                     |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -320,8 +327,8 @@ Reports contain metadata even without `--verbose`: plan reports hold account, ch
 | `exclude`               | `config` only: the saved exclusions as written, only when there are any                                                                   |
 | `credential_store`      | The chosen store, `auto`, `keychain`, or `file`; `credentials` says where they actually are                                                  |
 | `directory`             | The configuration directory as an absolute path; it holds `config.yaml`, `pins.yaml`, and `credentials.yaml` when one is used              |
-| `credentials`           | `auth`, `auth --check`, and `config set credential-store` only: `location` where they are saved, `keychain` or `file`, or null when not signed in; `keychain` names the OS keychain when known |
-| `identity`              | The verified account: `user_id`, `workspace_id`, `user`, `workspace`, and `may_delete_others` when the provider can tell; `auth` and `auth --check` only             |
+| `credentials`           | `auth`, `auth check`, and `config set credential-store` only: `location` where they are saved, `keychain` or `file`, or null when not signed in; `keychain` names the OS keychain when known |
+| `identity`              | The verified account: `user_id`, `workspace_id`, `user`, `workspace`, and `may_delete_others` when the provider can tell; `auth` and `auth check` only             |
 | `warning`               | `code` and `message` of something you must act on; `config` reports `credentials_unavailable` when it could not read the previous store |
 | `dropped_pins`          | `config` only, when nonzero: how many pins it removed together with the entries they pinned                                               |
 | `removed_exclusions`    | `config` only, when any: the saved exclusions this change removed, exactly as they were saved |
@@ -362,7 +369,7 @@ These reports come from local files and prove nothing about access: a configured
 }
 ```
 
-Like setup reports, it comes from local files alone: `auth --check` verifies that saved credentials still work.
+Like setup reports, it comes from local files alone: `auth check` verifies that saved credentials still work.
 
 ### Pin reports
 
@@ -483,7 +490,7 @@ Every code means one thing, decided by what failed and not by the command it fai
 | `invalid_options`                             | Options that cannot be combined, a blank channel reference given to `--include`, `--exclude`, or `config add`, `remove`, or `set`, `--debug` without `--debug-file` in JSON mode, or a `--debug-file` that cannot be opened |  2   |
 | `invalid_dates`                               | No dates chosen, or date limits that cannot work together                                                         |  2   |
 | `confirmation_required`                       | A change in JSON mode or without a terminal, or `pin` without a terminal, without `--no-confirm`                  |  2   |
-| `interactive_auth_required`                   | `auth` without `--check` in JSON mode                                                                             |  2   |
+| `interactive_auth_required`                   | `auth login` or `auth reset` in JSON mode                                                                             |  2   |
 | `invalid_configuration`                       | A missing or invalid configuration, an unknown provider, or provider settings or channel references the provider refuses (Slack: an unknown set, a pattern with uppercase letters, an empty selection after exclusions); an interactive `auth` or `config` without a terminal. Also a provider failure that asks for a change of setup: an app set up wrongly or without a permission it needs, a busy local address for the browser sign-in to return to, a request that needs date limits (such as a reaction scan), or a request that needs credentials from an app sign-in; `provider_code` names the provider's code |  2   |
 | `identity_mismatch`                           | The credentials sign in as a different account than `auth` recorded, than the plan was made for, or than the one that resolved the channels (provider code `channel_identity_mismatch`); a sign-in or renewal that returned another account (Slack: provider code `oauth_identity_mismatch`) |  2   |
 | `stale_pins`                                  | `pins.yaml` pins an entry no longer saved, or was written for another workspace; run `pin`                        |  2   |

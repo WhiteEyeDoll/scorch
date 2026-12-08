@@ -10,7 +10,7 @@ exit code: 0
 │  Exclude        None                                                         │
 │  Directory      ~/nested                                                     │
 │                                                                              │
-│  Next           Sign in with 'scorch auth'                                   │
+│  Next           Sign in with 'scorch auth login'                             │
 │                                                                              │
 ╰─ Saved locally · nothing in the chat service changed ────────────────────────╯
 --- stderr ---

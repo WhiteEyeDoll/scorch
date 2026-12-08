@@ -41,7 +41,7 @@ class CliRun(Record):
         return result
 
     def setup(self) -> SetupReport:
-        """The report of ``config``, ``auth``, or ``auth --check``."""
+        """The report of ``config``, ``auth``, or ``auth check``."""
         return SetupReport.model_validate_json(self.stdout)
 
     def pin(self) -> PinReport:

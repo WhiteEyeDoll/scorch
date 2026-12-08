@@ -21,7 +21,7 @@ from scorch.cli.codes import EXIT_STATUS
 from scorch.cli.config import LOCK_FILENAME
 from scorch.errors import ProviderError
 from scorch.models import Record
-from scorch.providers.sign_in import BrowserAuth, CredentialField, Grant
+from scorch.providers.sign_in import BrowserApproval, CredentialField, Grant
 from tests.support.cli_harness import ConfigDirCli, assert_hidden, json_output
 from tests.support.fake import FAKE, register_fake
 from tests.support.secrets import COOKIE, CREDENTIALS, TOKEN
@@ -51,7 +51,7 @@ workspaces:
   fake:
     work:
       store: file
-      sign_in: {{method: manual, credentials: {{token: {TOKEN}}}}}
+      sign_in: {{method: token, credentials: {{token: {TOKEN}}}}}
 """
 SESSION = f"""version: 1
 workspaces:
@@ -59,7 +59,7 @@ workspaces:
     work:
       store: file
       sign_in:
-        method: manual
+        method: token
         credentials: {{token: {SESSION_TOKEN}, cookie: {COOKIE}}}
 """
 KEYCHAIN = """version: 1
@@ -80,6 +80,10 @@ STATES: dict[str, dict[str, str] | None] = {
     "none": None,
     "configured": {"config.yaml": CONFIG},
     "signed": {"config.yaml": CONFIG, "credentials.yaml": SIGNED},
+    "unnamed": {
+        "config.yaml": CONFIG,
+        "credentials.yaml": SIGNED.replace("method: token", "method: manual"),
+    },
     "session": {"config.yaml": CONFIG, "credentials.yaml": SESSION},
     "two": {"config.yaml": TWO, "credentials.yaml": SIGNED},
     "stale": {"config.yaml": CONFIG, "credentials.yaml": SIGNED, "pins.yaml": STALE},
@@ -247,13 +251,26 @@ def _cases() -> list[Case]:
         Case(state="none", args=("config", "list")),
         Case(state="two", args=("config", "list", "--show")),
         Case(state="two", args=("config", "list", "--include", "general")),
-        Case(state="none", args=(*WS, "auth")),
-        Case(state="configured", args=(*WS, "auth")),
-        Case(state="configured", args=(*WS, "auth", "--check")),
-        Case(state="signed", args=(*WS, "auth", "--check")),
-        Case(state="signed", args=(*WS, "auth", "--check", "--manual")),
-        Case(state="signed", args=(*WS, "auth", "--check", "--reset")),
+        Case(state="none", args=(*WS, "auth", "login")),
+        Case(state="configured", args=(*WS, "auth", "login")),
+        Case(state="configured", args=(*WS, "auth", "check")),
+        Case(state="signed", args=(*WS, "auth", "check")),
+        Case(state="signed", args=(*WS, "auth", "check", "--reset")),
         Case(state="signed", args=(*WS, "auth", "--token", TOKEN)),
+        Case(state="signed", args=(*WS, "auth", "login", "--method", "token")),
+        Case(
+            state="signed",
+            args=(*WS, "auth", "login", "--method", "app", "--no-browser"),
+        ),
+        Case(
+            state="signed",
+            args=(*WS, "auth", "login", "--method", "token", "--no-browser"),
+        ),
+        Case(state="signed", args=(*WS, "auth", "reset", "token")),
+        Case(state="signed", args=(*WS, "auth", "login", "nonsense")),
+        # A saved sign-in from before methods had names.
+        Case(state="unnamed", args=(*WS, "auth", "check")),
+        Case(state="unnamed", args=(*WS, "messages", "delete", "--preview")),
         Case(state="configured", args=(*WS, "pin")),
         Case(state="signed", args=(*WS, "pin")),
         Case(state="stale", args=(*WS, "pin")),
@@ -276,7 +293,13 @@ def _cases() -> list[Case]:
         ("reactions",),
         ("reactions", "remove"),
         ("config",),
-        ("auth",),
+        (
+            "auth",
+            "login",
+        ),
+        ("auth", "check"),
+        ("auth", "login", "--method", "token"),
+        ("auth", "login", "--method", "app"),
         ("pin",),
     ):
         cases += [
@@ -316,7 +339,7 @@ def offline_fake(isolated_registry):
     """The fake, with a browser sign-in, failing on entry like an unreachable host."""
     register_fake(
         _unreachable_provider,
-        browser_auth=BrowserAuth(
+        approval=BrowserApproval(
             fields=(CredentialField(key="app", label="App", secret=False),),
             authorize=_unreachable_sign_in,
             refresh=_unreachable_renewal,

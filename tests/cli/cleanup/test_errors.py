@@ -266,7 +266,7 @@ LIBRARY_ERRORS = [
     pytest.param(
         AuthenticationError("invalid_auth"),
         "authentication_failed",
-        "Run 'scorch auth' to sign in again.",
+        "Run 'scorch auth login' to sign in again.",
         id="authentication",
     ),
     pytest.param(
@@ -374,7 +374,7 @@ def test_credentials_refused_during_a_run_are_an_authentication_failure(
         "token_revoked",
     )
     assert error["message"].startswith(f"{_label(command)} failed:")
-    assert error["message"].endswith("Run 'scorch auth' to sign in again.")
+    assert error["message"].endswith("Run 'scorch auth login' to sign in again.")
     assert_private(result)
 
 

@@ -8,6 +8,7 @@ import pytest
 
 from scorch.errors import ProviderError, RefusedInputError
 from scorch.providers.conformance import conforms
+from scorch.providers.sign_in import EnteredValues
 from scorch.providers.zulip import registration
 from scorch.providers.zulip.provider import ZulipProvider
 from scorch.providers.zulip.registration import (
@@ -77,7 +78,10 @@ def test_a_ca_file_is_kept_as_a_full_path(tmp_path: Path):
 
 
 def test_a_sign_in_asks_for_the_address_email_key_and_optional_ca_file():
-    fields = {field.key: field for field in REGISTRATION.credential_fields}
+    [method] = REGISTRATION.sign_in
+    assert (method.name, method.renews) == ("api-key", False)
+    assert isinstance(method.flow, EnteredValues)
+    fields = {field.key: field for field in method.flow.fields}
     assert list(fields) == ["site", "email", "api_key", "ca_file"]
     assert [key for key, field in fields.items() if field.secret] == ["api_key"]
     assert not fields["ca_file"].required

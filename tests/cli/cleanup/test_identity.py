@@ -48,7 +48,7 @@ def test_cleanup_refuses_credentials_whose_account_changed(
     assert result.exit_code == 2, result.output
     error = json_output(result)["error"]
     assert error["code"] == "identity_mismatch"
-    assert "auth --reset" in error["message"]
+    assert "auth reset" in error["message"]
     assert provider.resolutions == []
     assert provider.listings == []
     assert served.opened == served.closed == 1
@@ -100,9 +100,9 @@ def test_a_renewal_for_another_account_is_an_identity_mismatch(
             identity=Identity(user_id="U9", workspace_id=ME.workspace_id),
         )
     )
-    register_fake(served.factory, browser_auth=renewal.browser_auth())
+    register_fake(served.factory, approval=renewal.approval())
     merge_workspace_settings(
-        credentials=CREDENTIALS, account=ACCOUNT, method="browser", include=["general"]
+        credentials=CREDENTIALS, account=ACCOUNT, method="app", include=["general"]
     )
     result = workspace_cli.run(*command, output_format="json")
     assert result.exit_code == 2, result.output

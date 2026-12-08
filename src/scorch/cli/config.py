@@ -107,6 +107,10 @@ class ProviderConfig(ConfigModel):
 
 # The refusal of a workspace whose names or settings are invalid.
 INVALID_WORKSPACE = "Invalid provider/workspace name or settings."
+SEVERAL_WORKSPACES = (
+    "Multiple workspaces match; specify --provider and --workspace "
+    "('scorch config list' lists them)."
+)
 
 
 class ScorchConfig(ConfigModel):
@@ -338,7 +342,7 @@ def load_config(path: Path, *, missing_ok: bool = False) -> ScorchConfig:
     if missing_ok:
         return ScorchConfig()
     raise ConfigError(
-        "Configuration file not found; run 'scorch auth' to add a workspace."
+        "Configuration file not found; run 'scorch auth login' to add a workspace."
     )
 
 
@@ -539,14 +543,11 @@ def select_workspace(
     matches = matching_workspaces(config, provider, workspace)
     if not matches:
         raise ConfigError(
-            "No matching workspace; run 'scorch auth' to add one, or check "
+            "No matching workspace; run 'scorch auth login' to add one, or check "
             "--provider/--workspace against 'scorch config list'."
         )
     if len(matches) != 1:
-        raise ConfigError(
-            "Multiple workspaces match; specify --provider and --workspace "
-            "('scorch config list' lists them)."
-        )
+        raise ConfigError(SEVERAL_WORKSPACES)
     return matches[0]
 
 

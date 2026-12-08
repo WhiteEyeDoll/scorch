@@ -17,7 +17,7 @@ from scorch.cli.wording import RESET_ACCOUNT, SIGN_IN_AGAIN
 from scorch.providers.base import ChatProvider
 from scorch.providers.models import Identity, OpaqueId, ProviderName
 from scorch.providers.registry import create_provider, registration_of
-from scorch.providers.sign_in import BrowserAuth, Grant
+from scorch.providers.sign_in import BrowserApproval, Grant, SignInMethod
 
 
 class SupersededError(ConfigError):
@@ -26,7 +26,7 @@ class SupersededError(ConfigError):
 
 _OTHER_ACCOUNT = (
     "The signed-in account is not the one recorded for this workspace; sign in "
-    f"to the recorded account with 'scorch auth', or {RESET_ACCOUNT} to switch "
+    f"to the recorded account with 'scorch auth login', or {RESET_ACCOUNT} to switch "
     "this workspace to the new one."
 )
 _MOVED = "Refreshed credentials belong to a different user or workspace."
@@ -55,7 +55,9 @@ def checked_grant(value: object, refusal: str) -> Grant:
     return value
 
 
-NOT_SIGNED_IN = "No saved credentials for this workspace; run 'scorch auth' to sign in."
+NOT_SIGNED_IN = (
+    "No saved credentials for this workspace; run 'scorch auth login' to sign in."
+)
 
 
 @asynccontextmanager
@@ -118,15 +120,12 @@ async def prepare_sign_in(
     original = load_sign_in(config_dir, selection)
     if original is None:
         raise ConfigError(NOT_SIGNED_IN)
-    if original.method != "browser":
+    method = saved_method(selection, original)
+    if method is None or not isinstance(method.flow, BrowserApproval):
         return original
-    browser_auth = registration_of(selection.provider).browser_auth
-    if browser_auth is None:
-        raise ConfigError(
-            f"This provider cannot refresh browser credentials; {SIGN_IN_AGAIN}."
-        )
+    flow = method.flow
     try:
-        grant = await _refresh(browser_auth, original.grant(), timeout)
+        grant = await _refresh(flow, original.grant(), timeout)
     except Exception:
         # Another command may have renewed these credentials first and spent
         # the refresh token this one used; its saved renewal is then the one
@@ -156,10 +155,29 @@ async def prepare_sign_in(
     return _save_or_adopt(config_dir, selection, original, updated=updated)
 
 
-async def _refresh(browser_auth: BrowserAuth, grant: Grant, timeout: float) -> Grant:
+def saved_method(selection: WorkspaceSelection, sign_in: SignIn) -> SignInMethod | None:
+    """The provider's sign-in method that made ``sign_in``; None for a
+    provider without sign-in methods, whose credentials were written by hand
+    and are never renewed. A method the provider does not offer, such as any
+    sign-in saved before methods had names, is refused before anything is
+    sent."""
+    registered = registration_of(selection.provider)
+    if not registered.sign_in:
+        return None
+    method = registered.method(sign_in.method)
+    if method is None:
+        raise ConfigError(
+            "The saved sign-in was made with a sign-in method this provider does "
+            "not offer, as is every sign-in saved before Scorch v0.2.0; "
+            f"{SIGN_IN_AGAIN}."
+        )
+    return method
+
+
+async def _refresh(approval: BrowserApproval, grant: Grant, timeout: float) -> Grant:
     """The renewed grant; a renewal that answers something else is refused."""
     return checked_grant(
-        await browser_auth.refresh(grant, timeout),
+        await approval.refresh(grant, timeout),
         f"Credential refresh returned invalid data; {SIGN_IN_AGAIN}.",
     )
 
@@ -228,7 +246,7 @@ def _newer_renewal(
     if (
         saved is None
         or saved == original
-        or saved.method != "browser"
+        or saved.method != original.method
         or not original.account.has_ids
         or saved.account != original.account
         or saved.expires_at is None

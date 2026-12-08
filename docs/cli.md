@@ -82,7 +82,7 @@ The help of every command describes its options the same way for every provider;
 scorch providers slack
 ```
 
-What a provider offers is read from what it registered, without signing in: a cleanup is offered when the provider can list its items, which a preview needs, and a provider that cannot change them only previews. An unknown provider is a `usage_error` naming the installed ones. The examples are read-only previews with the placeholder alias `work`; running one still needs a configured, signed-in workspace. In JSON, `providers` prints `{"version": 1, "providers": [{"name", "sign_in", "cleanups"}]}`, and `providers NAME` prints `version`, `name`, `display_name`, `sign_in` (`name`, `summary`, `default`, and `no_browser` for a method that takes `--no-browser`), `cleanups` (`subject` and its `changes`, as capabilities such as `message_delete`), `selectors` (`literals`, `patterns`, `sets`), `limits` (strings), and `examples` (`description`, `command` after `scorch`).
+What a provider offers is read from what it registered, without signing in: a cleanup is offered when the provider can list its items, which a preview needs, and a provider that cannot change them only previews. An unknown provider is a `usage_error` naming the installed ones. The examples are read-only previews with the placeholder alias `work`; running one still needs a configured, signed-in workspace. In JSON, `providers` prints `{"version": 1, "providers": [{"name", "sign_in", "cleanups"}]}`, and `providers NAME` prints `version`, `name`, `display_name`, `sign_in` (`name`, `summary`, `default`, and `no_browser`, which is true for a method that takes `--no-browser`), `cleanups` (`subject` and its `changes`, as capabilities such as `message_delete`), `selectors` (`literals`, `patterns`, `sets`), `limits` (strings), and `examples` (`description`, `command` after `scorch`).
 
 ## auth
 
@@ -161,7 +161,7 @@ See [configuration](configuration.md) for the file format, exclusions, and chann
 | ------- | -------------------------------------------------------------------- |
 | `--no-confirm` | Write the pins without asking; required to write in JSON output mode |
 
-`pin` signs in, looks up every saved name and ID in `include` and `exclude` in one pass, and shows what it would store in `pins.yaml`: each entry's current name and ID, marked `pinned`, `unchanged`, `renamed` (an existing pin whose channel now has another name; the pin is kept), `dynamic` (a set or pattern, which is looked up on every run), or `dropped` (a pin for an entry no longer saved, or from another workspace). Existing pins are looked up by their ID. For a renamed channel, `pin` asks you to save the new name with `config` and run `pin` again; see [when a pinned channel is renamed](configuration.md#when-a-pinned-channel-is-renamed). A workspace with only dynamic entries is still recorded, so later runs know `pin` has checked it. When anything would change, it then asks `Write these pins to pins.yaml? [y/N]`; otherwise it reports `unchanged`. It changes nothing in Slack or in `config.yaml`; see [pinned channels](configuration.md#pinned-channels).
+`pin` signs in, looks up every saved name and ID in `include` and `exclude` in one pass, and shows what it would store in `pins.yaml`: each entry's current name and ID, marked `pinned`, `unchanged`, `renamed` (an existing pin whose channel now has another name; the pin is kept), `dynamic` (a set or pattern, which is looked up on every run), or `dropped` (a pin for an entry no longer saved, or from another workspace). Existing pins are looked up by their ID. For a renamed channel, `pin` asks you to save the new name with `config` and run `pin` again; see [when a pinned channel is renamed](configuration.md#when-a-pinned-channel-is-renamed). A workspace with only dynamic entries is still recorded, so later runs know `pin` has checked it. When anything would change, it then asks `Write these pins to pins.yaml? [y/N]`; otherwise it reports `unchanged`. It changes nothing in the service or in `config.yaml`; see [pinned channels](configuration.md#pinned-channels).
 
 While the lookup runs, a progress line shows how far it has come and any rate-limit wait, as during a cleanup; JSON output mode shows nothing.
 
@@ -169,11 +169,13 @@ While the lookup runs, a progress line shows how far it has come and any rate-li
 
 ## Cleanup commands
 
-Each cleanup command has subcommands that change what their plan holds: `messages delete` and `messages redact`, `files delete`, and `reactions remove`. Each shows the plan and asks you to type its name in capitals first, such as `DELETE` ([confirmation](#preview-and-confirmation)). With `--preview`, it shows the same plan and changes nothing, so the preview of a command is that command with `--preview` added, fallback flags included. The command on its own shows its help.
+Each cleanup command has subcommands that change what their plan holds: `messages delete` and `messages redact`, `files delete`, and `reactions remove`. Each shows the plan and asks you to type its name in capitals first, such as `DELETE` ([confirmation](#preview-and-confirmation)). With `--preview`, it shows the same plan and changes nothing, so the preview of a command is that command with `--preview` added, fallback flags included. The command on its own shows its help. A preview, which changes nothing:
 
 ```sh
 scorch messages delete --older-than 30d --preview
 ```
+
+The same run as a change, which asks you to type `DELETE`:
 
 ```sh
 scorch messages delete --older-than 30d
@@ -299,7 +301,7 @@ Pipes, redirected input or output, and systemd services therefore get JSON autom
 
 In table mode, a command's result goes to standard output: a preview, the final result of a change, and what `config`, `auth`, or `pin` did. Everything said on the way goes to standard error: status lines, the plan shown before you confirm, prompts, the progress line, notes, and errors. Redirecting standard output therefore keeps the result and still shows the prompts.
 
-In JSON mode, or without a terminal on standard input, a change needs `--no-confirm`, as in `messages delete --no-confirm`. Without it the command fails with `confirmation_required` before signing in, even if the confirmation arrives on standard input. `config` asks nothing in JSON mode, and `auth` allows only `--check`.
+In JSON mode, or without a terminal on standard input, a change needs `--no-confirm`, as in `messages delete --no-confirm`. Without it the command fails with `confirmation_required` before signing in, even if the confirmation arrives on standard input. `config` asks nothing in JSON mode. `auth check` asks nothing anywhere, and `auth login` and `auth reset` work there only when they need not ask: the workspace and a new workspace's provider are named, every value is given as an option or with `--secrets-stdin`, and the method is not approved in the browser; otherwise they fail with `interactive_auth_required`.
 
 ### Debug trace
 
@@ -497,7 +499,7 @@ A failure before the first change prints only an error object:
 }
 ```
 
-Every code means one thing, decided by what failed and not by the command it failed in: the same failure has the same code and exit status in `messages`, `files`, `reactions`, `pin`, `auth`, and `config`. When the provider reported a more specific code, from the service or of its own, the error object also carries it as `provider_code`, for example `"provider_code": "channel_not_found"`; the [troubleshooting guide](troubleshooting.md) explains the common ones. Where Scorch knows what fixes a provider's code, the message ends with it, such as `Run 'scorch auth' to sign in again.` for a revoked or rejected sign-in. Error messages never contain credentials, response bodies, or tracebacks; an unexpected failure names only the type of the error.
+Every code means one thing, decided by what failed and not by the command it failed in: the same failure has the same code and exit status in `messages`, `files`, `reactions`, `pin`, `auth`, and `config`. When the provider reported a more specific code, from the service or of its own, the error object also carries it as `provider_code`, for example `"provider_code": "channel_not_found"`; the [troubleshooting guide](troubleshooting.md) explains the common ones. Where Scorch knows what fixes a provider's code, the message ends with it, such as `Run 'scorch auth login' to sign in again.` for a revoked or rejected sign-in. Error messages never contain credentials, response bodies, or tracebacks; an unexpected failure names only the type of the error.
 
 | Code                                          | Meaning                                                                                                           | Exit |
 | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | :--: |
@@ -506,7 +508,7 @@ Every code means one thing, decided by what failed and not by the command it fai
 | `invalid_dates`                               | No dates chosen, or date limits that cannot work together                                                         |  2   |
 | `confirmation_required`                       | A change in JSON mode or without a terminal, or `pin` without a terminal, without `--no-confirm`                  |  2   |
 | `interactive_auth_required`                   | `auth login` or `auth reset` needs to ask for something in JSON mode or without a terminal                            |  2   |
-| `invalid_configuration`                       | A missing or invalid configuration, an unknown provider, or provider settings or channel references the provider refuses (Slack: an unknown set, a pattern with uppercase letters, an empty selection after exclusions); an interactive `auth` or `config` without a terminal. Also a provider failure that asks for a change of setup: an app set up wrongly or without a permission it needs, a busy local address for the browser sign-in to return to, a request that needs date limits (such as a reaction scan), or a request that needs credentials from an app sign-in; `provider_code` names the provider's code |  2   |
+| `invalid_configuration`                       | A missing or invalid configuration, an unknown provider, provider settings or channel references the provider refuses (Slack: an unknown set, a pattern with uppercase letters), or a channel selection left empty by its exclusions; an interactive `config` without a terminal. Also a provider failure that asks for a change of setup: an app set up wrongly or without a permission it needs, a busy local address for the browser sign-in to return to, a request that needs date limits (such as a reaction scan), or a request that needs credentials from another of the provider's sign-in methods; `provider_code` names the provider's code |  2   |
 | `identity_mismatch`                           | The credentials sign in as a different account than `auth` recorded, than the plan was made for, or than the one that resolved the channels (provider code `channel_identity_mismatch`); a sign-in or renewal that returned another account (Slack: provider code `oauth_identity_mismatch`) |  2   |
 | `stale_pins`                                  | `pins.yaml` pins an entry no longer saved, or was written for another workspace; run `pin`                        |  2   |
 | `refused_before_change`                       | Scorch refused before any change: the provider cannot do what was asked, it returned no channels, or the plan failed its checks before the first change |  2   |

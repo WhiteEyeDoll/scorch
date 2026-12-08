@@ -29,6 +29,12 @@ Scorch asks for:
 
 Scorch asks the server who the key belongs to, shows the account and organisation, and saves the credentials in your operating system's keychain when one is available, otherwise in `~/.config/scorch/credentials.yaml`, privately. The certificate path is not a secret and is stored with them. `work` is a name you choose; [configuration](../../configuration.md#the-configuration-directory) describes the files.
 
+To skip the prompts, give the values as options, `--site`, `--email`, and for a self-hosted server `--ca-file`, and the API key on standard input with `--secrets-stdin`; `scorch auth login --provider zulip --help` lists the options. With standard input redirected, Scorch asks for nothing and leaves out a value not given, so this works without a terminal and in JSON output mode too. Here the key comes from a file only you can read:
+
+```sh
+scorch --workspace work auth login --provider zulip --site https://chat.example.com --email me@example.com --secrets-stdin < api-key.txt
+```
+
 `scorch --workspace work auth check` verifies the saved key without changing anything.
 
 ## Keeping the key safe

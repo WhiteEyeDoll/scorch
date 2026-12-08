@@ -136,7 +136,7 @@ Each provider's guide, listed under [providers](docs/providers/README.md), walks
 
 ## Everyday commands
 
-Options for Scorch itself, such as `--workspace`, go before the command. Options for the command go after its subcommand, such as `delete`. These examples end in `--preview`, so they change nothing; without it, each asks you to type its subcommand's name, such as `DELETE`, before making its change.
+Options for Scorch itself, such as `--workspace`, go before the command. Options for the command go after its subcommand, such as `delete`. The cleanup examples end in `--preview`, so they change nothing; without it, each asks you to type its subcommand's name, such as `DELETE`, before making its change. `auth check` and `providers` change nothing either.
 
 One channel instead of the configured list; saved exclusions still apply:
 
@@ -165,7 +165,7 @@ scorch --workspace work messages delete --after 2025-03-14T13:00+02:00 --before 
 Replace message text with a marker instead of deleting:
 
 ```sh
-scorch --workspace work messages redact --older-than 30d
+scorch --workspace work messages redact --older-than 30d --preview
 ```
 
 Check that the saved sign-in still works:

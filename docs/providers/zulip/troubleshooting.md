@@ -8,7 +8,7 @@ What Zulip's codes and messages mean, and what to do. The codes every provider s
 
 | Code | What to do |
 | --- | --- |
-| `unauthorized`, `invalid_api_key` | The server refused the email or the API key. Check both, or generate a new key in Zulip and run `auth` again |
+| `unauthorized`, `invalid_api_key` | The server refused the email or the API key. Check both, or generate a new key in Zulip and run `auth login` again |
 | `user_deactivated`, `realm_deactivated` | The account or the organisation is deactivated. An administrator can reactivate it |
 | `bot_unsupported` | The key is a bot's. Use your own account's API key |
 | `server_too_old` | The server runs a release before Zulip Server 13.0, the oldest Scorch was tested with. Ask its administrator to upgrade |

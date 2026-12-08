@@ -28,7 +28,7 @@ Check the account, workspace, channel IDs, dates, and counts. Keep lasting exclu
 
 Two things matter for unattended runs:
 
-- **Credentials.** Scorch reads them from its own store, never from the unit file, arguments, or `Environment=`. A timer without a desktop session cannot unlock the OS keychain, so for such a workspace run `scorch --workspace work config set credential-store file`, and `auth` if it warns that no saved credentials could be read. Otherwise the run fails with an error.
+- **Credentials.** Scorch reads them from its own store, never from the unit file, arguments, or `Environment=`. A timer without a desktop session cannot unlock the OS keychain, so for such a workspace run `scorch --workspace work config set credential-store file`, and `auth login` if it warns that no saved credentials could be read. Otherwise the run fails with an error.
 - **Renewal.** Even a preview may renew credentials, such as a Slack app's, and save them. It never changes messages.
 
 ## 2. Create the units

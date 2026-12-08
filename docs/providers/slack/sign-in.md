@@ -93,7 +93,13 @@ scorch --workspace work auth login --provider slack
 
 Enter the Client ID when asked and press Enter at the redirect prompt to accept the default URL. Your browser opens Slack's approval page. Approve, and Scorch finishes on its own. Port 8765 on your machine must be free during this step. A different port works if you register the same URL in the app and enter it at the redirect prompt; it must be an `http://localhost` address with a port from 1024 to 65535. Scorch waits three minutes for the approval.
 
-Scorch checks which account and workspace the new token belongs to, shows both, and saves the token. Tokens renew themselves before a run when ten minutes or less remain, for 30 days; after that, run `auth` again. Nothing renews during a run, so a run that outlasts its token stops with `token_expired`; run it again. `auth check` only verifies the saved token and never renews or changes anything.
+The values can be given as options instead: `--client-id`, and `--redirect-uri` for a URL other than the default. Scorch then asks only for what you leave out, such as the redirect URL, and the approval still needs a terminal. Replace `CLIENT_ID` with the app's Client ID:
+
+```sh
+scorch --workspace work auth login --provider slack --client-id CLIENT_ID
+```
+
+Scorch checks which account and workspace the new token belongs to, shows both, and saves the token. Tokens renew themselves before a run when ten minutes or less remain, for 30 days; after that, run `auth login` again. Nothing renews during a run, so a run that outlasts its token stops with `token_expired`; run it again. `auth check` only verifies the saved token and never renews or changes anything.
 
 If your workspace requires administrator approval for apps, Slack says so on the approval page. Using the same app with a second workspace may require enabling distribution in the app's settings.
 
@@ -133,6 +139,12 @@ scorch --workspace work auth login --provider slack --method browser-session
 
 Scorch asks for the token first, then for the cookie. Enter only the cookie's value, the part after `d=`: not the name, not a whole `Cookie:` header, and not several cookies at once. Both prompts hide what you type.
 
+To skip the prompts, `--secrets-stdin` reads the token and then the cookie from standard input, one per line. Nothing else is asked, so this works without a terminal and in JSON output mode too. Here they come from a file only you can read, which you delete afterwards:
+
+```sh
+scorch --workspace work auth login --provider slack --method browser-session --secrets-stdin < slack-session.txt
+```
+
 To replace the saved values later, run the same command; press Enter at a prompt to keep the saved value, or run `auth reset --method browser-session` to start from nothing.
 
 ## What each token can do
@@ -159,4 +171,4 @@ To check a saved credential without changing anything:
 scorch --workspace work auth check
 ```
 
-If a credential may have leaked, sign out of Slack in the browser or revoke the app token from Slack's app management page, then run `auth` again. Deleting the copy Scorch stored does not invalidate the credential itself.
+If a credential may have leaked, sign out of Slack in the browser or revoke the app token from Slack's app management page, then run `auth login` again. Deleting the copy Scorch stored does not invalidate the credential itself.

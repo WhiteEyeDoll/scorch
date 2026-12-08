@@ -19,7 +19,7 @@ JSON cleanup reports hold only IDs, times, counts, and codes: no message text, f
 
 **`--offline`**: the same table from the file alone, with IDs where names would be. It signs in to nothing, so it works without credentials, on another machine, or for a workspace that is no longer reachable.
 
-**`--check`**: compare the report with the workspace now. For each item the run planned or recorded as failed, read whether it still exists, and say so: for example, 117 of 120 deleted messages are gone and 3 still exist, and both failed messages are still there. It audits a past run, which matters after scheduled runs, after a service's search lag (Slack's, for one), and after an outcome the report records as unknown. Like `auth --check`, it verifies without changing anything.
+**`--check`**: compare the report with the workspace now. For each item the run planned or recorded as failed, read whether it still exists, and say so: for example, 117 of 120 deleted messages are gone and 3 still exist, and both failed messages are still there. It audits a past run, which matters after scheduled runs, after a service's search lag (Slack's, for one), and after an outcome the report records as unknown. Like `auth check`, it verifies without changing anything.
 
 ### Later
 
@@ -196,7 +196,7 @@ A Ctrl-C while a provider waits out a rate limit inside a change, or while it re
 
 ## Keychain entries left behind
 
-`config --credential-store` on a machine where the keychain is out of reach, such as over SSH without D-Bus, cannot delete the old entry, and the record it rewrites no longer names it; the warning names it instead, for deleting by hand. Keep such locators in `credentials.yaml` and delete them the next time a keychain is usable, which needs a field in the credentials file format and care that a locator still in use by another record is never deleted.
+`config set credential-store` on a machine where the keychain is out of reach, such as over SSH without D-Bus, cannot delete the old entry, and the record it rewrites no longer names it; the warning names it instead, for deleting by hand. Keep such locators in `credentials.yaml` and delete them the next time a keychain is usable, which needs a field in the credentials file format and care that a locator still in use by another record is never deleted.
 
 ## Slack canvases and lists
 

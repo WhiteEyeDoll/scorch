@@ -59,7 +59,7 @@ Run one stage with `--stage NAME`; only `all` and `audit` need `--group release`
 `uv.lock` pins every version the checks use. The ranges in `pyproject.toml` are what installs from the archives resolve against, so they must be honest:
 
 - Each runtime and test-tool minimum is the lowest version the test suite passes with. The CI job `lowest-dependencies` resolves every direct dependency to its minimum and runs the suite; when it fails, raise the minimum that broke it. Ruff, ty, pylint, codespell, and pip-audit run only at their locked versions, and their findings change between releases, so their minimums are those versions.
-- Upper caps are kept only where Scorch depends on behaviour a release may change, each with its reason beside it: Typer below the next unchecked minor version (the [private Click import](#typers-bundled-click)), `slack-sdk`, `aiohttp`, and `yarl` below their next major version, and pydantic below 3, because the payload models use `pydantic.MISSING`, which pydantic marks as experimental.
+- Upper caps are kept only where Scorch depends on behaviour a release may change, each with its reason beside it: Typer below the next unchecked minor version (the [private Click import](#typers-bundled-click)), `slack-sdk`, `aiohttp`, and `yarl` below their next major version, `zulip` below 0.10, the only release checked, because Zulip's session overrides part of its request handling, `requests` below 3, whose hooks and error types that session uses, and pydantic below 3, because the payload models use `pydantic.MISSING`, which pydantic marks as experimental.
 - Dependabot updates `uv.lock` only, weekly and grouped, and never raises a minimum or a cap; changing one is a deliberate edit. It also groups the workflow's action updates and regenerates their `actions.lock` entries in the same pull request. Both wait a week after a release before proposing it. The uv version in the workflows is raised by hand.
 
 Run the minimum-version tests locally in their own environment, then restore the lock file they rewrite (commit any change of your own to it first):
@@ -90,7 +90,7 @@ A passing release check is **not** approval to publish. Before a release:
 
 ## Testing against a real workspace
 
-Use a disposable workspace, or at least a disposable channel, and preview every plan before applying it. Sets, such as Slack's `set:public_channels`, can include archived channels and channels you never joined, so check the channel IDs in the plan, not just the reference you typed. For Slack, [observed behaviour](providers/slack/behaviour.md) records what Scorch relies on and which live test checks it.
+Use a disposable workspace, or at least a disposable channel, and preview every plan before applying it. Sets, such as Slack's `set:public_channels`, can include archived channels and channels you never joined, so check the channel IDs in the plan, not just the reference you typed. A provider's page of observed behaviour, under [providers](providers/README.md), records what Scorch relies on and which live test checks it.
 
 ### Disposable test data
 

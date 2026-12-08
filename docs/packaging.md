@@ -151,7 +151,7 @@ podman run --rm -it --userns=keep-id:uid=1000,gid=1000 \
 - The configuration directory must exist on the host before the first run: Podman refuses to mount a missing one (`statfs … no such file or directory`). Create it with `mkdir -p -m 700 ~/.config/scorch`.
 - The image runs as a user with the fixed UID 1000. Rootless Podman maps that to a different host user unless you pass `--userns=keep-id:uid=1000,gid=1000`. Without it, the private configuration files cannot be read through the mount, and Scorch says `--config-dir must be a directory you can read`. With Docker, run as your own user instead: `--user "$(id -u):$(id -g)"`.
 - A container has no OS keychain, so the workspace's credentials must be in the file store. A sign-in inside the container saves there on its own; for a workspace signed in on the host with the keychain, run `scorch --workspace work config set credential-store file` on the host first.
-- Use `-it` for anything that prompts: `auth`, `config` without options, and runs you confirm by typing `DELETE` or another subcommand's name. Unattended runs, such as from a timer, leave out `-it`, need `--no-confirm`, and print JSON without a terminal, exactly as on the host.
+- Use `-it` for anything that prompts: `auth login` and `auth reset`, unless they are given every value and the method needs no approval in the browser, `config` without options, and runs you confirm by typing `DELETE` or another subcommand's name. Unattended runs, such as from a timer, leave out `-it`, need `--no-confirm`, and print JSON without a terminal, exactly as on the host.
 
 ### Signing in and setting up in the container
 

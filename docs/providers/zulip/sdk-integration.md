@@ -2,11 +2,11 @@
 
 [Design](design.md) · [Observed behaviour](behaviour.md) · [Slack's SDK decisions](../slack/sdk-integration.md) · [Execution safety](../../design/cleanup-execution.md)
 
-How Zulip's provider uses the official [`zulip`](https://pypi.org/project/zulip/) Python SDK, where Scorch adds its own safeguards, and why. The session and the request boundary are `providers/zulip/session.py` and `boundary.py`; the [design](design.md) covers the rest. These decisions were made against `zulip` 0.9.1, the only release `pyproject.toml` allows, and `requests` 2.34; the tests in `tests/providers/zulip/` check them with the real SDK against a local server. Each section states a decision, then the reason.
+How Zulip's provider uses the official [`zulip`](https://pypi.org/project/zulip/) Python SDK, where Scorch adds its own safeguards, and why. The session and the request boundary are `providers/zulip/session.py` and `boundary.py`; the [design](design.md) covers the rest. These decisions were made against `zulip` 0.9.1, the only release checked, which `pyproject.toml` allows by keeping `zulip` below 0.10, and `requests` 2.34; the tests in `tests/providers/zulip/` check them with the real SDK against a local server. Each section states a decision, then the reason.
 
 ## Use the official SDK, in threads
 
-The provider will use `zulip.Client` and its named methods, such as `get_messages`, `delete_message`, `update_message`, `get_attachments`, `remove_reaction`, `register`, and `get_streams`, and `call_endpoint` for the endpoints the SDK names no method for, such as `DELETE /attachments/{id}`.
+The provider uses `zulip.Client` and sends every request through its public `call_endpoint`, with the path and parameters the SDK's named method for the endpoint, such as `get_messages`, `delete_message`, or `register`, would send, because the named methods take no timeout ([session ownership](#session-ownership)). An endpoint the SDK names no method for, such as `DELETE /attachments/{id}`, goes the same way.
 
 The SDK is synchronous: each request blocks on `requests`. The provider runs each one in a worker thread (`asyncio.to_thread`), one at a time, so the event loop keeps serving cancellation and progress. A request in a thread cannot be interrupted: a cancellation while a change is in flight ends the wait, not the request, and the engine already records that item as `interrupted`, an uncertain outcome that is never sent again ([cancellation](../../design/cleanup-execution.md#cancellation-and-teardown)).
 

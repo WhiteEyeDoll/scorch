@@ -61,7 +61,7 @@ Leave `credentials.yaml` and `pins.yaml` to Scorch. Each provider's sign-in guid
 
 `config.yaml` holds no credentials and no account or workspace IDs (channel IDs only where you typed them), so it can live in a dotfiles repository or be copied between machines; its channel names and aliases may still be private to you. If `config.yaml` is a symbolic link, `config` writes through it and keeps the link. When Scorch saves `credentials.yaml` or `pins.yaml`, it replaces a symbolic link with a local file, so a save never lands in a linked directory. Reading follows the link, so a linked file keeps working until the next save replaces it. On a new machine, run `scorch --workspace NAME auth login` for each workspace you use there; `pin` again if you use pins.
 
-Copying the whole directory also copies `credentials.yaml`, so the copy signs in as the original does; treat it like the original. With the keychain store, both name the same keychain entry. When either one signs in again, or renews a token, such as a Slack app's, it replaces that entry, and the other then stops with `No credentials for this workspace in the OS keychain` until you run `auth` in it.
+Copying the whole directory also copies `credentials.yaml`, so the copy signs in as the original does; treat it like the original. With the keychain store, both name the same keychain entry. When either one signs in again, or renews a token, such as a Slack app's, it replaces that entry, and the other then stops with `No credentials for this workspace in the OS keychain` until you run `auth login` in it.
 
 ## Several workspaces
 
@@ -100,7 +100,7 @@ A run must name at least one channel, and at least one channel must remain after
 | `config remove exclude ENTRY...`   | Removes entries exactly as saved; one that is not saved fails and writes nothing                            |
 | `config set exclude ENTRY...`      | Replaces the saved list                                                                                      |
 | `config clear exclude`             | Removes every saved exclusion                                                                                |
-| `messages --exclude ENTRY`         | Protects more channels for this run only; the saved list still applies. `files` and `reactions` take it too |
+| `messages delete --exclude ENTRY`  | Protects more channels for this run only; the saved list still applies. Every cleanup subcommand takes it  |
 
 An `ENTRY` is a channel reference, as in `include`: for Slack, a name, an ID, `set:NAME`, or a pattern.
 
@@ -196,14 +196,14 @@ scorch config unset timeout
 
 Keychain backends that store credentials in plain files, such as `keyrings.alt`, do not count as a keychain.
 
-To move credentials between the stores, or to decide before the first sign-in, name the store. `auto` moves saved credentials to the store it picks on this machine, the keychain when one is available, and saves that store; it stays `auto` only while nothing is saved. A workspace that does not exist yet is created by this `config`, so it also needs its channels: `--include`, because a `config` with options asks nothing.
+To move credentials between the stores, name the store. For a workspace saved without credentials, such as one in a `config.yaml` copied from another machine, this decides the store its first sign-in uses. `auto` moves saved credentials to the store it picks on this machine, the keychain when one is available, and saves that store; it stays `auto` only while nothing is saved. `config` adds no workspace: the workspace must be saved already, as `auth login` saves it, but it needs no inclusions for this.
 
 ```sh
 scorch --workspace work config set credential-store file
 scorch --workspace work config set credential-store keychain
 ```
 
-This moves the saved credentials locally without contacting the service. Asking for `keychain` on a machine without one fails and changes nothing. A new keychain entry is written before `credentials.yaml` points to it, and the old entry is removed only afterwards, so an interrupted save leaves a record that still works. If the old credentials cannot be read (no keychain on this machine, or an entry that is gone), the store changes anyway and a warning asks you to run `auth`. A locked keychain, or one that fails to answer, stops the command and changes nothing. Concurrent commands take turns writing `credentials.yaml`, using the directory's lock file `.lock`.
+This moves the saved credentials locally without contacting the service. Asking for `keychain` on a machine without one fails and changes nothing. A new keychain entry is written before `credentials.yaml` points to it, and the old entry is removed only afterwards, so an interrupted save leaves a record that still works. If the old credentials cannot be read (no keychain on this machine, or an entry that is gone), the store changes anyway and a warning asks you to run `auth login`. A locked keychain, or one that fails to answer, stops the command and changes nothing. Concurrent commands take turns writing `credentials.yaml`, using the directory's lock file `.lock`.
 
 When the record says `keychain` but no keychain is available, for example over SSH, commands stop with an error instead of falling back to the file. Switch to `file` with the command above and sign in again, or run Scorch where the keychain is.
 

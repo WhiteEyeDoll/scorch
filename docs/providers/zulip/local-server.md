@@ -45,7 +45,7 @@ uv run python -m scripts.integration_tests --workspace zulip-local --acknowledge
 
 `sign-in` saves `me`'s API key and the server's certificate path in the suite directory's credentials file, once the server confirms the account, and adds the alias to its `config.yaml`; `--config-dir DIR` names another suite directory. Run it again after each `up`, which creates new keys. The live tests act as `me` and `other`, work in channels they create under the run's tag, and the owner archives those channels at the end.
 
-The suite also runs against another organisation, such as a disposable one on Zulip Cloud, with one member's account signed in under an alias of the suite's directory. Without the local server's members, the tests that need a second member skip, the others check only the member's own items, and the member archives the run's channels where the organisation lets it. Name the provider when the alias is also another provider's:
+The suite also runs against another organisation, such as a disposable one on Zulip Cloud, with one member's account signed in under an alias of the suite's directory. Without the local server's members, the tests that need a second member skip, the others check only the member's own items, and the member archives the run's channels where the organisation lets it. The alias alone names the workspace, its provider included:
 
 ```sh
 uv run python -m scripts.integration_tests --workspace sandbox --acknowledge-disposable

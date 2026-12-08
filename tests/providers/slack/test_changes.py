@@ -54,11 +54,13 @@ def reaction(
     message_id: str = FIRST,
     user_id: str = "U123",
     name: str = "fire",
+    emoji_id: str | None = None,
 ) -> Reaction:
     return Reaction(
         channel_id=channel_id,
         message_id=message_id,
         user_id=user_id,
+        emoji_id=emoji_id or name,
         name=name,
         created_at=datetime.fromtimestamp(float(FIRST), UTC),
     )
@@ -148,6 +150,8 @@ SUBJECTS = {
             {"message_id": "1e9"},
             {"user_id": "B123"},
             {"name": "fire:face"},
+            # Slack's emoji is its name; another provider's key is not one.
+            {"emoji_id": "unicode_emoji:1f525"},
         ),
         owner="user_id",
     ),

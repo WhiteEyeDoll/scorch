@@ -14,13 +14,12 @@ import pytest
 from pydantic import BaseModel
 
 from scorch.cli.config import ConfigModel
-from scorch.models import STRICT_ADAPTER_CONFIG, Record
-from scorch.providers.slack.payloads import SlackPayload
+from scorch.models import STRICT_ADAPTER_CONFIG, Payload, Record
 from tests.support.imports import scorch_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 # Every model inherits its configuration from one of these.
-SHARED_BASES = (Record, ConfigModel, SlackPayload)
+SHARED_BASES = (Record, ConfigModel, Payload)
 SOURCES = ("src/scorch", "scripts", "integration")
 
 # Never written in Scorch's own code.
@@ -35,7 +34,6 @@ BANNED = {
 CONFIG_MODULES = {
     "src/scorch/models.py",
     "src/scorch/cli/config.py",
-    "src/scorch/providers/slack/payloads.py",
 }
 
 

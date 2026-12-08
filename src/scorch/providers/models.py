@@ -123,6 +123,22 @@ class Channel(Record):
     kind: ChannelKind | None = None
 
 
+class Ineligibility(Record):
+    """Why the provider marked one of the user's items not deletable: a code
+    for reports and scripts, and the provider's own words, which a plan's
+    notes show after the number of items, such as "in an archived channel"."""
+
+    code: SafeCode
+    message: DisplayText
+
+
+def _reason_only_when_not_deletable(
+    deletable: bool, reason: Ineligibility | None
+) -> None:
+    if deletable and reason is not None:
+        raise ValueError("Only an item that is not deletable has a reason for it.")
+
+
 class Message(Record):
     id: OpaqueId
     channel_id: OpaqueId
@@ -131,12 +147,19 @@ class Message(Record):
     # True for the user's own content, which Scorch may change; adapters must
     # tell it explicitly apart from system events.
     deletable: bool
+    # Why it is not deletable, when the provider can say; None otherwise.
+    ineligible_reason: Ineligibility | None = None
     # False where the platform refuses edits, such as Slack's archived channels;
     # a redact-only plan leaves such messages out. True when not known.
     editable: bool = True
     # The content itself; empty for a message without text. Content, so it
     # stays out of the record's repr.
     text: str = Field(default="", repr=False)
+
+    @model_validator(mode="after")
+    def _reason_matches(self) -> Self:
+        _reason_only_when_not_deletable(self.deletable, self.ineligible_reason)
+        return self
 
 
 class File(Record):
@@ -152,6 +175,8 @@ class File(Record):
     channel_ids: Annotated[tuple[OpaqueId, ...], AfterValidator(unique)]
     # Adapters must distinguish deletable uploads from placeholders or external refs.
     deletable: bool
+    # Why it is not deletable, when the provider can say; None otherwise.
+    ineligible_reason: Ineligibility | None = None
     # The file type, None when the provider did not say.
     file_type: str | None = None
     size: int | None = Field(default=None, ge=0)
@@ -159,9 +184,19 @@ class File(Record):
     # default, and so does the record's repr. None when the file has neither.
     name: str | None = Field(default=None, repr=False)
 
+    @model_validator(mode="after")
+    def _reason_matches(self) -> Self:
+        _reason_only_when_not_deletable(self.deletable, self.ineligible_reason)
+        return self
+
 
 class Reaction(Record):
     """One of the user's emoji reactions on a message; ``name`` is the shortcode.
+
+    ``emoji_id`` is the provider's identifier for the emoji, which tells apart
+    two emoji with the same name, such as a Unicode emoji and a custom one; a
+    provider whose names are unique uses the name. It has no default: a
+    reaction is identified by it, not by its name.
 
     Platforms do not expose when a reaction was added, so ``created_at`` is the
     reacted message's creation time and is what date bounds apply to.
@@ -170,6 +205,7 @@ class Reaction(Record):
     channel_id: OpaqueId
     message_id: OpaqueId
     user_id: OpaqueId
+    emoji_id: OpaqueId
     name: str = Field(min_length=1)
     created_at: UtcTimestamp
     # The reacted message's text can be as private as any message body; empty

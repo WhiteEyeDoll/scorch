@@ -20,6 +20,7 @@ from tests.support.items import GENERAL, ME, RANDOM
 from tests.support.providers import (
     ALL_CAPABILITIES,
     GET_IDENTITY,
+    CoreProvider,
     DeleteOnlyProvider,
     DeletingRedactingProvider,
     FakeProvider,
@@ -145,7 +146,7 @@ REFUSALS = {subject.change("1").operation: subject.refusal for subject in SUBJEC
 }
 
 
-async def capable(subject: Subject, action: MessageAction) -> tuple[FakeProvider, Plan]:
+async def capable(subject: Subject, action: MessageAction) -> tuple[CoreProvider, Plan]:
     """A fake that can make every change, and its plan of three items; a
     message plan changes them by ``action``."""
     if action == "delete":

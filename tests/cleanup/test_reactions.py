@@ -55,6 +55,17 @@ async def test_only_own_reactions_in_scope_are_planned_once():
     ]
 
 
+async def test_two_emoji_of_one_name_are_two_reactions():
+    # Such as a Unicode emoji and a custom one named alike, on one message.
+    unicode, custom = (
+        reaction("1.0", "octopus", emoji_id=emoji) for emoji in ("u:1f419", "c:7")
+    )
+    plan = await ReactionCleanup(provider_of([unicode, custom, custom])).discover(
+        ["C1"]
+    )
+    assert [r.emoji_id for r in plan.reactions] == ["c:7", "u:1f419"]
+
+
 async def test_scan_flag_and_notes_are_forwarded_and_recorded():
     provider = provider_of([reaction("1.0")])
     provider.notes = {"C1": ["reaction_scan", "history_limited"]}

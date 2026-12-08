@@ -5,7 +5,9 @@ sees what it would; a ``*_body`` builder gives local-server tests the same
 JSON. Bodies are deliberately untyped: tests also send what Slack never should.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+import json
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -15,7 +17,16 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
-from scorch.providers.models import NO_HINTS, Channel, DateHints, Identity, Message
+from scorch.providers.capabilities import ProviderCapability
+from scorch.providers.models import (
+    NO_HINTS,
+    Channel,
+    DateHints,
+    File,
+    Identity,
+    Message,
+    Reaction,
+)
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.channel_resolution import resolve_channels
 from scorch.providers.slack.identity import account_ids
@@ -23,9 +34,11 @@ from scorch.providers.slack.message_discovery import discover_messages
 from scorch.providers.slack.provider import SlackProvider
 from scorch.providers.slack.scopes import USER_SCOPES
 from scorch.providers.slack.selectors import ConversationType, parse_selection
+from scorch.providers.slack.session import open_client
 from scorch.providers.values import REDACTION_TEXT
-from tests.support.builtins import ProviderProfile
+from tests.support.builtins import ChangeCase, ProviderProfile, ShareCase
 from tests.support.secrets import COOKIE, REFRESH_TOKEN, ROTATING_TOKEN, TOKEN
+from tests.support.wire import Answer, Request
 
 FIRST = "1700000000.000001"
 SECOND = "1700000000.000002"
@@ -481,8 +494,124 @@ async def resolve(
 
 
 # What the shared suites need to know about Slack; see tests/support/builtins.py.
+# The rules every provider keeps, checked against a local server
+# (tests/providers/test_provider_rules.py): the answers to Slack's requests.
+_ORPHAN = file_row("F1", ())
+_UNREPORTED = file_row("F1", (), has_more_shares=True)
+_ANSWERS: Mapping[str, Mapping[str, object]] = {
+    "/api/auth.test": auth_test_body(),
+    "/api/users.info": users_info_body(),
+    "/api/chat.delete": {"ok": True, "channel": "C123", "ts": FIRST},
+    "/api/chat.update": {
+        "ok": True,
+        "channel": "C123",
+        "ts": FIRST,
+        "text": REDACTION_TEXT,
+        "message": history_row(
+            channel="C123",
+            text=REDACTION_TEXT,
+            blocks=redaction_blocks(),
+            attachments=[],
+        ),
+    },
+    "/api/files.info": {"ok": True, "file": _ORPHAN},
+    "/api/files.delete": {"ok": True},
+    "/api/reactions.remove": {"ok": True},
+}
+_WRITES = frozenset(
+    {
+        "/api/chat.delete",
+        "/api/chat.update",
+        "/api/files.delete",
+        "/api/reactions.remove",
+    }
+)
+
+
+def _json(body: Mapping[str, object], status: int = 200, **headers: str) -> Answer:
+    return Answer(
+        status=status,
+        headers={"Content-Type": "application/json", **headers},
+        body=json.dumps(body).encode(),
+    )
+
+
+def _path(request: Request) -> str:
+    return request.path.split("?", 1)[0]
+
+
+def _respond(
+    answers: Mapping[str, Mapping[str, object]],
+) -> Callable[[Request], Answer]:
+    def respond(request: Request) -> Answer:
+        return _json(answers[_path(request)])
+
+    return respond
+
+
+@asynccontextmanager
+async def _open_at(url: str) -> AsyncGenerator[SlackProvider]:
+    async with open_client(TOKEN) as client:
+        client.base_url = f"{url}api/"
+        yield SlackProvider(client)
+
+
+def _case(
+    capability: ProviderCapability,
+    change: Callable[[SlackProvider], Awaitable[object]],
+    changed: str,
+) -> ChangeCase:
+    return ChangeCase(
+        capability=capability,
+        respond=_respond(_ANSWERS),
+        is_write=lambda request: _path(request) in _WRITES,
+        rate_limited=_json(
+            {"ok": False, "error": "ratelimited"}, 429, **{"Retry-After": "0"}
+        ),
+        change=change,
+        changed=changed,
+    )
+
+
+_FILE = File(
+    id="F1",
+    owner_id="U123",
+    created_at=datetime(2024, 1, 1, 12, tzinfo=UTC),
+    channel_ids=(),
+    deletable=True,
+)
+_REACTION = Reaction(
+    channel_id="C123",
+    message_id=FIRST,
+    user_id="U123",
+    emoji_id="fire",
+    name="fire",
+    created_at=datetime(2023, 11, 14, 22, 13, 20, 1, tzinfo=UTC),
+)
+
 PROFILE = ProviderProfile(
     sdk_packages=("slack_sdk", "aiohttp"),
     request_methods=("slack_sdk.web.async_client.AsyncWebClient.api_call",),
     offline=lambda: SlackProvider(mock_client()),
+    open_at=_open_at,
+    changes=(
+        _case("message_delete", lambda p: p.delete_message(message()), "deleted"),
+        _case(
+            "message_redact",
+            lambda p: p.redact_message(message(text="private")),
+            "redacted",
+        ),
+        _case("file_delete", lambda p: p.delete_file(_FILE), "deleted"),
+        _case("reaction_delete", lambda p: p.delete_reaction(_REACTION), "deleted"),
+    ),
+    unreadable_shares=ShareCase(
+        respond=_respond(
+            {
+                **_ANSWERS,
+                "/api/files.list": file_page_body([_UNREPORTED]),
+                "/api/files.info": {"ok": True, "file": _UNREPORTED},
+            }
+        ),
+        listing=lambda p: p.list_files(IDENTITY, [], files_scope="orphaned"),
+    ),
 )

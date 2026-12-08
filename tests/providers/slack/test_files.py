@@ -6,7 +6,13 @@ import pytest
 
 from scorch.errors import ProviderError
 from scorch.providers.models import DateHints, File
-from scorch.providers.slack.files import HIDDEN_SHARES, delete_file, list_files
+from scorch.providers.slack.files import (
+    HIDDEN_SHARES,
+    NOT_AN_UPLOAD,
+    SHARES_INCOMPLETE,
+    delete_file,
+    list_files,
+)
 from scorch.providers.slack.provider import SlackProvider
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
@@ -63,6 +69,7 @@ async def test_files_are_converted_with_every_share_and_only_for_the_owner():
             created_at=datetime(2024, 1, 1, 12, tzinfo=UTC),
             channel_ids=("C123",),
             deletable=False,
+            ineligible_reason=NOT_AN_UPLOAD,
             file_type="text",
             size=35,
             name="gone.txt",
@@ -73,6 +80,7 @@ async def test_files_are_converted_with_every_share_and_only_for_the_owner():
             created_at=datetime(2024, 1, 1, 12, tzinfo=UTC),
             channel_ids=("C123",),
             deletable=False,
+            ineligible_reason=NOT_AN_UPLOAD,
             file_type="external",
             size=35,
             name="Private title",
@@ -412,6 +420,7 @@ async def test_files_whose_complete_shares_are_unavailable_are_not_deletable(fla
     client.files_info.return_value = file_info(file_row("F1", **{flag: True}))
     [found] = await list_files(client, "U123", [CONVERSATION], files_scope="channels")
     assert found.deletable is False
+    assert found.ineligible_reason == SHARES_INCOMPLETE
     assert found.channel_ids == ("C123",)
     unshared = file_row("F1", channels=[], shares={}, **{flag: True})
     client.files_list.return_value = file_page([unshared])

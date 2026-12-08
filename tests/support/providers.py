@@ -146,8 +146,9 @@ def _within_hints(created_at: datetime, hints: DateHints) -> bool:
     )
 
 
-class FakeProvider:
-    """An in-memory, read-only ``ChatProvider`` that logs every call in order.
+class CoreProvider:
+    """An in-memory, read-only ``ChatProvider`` that logs every call in order,
+    and lists nothing: what a provider must implement, and no more.
 
     Unless told otherwise it signs in as items.py's ``ME`` and holds GENERAL.
     ``resolve_channels`` keeps the channels whose ID or name is included and
@@ -246,29 +247,6 @@ class FakeProvider:
             and not {channel.id, channel.name} & excluded
         ]
 
-    async def list_messages(
-        self,
-        identity: Identity,
-        channels: Sequence[Channel],
-        *,
-        hints: DateHints = NO_HINTS,
-    ) -> list[Message]:
-        """Lists channel by channel, logging one listing for each."""
-        found: list[Message] = []
-        for channel in channels:
-            listing = Listing(
-                operation="list_messages", channel_ids=(channel.id,), hints=hints
-            )
-            self._listed(listing)
-            found.extend(
-                message
-                for message in self.messages
-                if self._returns(
-                    message.channel_id == channel.id, message.created_at, listing
-                )
-            )
-        return found
-
     def _listed(self, listing: Listing) -> None:
         one_channel = listing.operation in {"list_messages", "list_files"}
         self.log.append(
@@ -304,6 +282,33 @@ class FakeProvider:
         return await reply()
 
 
+class FakeProvider(CoreProvider):
+    """``CoreProvider`` that lists its messages, the usual shared fake."""
+
+    async def list_messages(
+        self,
+        identity: Identity,
+        channels: Sequence[Channel],
+        *,
+        hints: DateHints = NO_HINTS,
+    ) -> list[Message]:
+        """Lists channel by channel, logging one listing for each."""
+        found: list[Message] = []
+        for channel in channels:
+            listing = Listing(
+                operation="list_messages", channel_ids=(channel.id,), hints=hints
+            )
+            self._listed(listing)
+            found.extend(
+                message
+                for message in self.messages
+                if self._returns(
+                    message.channel_id == channel.id, message.created_at, listing
+                )
+            )
+        return found
+
+
 class MessageDeleting(FakeProvider):
     async def delete_message(self, message: Message) -> DeleteOutcome:
         reply = await self._change(deletion(message.id), message, "deleted")
@@ -317,7 +322,7 @@ class MessageRedacting(FakeProvider):
         return cast("RedactionOutcome", reply)
 
 
-class FileListing(FakeProvider):
+class FileListing(CoreProvider):
     async def list_files(
         self,
         identity: Identity,
@@ -363,13 +368,13 @@ class FileListing(FakeProvider):
         return found
 
 
-class FileDeleting(FakeProvider):
+class FileDeleting(CoreProvider):
     async def delete_file(self, file: File) -> DeleteOutcome:
         reply = await self._change(file_deletion(file.id), file, "deleted")
         return cast("DeleteOutcome", reply)
 
 
-class ReactionListing(FakeProvider):
+class ReactionListing(CoreProvider):
     async def list_reactions(
         self,
         identity: Identity,
@@ -396,7 +401,7 @@ class ReactionListing(FakeProvider):
         ]
 
 
-class ReactionRemoving(FakeProvider):
+class ReactionRemoving(CoreProvider):
     async def delete_reaction(self, reaction: Reaction) -> DeleteOutcome:
         reply = await self._change(
             reaction_removal(reaction.message_id, reaction.name),
@@ -406,7 +411,7 @@ class ReactionRemoving(FakeProvider):
         return cast("DeleteOutcome", reply)
 
 
-class LiteralResolving(FakeProvider):
+class LiteralResolving(CoreProvider):
     """Resolves references through ``resolution``; one without it is not found.
 
     ``pin_calls`` holds every call's references, copied when received.

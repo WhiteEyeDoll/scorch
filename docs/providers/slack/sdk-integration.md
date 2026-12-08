@@ -40,7 +40,7 @@ Upstream references: [Web client](https://docs.slack.dev/tools/python-slack-sdk/
 | Redirects               | Rejected by a public aiohttp trace hook before any follow-up request                         | Credentials and mutations never go to a redirected destination; a redirect answering a change leaves it uncertain |
 | SDK logging             | An isolated, disabled logger                                                                 | SDK debug output can contain tokens, cookies, and bodies                                   |
 | Environment credentials | `trust_env=False`                                                                            | Prevents implicit `.netrc` origin authentication, including on OAuth requests              |
-| Proxy routing           | Request middleware picks the scheme's environment proxy and honours `NO_PROXY`               | Keeps proxy support without `trust_env`; the SDK's own proxy selection would not do this   |
+| Proxy routing           | Request middleware takes the proxy that `environment_proxy` (`providers/transport.py`) picks: the scheme's, unless `NO_PROXY` exempts the host               | Keeps proxy support without `trust_env`; the SDK's own proxy selection would not do this   |
 | Proxy authentication    | Only credentials written in the proxy URL                                                    | Keeps proxy and origin authentication separate                                             |
 | Extension points        | The SDK retry handler, aiohttp middleware, and public trace hooks                            | No private request overrides and no second HTTP stack                                      |
 

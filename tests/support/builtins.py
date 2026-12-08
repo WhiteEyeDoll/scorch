@@ -6,10 +6,43 @@ read those profiles, so adding a provider changes no shared test.
 """
 
 import importlib
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
+from typing import Any
 
 from scorch.models import Record
 from scorch.providers import registry
+from scorch.providers.capabilities import ProviderCapability
+from scorch.providers.models import File
+from tests.support.wire import Answer, Request
+
+
+class ChangeCase(Record):
+    """One change a built-in provider declares, scripted for the local server
+    in tests/support/wire.py: the rules every provider keeps are checked with
+    it (tests/providers/test_provider_rules.py)."""
+
+    capability: ProviderCapability
+    # Answers the provider's requests, the change succeeding.
+    respond: Callable[[Request], Answer]
+    # Whether a request is the change itself, which the rules count.
+    is_write: Callable[[Request], bool]
+    # The platform's refusal of a write for a rate limit, with no wait, which
+    # it sends before acting on the request.
+    rate_limited: Answer
+    # Makes the change on the opened provider and returns its outcome.
+    change: Callable[[Any], Awaitable[object]]
+    # The outcome of the change succeeding, such as "deleted".
+    changed: str
+
+
+class ShareCase(Record):
+    """A file listing in which the platform does not report a file's shares
+    in full, scripted for the local server."""
+
+    respond: Callable[[Request], Answer]
+    # Lists the files on the opened provider.
+    listing: Callable[[Any], Awaitable[list[File]]]
 
 
 class ProviderProfile(Record):
@@ -23,6 +56,12 @@ class ProviderProfile(Record):
     request_methods: tuple[str, ...]
     # Builds the provider without credentials or network, for conformance.
     offline: Callable[[], object]
+    # Opens the provider against the local server at an address.
+    open_at: Callable[[str], AbstractAsyncContextManager[Any]]
+    # One case for each change the provider declares.
+    changes: tuple[ChangeCase, ...]
+    # Unreported shares, for a provider that lists files.
+    unreadable_shares: ShareCase | None = None
 
 
 def builtin_names() -> tuple[str, ...]:

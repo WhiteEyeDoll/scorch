@@ -8,6 +8,7 @@ from scorch.providers.models import (
     DateHints,
     File,
     Identity,
+    Ineligibility,
     Message,
     Reaction,
 )
@@ -50,6 +51,7 @@ RECORDS = {
         "channel_id": "C1",
         "message_id": "1.0",
         "user_id": "U1",
+        "emoji_id": "wave",
         "name": "wave",
         "created_at": NOON,
     },
@@ -84,6 +86,19 @@ def test_identifiers_must_be_nonempty_without_controls(model, field, value):
 def test_file_share_ids_follow_the_identifier_rule(value):
     with pytest.raises(ValidationError, match="Identifiers must be nonempty"):
         File.model_validate(RECORDS[File] | {"channel_ids": ("C1", value)})
+
+
+@pytest.mark.parametrize("model", [Message, File])
+def test_only_an_item_that_is_not_deletable_has_a_reason(model):
+    reason = Ineligibility(code="archived", message="in an archived channel")
+    assert (
+        model.model_validate(
+            RECORDS[model] | {"deletable": False, "ineligible_reason": reason}
+        ).ineligible_reason
+        == reason
+    )
+    with pytest.raises(ValidationError, match="Only an item that is not deletable"):
+        model.model_validate(RECORDS[model] | {"ineligible_reason": reason})
 
 
 def test_file_share_ids_are_deduplicated_in_order():

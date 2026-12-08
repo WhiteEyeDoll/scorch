@@ -82,6 +82,7 @@ def expected(ts, name, channel="C123", text=PRIVATE):
         channel_id=channel,
         message_id=ts,
         user_id="U123",
+        emoji_id=name,
         name=name,
         created_at=datetime.fromtimestamp(float(ts), UTC),
         text=text,

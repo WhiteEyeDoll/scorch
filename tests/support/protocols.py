@@ -9,6 +9,7 @@ from scorch.providers.capabilities import (
     FileLister,
     LiteralResolver,
     MessageDeleter,
+    MessageLister,
     MessageRedactor,
     ReactionDeleter,
     ReactionLister,
@@ -25,6 +26,7 @@ PROTOCOLS: tuple[type, ...] = (
 def typed_as_protocols(
     *,
     chat: ChatProvider,
+    message_lister: MessageLister | None = None,
     deleter: MessageDeleter | None = None,
     redactor: MessageRedactor | None = None,
     file_lister: FileLister | None = None,
@@ -41,6 +43,7 @@ def typed_as_protocols(
     """
     views = (
         chat,
+        message_lister,
         deleter,
         redactor,
         file_lister,

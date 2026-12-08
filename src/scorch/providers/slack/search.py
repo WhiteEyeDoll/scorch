@@ -14,6 +14,7 @@ from pydantic import MISSING, Field, StrictInt, StrictStr
 from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
+from scorch.models import Array
 from scorch.providers.events import DiscoveryNote, notify_discovery_note
 from scorch.providers.models import DateHints
 from scorch.providers.slack.boundary import read
@@ -33,7 +34,6 @@ from scorch.providers.slack.pages import (
     numbered_pages,
 )
 from scorch.providers.slack.payloads import (
-    Array,
     ChannelId,
     Count,
     SlackPayload,

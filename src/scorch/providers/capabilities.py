@@ -30,6 +30,26 @@ type ProviderCapability = Literal[
 
 
 @runtime_checkable
+class MessageLister(Protocol):
+    """Optional discovery of the user's own messages in the resolved channels."""
+
+    async def list_messages(
+        self,
+        identity: Identity,
+        channels: Sequence[Channel],
+        *,
+        hints: DateHints = NO_HINTS,
+    ) -> list[Message]:
+        """Return the messages in ``channels``, each confirmed by an
+        authoritative read, no narrower than ``hints``.
+
+        One call covers one discovery: it receives every resolved channel, so a
+        provider can search them all at once when that takes fewer requests.
+        """
+        ...
+
+
+@runtime_checkable
 class MessageDeleter(Protocol):
     """Optional message deletion with explicit outcomes and sanitized failures.
 
@@ -179,6 +199,7 @@ CHANGE_PROTOCOLS: Mapping[ProviderCapability, type] = MappingProxyType(
 
 # The optional reads, which need only their protocol.
 READ_PROTOCOLS: tuple[type, ...] = (
+    MessageLister,
     FileLister,
     ReactionLister,
     LiteralResolver,

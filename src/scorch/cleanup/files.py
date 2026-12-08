@@ -78,6 +78,15 @@ def _reconcile(versions: Sequence[File]) -> File | None:
                 channel_id for version in versions for channel_id in version.channel_ids
             ),
             "deletable": all(version.deletable for version in versions),
+            # A version that is not deletable says why, if any does.
+            "ineligible_reason": next(
+                (
+                    version.ineligible_reason
+                    for version in versions
+                    if version.ineligible_reason is not None
+                ),
+                None,
+            ),
         }
     )
 
@@ -121,7 +130,6 @@ def _discovered(
     return plan.model_copy(
         update={
             "files": triage.planned,
-            "ineligible": triage.ineligible,
             "shared_elsewhere": triage.shared_elsewhere,
         }
     )
@@ -145,6 +153,7 @@ _FILES = SubjectRules[File, FilePlan](
     discovered=_discovered,
     collects_notes=False,
     failure=_failure,
+    reason=lambda item: item.ineligible_reason,
 )
 
 

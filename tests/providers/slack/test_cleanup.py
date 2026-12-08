@@ -7,11 +7,13 @@ import pytest
 from scorch.cleanup import (
     CleanupCancelledError,
     CleanupStoppedError,
+    IneligibleCount,
     MessageCleanup,
     TimeBounds,
 )
 from scorch.errors import ChatError
 from scorch.providers.models import Identity
+from scorch.providers.slack.message_discovery import NOT_USER_CONTENT
 from scorch.providers.slack.provider import SlackProvider
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
@@ -108,6 +110,9 @@ async def test_search_without_subtype_cannot_make_system_notice_eligible():
 
     plan = await MessageCleanup(SlackProvider(client)).discover(["C123"])
     assert [item.id for item in plan.messages] == [SECOND]
+    assert plan.ineligible_reasons == (
+        IneligibleCount(reason=NOT_USER_CONTENT, count=1),
+    )
     client.chat_delete.assert_not_awaited()
 
 

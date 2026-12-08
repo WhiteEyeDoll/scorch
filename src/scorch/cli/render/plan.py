@@ -136,13 +136,7 @@ def _notes(report: CleanupReport, subject: Subject) -> list[str]:
             "written (run scorch pin)"
         )
     if report.ineligible:
-        count = report.ineligible
-        # The provider decides what cannot be changed; a listing that
-        # contradicted itself makes an item ineligible too.
-        notes.append(
-            f"{count:,} of your {subject.plural} {word(count, 'is', 'are')} "
-            f"not eligible ({subject.ineligible_reason})"
-        )
+        notes.append(_ineligible_note(report, subject))
     if report.shared_elsewhere:
         count = report.shared_elsewhere
         notes.append(
@@ -168,6 +162,24 @@ def _notes(report: CleanupReport, subject: Subject) -> list[str]:
             "listing your reactions directly"
         )
     return notes
+
+
+def _ineligible_note(report: CleanupReport, subject: Subject) -> str:
+    """How many items are not eligible, and why: the provider's reasons, and
+    the subject's general one for the rest."""
+    count = report.ineligible
+    lead = f"{count:,} of your {subject.plural} {word(count, 'is', 'are')} not eligible"
+    if not report.ineligible_reasons:
+        # The provider decides what cannot be changed; a listing that
+        # contradicted itself makes an item ineligible too.
+        return f"{lead} ({subject.ineligible_reason})"
+    parts = [
+        f"{entry.count:,} {entry.reason.message}" for entry in report.ineligible_reasons
+    ]
+    rest = count - sum(entry.count for entry in report.ineligible_reasons)
+    if rest:
+        parts.append(f"{rest:,} for another reason ({subject.ineligible_reason})")
+    return f"{lead}: {'; '.join(parts)}"
 
 
 def _add_request_rows(details: Table, report: CleanupReport) -> None:

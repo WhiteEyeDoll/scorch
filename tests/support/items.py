@@ -9,7 +9,14 @@ and report suites build theirs here too, with their own workspace's values
 
 from datetime import UTC, datetime
 
-from scorch.providers.models import Channel, File, Identity, Message, Reaction
+from scorch.providers.models import (
+    Channel,
+    File,
+    Identity,
+    Ineligibility,
+    Message,
+    Reaction,
+)
 
 ME = Identity(user_id="me", workspace_id="ws")
 # ME with the names the provider shows beside the IDs, for what a person reads.
@@ -35,13 +42,16 @@ def message(
     day: int = 10,
     created_at: datetime | None = None,
     text: str = "",
+    reason: Ineligibility | None = None,
 ) -> Message:
+    """A message; ``reason`` makes it not deletable, for that reason."""
     return Message(
         id=identifier,
         channel_id=channel,
         author_id=author,
         created_at=created_at or noon(day),
-        deletable=deletable,
+        deletable=deletable and reason is None,
+        ineligible_reason=reason,
         editable=editable,
         text=text,
     )
@@ -57,14 +67,17 @@ def file(
     file_type: str = "text",
     size: int | None = 3,
     name: str | None = None,
+    reason: Ineligibility | None = None,
 ) -> File:
-    """A file shared in ``channels``; with none, an orphaned one."""
+    """A file shared in ``channels``, with none an orphaned one; ``reason``
+    makes it not deletable, for that reason."""
     return File(
         id=identifier,
         owner_id=owner,
         created_at=created_at or noon(day),
         channel_ids=channels,
-        deletable=deletable,
+        deletable=deletable and reason is None,
+        ineligible_reason=reason,
         file_type=file_type,
         size=size,
         name=name,
@@ -80,11 +93,14 @@ def reaction(
     day: int = 10,
     created_at: datetime | None = None,
     text: str = "",
+    emoji_id: str | None = None,
 ) -> Reaction:
+    """A reaction; its emoji is its name unless ``emoji_id`` says otherwise."""
     return Reaction(
         channel_id=channel,
         message_id=message_id,
         user_id=user,
+        emoji_id=emoji_id or name,
         name=name,
         created_at=created_at or noon(day),
         text=text,

@@ -40,7 +40,7 @@ Paths are under `src/scorch/`.
 | Path                                   | Owns                                                                                                                          | Does not own                                            |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `cleanup/`                             | Discovery, the shared eligibility rules, revalidation, message actions, progress, and partial outcomes for every subject      | Transport, configuration, prompts, rendering            |
-| `providers/base.py`, `capabilities.py`, `conformance.py`, `models.py`, `values.py` | `ChatProvider`, the capabilities and their operation protocols, the checks that a provider is what it declares, the shared models and outcomes, and the contract's other values: the timeout rule, the redaction marker, and the channel-reference check  | SDK response schemas, provider-specific syntax          |
+| `providers/base.py`, `capabilities.py`, `conformance.py`, `models.py`, `values.py`, `transport.py`, `resolution.py` | `ChatProvider`, the capabilities and their operation protocols, the checks that a provider is what it declares, the shared models and outcomes, and the contract's other values: the timeout rule, the redaction marker, the channel-reference check, the environment proxy every transport uses, and the rules every provider's channel resolution shares: inclusions minus exclusions by ID, and one bound account  | SDK response schemas, provider-specific syntax          |
 | `providers/events.py`                  | Context-local observers and the event records they carry: rate-limit waits, discovery notes and progress, and the debug trace's requests |                                                         |
 | `providers/registry.py`, `registration.py`, `sign_in.py`, `selector_help.py` | The process-wide registrations and the `Registration` record: factories, credential prompts, browser sign-in hooks and the grants they return, and channel-syntax help | Credential files, prompting, rendering, cleanup policy, the rules every provider shares |
 | `providers/<name>/`                    | One provider, such as Slack's `providers/slack/`: its channel syntax and resolution, identity, discovery and verification, changes, pagination, SDK calls, error translation, sign-in | Configuration, persistence, output, authorization |
@@ -76,7 +76,7 @@ Two rules cross every layer:
 
 ## Operations and resource lifetime
 
-`ChatProvider` covers identity, channel resolution, message listing, and the capability declaration. Changes live in optional operation protocols, and the protocol has no `__aenter__`, `__aexit__`, or `close`. Resource lifetime belongs to the factory's context instead, which keeps the policy independent of connections and lets applications pass in their own SDK clients. Requiring lifecycle methods on every provider would only produce empty methods and blur who closes what.
+`ChatProvider` covers identity, channel resolution, and the capability and limitation declarations. Listing each subject and every change live in optional protocols, so a provider implements only what its service offers, and the protocol has no `__aenter__`, `__aexit__`, or `close`. Resource lifetime belongs to the factory's context instead, which keeps the policy independent of connections and lets applications pass in their own SDK clients. Requiring lifecycle methods on every provider would only produce empty methods and blur who closes what.
 
 The path through the registry:
 
@@ -105,7 +105,7 @@ The path through the registry:
 
 The [coding conventions](../conventions.md#pydantic) give the rules for every model. How the shared ones apply them:
 
-- The provider models, plans, progress snapshots, failures, and results inherit `Record` from `scorch/models.py`: strict, frozen, refusing unknown fields, and hiding input in validation errors. Slack's response models inherit `SlackPayload`, which ignores fields Scorch does not read.
+- The provider models, plans, progress snapshots, failures, and results inherit `Record` from `scorch/models.py`: strict, frozen, refusing unknown fields, and hiding input in validation errors. A provider's models of its service's answers inherit `Payload` from the same module, which ignores fields Scorch does not read, through a base of their own, such as Slack's `SlackPayload`.
 - Field rules attach to types: identifiers are `OpaqueId`, provider timestamps and date limits `UtcTimestamp`, and channel references `ChannelReference`. The configuration, the CLI, and the engine check a list of references with the same type.
 - The three plans share the base `Plan`: the provider, the identity, the `ineligible` count, and the date limits, one `TimeBounds` record (`start` and `end`) validated as a whole.
 - A failure's `code` is sanitized on construction; anything but a short code becomes `unknown_error`.

@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from scorch.cleanup import MessageCleanup, TimeBounds
 from scorch.providers.models import File, Message, Reaction
 from tests.support.items import GENERAL, ME, noon
-from tests.support.providers import DeleteOnlyProvider, FakeProvider
+from tests.support.providers import CoreProvider, DeleteOnlyProvider
 from tests.support.subjects import Subject, changes, subjects
 
 OPAQUE = "$opaque/event:α"
@@ -50,13 +50,14 @@ def listed(
         channel_id="C1",
         message_id=key,
         user_id=owner,
+        emoji_id="fire",
         name="fire",
         created_at=created_at,
         text=CANARY,
     )
 
 
-def stock(subject: Subject, *items: Message | File | Reaction) -> FakeProvider:
+def stock(subject: Subject, *items: Message | File | Reaction) -> CoreProvider:
     """``subject``'s fake holding exactly ``items``, returned for any channel."""
     provider = subject.provider([])
     getattr(provider, subject.items_field).extend(items)

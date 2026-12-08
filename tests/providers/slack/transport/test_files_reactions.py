@@ -31,6 +31,7 @@ REACTION = Reaction(
     channel_id="C123",
     message_id="1700000000.000001",
     user_id="U123",
+    emoji_id="fire",
     name="fire",
     created_at=datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC),
     text="private-reacted-text",

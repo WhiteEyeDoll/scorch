@@ -8,16 +8,23 @@ messages, and reactions record limited history too.
 from datetime import UTC, datetime
 
 import pytest
+from pydantic import ValidationError
 
-from scorch.cleanup import FileCleanup, MessageCleanup, MessagePlan, TimeBounds
+from scorch.cleanup import (
+    FileCleanup,
+    IneligibleCount,
+    MessageCleanup,
+    MessagePlan,
+    TimeBounds,
+)
 from scorch.providers.events import (
     DiscoveryNote,
     DiscoveryNoteKind,
     notify_discovery_note,
 )
-from scorch.providers.models import Message
-from tests.support.items import GENERAL, ME, RANDOM, message, noon
-from tests.support.providers import FakeProvider
+from scorch.providers.models import Ineligibility, Message
+from tests.support.items import GENERAL, ME, RANDOM, file, message, noon
+from tests.support.providers import FakeProvider, FileProvider
 from tests.support.subjects import SUBJECTS, by_name, subjects
 
 
@@ -55,6 +62,54 @@ async def test_plan_records_ineligible_stale_and_limited_notes():
     assert plan.history_limited is True
     # Notes survive the plan's own validation round trip used before apply.
     assert MessagePlan.model_validate(plan.model_dump(mode="python")) == plan
+
+
+ARCHIVED = Ineligibility(code="archived", message="in an archived channel")
+TOO_OLD = Ineligibility(code="too_old", message="past the time limit")
+
+
+async def test_a_plan_counts_the_reasons_a_provider_gave_for_ineligible_items():
+    provider = noting(
+        [
+            message("ok"),
+            message("a1", reason=ARCHIVED),
+            message("a2", reason=ARCHIVED),
+            message("old", reason=TOO_OLD),
+            message("unexplained", deletable=False),
+            # Not the user's, so neither counted nor explained.
+            message("theirs", author="someone", reason=ARCHIVED),
+        ],
+        {},
+    )
+    plan = await MessageCleanup(provider).discover(["C1"])
+    assert plan.ineligible == 4
+    assert plan.ineligible_reasons == (
+        IneligibleCount(reason=ARCHIVED, count=2),
+        IneligibleCount(reason=TOO_OLD, count=1),
+    )
+    assert MessagePlan.model_validate(plan.model_dump(mode="python")) == plan
+
+
+async def test_a_file_keeps_the_reason_any_of_its_versions_gave():
+    provider = FileProvider(
+        identity=ME,
+        channels=(GENERAL, RANDOM),
+        files=[file("F1", "C1"), file("F1", "C1", reason=ARCHIVED)],
+    )
+    plan = await FileCleanup(provider).discover(["C1", "C2"])
+    assert plan.ineligible_reasons == (IneligibleCount(reason=ARCHIVED, count=1),)
+
+
+def test_a_plan_explains_no_more_items_than_it_counts():
+    with pytest.raises(ValidationError, match="explains no more items"):
+        MessagePlan(
+            provider="fake",
+            identity=ME,
+            channels=(GENERAL,),
+            messages=(),
+            ineligible=1,
+            ineligible_reasons=(IneligibleCount(reason=ARCHIVED, count=2),),
+        )
 
 
 async def test_notes_are_forwarded_live_and_search_retries_stay_off_the_plan():

@@ -10,7 +10,7 @@ from typing import Annotated
 from pydantic import MISSING, JsonValue, StrictBool, StrictStr
 from slack_sdk.web.async_client import AsyncWebClient
 
-from scorch.models import Record
+from scorch.models import Array, Record
 from scorch.providers.slack.boundary import read
 from scorch.providers.slack.errors import AdapterCode, adapter_error
 from scorch.providers.slack.pages import (
@@ -20,7 +20,6 @@ from scorch.providers.slack.pages import (
     cursor_pages,
 )
 from scorch.providers.slack.payloads import (
-    Array,
     ChannelId,
     Malformed,
     SlackPayload,

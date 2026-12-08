@@ -31,7 +31,13 @@ from pydantic import (
     WrapValidator,
 )
 
-from scorch.cleanup import FilePlan, FileScope, MessagePlan, ReactionPlan
+from scorch.cleanup import (
+    FilePlan,
+    FileScope,
+    IneligibleCount,
+    MessagePlan,
+    ReactionPlan,
+)
 from scorch.cleanup.models import CleanupResult, MessageAction
 from scorch.cli.config import (
     CredentialStore,
@@ -407,6 +413,8 @@ class CleanupReport(Record):
     oldest: Annotated[IsoTimestamp | None, OMIT_NONE] = None
     newest: Annotated[IsoTimestamp | None, OMIT_NONE] = None
     ineligible: Annotated[int, OMIT_FALSY] = 0
+    # The ineligible items the provider said why for, by reason.
+    ineligible_reasons: Annotated[tuple[IneligibleCount, ...], OMIT_FALSY] = ()
     # Redact-only message plans: own messages left out as not editable.
     not_editable: Annotated[int, OMIT_FALSY] = 0
     stale_candidates: Annotated[int, OMIT_FALSY] = 0
@@ -675,6 +683,7 @@ def plan_report(
         oldest=min(created_times, default=None),
         newest=max(created_times, default=None),
         ineligible=plan.ineligible,
+        ineligible_reasons=plan.ineligible_reasons,
         not_editable=findings.not_editable,
         stale_candidates=findings.stale_candidates,
         shared_elsewhere=findings.shared_elsewhere,

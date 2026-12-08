@@ -50,7 +50,7 @@ from scorch.cli.reports import (
     SetupReport,
 )
 from scorch.errors import ProviderError
-from scorch.models import Record
+from scorch.models import Array, Record
 from scorch.providers.models import Identity
 from scorch.providers.slack.boundary import ok_response, read
 from scorch.providers.slack.files import FilePage
@@ -58,7 +58,6 @@ from scorch.providers.slack.history import HistoryPage, HistoryWindow, history_p
 from scorch.providers.slack.identity import get_identity
 from scorch.providers.slack.pages import numbered_pages
 from scorch.providers.slack.payloads import (
-    Array,
     ChannelId,
     Count,
     SlackPayload,

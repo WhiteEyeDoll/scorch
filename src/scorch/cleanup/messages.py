@@ -27,6 +27,7 @@ from scorch.cleanup.models import (
 )
 from scorch.providers.capabilities import (
     MessageDeleter,
+    MessageLister,
     MessageRedactor,
 )
 from scorch.providers.events import DiscoveryNote
@@ -117,7 +118,6 @@ def _discovered(
     return plan.model_copy(
         update={
             "messages": triage.planned,
-            "ineligible": triage.ineligible,
             "not_editable": triage.not_editable,
             "stale_candidates": notes.counts["stale_candidate"],
             "history_limited": notes.seen("history_limited"),
@@ -145,6 +145,7 @@ _MESSAGES = SubjectRules[Message, MessagePlan](
     discovered=_discovered,
     collects_notes=True,
     failure=_failure,
+    reason=lambda item: item.ineligible_reason,
 )
 
 
@@ -180,9 +181,10 @@ class MessageCleanup(Cleanup[Message, MessagePlan]):
         """
         arguments = checked_arguments(include, exclude, bounds, noun="message")
         action = ACTIONS.checked(action)
+        lister = self._reader(MessageLister)
         return await self._discover(
             arguments,
-            lambda scope: self.provider.list_messages(
+            lambda scope: lister.list_messages(
                 scope.identity, scope.channels, hints=arguments.bounds.hints
             ),
             draft=partial(MessagePlan, messages=(), action=action),

@@ -16,8 +16,13 @@ from scorch.cleanup import CleanupCancelledError, PlanIdentityError, TimeBounds
 from scorch.errors import ChatError, ProviderError
 from scorch.providers.models import Identity
 from tests.support.items import GENERAL, ME, RANDOM
-from tests.support.providers import ALL_CAPABILITIES, FakeProvider, other_parameters
-from tests.support.subjects import SUBJECTS, by_name, changes, planned, subjects
+from tests.support.providers import (
+    ALL_CAPABILITIES,
+    CoreProvider,
+    FakeProvider,
+    other_parameters,
+)
+from tests.support.subjects import changes, planned, subjects
 
 
 @subjects
@@ -137,13 +142,11 @@ async def test_discovery_refuses_other_bounds_and_a_scope_that_resolves_to_nothi
 
 
 @pytest.mark.parametrize("listing", ["missing", "other-parameters"])
-@pytest.mark.parametrize(
-    "subject", [s for s in SUBJECTS if s.name != "message"], ids=by_name
-)
+@subjects
 async def test_discovery_needs_the_subjects_listing_protocol(subject, listing):
-    # Message listing is part of every provider; files and reactions are optional.
+    # Each subject's listing is optional: a provider lists what it can.
     if listing == "missing":
-        provider = FakeProvider(identity=ME, channels=(GENERAL,))
+        provider = CoreProvider(identity=ME, channels=(GENERAL,))
     else:
         provider = subject.provider([1])
         setattr(provider, f"list_{subject.items_field}", other_parameters)
@@ -152,9 +155,7 @@ async def test_discovery_needs_the_subjects_listing_protocol(subject, listing):
     assert provider.log == []
 
 
-@pytest.mark.parametrize(
-    "method", ["get_identity", "resolve_channels", "list_messages"]
-)
+@pytest.mark.parametrize("method", ["get_identity", "resolve_channels"])
 @subjects
 async def test_a_core_method_with_other_parameters_is_refused_before_any_call(
     subject, method

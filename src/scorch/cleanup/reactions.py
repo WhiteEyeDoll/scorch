@@ -41,11 +41,12 @@ from scorch.values import unique_by
 
 
 def _key(reaction: Reaction) -> Hashable:
-    # Each user's reaction with one emoji on one message is its own item.
+    # Each user's reaction with one emoji on one message is its own item; the
+    # emoji is its provider ID, because two emoji can share a name.
     return (
         reaction.channel_id,
         reaction.message_id,
-        reaction.name,
+        reaction.emoji_id,
         reaction.user_id,
     )
 
@@ -91,7 +92,6 @@ def _discovered(
     return plan.model_copy(
         update={
             "reactions": triage.planned,
-            "ineligible": triage.ineligible,
             "scanned": notes.seen("reaction_scan"),
             "history_limited": notes.seen("history_limited"),
         }
@@ -125,6 +125,7 @@ _REACTIONS = SubjectRules[Reaction, ReactionPlan](
         reaction.created_at,
         reaction.message_id,
         reaction.name,
+        reaction.emoji_id,
     ),
     discovered=_discovered,
     collects_notes=True,

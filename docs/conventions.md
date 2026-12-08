@@ -22,7 +22,7 @@ The test between the first two rows is mechanical: if pydantic can build the mod
 
 Do not use dataclasses, pydantic dataclasses, `NamedTuple`, `TypedDict`, ad-hoc tuples as records, or dicts with fixed keys passed between functions. A function that returns more than one value whose meaning is not obvious from the call site returns a model.
 
-Parse external payloads (SDK responses, YAML, JSON, pasted input) once, at the edge that receives them, into a model or an alias. Code further in receives typed values, never the raw `dict`. A model of a third-party payload, such as a Slack response, declares only the fields Scorch reads and ignores the rest (`extra="ignore"` on its own shared base, as Slack's `SlackPayload` in `providers/slack/payloads.py` does beside the general `Record` in `models.py`), because the platform adds fields without notice. That is parsing at the edge, not mirroring the SDK's schema.
+Parse external payloads (SDK responses, YAML, JSON, pasted input) once, at the edge that receives them, into a model or an alias. Code further in receives typed values, never the raw `dict`. A model of a third-party payload, such as a Slack response, declares only the fields Scorch reads and ignores the rest (the shared `Payload` base in `models.py`, with `extra="ignore"`, beside the general `Record`; each provider subclasses it, as Slack's `SlackPayload` does), because the platform adds fields without notice. That is parsing at the edge, not mirroring the SDK's schema.
 
 ## Pydantic
 

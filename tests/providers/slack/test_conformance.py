@@ -14,6 +14,7 @@ def test_the_slack_provider_implements_every_protocol():
     provider = SlackProvider(mock_client())
     views = typed_as_protocols(
         chat=provider,
+        message_lister=provider,
         deleter=provider,
         redactor=provider,
         file_lister=provider,

@@ -8,12 +8,14 @@ from pydantic import MISSING, Field, JsonValue, StrictBool, StrictInt, StrictStr
 from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
+from scorch.models import Array
 from scorch.providers.models import (
     NO_HINTS,
     DateHints,
     DeleteOutcome,
     File,
     FileScope,
+    Ineligibility,
     Limitation,
 )
 from scorch.providers.slack.boundary import DELETED, change, read
@@ -28,7 +30,6 @@ from scorch.providers.slack.pages import (
     per_channel,
 )
 from scorch.providers.slack.payloads import (
-    Array,
     ChannelId,
     Count,
     EpochSeconds,
@@ -52,6 +53,15 @@ from scorch.values import unique
 # references to externally hosted files, canvases and lists, which other
 # people edit (docs/providers/slack/behaviour.md), and any kind not seen yet.
 _DELETABLE_MODES = frozenset({"hosted", "snippet"})
+# Why a file of the user's is not deletable, as a plan's notes say after the
+# number of files.
+NOT_AN_UPLOAD = Ineligibility(
+    code="not_an_upload",
+    message="canvases, lists, or other files that are not uploads",
+)
+SHARES_INCOMPLETE = Ineligibility(
+    code="shares_incomplete", message="with shares Slack did not list in full"
+)
 
 # Slack lists shares in private conversations only where the caller is a
 # member, and drops the others without a sign, yet files.delete removes the
@@ -145,6 +155,15 @@ _PAGE_CODES: Mapping[str, AdapterCode] = MappingProxyType(
 )
 
 
+def _ineligibility(
+    record: _FileRecord, *, shares_complete: bool
+) -> Ineligibility | None:
+    """Why the file is not deletable, or None when it is."""
+    if record.mode not in _DELETABLE_MODES:
+        return NOT_AN_UPLOAD
+    return None if shares_complete else SHARES_INCOMPLETE
+
+
 def _file(record: _FileRecord, *, shares_complete: bool = True) -> File:
     """Convert one file object; an incomplete share list makes it undeletable.
 
@@ -155,12 +174,14 @@ def _file(record: _FileRecord, *, shares_complete: bool = True) -> File:
     if label is not None and not isinstance(label, str):
         raise adapter_error("invalid_file")
     shares = (*record.channels, *record.groups, *record.ims, *record.shares)
+    reason = _ineligibility(record, shares_complete=shares_complete)
     return File(
         id=record.id,
         owner_id=record.user,
         created_at=record.created,
         channel_ids=shares,
-        deletable=record.mode in _DELETABLE_MODES and shares_complete,
+        deletable=reason is None,
+        ineligible_reason=reason,
         file_type=record.kind,
         size=record.size,
         name=label,

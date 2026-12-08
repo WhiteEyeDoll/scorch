@@ -32,9 +32,9 @@ from scorch.providers.models import File, Message, Reaction
 from tests.support.items import GENERAL, ME, RANDOM, file, message, reaction
 from tests.support.providers import (
     Call,
+    CoreProvider,
     DeleteOnlyProvider,
     DeletingRedactingProvider,
-    FakeProvider,
     FileProvider,
     ReactionProvider,
     deletion,
@@ -56,7 +56,7 @@ class Subject(Record):
     name: Literal["message", "file", "reaction"]
     engine: Callable[[ChatProvider], Engine]
     # The subject's fake, holding one own item per day.
-    provider: Callable[[Sequence[int]], FakeProvider]
+    provider: Callable[[Sequence[int]], CoreProvider]
     # The item created on ``day`` by ``owner``, keyed by the day.
     item: Callable[[int, str], Message | File | Reaction]
     # The plan field, and the provider fake's list, that holds its items.
@@ -154,7 +154,7 @@ _BOUNDS = TimeBounds(end=datetime(2024, 1, 15, tzinfo=UTC))
 
 async def planned(
     subject: Subject, days: Sequence[int] = (1, 2, 3)
-) -> tuple[FakeProvider, Plan]:
+) -> tuple[CoreProvider, Plan]:
     """The subject's fake with one own item per day, and its plan."""
     provider = subject.provider(days)
     plan = await subject.engine(provider).discover(["C1"], bounds=_BOUNDS)

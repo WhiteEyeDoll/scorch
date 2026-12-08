@@ -1,0 +1,116 @@
+"""Rules every built-in provider keeps beyond what ``conforms`` checks.
+
+Each provider's real SDK runs against a local server (tests/support/wire.py)
+that its harness in ``tests/support/<name>.py`` answers: a change is one
+write; a request observer's failure never alters an outcome; a rate-limit
+observer is told before the request is sent again, never after a write, so
+its failure leaves the change unsent; and a file whose shares are not
+reported in full is never deletable.
+"""
+
+import pytest
+
+from scorch.providers.capabilities import FileLister
+from scorch.providers.conformance import declared_capabilities
+from scorch.providers.events import observe_rate_limits, observe_requests
+from tests.support.builtins import ChangeCase, builtin_names, profile
+from tests.support.wire import Answer, Request, local_server
+
+CASES = [
+    pytest.param(name, case, id=f"{name}-{case.capability}")
+    for name in builtin_names()
+    for case in profile(name).changes
+]
+
+
+class ObserverError(Exception):
+    """An observer's own failure, which the provider must carry, not count."""
+
+
+class Writes:
+    """Answers a change case, counting its writes; with ``rate_limit_first``,
+    the first write is refused for a rate limit."""
+
+    def __init__(self, case: ChangeCase, *, rate_limit_first: bool = False) -> None:
+        self.case = case
+        self.rate_limit_first = rate_limit_first
+        self.count = 0
+
+    def __call__(self, request: Request) -> Answer:
+        if self.case.is_write(request):
+            self.count += 1
+            if self.rate_limit_first and self.count == 1:
+                return self.case.rate_limited
+        return self.case.respond(request)
+
+
+@pytest.fixture(autouse=True)
+def no_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        monkeypatch.delenv(name, raising=False)
+
+
+async def _change(name: str, writes: Writes) -> object:
+    with local_server(writes) as url:
+        async with profile(name).open_at(url) as provider:
+            return await writes.case.change(provider)
+
+
+@pytest.mark.parametrize("name", builtin_names())
+def test_every_declared_change_and_file_listing_has_a_case(name):
+    built = profile(name)
+    assert {case.capability for case in built.changes} == declared_capabilities(
+        built.offline()
+    )
+    lists_files = isinstance(built.offline(), FileLister)
+    assert (built.unreadable_shares is not None) is lists_files
+
+
+@pytest.mark.parametrize(("name", "case"), CASES)
+async def test_a_change_is_one_write(name, case):
+    writes = Writes(case)
+    assert await _change(name, writes) == case.changed
+    assert writes.count == 1
+
+
+@pytest.mark.parametrize(("name", "case"), CASES)
+async def test_a_request_observer_failure_never_alters_an_outcome(name, case):
+    def fail(trace):
+        raise ObserverError
+
+    writes = Writes(case)
+    with observe_requests(fail):
+        assert await _change(name, writes) == case.changed
+    assert writes.count == 1
+
+
+@pytest.mark.parametrize(("name", "case"), CASES)
+async def test_a_rate_limited_change_is_sent_again_after_the_wait(name, case):
+    writes = Writes(case, rate_limit_first=True)
+    assert await _change(name, writes) == case.changed
+    assert writes.count == 2
+
+
+@pytest.mark.parametrize(("name", "case"), CASES)
+async def test_a_rate_limit_observer_failure_leaves_the_change_unsent(name, case):
+    def fail(wait):
+        raise ObserverError
+
+    writes = Writes(case, rate_limit_first=True)
+    with pytest.raises(ObserverError), observe_rate_limits(fail):
+        await _change(name, writes)
+    assert writes.count == 1
+
+
+@pytest.mark.parametrize(
+    "name", [name for name in builtin_names() if profile(name).unreadable_shares]
+)
+async def test_a_file_whose_shares_are_not_reported_is_never_deletable(name):
+    built = profile(name)
+    shares = built.unreadable_shares
+    assert shares is not None
+    with local_server(shares.respond) as url:
+        async with built.open_at(url) as provider:
+            listed = await shares.listing(provider)
+    assert listed
+    assert not any(file.deletable for file in listed)

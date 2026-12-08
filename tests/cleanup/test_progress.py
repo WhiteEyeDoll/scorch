@@ -28,7 +28,7 @@ from tests.support.items import noon
 from tests.support.providers import (
     GET_IDENTITY,
     Call,
-    FakeProvider,
+    CoreProvider,
     ProgressCounts,
     Reply,
     assert_progress_invariants,
@@ -403,7 +403,7 @@ class Scenario(Record):
             return "already_gone" if gone else "redacted"
         return "already_gone" if gone else "deleted"
 
-    async def prepared(self) -> tuple[FakeProvider, Plan]:
+    async def prepared(self) -> tuple[CoreProvider, Plan]:
         """A plan of the items keyed "1" to "3", each first attempt refused
         when the action has a fallback."""
         if self.action == "delete":

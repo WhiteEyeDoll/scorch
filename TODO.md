@@ -195,9 +195,7 @@ Each starts with the design note [adding a provider](docs/design/adding-a-provid
 
 Some rules of the provider contract hold for Slack's provider but are not shaped or checked for others yet. Settle them before a second provider is added:
 
-- **`list_messages` is required of every provider.** `ChatProvider` includes it, and file and reaction discovery check for it too, so a service with only files or reactions would have to implement a method it cannot serve. Move it into a read protocol of its own, as files and reactions have.
 - **Cancellation inside a task group.** `CleanupCancelledError` subclasses `asyncio.CancelledError` and is raised for a Ctrl-C as well, so a library caller that runs `apply()` in a `TaskGroup` sees the group end without an error, and finds the partial result only through the task's own `result()`. Decide whether that is right and document it.
-- **Rules kept by convention.** A provider must never notify an observer after a request that may have changed something, must make each change in a single write, and must never return an empty share list when it could not read the shares. Shared tests that every provider runs, beside the conformance checks `conforms()` makes, would check them.
 
 ## Scopes larger than a search returns
 

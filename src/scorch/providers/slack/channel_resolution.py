@@ -6,6 +6,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import RefusedInputError
 from scorch.providers.models import Channel
+from scorch.providers.resolution import subtract
 from scorch.providers.slack.catalog import (
     Conversation,
     add_conversation,
@@ -96,17 +97,15 @@ async def resolve_channels(
     ``team_id`` must be the workspace ``auth.test`` verified for this client.
     """
     catalog = await _catalog(client, selection, team_id)
-    included: set[str] = set()
-    for selector in selection.included:
-        matches = _matches(selector, catalog)
-        # An inclusion that names nothing is a mistake; an exclusion may not.
-        if not matches:
-            raise adapter_error("selector_no_matches")
-        included.update(matches)
-    excluded: set[str] = set()
-    for selector in selection.excluded:
-        excluded.update(_matches(selector, catalog))
-    selected = [catalog[channel_id] for channel_id in included - excluded]
+    selected = [
+        catalog[channel_id]
+        for channel_id in subtract(
+            selection.included,
+            selection.excluded,
+            matches=lambda selector: _matches(selector, catalog),
+            unmatched=lambda: adapter_error("selector_no_matches"),
+        )
+    ]
     # An empty selection never means every channel (ChatProvider); the engine
     # refuses one too and stays authoritative. This says why, in Slack's terms.
     if not selected:

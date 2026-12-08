@@ -12,7 +12,6 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from http import HTTPStatus
 from types import SimpleNamespace
-from urllib.request import getproxies, proxy_bypass
 
 import aiohttp
 from pydantic import TypeAdapter, ValidationError
@@ -33,6 +32,7 @@ from scorch.providers.events import (
     requests_observed,
 )
 from scorch.providers.slack.errors import adapter_error
+from scorch.providers.transport import environment_proxy
 from scorch.providers.values import DEFAULT_TIMEOUT, validate_timeout
 
 # The longest Retry-After delay, in seconds, that Scorch waits out.
@@ -113,18 +113,9 @@ async def _environment_proxy(
 ) -> aiohttp.ClientResponse:
     # trust_env also enables .netrc origin auth, even alongside a Bearer header.
     # Select only environment proxies here, without loading implicit credentials.
-    # Keep bare IPv6 entries working, but retain brackets when adding the
-    # effective port so a different IPv6 address cannot masquerade as host:port.
-    if (
-        request.proxy is None
-        and request.url.host is not None
-        and not (
-            proxy_bypass(request.url.host)
-            or proxy_bypass(f"{request.url.host_subcomponent}:{request.url.port}")
-        )
-    ):
-        value = getproxies().get(request.url.scheme)
-        if value:
+    if request.proxy is None:
+        value = environment_proxy(str(request.url))
+        if value is not None:
             proxy = URL(value)
             request.proxy = proxy.with_user(None)
             request.proxy_auth = aiohttp.BasicAuth.from_url(proxy)

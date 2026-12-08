@@ -23,9 +23,9 @@ from typing import Literal
 import aiohttp
 
 from scorch.errors import (
-    AuthenticationError,
     ChangeKind,
     CommonCode,
+    ErrorWording,
     FailureMeaning,
     FailureOutcome,
     ProviderError,
@@ -184,7 +184,6 @@ type SlackOnlyCode = Literal[
     "invalid_update_response",
     "invalid_user_id",
     "invalid_workspace",
-    "item_owner_mismatch",
     "message_metadata_unverified",
     "oauth_authorization_denied",
     "oauth_authorization_timeout",
@@ -468,29 +467,16 @@ _MEANINGS: Mapping[str, FailureMeaning] = MappingProxyType(
 )
 
 
-def _error(
-    code: str,
-    message: str | None,
-    *,
-    outcome: FailureOutcome,
-    fallback: ChangeKind | None = None,
-) -> ProviderError:
-    # A refusal of the credentials themselves is an AuthenticationError.
-    kind = AuthenticationError if code in _AUTHENTICATION else ProviderError
-    return kind(
-        code,
-        outcome=outcome,
-        fallback=fallback,
-        message=message,
-        meaning=_MEANINGS.get(code),
-    )
+_WORDING = ErrorWording(
+    messages=MESSAGES, meanings=_MEANINGS, authentication=_AUTHENTICATION
+)
 
 
 def adapter_error(
     code: AdapterCode, *, outcome: FailureOutcome = "stopped"
 ) -> ProviderError:
     """One of Scorch's own failures, with its message from ``MESSAGES``."""
-    return _error(code, MESSAGES[code], outcome=outcome)
+    return _WORDING.error(code, message=MESSAGES[code], outcome=outcome)
 
 
 def refusal(
@@ -504,7 +490,7 @@ def refusal(
     ``ProviderError`` replaces a code that is not a plain identifier with
     ``unknown_error``, so response text never reaches output.
     """
-    return _error(code, MESSAGES.get(code), outcome=outcome, fallback=fallback)
+    return _WORDING.error(code, outcome=outcome, fallback=fallback)
 
 
 def search_inconsistency(code: str) -> ProviderError:
@@ -514,9 +500,9 @@ def search_inconsistency(code: str) -> ProviderError:
     about half a minute (docs/providers/slack/behaviour.md); only search says
     so, because Slack's other listings do not lag that way.
     """
-    return _error(
+    return _WORDING.error(
         code,
-        "Slack's search kept returning pages that do not add up to one result; "
+        message="Slack's search kept returning pages that do not add up to one result; "
         "right after deletions it can take a minute to settle",
         outcome="stopped",
     )
@@ -528,10 +514,12 @@ def scope_refusal(scope: Scope) -> ProviderError:
     It stops the run. Cleanup records it against an item whose change Slack
     refused, which nothing changed.
     """
-    return _error(
+    return _WORDING.error(
         "missing_scope",
-        f"Slack {scope.purpose} requires the {scope.named()} user scope; add it to "
-        "the Slack app and sign in again",
+        message=(
+            f"Slack {scope.purpose} requires the {scope.named()} user scope; add it "
+            "to the Slack app and sign in again"
+        ),
         outcome="stopped",
     )
 
@@ -567,8 +555,6 @@ def transport_failure(
     ``outcome`` is ``uncertain`` for a change that may have happened before the
     answer was lost.
     """
-    return _error(
-        "request_failed",
-        _transport_description(error),
-        outcome=outcome,
+    return _WORDING.error(
+        "request_failed", message=_transport_description(error), outcome=outcome
     )

@@ -7,6 +7,7 @@ from pydantic import MISSING, StrictStr
 from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
+from scorch.models import Array
 from scorch.providers.models import OpaqueId
 from scorch.providers.slack.boundary import read
 from scorch.providers.slack.catalog import Conversation
@@ -16,7 +17,7 @@ from scorch.providers.slack.pages import (
     CursorPage,
     cursor_pages,
 )
-from scorch.providers.slack.payloads import Array, ChannelId, SlackPayload, UserId
+from scorch.providers.slack.payloads import ChannelId, SlackPayload, UserId
 from scorch.providers.slack.scopes import GROUP_MEMBERS, MEMBER_NAMES
 from scorch.values import readable, unique
 

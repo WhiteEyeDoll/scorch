@@ -24,6 +24,7 @@ from scorch.providers.models import (
     Reaction,
     RedactionOutcome,
 )
+from scorch.providers.resolution import AccountBinding
 from scorch.providers.slack import files, messages, reactions
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.channel_resolution import (
@@ -77,7 +78,9 @@ class SlackProvider:
         self._client = client
         self._wait = wait
         # The account that resolved the channels below.
-        self._account: Identity | None = None
+        self._binding = AccountBinding(
+            lambda: adapter_error("channel_identity_mismatch")
+        )
         self._conversations: dict[str, Conversation] = {}
         # Each account's email, looked up once for this provider's session.
         self._emails: Emails = {}
@@ -86,23 +89,21 @@ class SlackProvider:
         identity = await get_identity(self._client, self._emails)
         # The account a change must belong to, when no read has bound one;
         # the engine asks for it right before the first change.
-        if self._account is None:
-            self._account = identity
+        if self._binding.account is None:
+            self._binding.bind(identity)
         return identity
 
     async def _account_user(self) -> str:
         """The user a change's target must belong to: the bound account's,
         binding it with one ``auth.test`` when no read has yet."""
-        if self._account is None:
-            self._account = await self._bound_account()
-        return self._account.user_id
+        bound = self._binding.account
+        if bound is None:
+            bound = self._binding.bind(await account_ids(self._client))
+        return bound.user_id
 
     async def _bound_account(self) -> Identity:
         """The account the credential acts as, which must be the bound one."""
-        current = await account_ids(self._client)
-        if self._account is not None and not current.same_account(self._account):
-            raise adapter_error("channel_identity_mismatch")
-        return current
+        return self._binding.check(await account_ids(self._client))
 
     async def resolve_channels(
         self,
@@ -120,7 +121,7 @@ class SlackProvider:
         resolved = await resolve_channels(
             self._client, selection, team_id=current.workspace_id
         )
-        self._account = current
+        self._binding.bind(current)
         self._conversations = {
             conversation.id: conversation for conversation in resolved
         }
@@ -129,14 +130,15 @@ class SlackProvider:
     async def label_channels(self, channels: Sequence[Channel]) -> dict[OpaqueId, str]:
         """Labels for the direct and group direct messages among ``channels``
         that this provider resolved; see ``people.channel_labels``."""
-        if self._account is None:
+        bound = self._binding.account
+        if bound is None:
             return {}
         resolved = [
             self._conversations[channel.id]
             for channel in channels
             if channel.id in self._conversations
         ]
-        return await channel_labels(self._client, resolved, me=self._account.user_id)
+        return await channel_labels(self._client, resolved, me=bound.user_id)
 
     async def resolve_literals(
         self, references: Sequence[ChannelReference]
@@ -161,7 +163,7 @@ class SlackProvider:
         current = await self._bound_account()
         if not identity.same_account(current):
             raise adapter_error("channel_identity_mismatch")
-        self._account = current
+        self._binding.bind(current)
         return _Listing(user_id=user_id, conversations=conversations)
 
     def _resolved(self, channel: Channel) -> Conversation:

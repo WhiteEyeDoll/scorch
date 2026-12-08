@@ -1,6 +1,6 @@
 import pytest
 
-from scorch.errors import AuthenticationError, ProviderError
+from scorch.errors import AuthenticationError, ErrorWording, ProviderError
 
 
 @pytest.mark.parametrize("message", [None, "", "Reauthorize the selected account."])
@@ -76,3 +76,23 @@ def test_a_fallback_no_change_can_be_permits_none(fallback):
     error = ProviderError("refused", outcome="refused", fallback=fallback)
     assert error.outcome == "refused"
     assert error.fallback is None
+
+
+def test_a_providers_wording_builds_each_error_alike():
+    wording = ErrorWording(
+        messages={"described": "What went wrong"},
+        meanings={"described": "setup_required"},
+        authentication=frozenset({"expired"}),
+    )
+    described = wording.error("described", outcome="refused", fallback="delete")
+    assert (described.reason, described.meaning, described.fallback) == (
+        "What went wrong",
+        "setup_required",
+        "delete",
+    )
+    assert wording.error("described", message="In other words").reason == (
+        "In other words"
+    )
+    assert isinstance(wording.error("expired"), AuthenticationError)
+    assert not isinstance(wording.error("other"), AuthenticationError)
+    assert wording.error("other").reason is None

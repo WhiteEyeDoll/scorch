@@ -24,7 +24,7 @@ from scorch.providers.events import (
     notify_discovery_note,
     notify_discovery_progress,
 )
-from scorch.providers.models import NO_HINTS, DateHints, Message
+from scorch.providers.models import NO_HINTS, DateHints, Ineligibility, Message
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.errors import adapter_error
 from scorch.providers.slack.history import (
@@ -216,22 +216,32 @@ async def _confirm_in_threads(
     return stale
 
 
+# Why a message of the user's is not deletable, as a plan's notes say after
+# the number of messages.
+NOT_USER_CONTENT = Ineligibility(
+    code="not_user_content",
+    message="system notices, bot posts, or records Slack hides",
+)
+
+
 def _message(
     row: HistoryMessage, *, conversation: Conversation, user_id: UserId
 ) -> Message:
     """A verified own message, from its authoritative metadata."""
+    deletable = user_content(
+        message_type=row.type,
+        subtype=row.subtype,
+        hidden=row.hidden,
+        bot_id=row.bot_id,
+    )
     return Message(
         id=row.ts,
         channel_id=conversation.id,
         author_id=user_id,
         created_at=timestamp_instant(row.ts),
         text=row.text,
-        deletable=user_content(
-            message_type=row.type,
-            subtype=row.subtype,
-            hidden=row.hidden,
-            bot_id=row.bot_id,
-        ),
+        deletable=deletable,
+        ineligible_reason=None if deletable else NOT_USER_CONTENT,
         # Slack refuses edits in archived channels (is_inactive); unknown counts
         # as editable, and a refusal is then recorded as a failure.
         editable=conversation.archived is not True,

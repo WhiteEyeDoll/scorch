@@ -92,46 +92,6 @@ async def test_proxy_selection_respects_http_scheme_and_no_proxy(
     assert hits == ["origin", "http-proxy"]
 
 
-@pytest.mark.parametrize(
-    ("origin_url", "exclusion", "expected_route"),
-    [
-        ("https://api.origin.invalid", "api.origin.invalid:443", "origin"),
-        ("https://api.origin.invalid:443", "api.origin.invalid:443", "origin"),
-        ("http://api.origin.invalid:8080", "api.origin.invalid:8080", "origin"),
-        ("http://api.origin.invalid:8080", "api.origin.invalid:8081", "proxy"),
-        ("https://api.origin.invalid", "api.origin.invalid:444", "proxy"),
-        ("https://api.origin.invalid", "other.invalid:443", "proxy"),
-        ("https://api.origin.invalid", "api.origin.invalid", "origin"),
-        ("https://api.origin.invalid", "origin.invalid", "origin"),
-        ("https://api.origin.invalid", ".origin.invalid", "origin"),
-        ("https://api.origin.invalid", "origin.invalid:443", "origin"),
-        ("http://notorigin.invalid:8080", "origin.invalid", "proxy"),
-        ("http://[2001:db8::1]:8080", "2001:db8::1:8080", "proxy"),
-        ("http://[2001:db8::1]:8080", "2001:db8::2", "proxy"),
-        ("http://[2001:db8::1]:8080", "2001:db8::1", "origin"),
-        ("http://[2001:db8::1]:8080", "[2001:db8::1]", "origin"),
-        ("http://[2001:db8::1]:8080", "[2001:db8::1]:8080", "origin"),
-        ("http://[2001:db8::1]:8080", "[2001:db8::1]:8081", "proxy"),
-        ("https://[2001:db8::1]", "[2001:db8::1]:443", "origin"),
-    ],
-)
-async def test_no_proxy_matches_effective_port_and_host_suffix(
-    *, monkeypatch, origin_url: str, exclusion: str, expected_route: str
-):
-    proxy = URL("http://127.0.0.1:9080")
-    monkeypatch.setenv("HTTP_PROXY", str(proxy))
-    monkeypatch.setenv("HTTPS_PROXY", str(proxy))
-    monkeypatch.setenv("NO_PROXY", exclusion)
-    monkeypatch.setenv("no_proxy", exclusion)
-    request = aiohttp.ClientRequest("POST", URL(origin_url + "/api/auth.test"))
-    response = object()
-    handler = AsyncMock(return_value=response)
-
-    assert await slack_session._environment_proxy(request, handler) is response
-    assert request.proxy == (None if expected_route == "origin" else proxy)
-    handler.assert_awaited_once_with(request)
-
-
 @pytest.mark.parametrize("scheme", ["http", "https"])
 @pytest.mark.parametrize("case", ["upper", "lower"])
 async def test_proxy_middleware_selects_scheme_and_explicit_proxy_auth(

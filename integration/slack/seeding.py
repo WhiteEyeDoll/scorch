@@ -29,12 +29,11 @@ from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
 from scorch.cli.config import write_private_atomically
 from scorch.errors import ChatError
-from scorch.models import Record
+from scorch.models import Array, Record
 from scorch.providers.models import Identity
 from scorch.providers.slack.boundary import ok_response
 from scorch.providers.slack.channel_resolution import resolve_channels
 from scorch.providers.slack.payloads import (
-    Array,
     ChannelId,
     Count,
     FileId,

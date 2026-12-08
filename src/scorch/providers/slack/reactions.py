@@ -21,6 +21,7 @@ from pydantic import (
 from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
+from scorch.models import Array
 from scorch.providers.events import (
     DiscoveryNote,
     DiscoveryProgress,
@@ -45,7 +46,6 @@ from scorch.providers.slack.pages import (
     cursor_pages,
 )
 from scorch.providers.slack.payloads import (
-    Array,
     ChannelId,
     Count,
     Malformed,
@@ -233,6 +233,8 @@ async def _reactions_on(
                     channel_id=channel_id,
                     message_id=message.ts,
                     user_id=user_id,
+                    # Slack's emoji names are unique, so the name is the emoji.
+                    emoji_id=name,
                     name=name,
                     created_at=timestamp_instant(message.ts),
                     text=message.text,
@@ -402,7 +404,7 @@ def _check_target(reaction: Reaction) -> None:
     check_target(
         CHANNEL_ID, reaction.channel_id, reaction.user_id, timestamp=reaction.message_id
     )
-    if not valid_emoji_name(reaction.name):
+    if not valid_emoji_name(reaction.name) or reaction.emoji_id != reaction.name:
         raise adapter_error("invalid_reaction")
 
 

@@ -10,6 +10,7 @@ from scorch.providers.models import (
     DateHints,
     File,
     Identity,
+    Ineligibility,
     Limitation,
     Message,
     OpaqueId,
@@ -17,7 +18,7 @@ from scorch.providers.models import (
     Reaction,
     UtcTimestamp,
 )
-from scorch.values import DisplayText
+from scorch.values import DisplayText, unique_by
 
 
 class TimeBounds(Record):
@@ -83,21 +84,39 @@ type MessageAction = Literal["delete", "redact", "delete_or_redact", "redact_or_
 ALL_DATES = TimeBounds()
 
 
+class IneligibleCount(Record):
+    """How many of a plan's ineligible items the provider gave one reason for."""
+
+    reason: Ineligibility
+    count: int = Field(ge=1)
+
+
 class Plan(Record):
     """What every plan shares: its provider, identity, time bounds, and the
     provider's limitations for its subject.
 
     ``ineligible`` counts the user's own items in scope and inside the bounds
     that cannot be changed: the provider marked them not deletable, or their
-    listed versions disagreed.
+    listed versions disagreed. ``ineligible_reasons`` counts those the
+    provider said why for, by reason; the rest it did not explain.
     """
 
     provider: ProviderName
     identity: Identity
     bounds: TimeBounds = ALL_DATES
     ineligible: int = Field(default=0, ge=0)
+    ineligible_reasons: Annotated[
+        tuple[IneligibleCount, ...],
+        unique_by(lambda entry: entry.reason, "Each reason is counted once."),
+    ] = ()
     # What the provider declared it cannot check or do for this subject.
     limitations: tuple[Limitation, ...] = ()
+
+    @model_validator(mode="after")
+    def _reasons_are_counted(self) -> Self:
+        if sum(entry.count for entry in self.ineligible_reasons) > self.ineligible:
+            raise ValueError("A plan explains no more items than it counts ineligible.")
+        return self
 
 
 class FailureCause(Record):

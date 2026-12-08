@@ -2,6 +2,12 @@
 
 ## v0.2.0 (Payachata), unreleased
 
+- A plan says why items are not eligible when the provider can: the Notes row counts them by reason, such as Slack's canvases and lists, files with shares Slack did not list in full, and system notices, and JSON reports add `ineligible_reasons`, each a `reason` (`code` and `message`) with its `count`. Items without a reason keep the general explanation.
+- Library: `item_owner_mismatch` is a code every provider shares (`CommonCode`) rather than Slack's own.
+- Library: `list_messages` is no longer part of `ChatProvider` but the optional `MessageLister` read protocol, as file and reaction listing are, so a provider for a service without message listing needs no placeholder. Message discovery refuses a provider without it, as file and reaction discovery do.
+- Library: a provider may give a `Message` or `File` it marks not `deletable` an `ineligible_reason`, an `Ineligibility(code, message)`, and every plan counts them in `ineligible_reasons`, `IneligibleCount` records.
+- Library: `Reaction` has a required `emoji_id`, the provider's identifier for the emoji, and a reaction plan tells reactions apart by it instead of by name, because two emoji can share a name. Slack's provider sets it to the name and refuses a reaction whose `emoji_id` is not its name.
+
 ## v0.1.3 (Surtsey), 2026-12-06
 
 Fixes from real use: `pin` records sets and patterns added to existing pins, a file deletion plan warns about unreported shares once in the plan and once at the prompt, and `config` asks nothing when options say what to change.

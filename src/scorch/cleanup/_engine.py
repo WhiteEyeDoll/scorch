@@ -42,6 +42,7 @@ from scorch.cleanup._validation import (
 from scorch.cleanup.models import (
     CleanupProgress,
     CleanupResult,
+    IneligibleCount,
     ItemNoun,
     Plan,
     TimeBounds,
@@ -65,6 +66,7 @@ from scorch.providers.models import (
     Channel,
     File,
     Identity,
+    Ineligibility,
     Limitation,
     LimitationCondition,
     Message,
@@ -115,6 +117,8 @@ class Triage[Item: (Message, File, Reaction)](Record):
 
     planned: tuple[Item, ...]
     ineligible: int = Field(ge=0)
+    # The ineligible items the provider said why for, by reason.
+    reasons: tuple[IneligibleCount, ...] = ()
     not_editable: int = Field(ge=0)
     shared_elsewhere: int = Field(ge=0)
 
@@ -170,6 +174,8 @@ class SubjectRules[Item: (Message, File, Reaction), PlanT: Plan](Record):
     failure: FailureBuilder[Item]
     # The limitation conditions a plan meets, such as a scan it records.
     conditions: Callable[[PlanT], frozenset[LimitationCondition]] = lambda _plan: ALWAYS
+    # Why the provider marked an item not deletable, if it said.
+    reason: Callable[[Item], Ineligibility | None] = lambda _item: None
 
     @property
     def label(self) -> str:
@@ -222,6 +228,7 @@ def triage[Item: (Message, File, Reaction), PlanT: Plan](
     verdict = rules.verdict(plan)
     planned: list[Item] = []
     skipped: Counter[Verdict] = Counter()
+    reasons: Counter[Ineligibility] = Counter()
     for item_versions in versions.values():
         item = rules.reconcile(item_versions)
         if item is None:
@@ -231,11 +238,18 @@ def triage[Item: (Message, File, Reaction), PlanT: Plan](
         judged = verdict(item)
         if judged == "planned":
             planned.append(item)
-        else:
-            skipped[judged] += 1
+            continue
+        skipped[judged] += 1
+        reason = rules.reason(item) if judged == "ineligible" else None
+        if reason is not None:
+            reasons[reason] += 1
     return Triage(
         planned=tuple(sorted(planned, key=rules.order)),
         ineligible=skipped["ineligible"],
+        reasons=tuple(
+            IneligibleCount(reason=reason, count=count)
+            for reason, count in reasons.items()
+        ),
         not_editable=skipped["not_editable"],
         shared_elsewhere=skipped["shared_elsewhere"],
     )
@@ -327,11 +341,16 @@ class Cleanup[Item: (Message, File, Reaction), PlanT: Plan](ABC):
             channels=scope.channels,
             bounds=arguments.bounds,
         )
-        found = rules.discovered(plan, triage(rules, plan, listed), notes)
-        # How the plan was found, such as by a scan, decides which apply;
-        # every value is a validated Limitation.
+        counted = triage(rules, plan, listed)
+        found = rules.discovered(plan, counted, notes)
+        # How the plan was found, such as by a scan, decides which limitations
+        # apply; every value is validated.
         return found.model_copy(
-            update={"limitations": self._stated(scope.limitations, found)}
+            update={
+                "ineligible": counted.ineligible,
+                "ineligible_reasons": counted.reasons,
+                "limitations": self._stated(scope.limitations, found),
+            }
         )
 
     async def _scope(self, arguments: DiscoveryArguments) -> Scope:

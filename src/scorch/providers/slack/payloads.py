@@ -24,7 +24,6 @@ from pydantic import (
     AfterValidator,
     BaseModel,
     BeforeValidator,
-    ConfigDict,
     Field,
     JsonValue,
     StrictInt,
@@ -35,7 +34,7 @@ from pydantic import (
 )
 
 from scorch.errors import FailureOutcome, RefusedInputError
-from scorch.models import Record
+from scorch.models import Payload, Record
 from scorch.providers.slack.errors import AdapterCode, adapter_error
 from scorch.providers.slack.validation import (
     CHANNEL_ID,
@@ -48,22 +47,8 @@ from scorch.providers.slack.validation import (
 )
 
 
-class SlackPayload(BaseModel):
-    """A record of a Slack response: the fields Scorch reads, strictly typed.
-
-    Unlike ``Record``, unknown fields are ignored: Slack adds them freely.
-    """
-
-    model_config = ConfigDict(
-        frozen=True, strict=True, extra="ignore", hide_input_in_errors=True
-    )
-
-
-def _array(value: object) -> object:
-    # A JSON array, kept immutable; a strict tuple alone would refuse the list.
-    if type(value) is not list:
-        raise ValueError("Expected a JSON array.")
-    return tuple(value)
+class SlackPayload(Payload):
+    """A record of a Slack response: the fields Scorch reads, strictly typed."""
 
 
 def _shared(value: object) -> object:
@@ -100,7 +85,6 @@ def _epoch_seconds(value: object) -> object:
 
 
 # A JSON array as an immutable tuple of its validated items.
-type Array[Item] = Annotated[tuple[Item, ...], BeforeValidator(_array)]
 # A non-negative JSON integer; never a boolean.
 type Count = Annotated[StrictInt, Field(ge=0)]
 # A message timestamp, kept as the exact string Slack sent: it is the

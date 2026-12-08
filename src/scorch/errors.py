@@ -3,7 +3,7 @@ from typing import Annotated, ClassVar, Literal
 
 from pydantic import AfterValidator
 
-from scorch.models import Record
+from scorch.models import ReadOnlyMap, Record
 from scorch.values import Choice, DisplayText, readable
 
 _SAFE_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -126,11 +126,12 @@ type CommonCode = Literal[
     "ambiguous_channel",
     "selector_no_matches",
     "channel_identity_mismatch",
-    # Checks right before a change: a file shared somewhere new, or an item
-    # that is no longer one Scorch may change.
+    # Checks right before a change: a file shared somewhere new, an item that
+    # is no longer one Scorch may change, or one another user owns.
     "file_changed",
     "file_not_deletable",
     "message_not_changeable",
+    "item_owner_mismatch",
 ]
 
 
@@ -222,6 +223,37 @@ class AuthenticationError(ProviderError):
     """
 
     default_meaning = "sign_in_failed"
+
+
+class ErrorWording(Record):
+    """A provider's words for the failures it reports: a message for each code
+    it describes, what some of them ask of the user, and its codes that refuse
+    the credentials themselves. The provider owns the words; every error is
+    built from them the same way."""
+
+    messages: ReadOnlyMap[str, str]
+    meanings: ReadOnlyMap[str, FailureMeaning]
+    authentication: frozenset[str]
+
+    def error(
+        self,
+        code: str,
+        *,
+        message: str | None = None,
+        outcome: FailureOutcome = "stopped",
+        fallback: ChangeKind | None = None,
+    ) -> ProviderError:
+        """``code`` as an error, described by ``message`` or else by its own
+        message, when it has one. A refusal of the credentials themselves is
+        an ``AuthenticationError``."""
+        kind = AuthenticationError if code in self.authentication else ProviderError
+        return kind(
+            code,
+            outcome=outcome,
+            fallback=fallback,
+            message=message or self.messages.get(code),
+            meaning=self.meanings.get(code),
+        )
 
 
 class BrowserUnavailableError(RefusedInputError):

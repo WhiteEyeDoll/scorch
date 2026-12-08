@@ -12,6 +12,7 @@ from scorch.providers.models import (
     Message,
     Reaction,
 )
+from tests.support.items import file
 
 
 @pytest.mark.parametrize(
@@ -162,3 +163,65 @@ def test_content_stays_out_of_a_records_repr(model, field):
     record = model.model_validate(RECORDS[model] | {field: "PRIVATE_CONTENT"})
     assert "PRIVATE_CONTENT" not in repr(record)
     assert getattr(record, field) == "PRIVATE_CONTENT"
+
+
+PLANNED = file("F1", "C1", "C2", hidden_shares=1)
+
+
+@pytest.mark.parametrize(
+    ("current", "changed"),
+    [
+        (PLANNED, False),
+        (file("F1", "C1", hidden_shares=1), False),
+        (file("F1", "C1", "C2"), False),
+        (file("F1", "C1", "C2", "C3", hidden_shares=1), True),
+        (file("F1", "C1", "C2", hidden_shares=2), True),
+        (file("F1", "C1", "C2", hidden_shares=1, deletable=False), True),
+    ],
+    ids=[
+        "same",
+        "fewer-shares",
+        "fewer-hidden-shares",
+        "new-share",
+        "more-hidden-shares",
+        "no-longer-deletable",
+    ],
+)
+def test_a_file_read_again_changed_when_its_deletion_reaches_further(current, changed):
+    assert current.changed_since(PLANNED) is changed
+
+
+def test_hidden_shares_a_plan_could_not_count_are_more_than_it_counted():
+    assert file("F1", "C1", hidden_shares=1).changed_since(file("F1", "C1"))
+
+
+@pytest.mark.parametrize(
+    ("files_scope", "listed"),
+    [
+        ("channels", {"selected"}),
+        ("orphaned", {"orphaned", "hidden-only"}),
+        ("channels_and_orphaned", {"selected", "orphaned", "hidden-only"}),
+    ],
+)
+def test_a_listing_returns_the_files_its_scope_covers(files_scope, listed):
+    files = {
+        "selected": file("F1", "C2", "C9"),
+        "elsewhere": file("F2", "C9"),
+        "orphaned": file("F3"),
+        "hidden-only": file("F4", hidden_shares=2),
+    }
+    assert {
+        name
+        for name, candidate in files.items()
+        if candidate.in_listing(files_scope, frozenset({"C1", "C2"}))
+    } == listed
+
+
+def test_date_hints_name_the_instants_a_read_between_exact_times_covers():
+    hints = DateHints(after=date(2024, 1, 2), before=date(2024, 1, 10))
+    # Each limit excludes its own day.
+    assert hints.start == datetime(2024, 1, 3, tzinfo=UTC)
+    assert hints.end == datetime(2024, 1, 10, tzinfo=UTC)
+    assert (DateHints().start, DateHints().end) == (None, None)
+    # Past the last day nothing can be left out, so a read has no start.
+    assert DateHints(after=date.max).start is None

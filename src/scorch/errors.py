@@ -1,4 +1,6 @@
 import re
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Annotated, ClassVar, Literal
 
 from pydantic import AfterValidator
@@ -105,12 +107,14 @@ _MEANINGS = Choice[FailureMeaning](FailureMeaning)
 type CommonCode = Literal[
     # Transport: a request that failed without an answer, which the engine
     # also records for a change that failed in a way no provider classified;
-    # an unexpected HTTP status; an answer that could not be read; or a rate
-    # limit that asked for longer than Scorch waits.
+    # an unexpected HTTP status; an answer that could not be read; a rate
+    # limit that asked for longer than Scorch waits; or a redirect, which is
+    # never followed, so nothing goes to another address.
     "request_failed",
     "http_error",
     "invalid_response",
     "ratelimited",
+    "redirect_rejected",
     # Listings that do not add up: pages beyond Scorch's limit, a repeated
     # page or item, inconsistent paging, a listing that changed between its
     # pages, or one the service said is incomplete.
@@ -122,20 +126,44 @@ type CommonCode = Literal[
     "listing_changed",
     "incomplete_listing",
     # Channel resolution: no channel or several for a name, a set or pattern
-    # that matched none, or channels resolved for another account.
+    # that matched none, channels resolved for another account, or a listing
+    # of a channel the provider's latest resolution did not return.
     "channel_not_found",
     "ambiguous_channel",
     "selector_no_matches",
     "channel_identity_mismatch",
-    # Checks right before a change: a file shared somewhere new, an item that
-    # is no longer one Scorch may change, one another user owns, or a share
-    # held by a message Scorch does not edit.
+    "channel_not_resolved",
+    # Checks right before a change: a file shared somewhere new, an item the
+    # plan did not mark as one Scorch may change, one another user owns, or a
+    # share held by a message Scorch does not edit.
     "file_changed",
     "file_not_deletable",
     "message_not_changeable",
     "item_owner_mismatch",
     "share_not_removable",
+    # A channel, file, or emoji ID that is malformed, in an answer or in a
+    # change's target, which Scorch then could not have found.
+    "invalid_channel_id",
+    "invalid_file_id",
+    "invalid_emoji_id",
 ]
+
+# What each shared code that asks something of the user means, alike from
+# every provider: credentials that act as another account than the one that
+# resolved the channels, or than the one that owns the item.
+COMMON_MEANINGS: Mapping[str, FailureMeaning] = MappingProxyType(
+    {
+        "channel_identity_mismatch": "other_account",
+        "item_owner_mismatch": "other_account",
+    }
+)
+
+
+def _meaning(code: str, meaning: object) -> FailureMeaning | None:
+    # A shared code means what COMMON_MEANINGS says from every provider,
+    # whatever meaning it was given; any other code means what it was given,
+    # when that is a meaning a caller could act on.
+    return COMMON_MEANINGS.get(code) or _MEANINGS.find(meaning)
 
 
 class ProviderError(ChatError):
@@ -146,8 +174,9 @@ class ProviderError(ChatError):
 
     ``outcome`` says whether the run continues and whether a change may have
     happened; only a ``refused`` item may name a ``fallback``. ``meaning``
-    says what the failure asks of the user, when the provider can tell;
-    ``code`` stays the provider's own.
+    says what the failure asks of the user, when the provider can tell; a
+    shared code's is the one ``COMMON_MEANINGS`` gives it. ``code`` stays the
+    provider's own.
     """
 
     # The meaning an error of this class has when none is given.
@@ -165,8 +194,7 @@ class ProviderError(ChatError):
         self.code = safe_code(code)
         if meaning is None:
             meaning = self.default_meaning
-        # Any other value is no meaning a caller could act on.
-        self.meaning = _MEANINGS.find(meaning)
+        self.meaning = _meaning(self.code, meaning)
         self.reason = _reason(message)
         self.outcome: FailureOutcome = _outcome(outcome)
         self.fallback = _fallback(fallback, self.outcome)
@@ -186,8 +214,9 @@ class Classification(Record):
     never set them, as a subclass that skips ``__init__`` does. Each is read
     with the rule ``ProviderError`` applies when it is built: the code made
     safe, an unknown outcome uncertain, a fallback only for a refusal and
-    only one a change can be, a meaning only when it is one, and a reason only
-    when a person can read it.
+    only one a change can be, a shared code's meaning from ``COMMON_MEANINGS``
+    and another's only when it is one, and a reason only when a person can
+    read it.
     """
 
     code: SafeCode
@@ -209,12 +238,12 @@ def classification(error: ProviderError) -> Classification | None:
         )
     except Exception:  # noqa: BLE001 - Sanitization boundary: a provider's attributes may raise private errors.
         return None
-    checked = _outcome(outcome)
+    checked, safe = _outcome(outcome), safe_code(code)
     return Classification(
-        code=safe_code(code),
+        code=safe,
         outcome=checked,
         fallback=_fallback(fallback, checked),
-        meaning=_MEANINGS.find(meaning),
+        meaning=_meaning(safe, meaning),
         reason=readable(reason),
     )
 
@@ -230,9 +259,10 @@ class AuthenticationError(ProviderError):
 
 class ErrorWording(Record):
     """A provider's words for the failures it reports: a message for each code
-    it describes, what some of them ask of the user, and its codes that refuse
-    the credentials themselves. The provider owns the words; every error is
-    built from them the same way."""
+    it describes, what some of its own codes ask of the user, and its codes
+    that refuse the credentials themselves. The provider owns the words; every
+    error is built from them the same way, and a shared code means what
+    ``COMMON_MEANINGS`` says, as every ``ProviderError`` does."""
 
     messages: ReadOnlyMap[str, str]
     meanings: ReadOnlyMap[str, FailureMeaning]

@@ -22,7 +22,7 @@ from scorch.providers.models import (
     RedactionOutcome,
     RemovalOutcome,
 )
-from scorch.providers.resolution import AccountBinding
+from scorch.providers.resolution import AccountBinding, ResolvedChannels
 from scorch.providers.zulip import (
     catalog,
     channel_resolution,
@@ -71,19 +71,21 @@ class ZulipProvider:
 
     def __init__(self, client: ZulipClient) -> None:
         self._client = client
-        # The latest resolution's conversations: the only ones a listing reads.
-        self._conversations: dict[str, Conversation] = {}
+        self._resolved = ResolvedChannels[Conversation](
+            lambda: adapter_error("channel_not_resolved")
+        )
         self._binding = AccountBinding(
-            lambda: adapter_error("channel_identity_mismatch")
+            verify=self._identity,
+            mismatch=lambda: adapter_error("channel_identity_mismatch"),
+            other_owner=lambda: adapter_error("item_owner_mismatch"),
         )
 
+    async def _identity(self) -> Identity:
+        """The account the credentials act as now."""
+        return (await read_account(self._client)).identity
+
     async def get_identity(self) -> Identity:
-        identity = (await read_account(self._client)).identity
-        # The account a change must belong to, when no read has bound one;
-        # the engine asks for it right before the first change.
-        if self._binding.account is None:
-            self._binding.bind(identity)
-        return identity
+        return self._binding.adopt(await self._identity())
 
     async def _bound_account(self) -> Account:
         """The account the credentials act as now, which must be the bound
@@ -100,33 +102,25 @@ class ZulipProvider:
     ) -> list[Channel]:
         selection = parse_selection(include, exclude)
         verified = (await self._bound_account()).identity
-        # An earlier resolution's, or a failed one's, never serve a listing.
-        self._conversations = {}
+        # A resolution that fails leaves nothing to list.
+        self._resolved.replace(())
         resolved = await channel_resolution.resolve_channels(
             self._client, selection, user_id=int(verified.user_id)
         )
         self._binding.bind(verified)
-        self._conversations = {
-            conversation.id: conversation for conversation in resolved
-        }
-        return [conversation.channel() for conversation in resolved]
+        return self._resolved.replace(resolved)
 
     async def _listing(
         self, identity: Identity, channels: Sequence[Channel]
     ) -> _Listing:
         """The channels as the latest resolution returned them, for the
         account the credentials act as now, which must be ``identity``."""
-        conversations = []
-        for channel in channels:
-            conversation = self._conversations.get(channel.id)
-            if conversation is None or conversation.channel() != channel:
-                raise adapter_error("channel_not_found")
-            conversations.append(conversation)
+        conversations = tuple(self._resolved.require(channel) for channel in channels)
         account = await self._bound_account()
         if not identity.same_account(account.identity):
             raise adapter_error("channel_identity_mismatch")
         self._binding.bind(account.identity)
-        return _Listing(account=account, conversations=tuple(conversations))
+        return _Listing(account=account, conversations=conversations)
 
     async def list_messages(
         self,
@@ -145,22 +139,14 @@ class ZulipProvider:
             hints=hints,
         )
 
-    async def _account_user(self) -> str:
-        """The user a change's target must belong to: the bound account's,
-        binding it when nothing has yet, as on a direct call."""
-        bound = self._binding.account
-        if bound is None:
-            bound = self._binding.bind((await read_account(self._client)).identity)
-        return bound.user_id
-
     async def delete_message(self, message: Message) -> DeleteOutcome:
         return await messages.delete_message(
-            self._client, message, account_user=self._account_user
+            self._client, message, check_owner=self._binding.check_owner
         )
 
     async def redact_message(self, message: Message) -> RedactionOutcome:
         return await messages.redact_message(
-            self._client, message, account_user=self._account_user
+            self._client, message, check_owner=self._binding.check_owner
         )
 
     async def list_files(
@@ -201,17 +187,17 @@ class ZulipProvider:
 
     async def delete_reaction(self, reaction: Reaction) -> DeleteOutcome:
         return await reactions.delete_reaction(
-            self._client, reaction, account_user=self._account_user
+            self._client, reaction, check_owner=self._binding.check_owner
         )
 
     async def delete_file(self, file: File) -> DeleteOutcome:
         return await files.delete_file(
-            self._client, file, account_user=self._account_user
+            self._client, file, check_owner=self._binding.check_owner
         )
 
     async def remove_file_share(self, share: FileShare) -> RemovalOutcome:
         return await file_shares.remove_file_share(
-            self._client, share, account_user=self._account_user
+            self._client, share, check_owner=self._binding.check_owner
         )
 
     async def resolve_exclusions(

@@ -14,13 +14,14 @@ import hashlib
 import re
 
 from scorch.providers.models import FileShare, Limitation, RemovalOutcome
+from scorch.providers.resolution import OwnerCheck
 from scorch.providers.zulip.boundary import call, settle
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.files import check_file, current_upload
 from scorch.providers.zulip.history import by_ids, message_gone
 from scorch.providers.zulip.payloads import Fetched, MessageRow
 from scorch.providers.zulip.session import ZulipClient
-from scorch.providers.zulip.validation import ID, AccountUser, check_owner
+from scorch.providers.zulip.validation import require_conversation, require_id
 
 # Once an upload was linked in a public channel, Zulip keeps it open to every
 # member, even after the link is edited out or its message deleted
@@ -57,16 +58,16 @@ def without_links(content: str, path_id: str) -> str | None:
 
 
 async def remove_file_share(
-    client: ZulipClient, share: FileShare, *, account_user: AccountUser
+    client: ZulipClient, share: FileShare, *, check_owner: OwnerCheck
 ) -> RemovalOutcome:
     """Take ``share``'s upload out of its conversation, after reading the
     upload and the message again right before."""
     file, held = share.file, share.message
     check_file(file)
-    if not ID.fullmatch(held.message_id):
-        raise adapter_error("message_not_changeable")
-    await check_owner(file.owner_id, account_user)
-    await check_owner(held.author_id, account_user)
+    require_conversation(held.channel_id)
+    message_id = require_id(held.message_id, "invalid_message_id")
+    await check_owner(file.owner_id)
+    await check_owner(held.author_id)
     upload = await current_upload(client, file, int(file.owner_id))
     linked = upload is not None and any(
         (message.channel_id, message.message_id) == (held.channel_id, held.message_id)
@@ -75,12 +76,11 @@ async def remove_file_share(
     if upload is None or not linked:
         # Gone, or no longer linked by that message: already out of there.
         return "already_gone"
-    message_id = int(held.message_id)
     found = await by_ids(client, [message_id], Fetched[MessageRow])
     if not found:
         return "already_gone"
     message = found[0]
-    await check_owner(str(message.sender_id), account_user)
+    await check_owner(str(message.sender_id))
     content = without_links(message.content, upload.attachment.path_id)
     if content is None:
         raise adapter_error("share_not_removable", outcome="refused")
@@ -103,6 +103,6 @@ async def remove_file_share(
             client, f"messages/{message_id}", method="DELETE", outcome="uncertain"
         )
     applied = await settle(
-        answer, "share_remove", gone=lambda: message_gone(client, message_id)
+        answer, "file_share_remove", gone=lambda: message_gone(client, message_id)
     )
     return "already_gone" if applied == "gone" else "removed"

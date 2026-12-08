@@ -3,6 +3,7 @@
 import pytest
 
 from scorch.errors import RefusedInputError
+from scorch.providers.values import shown_reference
 from scorch.providers.zulip.selectors import Selector, parse_selection, parse_selector
 
 
@@ -45,10 +46,11 @@ def test_a_reference_outside_the_syntax_is_refused(reference):
 
 
 @pytest.mark.parametrize("reference", ["set:private-plan", "private\x07plan"])
-def test_a_refusal_never_repeats_the_reference(reference):
+def test_a_refusal_repeats_the_reference_as_every_provider_does(reference):
     with pytest.raises(RefusedInputError) as caught:
         parse_selector(reference)
-    assert "private" not in str(caught.value)
+    assert shown_reference(reference) in str(caught.value)
+    assert "\x07" not in str(caught.value)
 
 
 @pytest.mark.parametrize(

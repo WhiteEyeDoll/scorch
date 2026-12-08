@@ -1,6 +1,6 @@
 """Slack reactions: index path, token-type fallback to a bounded scan, and removal."""
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -199,12 +199,15 @@ async def test_browser_tokens_fall_back_to_a_bounded_scan_with_one_note_per_chan
     ]
     # Every discovery asks the index once; nothing is remembered between them.
     assert client.reactions_list.await_count == 2
+    # History takes exact timestamps, so the read starts at midnight after the
+    # excluded 2 January and ends at midnight starting the excluded 10
+    # January, not days beyond them.
     assert client.conversations_history.await_args_list[0].kwargs == {
         "channel": "C123",
         "inclusive": True,
         "limit": 200,
-        "oldest": "1703980800.000000",
-        "latest": "1704931200.000000",
+        "oldest": "1704240000.000000",
+        "latest": "1704844800.000000",
         "cursor": None,
     }
     assert client.conversations_replies.await_args_list[0].kwargs["ts"] == FIRST
@@ -554,12 +557,14 @@ async def test_the_provider_lists_and_removes_reactions_in_resolved_channels():
 @pytest.mark.parametrize(
     ("after", "expected"),
     [
-        (date.min, None),
-        (date.min + timedelta(days=1), None),
-        (date.min + timedelta(days=2), "0.000000"),
+        (date.min, "0.000000"),
+        (date(1970, 1, 1), "86400.000000"),
+        (date.max, None),
     ],
 )
-async def test_unrepresentable_scan_bounds_are_omitted_not_underflowed(after, expected):
+async def test_scan_bounds_at_the_ends_of_the_calendar_are_clamped_or_omitted(
+    after, expected
+):
     client = mock_client()
     client.conversations_history.return_value = history_response([])
     found = await list_reactions(

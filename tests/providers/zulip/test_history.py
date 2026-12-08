@@ -2,16 +2,16 @@
 for anything that could leave messages out."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
 from scorch.errors import ProviderError
+from scorch.providers.models import DateHints
 from scorch.providers.zulip import history
 from scorch.providers.zulip.history import read_narrow
 from scorch.providers.zulip.payloads import Page, Row
-from scorch.providers.zulip.times import ReadWindow
-from tests.support.zulip import SENT, dm_row, pages, success
+from tests.support.zulip import dm_row, pages, success
 
 ROUTE = "GET /api/v1/messages"
 NARROW = [{"operator": "is", "operand": "dm"}]
@@ -80,10 +80,15 @@ async def test_a_listing_longer_than_the_page_limit_stops(client, zulip, monkeyp
 
 
 async def test_a_stop_ends_the_reading_after_the_page_that_reaches_it(client, zulip):
-    rows = [dm_row(message_id, 9, 10) for message_id in range(1, 9)]
+    before = date(2023, 11, 15)
+    midnight = datetime(2023, 11, 15, tzinfo=UTC).timestamp()
+    # The fourth message is sent at the midnight starting the day excluded.
+    rows = [
+        dm_row(message_id, 9, 10) | {"timestamp": int(midnight) - 4 + message_id}
+        for message_id in range(1, 9)
+    ]
     zulip.answers[ROUTE] = pages(rows, size=2)
-    stop = datetime.fromtimestamp(SENT + 3, UTC)
-    found = await read_narrow(client, NARROW, Page[Row], window=ReadWindow(stop=stop))
+    found = await read_narrow(client, NARROW, Page[Row], hints=DateHints(before=before))
     # The second page reaches it: the rows after it are not read.
     assert [row.id for row in found] == [1, 2, 3, 4]
     assert zulip.routes().count(ROUTE) == 2

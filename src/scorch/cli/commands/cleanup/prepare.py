@@ -54,7 +54,7 @@ def prepare(
     # authoritative; this earlier check adds the config hint and the
     # invalid_configuration code, before any credential work.
     if not orphaned and (
-        not applied.include or channel_references(list(applied.include)) is None
+        not applied.include or channel_references(applied.include) is None
     ):
         raise ConfigError(
             "Explicit inclusions are required; run 'scorch config' for this "

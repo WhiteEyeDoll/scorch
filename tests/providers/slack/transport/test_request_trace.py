@@ -7,13 +7,15 @@ import pytest
 from aiohttp import web
 
 from scorch.errors import ProviderError
+from scorch.providers import events
 from scorch.providers.events import RequestTrace, observe_requests
 from scorch.providers.models import DeleteOutcome
 from scorch.providers.slack import SlackProvider
 from scorch.providers.slack import session as slack_session
+from scorch.providers.transport import RedirectRefusedError
 from tests.providers.slack.transport.support import BODY, server, signed_in
 from tests.support.secrets import COOKIE, TOKEN
-from tests.support.slack import message
+from tests.support.slack import TOKEN_AND_COOKIE, message
 from tests.support.wire import RecordedWaits
 
 
@@ -34,7 +36,7 @@ async def test_an_answer_is_traced_by_method_and_status_only():
     with observe_requests(traces.append):
         async with (
             server(handler) as base_url,
-            slack_session.open_client(TOKEN, cookie=COOKIE) as client,
+            slack_session.open_client(TOKEN_AND_COOKIE) as client,
         ):
             client.base_url = base_url
             await client.conversations_history(channel="C123", cursor="private")
@@ -103,7 +105,7 @@ async def test_a_redirect_is_traced_once_with_its_status():
     with observe_requests(traces.append):
         async with server(handler) as base_url, slack_session.open_client() as client:
             client.base_url = base_url
-            with pytest.raises(ProviderError):
+            with pytest.raises(RedirectRefusedError):
                 await client.auth_test()
     assert _fields(traces) == [("auth.test", 302, None, None)]
 
@@ -161,7 +163,7 @@ async def test_a_trace_that_cannot_be_built_leaves_a_confirmed_deletion_deleted(
     async def handler(request):
         return web.json_response({"ok": True, "channel": "C123", "ts": "1.0"})
 
-    monkeypatch.setattr(slack_session, "RequestTrace", _unbuildable)
+    monkeypatch.setattr(events, "RequestTrace", _unbuildable)
     with observe_requests(lambda trace: None):
         assert await _deleted(handler) == "deleted"
 
@@ -173,12 +175,12 @@ async def test_nothing_is_traced_or_built_without_an_observer(monkeypatch):
     def built(**fields: object) -> RequestTrace:
         raise AssertionError("no trace is built without an observer")
 
-    monkeypatch.setattr(slack_session, "RequestTrace", built)
+    monkeypatch.setattr(events, "RequestTrace", built)
     assert await _deleted(handler) == "deleted"
 
 
 async def test_a_trace_that_cannot_be_built_keeps_the_original_failure(monkeypatch):
-    monkeypatch.setattr(slack_session, "RequestTrace", _unbuildable)
+    monkeypatch.setattr(events, "RequestTrace", _unbuildable)
     with observe_requests(lambda trace: None):
         async with slack_session.open_client() as client:
             client.base_url = "http://127.0.0.1:9/api/"
@@ -194,7 +196,7 @@ async def test_a_trace_that_cannot_be_built_keeps_a_cancellation(monkeypatch):
         await released.wait()
         return web.json_response({"ok": True})
 
-    monkeypatch.setattr(slack_session, "RequestTrace", _unbuildable)
+    monkeypatch.setattr(events, "RequestTrace", _unbuildable)
     with observe_requests(lambda trace: None):
         async with server(handler) as base_url, slack_session.open_client() as client:
             client.base_url = base_url

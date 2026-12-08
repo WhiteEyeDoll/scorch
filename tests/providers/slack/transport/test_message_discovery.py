@@ -8,12 +8,12 @@ from scorch.providers.slack import session as slack_session
 from scorch.providers.slack.message_discovery import discover_messages
 from scorch.providers.slack.provider import SlackProvider
 from tests.providers.slack.transport.support import server
-from tests.support.secrets import TOKEN
 from tests.support.slack import (
     CONVERSATION,
     FIRST,
     IDENTITY,
     SECOND,
+    TOKEN_ONLY,
     auth_test_body,
     conversation_row,
     history_row,
@@ -59,7 +59,10 @@ async def test_real_sdk_search_date_hints_preserve_resolved_scope(
         assert request.path == "/api/search.messages"
         return web.json_response(search_body([], pages=0))
 
-    async with server(handler) as base_url, slack_session.open_client(TOKEN) as client:
+    async with (
+        server(handler) as base_url,
+        slack_session.open_client(TOKEN_ONLY) as client,
+    ):
         client.base_url = base_url
         provider = SlackProvider(client)
         channel = (await provider.resolve_channels(["C123"]))[0]
@@ -107,7 +110,10 @@ async def test_lower_hint_is_a_superset_even_if_slack_excludes_the_named_local_d
         assert request.path == "/api/conversations.history"
         return web.json_response({"ok": True, "messages": [history_row(just_after)]})
 
-    async with server(handler) as base_url, slack_session.open_client(TOKEN) as client:
+    async with (
+        server(handler) as base_url,
+        slack_session.open_client(TOKEN_ONLY) as client,
+    ):
         client.base_url = base_url
         found = await discover_messages(
             client,
@@ -150,7 +156,10 @@ async def test_real_sdk_restarts_an_inconsistent_search_from_page_one():
         }
         return web.json_response(body)
 
-    async with server(handler) as base_url, slack_session.open_client(TOKEN) as client:
+    async with (
+        server(handler) as base_url,
+        slack_session.open_client(TOKEN_ONLY) as client,
+    ):
         client.base_url = base_url
         waits = RecordedWaits()
         provider = SlackProvider(client, wait=waits)

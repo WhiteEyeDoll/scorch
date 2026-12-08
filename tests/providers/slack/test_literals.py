@@ -120,6 +120,6 @@ async def test_slack_provider_implements_pinning_without_a_declaration():
 async def test_a_lone_string_is_refused_before_any_request():
     # A string is a sequence of letters, not of references.
     client = mock_client()
-    with pytest.raises(RefusedInputError, match="references to resolve"):
+    with pytest.raises(RefusedInputError, match="Invalid Slack channel references"):
         await SlackProvider(client).resolve_literals("general")
     assert client.mock_calls == []

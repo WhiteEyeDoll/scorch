@@ -9,7 +9,7 @@ conversation asked for, or discovery stops (docs/providers/zulip/design.md).
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from scorch.providers.events import DiscoveryProgress, notify_discovery_progress
+from scorch.providers.events import per_channel
 from scorch.providers.models import NO_HINTS, DateHints, Message
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.errors import adapter_error
@@ -17,7 +17,6 @@ from scorch.providers.zulip.history import read_narrow
 from scorch.providers.zulip.payloads import MessageRow, Page
 from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.settings import Permissions
-from scorch.providers.zulip.times import within
 
 
 async def list_messages(
@@ -30,10 +29,9 @@ async def list_messages(
     """The user's messages in ``conversations``, each with whether it may be
     deleted and edited, judged now."""
     user_id = permissions.user_id
-    window = within(hints)
     now = datetime.now(UTC)
-    found: list[Message] = []
-    for done, conversation in enumerate(conversations, start=1):
+
+    async def read(conversation: Conversation) -> list[Message]:
         rows = await read_narrow(
             client,
             [
@@ -41,8 +39,9 @@ async def list_messages(
                 conversation.where(user_id),
             ],
             Page[MessageRow],
-            window=window,
+            hints=hints,
         )
+        found: list[Message] = []
         for row in rows:
             if row.sender_id != user_id or not conversation.holds(row):
                 raise adapter_error("invalid_response")
@@ -60,9 +59,6 @@ async def list_messages(
                     editable=permissions.editable(conversation, sent=sent, now=now),
                 )
             )
-        notify_discovery_progress(
-            DiscoveryProgress(
-                step="search", unit="channels", done=done, total=len(conversations)
-            )
-        )
-    return found
+        return found
+
+    return await per_channel(conversations, read, step="search")

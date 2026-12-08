@@ -25,3 +25,10 @@ def environment_proxy(url: str) -> str | None:
     if proxy_bypass(host) or proxy_bypass(f"{bracketed}:{port}"):
         return None
     return getproxies().get(parts.scheme) or None
+
+
+class RedirectRefusedError(Exception):
+    """A redirect answered a request. A provider's transport raises it before
+    following one, so credentials and changes never go to another address,
+    and its request boundary reports ``redirect_rejected``: for a change
+    already sent, with an unknown outcome."""

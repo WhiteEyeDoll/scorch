@@ -23,7 +23,7 @@ from tests.support.slack import (
     history_response,
     history_row,
     mock_client,
-    signed_in_user,
+    owned_by_identity,
 )
 
 HOLDER = ShareMessage(channel_id="C123", message_id="1.0", author_id="U123")
@@ -54,7 +54,7 @@ def client_holding(text: str = "see this", files=("F1",), **row):
 
 
 async def remove(client):
-    return await remove_file_share(client, SHARE, account_user=signed_in_user)
+    return await remove_file_share(client, SHARE, check_owner=owned_by_identity)
 
 
 def writes(client) -> int:

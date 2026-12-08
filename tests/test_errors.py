@@ -1,6 +1,12 @@
 import pytest
 
-from scorch.errors import AuthenticationError, ErrorWording, ProviderError
+from scorch.errors import (
+    COMMON_MEANINGS,
+    AuthenticationError,
+    ErrorWording,
+    ProviderError,
+    classification,
+)
 
 
 @pytest.mark.parametrize("message", [None, "", "Reauthorize the selected account."])
@@ -55,6 +61,19 @@ def test_a_meaning_is_kept_and_an_unknown_one_is_dropped():
     assert ProviderError("code").meaning is None
     unknown = ProviderError("code", meaning="private text")  # ty: ignore[invalid-argument-type]
     assert unknown.meaning is None
+
+
+@pytest.mark.parametrize(("code", "meaning"), COMMON_MEANINGS.items())
+@pytest.mark.parametrize("given", [None, "setup_required"])
+def test_a_shared_code_means_the_same_whatever_it_was_given(code, meaning, given):
+    # A custom provider may raise a shared code without a meaning, or another.
+    error = ProviderError(code, meaning=given)
+    assert error.meaning == meaning
+    # Read back as the error builds it, also once changed after raising.
+    error.meaning = given
+    classified = classification(error)
+    assert classified is not None
+    assert classified.meaning == meaning
 
 
 def test_refused_credentials_mean_a_failed_sign_in_unless_told_otherwise():

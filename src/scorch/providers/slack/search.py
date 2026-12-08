@@ -15,7 +15,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
 from scorch.models import Array
-from scorch.providers.events import DiscoveryNote, notify_discovery_note
+from scorch.providers.events import DiscoveryNote, Wait, notify_discovery_note
 from scorch.providers.models import DateHints
 from scorch.providers.slack.boundary import read
 from scorch.providers.slack.catalog import Conversation
@@ -42,7 +42,6 @@ from scorch.providers.slack.payloads import (
     differs,
 )
 from scorch.providers.slack.scopes import MESSAGE_SEARCH
-from scorch.providers.slack.session import Wait
 from scorch.providers.slack.times import widened
 from scorch.providers.slack.validation import require_search_target
 

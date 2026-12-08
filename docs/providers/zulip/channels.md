@@ -7,7 +7,7 @@ These forms work in `include`, `exclude`, `--include`, and `--exclude`. `scorch 
 | Form | Selects |
 | --- | --- |
 | `general`, `#general` | One channel by its name, in any case. The leading `#` is optional |
-| `id:42` | One channel by its ID, which the channel's settings show |
+| `id:42` | One channel by its ID, which the channel's settings show. Plans and JSON reports name channels this way |
 | `dm:10`, `dm:10,12` | Your direct messages with the person whose user ID is 10, or with 10 and 12 together. A user ID is on each person's profile |
 | `project-*` | Channels whose whole name matches, in any case; `*` stands for any characters. Patterns never match IDs or direct messages |
 | `set:public_channels` | Every public channel you can see, including archived ones and ones you have not joined |

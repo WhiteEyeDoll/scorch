@@ -8,11 +8,8 @@ from typing import Literal
 from scorch.errors import RefusedInputError
 from scorch.models import Record
 from scorch.providers.slack.validation import CHANNEL_ID, valid_channel_name
-from scorch.values import Choice, unique
-
-# How much of a configuration entry a message shows, and the mark of a cut.
-_SHOWN = 80
-_CUT = "..."
+from scorch.providers.values import channel_references, shown_reference
+from scorch.values import Choice, DisplayText, unique
 
 # Slack's conversation types, as conversations.list names them.
 type ConversationType = Literal["public_channel", "private_channel", "im", "mpim"]
@@ -23,7 +20,8 @@ NAMED_TYPES: frozenset[ConversationType] = frozenset(
 
 
 class SetRule(Record):
-    """Which conversations a set expands to: these types, in this archive state.
+    """Which conversations a set expands to: these types, in this archive
+    state; and how its selector help describes it.
 
     ``archived`` None takes any state; otherwise each listed conversation of
     these types must report its state, or the set cannot be applied.
@@ -31,16 +29,38 @@ class SetRule(Record):
 
     types: frozenset[ConversationType]
     archived: bool | None = None
+    description: DisplayText
 
 
-_SETS: Mapping[str, SetRule] = MappingProxyType(
+# Every set, in the order its help lists them.
+SETS: Mapping[str, SetRule] = MappingProxyType(
     {
-        "set:public_channels": SetRule(types=frozenset({"public_channel"})),
-        "set:private_channels": SetRule(types=frozenset({"private_channel"})),
-        "set:direct_messages": SetRule(types=frozenset({"im"})),
-        "set:group_direct_messages": SetRule(types=frozenset({"mpim"})),
-        "set:all": SetRule(types=frozenset(CONVERSATION_TYPES)),
-        "set:archived": SetRule(types=NAMED_TYPES, archived=True),
+        "set:public_channels": SetRule(
+            types=frozenset({"public_channel"}),
+            description=(
+                "Every public channel your token can see, including archived ones and "
+                "ones you have not joined."
+            ),
+        ),
+        "set:private_channels": SetRule(
+            types=frozenset({"private_channel"}),
+            description="Every private channel your token can see.",
+        ),
+        "set:direct_messages": SetRule(
+            types=frozenset({"im"}), description="Your one-to-one direct messages."
+        ),
+        "set:group_direct_messages": SetRule(
+            types=frozenset({"mpim"}),
+            description="The group direct messages you are in.",
+        ),
+        "set:all": SetRule(
+            types=frozenset(CONVERSATION_TYPES), description="All of the above."
+        ),
+        "set:archived": SetRule(
+            types=NAMED_TYPES,
+            archived=True,
+            description="Archived public and private channels.",
+        ),
     }
 )
 
@@ -58,7 +78,7 @@ class Selector(Record):
     @property
     def types(self) -> frozenset[ConversationType]:
         if self.kind == "set":
-            return _SETS[self.value].types
+            return SETS[self.value].types
         if self.kind == "pattern" or not CHANNEL_ID.matches(self.value):
             return NAMED_TYPES
         return frozenset()
@@ -66,7 +86,7 @@ class Selector(Record):
     @property
     def archived(self) -> bool | None:
         """The archive state a set requires, None when any state matches."""
-        return _SETS[self.value].archived if self.kind == "set" else None
+        return SETS[self.value].archived if self.kind == "set" else None
 
     def matches(self, name: str, conversation_type: ConversationType) -> bool:
         if self.kind == "set":
@@ -94,18 +114,12 @@ class ChannelSelection(Record):
         return tuple(kind for kind in CONVERSATION_TYPES if kind in requested)
 
 
-def _describe(value: str) -> str:
-    # The user's own configuration entry, shortened and with control characters
-    # escaped by repr so a terminal or log cannot be steered by it.
-    return repr(value if len(value) <= _SHOWN else value[: _SHOWN - len(_CUT)] + _CUT)
-
-
 def _selector(value: str) -> Selector:
     if value.startswith("set:"):
-        if value not in _SETS:
+        if value not in SETS:
             raise RefusedInputError(
-                f"Unknown Slack channel set {_describe(value)}. Supported sets: "
-                + ", ".join(_SETS)
+                f"Unknown Slack channel set {shown_reference(value)}. Supported sets: "
+                + ", ".join(SETS)
                 + "."
             )
         return Selector(value=value, kind="set")
@@ -115,28 +129,24 @@ def _selector(value: str) -> Selector:
             # Slack's names are lowercase and patterns match case-sensitively:
             # such a pattern matches nothing, and as an exclusion protects nothing.
             raise RefusedInputError(
-                f"Slack channel pattern {_describe(value)} has uppercase letters "
+                f"Slack channel pattern {shown_reference(value)} has uppercase letters "
                 "and could never match; Slack channel names are lowercase."
             )
         return Selector(value=value, kind="pattern")
     if valid_channel_name(value):
         return Selector(value=value, kind="literal")
     raise RefusedInputError(
-        f"Invalid Slack selector {_describe(value)}; only names, IDs, "
+        f"Invalid Slack selector {shown_reference(value)}; only names, IDs, "
         "sets, and '*' name patterns are allowed."
     )
 
 
-def parse_selector(value: str) -> Selector:
-    """Validate one saved reference from either list."""
-    if not isinstance(value, str):
-        raise RefusedInputError("Invalid Slack selector.")
-    return _selector(value.strip())
-
-
-def is_selector_list(value: object) -> bool:
-    """A sequence of selectors; a lone string would be read letter by letter."""
-    return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
+def parse_references(references: Sequence[str]) -> tuple[Selector, ...]:
+    """Each reference of either list, parsed before any request, one
+    selector for each, in order; it may be empty."""
+    if channel_references(references) is None:
+        raise RefusedInputError("Invalid Slack channel references.")
+    return tuple(_selector(reference.strip()) for reference in references)
 
 
 def parse_selection(
@@ -145,20 +155,14 @@ def parse_selection(
     """Validate explicit inclusion and exclusion lists before I/O."""
     # The engine refuses an empty inclusion list before any provider call and
     # stays authoritative; this keeps a direct call from selecting nothing.
-    if not is_selector_list(include) or not include:
+    if not include:
         raise RefusedInputError("No Slack selectors were given.")
-    if not is_selector_list(exclude):
-        raise RefusedInputError("Invalid Slack channel exclusions.")
     return ChannelSelection(
-        included=unique(parse_selector(entry) for entry in include),
-        excluded=unique(parse_selector(entry) for entry in exclude),
+        included=unique(parse_references(include)),
+        excluded=unique(parse_references(exclude)),
     )
 
 
 def parse_exclusions(exclude: Sequence[str]) -> ChannelSelection:
     """Validate an exclusion list on its own, before I/O; it may be empty."""
-    if not is_selector_list(exclude):
-        raise RefusedInputError("Invalid Slack channel exclusions.")
-    return ChannelSelection(
-        included=(), excluded=unique(parse_selector(entry) for entry in exclude)
-    )
+    return ChannelSelection(included=(), excluded=unique(parse_references(exclude)))

@@ -45,17 +45,17 @@ async def ids(provider: ZulipProvider, include: list[str], exclude=()) -> list[s
 @pytest.mark.parametrize(
     ("include", "exclude", "expected"),
     [
-        (["set:all"], [], ["dm:8,9,10", "dm:9,10", "3", "7", "4", "5"]),
-        (["set:public_channels"], [], ["3", "7", "4"]),
-        (["set:private_channels"], [], ["5"]),
+        (["set:all"], [], ["dm:8,9,10", "dm:9,10", "id:3", "id:7", "id:4", "id:5"]),
+        (["set:public_channels"], [], ["id:3", "id:7", "id:4"]),
+        (["set:private_channels"], [], ["id:5"]),
         (["set:direct_messages"], [], ["dm:9,10"]),
         (["set:group_direct_messages"], [], ["dm:8,9,10"]),
-        (["set:archived"], [], ["7"]),
-        (["project-*"], [], ["7", "4", "5"]),
-        (["PROJECT-*"], ["set:archived"], ["4", "5"]),
-        (["#GENERAL", "id:5"], [], ["3", "5"]),
+        (["set:archived"], [], ["id:7"]),
+        (["project-*"], [], ["id:7", "id:4", "id:5"]),
+        (["PROJECT-*"], ["set:archived"], ["id:4", "id:5"]),
+        (["#GENERAL", "id:5"], [], ["id:3", "id:5"]),
         (["dm:10", "dm:8,10"], [], ["dm:8,9,10", "dm:9,10"]),
-        (["set:all"], EXCLUSIONS, ["7", "4"]),
+        (["set:all"], EXCLUSIONS, ["id:7", "id:4"]),
     ],
 )
 async def test_each_form_selects_its_conversations(
@@ -68,8 +68,8 @@ async def test_a_conversation_is_typed_and_named(provider):
     resolved = await provider.resolve_channels(["general", "id:5", "dm:8,10"])
     assert resolved == [
         Channel(id="dm:8,9,10", name="dm:8,9,10", kind="group_direct"),
-        Channel(id="3", name="general", kind="public"),
-        Channel(id="5", name="project-two", kind="private"),
+        Channel(id="id:3", name="general", kind="public"),
+        Channel(id="id:5", name="project-two", kind="private"),
     ]
 
 
@@ -89,7 +89,7 @@ async def test_what_names_nothing_is_refused(provider, include, code):
 
 
 async def test_an_exclusion_may_name_nothing_but_may_not_empty_the_scope(provider):
-    assert await ids(provider, ["general"], ["nothing-*"]) == ["3"]
+    assert await ids(provider, ["general"], ["nothing-*"]) == ["id:3"]
     with pytest.raises(RefusedInputError, match="empty"):
         await provider.resolve_channels(["general"], exclude=["GENERAL"])
 

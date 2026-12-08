@@ -8,12 +8,13 @@ from yarl import URL
 from scorch.providers.slack import session as slack_session
 from tests.providers.slack.transport.support import server
 from tests.support.secrets import TOKEN
+from tests.support.slack import TOKEN_ONLY
 
 
-@pytest.mark.parametrize("token", [None, TOKEN])
+@pytest.mark.parametrize("credentials", [None, TOKEN_ONLY])
 @pytest.mark.parametrize("routing", ["direct", "proxy", "bypass"])
 async def test_netrc_cannot_inject_origin_auth_or_conflict_with_sdk_bearer(
-    *, monkeypatch, netrc_authorization, token, routing
+    *, monkeypatch, netrc_authorization, credentials, routing
 ):
     calls = []
 
@@ -47,13 +48,13 @@ async def test_netrc_cannot_inject_origin_auth_or_conflict_with_sdk_bearer(
         if routing == "proxy":
             monkeypatch.setenv("NO_PROXY", "")
             monkeypatch.setenv("no_proxy", "")
-        async with slack_session.open_client(token) as client:
+        async with slack_session.open_client(credentials) as client:
             client.base_url = origin
             await client.auth_test()
         assert calls == [
             (
                 "proxy" if routing == "proxy" else "origin",
-                f"Bearer {token}" if token else None,
+                f"Bearer {TOKEN}" if credentials else None,
                 None,
             )
         ]
@@ -120,16 +121,16 @@ async def test_proxy_middleware_selects_scheme_and_explicit_proxy_auth(
     handler.assert_awaited_once_with(request)
 
 
-@pytest.mark.parametrize("token", [None, TOKEN])
+@pytest.mark.parametrize("credentials", [None, TOKEN_ONLY])
 async def test_explicit_environment_proxy_credentials_stay_separate_from_origin_auth(
-    monkeypatch, token
+    monkeypatch, credentials
 ):
     calls = []
 
     async def handler(request):
         calls.append(request.path)
         assert request.headers.get("Authorization") == (
-            f"Bearer {token}" if token else None
+            f"Bearer {TOKEN}" if credentials else None
         )
         assert request.headers["Proxy-Authorization"] == aiohttp.encode_basic_auth(
             "proxy-user", "proxy-password"
@@ -143,7 +144,7 @@ async def test_explicit_environment_proxy_credentials_stay_separate_from_origin_
         )
         monkeypatch.setenv("NO_PROXY", "")
         monkeypatch.setenv("no_proxy", "")
-        async with slack_session.open_client(token) as client:
+        async with slack_session.open_client(credentials) as client:
             # Only the loopback proxy is contacted; no origin DNS/network I/O.
             client.base_url = "http://origin.invalid/api/"
             await client.auth_test()

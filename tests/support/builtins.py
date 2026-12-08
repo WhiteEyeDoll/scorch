@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from typing import Any
 
+from scorch.errors import CommonCode, ProviderError
 from scorch.models import Record
 from scorch.providers import registry
 from scorch.providers.capabilities import ProviderCapability
@@ -46,6 +47,18 @@ class ShareCase(Record):
     listing: Callable[[Any], Awaitable[list[File]]]
 
 
+class ResolutionCase(Record):
+    """Channel resolution scripted for the local server: references that each
+    select one conversation, and the answers to every request resolving them,
+    or their conversations' IDs, sends. A resolved channel's ID must select
+    that channel again (tests/providers/test_provider_rules.py)."""
+
+    respond: Callable[[Request], Answer]
+    # One for each kind of conversation the provider resolves: a channel,
+    # and a direct message where it has them.
+    references: tuple[str, ...]
+
+
 class ProviderProfile(Record):
     """What shared tests need to know about one built-in provider."""
 
@@ -57,10 +70,15 @@ class ProviderProfile(Record):
     request_methods: tuple[str, ...]
     # Builds the provider without credentials or network, for conformance.
     offline: Callable[[], object]
+    # The provider's own error for a code every provider shares, as it
+    # reports one.
+    shared_error: Callable[[CommonCode], ProviderError]
     # Opens the provider against the local server at an address.
     open_at: Callable[[str], AbstractAsyncContextManager[Any]]
     # One case for each change the provider declares.
     changes: tuple[ChangeCase, ...]
+    # Resolution of each kind of conversation it resolves.
+    resolution: ResolutionCase
     # Unreported shares, for a provider that lists files.
     unreadable_shares: ShareCase | None = None
 

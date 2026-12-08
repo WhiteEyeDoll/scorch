@@ -15,7 +15,7 @@ from scorch.errors import BrowserUnavailableError, ProviderError, RefusedInputEr
 from scorch.providers.models import Identity
 from scorch.providers.sign_in import Grant
 from scorch.providers.slack import oauth, scopes
-from scorch.providers.slack.errors import adapter_error
+from scorch.providers.transport import RedirectRefusedError
 from tests.providers.slack.oauth.support import CLIENT_ID, BrowserFlow, credentials
 from tests.support.secrets import (
     AUTHORIZATION_CODE,
@@ -201,7 +201,7 @@ async def test_a_machine_without_ipv6_listens_on_127_0_0_1_only(monkeypatch):
     ("kind", "code"),
     [
         ("http", "oauth_request_failed"),
-        ("redirect", "slack_redirect_rejected"),
+        ("redirect", "redirect_rejected"),
         ("json", "oauth_request_failed"),
         ("deep_json", "oauth_request_failed"),
         ("api", "oauth_request_failed"),
@@ -222,7 +222,7 @@ async def test_exchange_failures_are_sanitized_and_never_retried(
         if kind == "http":
             return sdk_response({"ok": True, "secret": CLIENT_SECRET + TOKEN}, 500)
         if kind == "redirect":
-            raise adapter_error("slack_redirect_rejected")
+            raise RedirectRefusedError
         if kind == "json":
             raise ValueError(CLIENT_SECRET + TOKEN)
         if kind == "deep_json":

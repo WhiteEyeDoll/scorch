@@ -31,6 +31,7 @@ from scorch.errors import (
     ProviderError,
 )
 from scorch.models import Record
+from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.slack.scopes import (
     FILE_DELETION,
     MESSAGE_DELETION,
@@ -68,11 +69,6 @@ REFUSED_BEFORE_CHANGE = _AUTHENTICATION | frozenset(
         "delete_not_allowed",
     }
 )
-
-# One of the changes Scorch makes.
-type Mutation = Literal[
-    "delete", "edit", "file_delete", "share_remove", "reaction_remove"
-]
 
 
 class MutationRules(Record):
@@ -112,9 +108,9 @@ class MutationRules(Record):
         return None
 
 
-MUTATIONS: Mapping[Mutation, MutationRules] = MappingProxyType(
+MUTATIONS: Mapping[ProviderCapability, MutationRules] = MappingProxyType(
     {
-        "delete": MutationRules(
+        "message_delete": MutationRules(
             denials=frozenset(
                 {
                     "cant_delete_message",
@@ -135,7 +131,7 @@ MUTATIONS: Mapping[Mutation, MutationRules] = MappingProxyType(
             ),
             scope=MESSAGE_DELETION,
         ),
-        "edit": MutationRules(
+        "message_redact": MutationRules(
             denials=_EDIT_DENIALS,
             gone=frozenset({"message_not_found"}),
             # Each leaves the message untouched; Slack may still allow deleting it.
@@ -148,13 +144,13 @@ MUTATIONS: Mapping[Mutation, MutationRules] = MappingProxyType(
             gone=FILE_GONE,
             scope=FILE_DELETION,
         ),
-        "share_remove": MutationRules(
+        "file_share_remove": MutationRules(
             # The message keeps the file; the run continues.
             denials=_EDIT_DENIALS,
             gone=frozenset({"message_not_found"}),
             scope=SHARE_REMOVAL,
         ),
-        "reaction_remove": MutationRules(
+        "reaction_delete": MutationRules(
             denials=frozenset(),
             # A reaction or message that is already gone is not a failure.
             gone=frozenset({"no_reaction", "message_not_found"}),
@@ -168,17 +164,14 @@ type SlackOnlyCode = Literal[
     "archived_state_unknown",
     "bot_token_unsupported",
     "channel_metadata_changed",
-    "channel_not_resolved",
     "channel_scopes_unverified",
     "channel_workspace_mismatch",
     "incomplete_channel_list",
     "invalid_channel",
-    "invalid_channel_id",
     "invalid_channel_list",
     "invalid_channel_type",
     "invalid_delete_response",
     "invalid_file",
-    "invalid_file_id",
     "invalid_file_list",
     "invalid_identity",
     "invalid_message",
@@ -208,7 +201,6 @@ type SlackOnlyCode = Literal[
     "reaction_scan_needs_dates",
     "search_result_limit",
     "slack_ambiguous_retry_after",
-    "slack_redirect_rejected",
 ]
 # Every code Scorch's Slack adapter raises itself, the shared ones included.
 # Each has a message in MESSAGES, in Slack's terms.
@@ -268,6 +260,9 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "invalid_channel_id": "A channel ID is malformed",
         "invalid_channel_list": "Slack returned a channel list Scorch could not verify",
         "invalid_channel_type": "Slack returned conflicting or missing channel types",
+        "invalid_emoji_id": (
+            "A reaction's emoji name is malformed, or its emoji ID is not that name"
+        ),
         "invalid_delete_response": (
             "Slack's answer to a deletion did not name the message; it may be deleted"
         ),
@@ -333,6 +328,7 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "ratelimited": (
             "Slack is limiting how fast requests may be sent; try again later"
         ),
+        "redirect_rejected": "Slack's answer redirected elsewhere; Scorch refused it",
         "reaction_scan_needs_dates": (
             "This credential cannot read Slack's reaction index, and scanning channel "
             "history for reactions needs a date limit"
@@ -354,9 +350,6 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
             "A set or pattern in the channel list matched no channel"
         ),
         "slack_ambiguous_retry_after": "Slack sent conflicting rate-limit waits",
-        "slack_redirect_rejected": (
-            "Slack's answer redirected elsewhere; Scorch refused it"
-        ),
         # Slack's codes.
         "invalid_auth": _SIGN_IN_AGAIN,
         "not_authed": _SIGN_IN_AGAIN,
@@ -436,9 +429,10 @@ OAUTH_REFUSALS = frozenset(
 )
 
 
-# What each code that asks something of the user means, in Scorch's shared
-# terms; a refusal of the credentials is an AuthenticationError, which means
-# sign_in_failed by itself.
+# What each Slack code that asks something of the user means, in Scorch's
+# shared terms; the shared codes mean what COMMON_MEANINGS says, and a refusal
+# of the credentials is an AuthenticationError, which means sign_in_failed by
+# itself.
 _MEANINGS: Mapping[str, FailureMeaning] = MappingProxyType(
     {
         # Only renewing (Slack-app) tokens expire.
@@ -474,8 +468,6 @@ _MEANINGS: Mapping[str, FailureMeaning] = MappingProxyType(
         "oauth_callback_timeout": "callback_not_received",
         "reaction_scan_needs_dates": "dates_required",
         "channel_scopes_unverified": "other_sign_in_required",
-        "channel_identity_mismatch": "other_account",
-        "item_owner_mismatch": "other_account",
         "oauth_identity_mismatch": "sign_in_other_account",
     }
 )

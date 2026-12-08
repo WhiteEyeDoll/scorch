@@ -8,10 +8,15 @@ from scorch.providers.events import (
     DiscoveryNote,
     DiscoveryProgress,
     RateLimitWait,
+    RequestTrace,
     notify_discovery_note,
     notify_rate_limit,
     observe_discovery_notes,
+    observe_discovery_progress,
     observe_rate_limits,
+    observe_requests,
+    per_channel,
+    trace_request,
 )
 
 ENDED = RateLimitWait()
@@ -150,3 +155,50 @@ def test_discovery_progress_may_reach_its_total_or_have_none():
     assert (done.done, done.total) == (2, 2)
     # A listing that only names its next page has no total to pass.
     assert DiscoveryProgress(step="channels", unit="pages", done=7).total is None
+
+
+@pytest.mark.parametrize("step", ["search", "scan"])
+async def test_a_channel_by_channel_read_reports_each_channel_once_it_was_read(step):
+    events: list[str | DiscoveryProgress] = []
+
+    async def read(channel: str) -> list[str]:
+        events.append(f"read {channel}")
+        if channel == "C3":
+            raise RuntimeError("read failed")
+        return [f"{channel}-1", f"{channel}-2"]
+
+    with observe_discovery_progress(events.append):
+        assert await per_channel(["C1", "C2"], read, step=step) == [
+            "C1-1",
+            "C1-2",
+            "C2-1",
+            "C2-2",
+        ]
+        # A failed read reports nothing for its channel.
+        with pytest.raises(RuntimeError):
+            await per_channel(["C3"], read, step=step)
+    assert events == [
+        "read C1",
+        DiscoveryProgress(step=step, unit="channels", done=1, total=2),
+        "read C2",
+        DiscoveryProgress(step=step, unit="channels", done=2, total=2),
+        "read C3",
+    ]
+
+
+def test_a_trace_holds_what_it_cannot_name_as_unknown():
+    traces: list[RequestTrace] = []
+    unnamed = type("not a name", (Exception,), {})
+    with observe_requests(traces.append):
+        trace_request(
+            "no such/operation",
+            seconds=-1.0,
+            status=600,
+            failure=unnamed(),
+            retry_after=-1,
+        )
+        trace_request("chat.delete", seconds=0.5, status=429, retry_after=7)
+    assert traces == [
+        RequestTrace(operation="unknown", seconds=0.0, failure="unknown"),
+        RequestTrace(operation="chat.delete", seconds=0.5, status=429, retry_after=7),
+    ]

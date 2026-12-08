@@ -4,15 +4,23 @@ Each provider's real SDK runs against a local server (tests/support/wire.py)
 that its harness in ``tests/support/<name>.py`` answers: a change is one
 write; a request observer's failure never alters an outcome; a rate-limit
 observer is told before the request is sent again, never after a write, so
-its failure leaves the change unsent; and a file whose shares are not
-reported in full is never deletable.
+its failure leaves the change unsent; a file whose shares are not reported
+in full is never deletable; a resolved channel's ID selects that channel
+again, as a pin sends it; and a code every provider shares means the same
+from each.
 """
 
 import pytest
 
-from scorch.providers.capabilities import CHANGE_PROTOCOLS, FileLister
+from scorch.errors import COMMON_MEANINGS, CommonCode
+from scorch.providers.capabilities import (
+    CHANGES,
+    FileLister,
+    LiteralResolver,
+)
 from scorch.providers.conformance import implements
 from scorch.providers.events import observe_rate_limits, observe_requests
+from scorch.values import Choice
 from tests.support.builtins import ChangeCase, builtin_names, profile
 from tests.support.wire import Answer, Request, local_server
 
@@ -54,9 +62,7 @@ async def _change(name: str, writes: Writes) -> object:
 def test_every_supported_change_and_file_listing_has_a_case(name):
     built = profile(name)
     assert {case.capability for case in built.changes} == {
-        capability
-        for capability in CHANGE_PROTOCOLS
-        if implements(built.offline(), capability)
+        capability for capability in CHANGES if implements(built.offline(), capability)
     }
     lists_files = isinstance(built.offline(), FileLister)
     assert (built.unreadable_shares is not None) is lists_files
@@ -112,3 +118,24 @@ async def test_a_file_whose_shares_are_not_all_placed_is_deletable_only_counting
             listed = await shares.listing(provider)
     assert listed
     assert all(not file.deletable or file.hidden_shares for file in listed)
+
+
+@pytest.mark.parametrize("name", builtin_names())
+async def test_a_resolved_channels_id_resolves_to_that_channel(name):
+    built = profile(name)
+    case = built.resolution
+    with local_server(case.respond) as url:
+        async with built.open_at(url) as provider:
+            for reference in case.references:
+                [channel] = await provider.resolve_channels([reference], exclude=[])
+                again = await provider.resolve_channels([channel.id], exclude=[])
+                assert again == [channel], reference
+                if isinstance(provider, LiteralResolver):
+                    assert await provider.resolve_literals([channel.id]) == [channel]
+
+
+@pytest.mark.parametrize("name", builtin_names())
+@pytest.mark.parametrize("code", Choice[CommonCode](CommonCode).values)
+def test_a_shared_code_asks_the_same_of_the_user_from_every_provider(name, code):
+    # What a failure asks of the user decides the CLI's code and advice.
+    assert profile(name).shared_error(code).meaning == COMMON_MEANINGS.get(code)

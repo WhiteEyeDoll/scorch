@@ -3,7 +3,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 from scorch.errors import RefusedInputError
 from scorch.providers.base import ChatProvider
-from scorch.providers.capabilities import CHANGE_PROTOCOLS, READ_PROTOCOLS
+from scorch.providers.capabilities import OPTIONAL_PROTOCOLS
 from scorch.providers.conformance import (
     INVALID_LIMITATIONS,
     conforms,
@@ -103,7 +103,7 @@ def _check_interfaces(provider: ChatProvider) -> None:
     """
     if not conforms(provider, ChatProvider):
         raise RefusedInputError(not_implemented_message(ChatProvider))
-    for protocol in (*READ_PROTOCOLS, *CHANGE_PROTOCOLS.values()):
+    for protocol in OPTIONAL_PROTOCOLS:
         if isinstance(provider, protocol) and not conforms(provider, protocol):
             raise RefusedInputError(not_implemented_message(protocol))
 

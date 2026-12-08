@@ -1,6 +1,6 @@
 """Slack file listing and deletion: pagination, conversion, outcomes, and scopes."""
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -23,8 +23,8 @@ from tests.support.slack import (
     file_page,
     file_row,
     mock_client,
+    owned_by_identity,
     sdk_response,
-    signed_in_user,
 )
 
 
@@ -134,7 +134,7 @@ async def test_an_empty_title_falls_back_to_the_name_and_size_is_optional(title)
     assert found.size is None
 
 
-async def test_pages_are_walked_completely_and_date_hints_are_widened():
+async def test_pages_are_walked_completely_and_date_hints_are_read_exactly():
     client = mock_client()
     client.files_list.side_effect = [
         file_page([file_row("F1")], total=2, page=1, pages=2, count=1),
@@ -154,8 +154,10 @@ async def test_pages_are_walked_completely_and_date_hints_are_widened():
             "channel": "C123",
             "count": 100,
             "page": page,
-            "ts_from": "1703980800",  # 2023-12-31T00:00Z: two days before `after`
-            "ts_to": "1704931200",  # 2024-01-11T00:00Z: one day after `before`
+            # files.list takes exact timestamps: from midnight after the day
+            # `after` excludes to midnight starting the day `before` excludes.
+            "ts_from": "1704240000",  # 2024-01-03T00:00Z
+            "ts_to": "1704844800",  # 2024-01-10T00:00Z
         }
 
 
@@ -219,7 +221,7 @@ FILE_READS = {
     ),
     # The re-read right before a deletion.
     "files_info": lambda client: delete_file(
-        client, PLANNED, account_user=signed_in_user
+        client, PLANNED, check_owner=owned_by_identity
     ),
 }
 
@@ -257,7 +259,7 @@ async def test_a_file_that_changed_since_the_plan_is_not_deleted(current):
     client = mock_client()
     client.files_info.return_value = file_info(current)
     with pytest.raises(ProviderError, match="file_changed") as caught:
-        await delete_file(client, PLANNED, account_user=signed_in_user)
+        await delete_file(client, PLANNED, check_owner=owned_by_identity)
     assert caught.value.outcome == "refused"  # nothing changed; the run continues
     client.files_info.assert_awaited_once_with(file="F1")
     client.files_delete.assert_not_awaited()
@@ -271,7 +273,7 @@ async def test_a_re_read_that_disagrees_on_identity_stops(current):
     client = mock_client()
     client.files_info.return_value = file_info(current)
     with pytest.raises(ProviderError, match="invalid_file") as caught:
-        await delete_file(client, PLANNED, account_user=signed_in_user)
+        await delete_file(client, PLANNED, check_owner=owned_by_identity)
     assert caught.value.outcome != "refused"
     client.files_delete.assert_not_awaited()
 
@@ -280,21 +282,23 @@ async def test_a_file_gone_before_deletion_is_already_gone_and_fewer_shares_are_
     client = mock_client()
     client.files_info.side_effect = api_error("file_not_found")
     assert (
-        await delete_file(client, PLANNED, account_user=signed_in_user)
+        await delete_file(client, PLANNED, check_owner=owned_by_identity)
         == "already_gone"
     )
     client.files_delete.assert_not_awaited()
     client.files_info.side_effect = None
     client.files_info.return_value = file_info(file_row(channels=[], shares={}))
     client.files_delete.return_value = sdk_response({"ok": True})
-    assert await delete_file(client, PLANNED, account_user=signed_in_user) == "deleted"
+    assert (
+        await delete_file(client, PLANNED, check_owner=owned_by_identity) == "deleted"
+    )
 
 
 async def test_a_failed_re_read_stops_before_deleting():
     client = mock_client()
     client.files_info.side_effect = RuntimeError("private detail")
     with pytest.raises(ProviderError, match="request_failed") as caught:
-        await delete_file(client, PLANNED, account_user=signed_in_user)
+        await delete_file(client, PLANNED, check_owner=owned_by_identity)
     assert caught.value.outcome != "refused"
     assert_sanitized(caught.value)
     client.files_delete.assert_not_awaited()
@@ -504,12 +508,14 @@ async def test_the_total_only_bounds_the_listing():
 @pytest.mark.parametrize(
     ("after", "expected"),
     [
-        (date.min, None),
-        (date.min + timedelta(days=1), None),
-        (date.min + timedelta(days=2), "0"),
+        # Before the epoch, the listing starts at the epoch.
+        (date.min, "0"),
+        (date(1969, 12, 30), "0"),
+        # After the last day nothing is left out, so the listing has no start.
+        (date.max, None),
     ],
 )
-async def test_unrepresentable_lower_hints_are_omitted_not_underflowed(after, expected):
+async def test_lower_hints_outside_the_epoch_are_clamped_or_omitted(after, expected):
     client = mock_client()
     client.files_list.return_value = file_page([])
     await list_files(

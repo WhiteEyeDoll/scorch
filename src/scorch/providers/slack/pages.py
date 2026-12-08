@@ -5,15 +5,7 @@ here reads to the end or fails, checks what every page says about the whole,
 and stops at a bound instead of following a listing that never ends.
 """
 
-from collections.abc import (
-    AsyncGenerator,
-    Awaitable,
-    Callable,
-    Iterable,
-    Mapping,
-    Sequence,
-    Sized,
-)
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sized
 from types import MappingProxyType
 from typing import Annotated, Protocol
 
@@ -227,20 +219,3 @@ async def combined_listing[Listing](
         return await listing(len(channels))
     except OverBudgetError:
         return None
-
-
-async def per_channel[Place, Item](
-    channels: Sequence[Place],
-    read: Callable[[Place], Awaitable[Iterable[Item]]],
-) -> list[Item]:
-    """What ``read`` finds in each channel, in order; each channel read is
-    reported as discovery progress of the search step."""
-    found: list[Item] = []
-    for done, channel in enumerate(channels, 1):
-        found.extend(await read(channel))
-        notify_discovery_progress(
-            DiscoveryProgress(
-                step="search", unit="channels", done=done, total=len(channels)
-            )
-        )
-    return found

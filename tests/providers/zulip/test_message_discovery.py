@@ -56,9 +56,9 @@ async def test_each_conversations_messages_are_found_with_their_verdicts(provide
     found = await listed(provider, ["general", "old", "dm:10"])
     assert [(m.id, m.channel_id, m.deletable, m.editable) for m in found] == [
         ("4", "dm:9,10", True, True),
-        ("1", "3", True, True),
-        ("2", "3", True, True),
-        ("3", "7", False, False),
+        ("1", "id:3", True, True),
+        ("2", "id:3", True, True),
+        ("3", "id:7", False, False),
     ]
     assert found[1].text == "private message text"
     assert found[1].author_id == str(USER_ID)

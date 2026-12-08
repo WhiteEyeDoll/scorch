@@ -3,8 +3,9 @@
 from scorch.providers.selector_help import (
     SelectorExample,
     SelectorHelp,
-    SelectorSet,
+    selector_sets,
 )
+from scorch.providers.zulip.selectors import SETS
 
 SELECTOR_HELP = SelectorHelp(
     literals=(
@@ -16,29 +17,7 @@ SELECTOR_HELP = SelectorHelp(
         "Use * as a wildcard, for example project-*. Patterns match whole channel "
         "names in any case; they never match IDs or direct messages."
     ),
-    sets=(
-        SelectorSet(
-            selector="set:public_channels",
-            description=(
-                "Every public channel you can see, including archived ones and ones "
-                "you have not joined."
-            ),
-        ),
-        SelectorSet(
-            selector="set:private_channels",
-            description="Every private channel you are in.",
-        ),
-        SelectorSet(
-            selector="set:direct_messages",
-            description="Your direct messages with one other person, or yourself.",
-        ),
-        SelectorSet(
-            selector="set:group_direct_messages",
-            description="Your direct messages with two or more other people.",
-        ),
-        SelectorSet(selector="set:all", description="All of the above."),
-        SelectorSet(selector="set:archived", description="Archived channels."),
-    ),
+    sets=selector_sets(SETS),
     examples=(
         SelectorExample(
             description="Two channels: one by name, one by its ID.",

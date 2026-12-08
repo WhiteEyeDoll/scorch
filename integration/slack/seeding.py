@@ -58,9 +58,8 @@ async def connect(
     credentials: Mapping[str, str], timeout: float
 ) -> AsyncGenerator[AsyncWebClient]:
     """The SDK client for saved credentials, opened as Scorch opens its own."""
-    checked = validate_credentials(credentials)
     async with open_client(
-        checked.token, cookie=checked.cookie, timeout=timeout
+        validate_credentials(credentials), timeout=timeout
     ) as client:
         yield client
 

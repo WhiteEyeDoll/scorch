@@ -53,5 +53,8 @@ class ChatProvider(Protocol):
         Invalid or unsupported selectors must fail rather than be ignored. An
         empty inclusion list or final scope must never expand to default/all channels.
         The engine always passes ``exclude``, an empty list when nothing is excluded.
+
+        Each returned channel's ``id`` is itself a reference that resolves to
+        that same channel, alone, as pins and reports send it back.
         """
         ...

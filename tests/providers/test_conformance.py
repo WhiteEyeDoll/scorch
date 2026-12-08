@@ -10,8 +10,7 @@ import pytest
 
 from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import (
-    CHANGE_PROTOCOLS,
-    READ_PROTOCOLS,
+    OPTIONAL_PROTOCOLS,
     ChannelLabeler,
     LiteralResolver,
 )
@@ -27,7 +26,7 @@ def test_every_builtin_provider_conforms_to_what_it_reads_and_changes(name):
     # implements; this holds every built-in to the runtime check as well.
     provider = profile(name).offline()
     assert conforms(provider, ChatProvider)
-    for protocol in (*READ_PROTOCOLS, *CHANGE_PROTOCOLS.values()):
+    for protocol in OPTIONAL_PROTOCOLS:
         if isinstance(provider, protocol):
             assert conforms(provider, protocol), protocol.__name__
 

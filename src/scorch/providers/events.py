@@ -9,14 +9,18 @@ Async tasks inherit the current observer, but changes stay task-local.
 A callback's exception is the caller's, not the platform's. ``notify_*``
 carries it as ``ObserverFailure``, past every provider's error translation,
 and the observer's scope re-raises the original exception.
+
+Beside them are the ways every provider reports alike: ``wait_out`` around a
+rate-limit wait, ``per_channel`` around a discovery that reads one channel at
+a time, and ``trace_request`` for a request that has ended.
 """
 
-from collections.abc import Callable, Generator
+from collections.abc import Awaitable, Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, TypeAdapter, ValidationError, model_validator
 
 from scorch.models import Record
 from scorch.providers.models import OpaqueId
@@ -163,9 +167,8 @@ _requests = _Observer[[RequestTrace]]("request_observer")
 # before a wait and one without them when it ends. A provider notifies before
 # it waits and before it sends the request again, never after sending: the
 # cleanup engine counts an observer failure during a change as "not
-# attempted", which is true only if the request was not sent. A provider
-# must also preserve an already-unwinding failure or cancellation if the end
-# notification fails, rather than masking the original error.
+# attempted", which is true only if the request was not sent. ``wait_out``
+# does both around a wait.
 observe_rate_limits = _rate_limits.observe
 notify_rate_limit = _rate_limits.notify
 
@@ -178,6 +181,26 @@ notify_discovery_note = _discovery_notes.notify
 # ``DiscoveryProgress`` after each page or channel a provider has finished.
 observe_discovery_progress = _progress.observe
 notify_discovery_progress = _progress.notify
+
+
+async def per_channel[Place, Item](
+    channels: Sequence[Place],
+    read: Callable[[Place], Awaitable[Iterable[Item]]],
+    *,
+    step: DiscoveryStep,
+) -> list[Item]:
+    """What ``read`` finds in each channel, in order; each channel read is
+    reported as discovery progress of ``step``, once the read has ended."""
+    found: list[Item] = []
+    for done, channel in enumerate(channels, 1):
+        found.extend(await read(channel))
+        notify_discovery_progress(
+            DiscoveryProgress(
+                step=step, unit="channels", done=done, total=len(channels)
+            )
+        )
+    return found
+
 
 # Requests, for a debug trace: the callback receives a ``RequestTrace`` once
 # each request the provider sent has ended, retries included.
@@ -194,3 +217,84 @@ def notify_request(trace: RequestTrace) -> None:
     """
     with suppress(ObserverFailure):
         _requests.notify(trace)
+
+
+# How a provider waits out a delay the platform asked for, in seconds; tests
+# pass one that records the delay and returns at once.
+type Wait = Callable[[float], Awaitable[None]]
+
+
+async def wait_out(seconds: int, wait: Wait) -> None:
+    """Wait out a rate limit of ``seconds`` with ``wait``, telling the
+    rate-limit observer before the wait starts and once it has ended.
+
+    Call it before sending the request again, never after a request: an
+    observer failure then leaves the request unsent. The end is told even
+    when the wait, or the start's notification, fails or is cancelled, so a
+    countdown never outlives its wait, and a failure to tell it never
+    replaces the original exception.
+    """
+    try:
+        notify_rate_limit(RateLimitWait(seconds=seconds))
+        await wait(seconds)
+    except BaseException:
+        # Cancellation boundary: ending the countdown must not replace the
+        # original failure, a cancellation included.
+        with suppress(BaseException):
+            notify_rate_limit(RateLimitWait())
+        raise
+    notify_rate_limit(RateLimitWait())
+
+
+_OPERATION = TypeAdapter[str](RequestOperation)
+_FAILURE = TypeAdapter[str](ExceptionName)
+# The status codes HTTP defines; anything else is not traced as one.
+_STATUS_CODES = range(100, 600)
+
+
+def _named(names: TypeAdapter[str], value: str) -> str:
+    """``value`` if it is one of ``names``, else "unknown"."""
+    try:
+        return names.validate_python(value)
+    except ValidationError:
+        return "unknown"
+
+
+def trace_request(
+    operation: str,
+    *,
+    seconds: float,
+    status: int | None = None,
+    failure: BaseException | None = None,
+    retry_after: int | None = None,
+) -> None:
+    """Tell the request observer, when one is installed, of one request that
+    has ended: ``status`` its answer's HTTP status, or ``failure`` what
+    ended it without one, named by its type only.
+
+    It builds nothing while nobody observes requests, and never raises: a
+    provider may trace inside the request itself, where an exception would
+    become the request's own and turn a confirmed change into an unknown
+    one. A value a trace cannot hold is traced as unknown instead: an
+    operation or a failure's type it cannot name as "unknown", a status HTTP
+    does not define and a negative wait as None, and a negative time as 0.
+    """
+    if not requests_observed():
+        return
+    try:
+        trace = RequestTrace(
+            operation=_named(_OPERATION, operation),
+            seconds=max(0.0, seconds),
+            status=status if type(status) is int and status in _STATUS_CODES else None,
+            failure=(
+                None if failure is None else _named(_FAILURE, type(failure).__name__)
+            ),
+            retry_after=(
+                retry_after if type(retry_after) is int and retry_after >= 0 else None
+            ),
+        )
+    except ValidationError:
+        # Trace boundary: a record that still cannot be built is left out,
+        # never raised into the request it describes.
+        return
+    notify_request(trace)

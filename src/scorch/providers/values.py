@@ -1,17 +1,20 @@
 """The shared provider contract's values that are not records: the request
-timeout, the redaction marker, and the one check for a list of references.
+timeout, the redaction marker, the one check for a list of references, how a
+refusal repeats one reference, and the one reading of a credential value.
 
 The records and aliases that cross the provider boundary live in
 ``scorch.providers.models``.
 """
 
 import math
+from collections.abc import Mapping, Sequence
 from typing import Annotated
 
 from pydantic import BeforeValidator, TypeAdapter, ValidationError
 
+from scorch.errors import RefusedInputError
 from scorch.models import STRICT_ADAPTER_CONFIG
-from scorch.providers.models import ChannelReference
+from scorch.providers.models import ChannelReference, CredentialText
 from scorch.values import unique
 
 # Seconds to wait for one request when nothing else is configured.
@@ -49,9 +52,60 @@ def channel_references(value: object) -> list[ChannelReference] | None:
     """``value`` as stripped channel references in first-seen order, or None.
 
     The one check for a list of references, whether typed, saved, or passed
-    to the cleanup engine: None unless it is a list of nonempty strings.
+    to the cleanup engine or a provider: None unless it is a sequence, such
+    as a list or a tuple, of nonempty strings. A lone string is refused, as
+    it would be read letter by letter.
     """
+    if isinstance(value, str) or not isinstance(value, Sequence):
+        return None
     try:
-        return list(unique(_CHANNEL_REFERENCES.validate_python(value)))
+        return list(unique(_CHANNEL_REFERENCES.validate_python(list(value))))
     except ValidationError:
         return None
+
+
+# How much of a reference a refusal repeats, and the mark of a cut.
+_SHOWN = 80
+_CUT = "..."
+
+
+def shown_reference(reference: str) -> str:
+    """``reference`` as a refusal of it repeats it: shortened to 80
+    characters, quoted, and with control characters escaped, so a terminal or
+    a log cannot be steered by it.
+
+    Only for the user's own channel reference, from their configuration or
+    command line, which they need to find: never for anything a service sent.
+    """
+    shortened = (
+        reference
+        if len(reference) <= _SHOWN
+        else reference[: _SHOWN - len(_CUT)] + _CUT
+    )
+    return repr(shortened)
+
+
+_CREDENTIAL_TEXT = TypeAdapter[str](CredentialText, config=STRICT_ADAPTER_CONFIG)
+
+
+def credential_text(credentials: Mapping[str, str], key: str) -> str:
+    """The credential ``key`` as ``CredentialText``, stripped; refused before
+    any request when it is absent or outside the rule, naming the key and
+    never the value."""
+    try:
+        return _CREDENTIAL_TEXT.validate_python(credentials.get(key))
+    except ValidationError:
+        raise RefusedInputError(
+            f"The credentials' {key} must be nonblank text on one line."
+        ) from None
+
+
+def optional_credential_text(credentials: Mapping[str, str], key: str) -> str | None:
+    """``credential_text`` for a value that may be left out: None when it is
+    absent or blank."""
+    if key not in credentials:
+        return None
+    value = credentials[key]
+    if isinstance(value, str) and not value.strip():
+        return None
+    return credential_text(credentials, key)

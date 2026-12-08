@@ -65,9 +65,9 @@ async def listed(provider: ZulipProvider, include: list[str], scope="channels"):
 async def test_each_upload_has_every_share_its_messages_show(provider):
     files = {f.id: f for f in await listed(provider, ["general"], "channels")}
     assert {key: f.channel_ids for key, f in files.items()} == {
-        "1": ("3",),
-        "2": ("3", "4"),
-        "4": ("3",),
+        "1": ("id:3",),
+        "2": ("id:3", "id:4"),
+        "4": ("id:3",),
     }
     first = files["1"]
     assert (
@@ -87,7 +87,7 @@ async def test_links_the_user_cannot_see_are_counted_as_hidden_shares(provider, 
     zulip.answers[ATTACHMENTS] = attachments(attachment(4, 11, 98, 99))
     [linked] = await listed(provider, ["general"])
     assert (linked.channel_ids, linked.hidden_shares, linked.deletable) == (
-        ("3",),
+        ("id:3",),
         2,
         True,
     )

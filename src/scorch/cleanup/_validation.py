@@ -5,7 +5,7 @@ anything past the type checker, so each check accepts any object.
 """
 
 from collections.abc import Sequence
-from typing import TypeAliasType
+from typing import TypeAliasType, cast
 
 from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticSerializationError
@@ -27,13 +27,11 @@ class DiscoveryArguments(Record):
 
 
 def _references(value: object) -> tuple[str, ...] | None:
-    """``value`` as a tuple of nonempty strings, as given, or None."""
-    if isinstance(value, str) or not isinstance(value, Sequence):
+    """``value`` as a tuple of nonempty strings, as given, or None: the
+    provider receives the references as the caller wrote them."""
+    if channel_references(value) is None:
         return None
-    references = tuple(value)
-    if channel_references(list(references)) is None:
-        return None
-    return references
+    return tuple(cast("Sequence[str]", value))
 
 
 def checked_arguments(

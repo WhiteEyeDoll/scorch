@@ -1,27 +1,28 @@
-"""Date hints widened for Slack's filters, and the bounds that carry them."""
+"""Date hints, widened for search's day-granular filters, or as the exact
+times a request takes."""
 
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 
 from scorch.providers.models import DateHints
 
 
-def day_start(day: date | None, *, as_message_ts: bool = False) -> str | None:
-    """A request's time bound: the start of ``day`` in seconds since the epoch,
-    never before it; None without a day.
+def epoch_bound(instant: datetime | None, *, as_message_ts: bool = False) -> str | None:
+    """A request's exact time bound: ``instant``, one of the hints' instants,
+    in whole seconds since the epoch, never before it; None without one.
 
-    ``as_message_ts`` writes it as a message timestamp (``1700000000.000000``), as
-    history reads take it; otherwise it is whole seconds, as ``files.list``
+    ``as_message_ts`` writes it as a message timestamp (``1700000000.000000``),
+    as history reads take it; otherwise it is whole seconds, as ``files.list``
     takes them.
     """
-    if day is None:
+    if instant is None:
         return None
-    start = datetime.combine(day, time.min, tzinfo=UTC)
-    seconds = max(0, int(start.timestamp()))
+    seconds = max(0, int(instant.timestamp()))
     return f"{seconds}.000000" if as_message_ts else str(seconds)
 
 
 def widened(hints: DateHints) -> DateHints:
-    """The hints to send Slack, widened so the engine's exact bounds stay in charge.
+    """The hints to send Slack's search, whose dates are day-granular,
+    widened so the engine's exact bounds stay in charge.
 
     ``before`` moves a day later and ``after`` two days earlier, which covers
     an excluded local day plus any timezone offset. A limit that cannot be

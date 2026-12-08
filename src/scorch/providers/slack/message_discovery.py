@@ -21,8 +21,10 @@ from scorch.errors import ProviderError
 from scorch.providers.events import (
     DiscoveryNote,
     DiscoveryProgress,
+    Wait,
     notify_discovery_note,
     notify_discovery_progress,
+    per_channel,
 )
 from scorch.providers.models import NO_HINTS, DateHints, Ineligibility, Message
 from scorch.providers.slack.catalog import Conversation
@@ -33,7 +35,6 @@ from scorch.providers.slack.history import (
     HistoryWindow,
     read_targets,
 )
-from scorch.providers.slack.pages import per_channel
 from scorch.providers.slack.payloads import ChannelId, SlackTimestamp, UserId
 from scorch.providers.slack.search import (
     own_hits,
@@ -41,7 +42,6 @@ from scorch.providers.slack.search import (
     settled_search,
     workspace_candidates,
 )
-from scorch.providers.slack.session import Wait
 from scorch.providers.slack.validation import timestamp_instant, user_content
 
 # When one span read across all hits runs out of pages, hits further apart
@@ -322,7 +322,7 @@ async def _search_each(
             settled=_confirming(len(candidates)),
         )
 
-    return await per_channel(conversations, search)
+    return await per_channel(conversations, search, step="search")
 
 
 async def _verified(

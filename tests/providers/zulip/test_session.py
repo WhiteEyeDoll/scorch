@@ -100,7 +100,7 @@ async def test_a_redirect_is_refused_before_it_is_followed():
     with local_server(server) as url, pytest.raises(ProviderError) as caught:
         async with open_client(credentials(url), timeout=5):
             pass
-    assert caught.value.code == "zulip_redirect_rejected"
+    assert caught.value.code == "redirect_rejected"
     assert server.routes() == ["GET /api/v1/server_settings"]
 
 
@@ -180,4 +180,15 @@ async def test_a_zulip_cert_naming_a_missing_file_stops_before_any_request(
             pass
     assert caught.value.code == "request_failed"
     assert_sanitized(caught.value, str(planted_configuration))
+    assert server.sent == []
+
+
+@pytest.mark.parametrize("timeout", [0, -2.5, float("nan"), float("inf"), False])
+async def test_a_timeout_a_library_caller_got_wrong_is_refused_before_any_request(
+    timeout,
+):
+    server = ZulipServer()
+    with local_server(server) as url, pytest.raises(ValueError, match="Zulip timeout"):
+        async with open_client(credentials(url), timeout=timeout):
+            pytest.fail("A client was opened with an invalid timeout")
     assert server.sent == []

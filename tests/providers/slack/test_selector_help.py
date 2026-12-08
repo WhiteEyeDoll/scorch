@@ -9,40 +9,6 @@ def test_slack_registers_its_selector_help():
     assert registry.registration_of("slack").display_name == "Slack"
 
 
-def test_slack_set_help_agrees_with_selector_grammar():
-    advertised = tuple(entry.selector for entry in SELECTOR_HELP.sets)
-    assert advertised == (
-        "set:public_channels",
-        "set:private_channels",
-        "set:direct_messages",
-        "set:group_direct_messages",
-        "set:all",
-        "set:archived",
-    )
-    selection = parse_selection(list(advertised), list(advertised))
-    assert tuple(selector.value for selector in selection.included) == advertised
-    assert selection.included == selection.excluded
-    assert all(selector.kind == "set" for selector in selection.included)
-    assert tuple(selector.types for selector in selection.included) == (
-        frozenset({"public_channel"}),
-        frozenset({"private_channel"}),
-        frozenset({"im"}),
-        frozenset({"mpim"}),
-        frozenset(CONVERSATION_TYPES),
-        frozenset({"public_channel", "private_channel"}),
-    )
-    assert tuple(selector.archived for selector in selection.included) == (
-        (None,) * 5 + (True,)
-    )
-    descriptions = {entry.selector: entry.description for entry in SELECTOR_HELP.sets}
-    assert "one-to-one" in descriptions["set:direct_messages"]
-    assert (
-        "group direct messages you are in" in descriptions["set:group_direct_messages"]
-    )
-    assert descriptions["set:all"] == "All of the above."
-    assert "Archived public and private channels" in descriptions["set:archived"]
-
-
 def test_slack_literal_help_describes_current_names_and_ids():
     assert "names" in SELECTOR_HELP.literals
     assert "#general" in SELECTOR_HELP.literals

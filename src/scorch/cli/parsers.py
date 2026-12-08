@@ -39,7 +39,7 @@ def option_references(
 
     A blank one is refused as ``invalid_options``, then ``advice`` if any.
     """
-    checked = channel_references(list(values))
+    checked = channel_references(values)
     if checked is None:
         message = f"{flag} values must be nonempty references."
         raise CliError(

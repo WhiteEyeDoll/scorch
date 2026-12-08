@@ -302,7 +302,9 @@ def _validation_error() -> ValidationError:
 RESOLUTION_FAILURES = [
     (_validation_error(), "unexpected_error", None, "(ValidationError)."),
     (
-        ProviderError("channel_identity_mismatch", meaning="other_account"),
+        # A shared code means the same without being told, as a custom
+        # provider may raise it.
+        ProviderError("channel_identity_mismatch"),
         "identity_mismatch",
         "channel_identity_mismatch",
         "reported channel_identity_mismatch.",

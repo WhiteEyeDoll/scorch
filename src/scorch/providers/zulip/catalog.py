@@ -4,8 +4,11 @@ and the direct messages in their history.
 Channels come from one ``GET /streams`` answer, archived ones included;
 private channels the user is not in are not among them. Direct messages have
 no listing: they are read from the user's direct message history to its end.
-A direct message's ID is ``dm:`` and its participants' sorted user IDs, the
-user's own included, so one conversation always has one ID.
+
+Each conversation's ID is the reference that selects it (``ChatProvider``):
+a channel's is ``id:`` and its Zulip ID, and a direct message's ``dm:`` and
+its participants' sorted user IDs, the user's own included, so one
+conversation always has one ID.
 """
 
 from scorch.models import Record
@@ -15,6 +18,7 @@ from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.history import Term, read_narrow
 from scorch.providers.zulip.payloads import GroupSetting, Page, Row, Streams
 from scorch.providers.zulip.session import ZulipClient
+from scorch.providers.zulip.validation import ZulipId
 
 # Zulip stops showing the user their own messages in a private channel they
 # left (docs/providers/zulip/behaviour.md), and nothing tells such a channel
@@ -25,6 +29,7 @@ LEFT_CHANNELS = Limitation(
     subjects=frozenset({"messages", "reactions"}),
 )
 
+_CHANNEL_PREFIX = "id:"
 _DM_PREFIX = "dm:"
 # A direct message among more participants than this is a group one.
 _ONE_TO_ONE = 2
@@ -37,6 +42,8 @@ class Conversation(Record):
     name: str
     kind: ChannelKind
     archived: bool = False
+    # A channel's Zulip ID; None for a direct message.
+    stream_id: ZulipId | None = None
     # A direct message's participants, the user included; none for a channel.
     participants: tuple[int, ...] = ()
     # Who may delete their own, or anyone's, messages in a channel, beside the
@@ -49,8 +56,8 @@ class Conversation(Record):
 
     def where(self, user_id: int) -> Term:
         """The narrow term for this conversation, as ``user_id`` sees it."""
-        if not self.participants:
-            return {"operator": "channel", "operand": int(self.id)}
+        if self.stream_id is not None:
+            return {"operator": "channel", "operand": self.stream_id}
         others = [person for person in self.participants if person != user_id]
         return {"operator": "dm", "operand": others or [user_id]}
 
@@ -58,12 +65,17 @@ class Conversation(Record):
         """Whether ``row`` is a message of this conversation."""
         if isinstance(row.display_recipient, str):
             return (
-                not self.participants
+                self.stream_id is not None
                 and row.type == "stream"
-                and str(row.stream_id) == self.id
+                and row.stream_id == self.stream_id
             )
         participants = tuple(sorted({person.id for person in row.display_recipient}))
         return row.type == "private" and participants == self.participants
+
+
+def channel_id(stream_id: int) -> str:
+    """The ID of the channel whose Zulip ID is ``stream_id``."""
+    return f"{_CHANNEL_PREFIX}{stream_id}"
 
 
 def direct_message(participants: set[int]) -> Conversation:
@@ -94,7 +106,8 @@ async def list_channels(client: ZulipClient) -> list[Conversation]:
         raise adapter_error("listing_changed")
     return [
         Conversation(
-            id=str(stream.stream_id),
+            id=channel_id(stream.stream_id),
+            stream_id=stream.stream_id,
             name=stream.name,
             kind="private" if stream.invite_only else "public",
             archived=stream.is_archived,

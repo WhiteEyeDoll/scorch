@@ -35,11 +35,11 @@ A test builds a client with every such variable and a `~/.zuliprc` present, and 
 
 ## Session ownership
 
-The factory's context creates the client and its `requests` session, and closes the session on exit, as it does when the constructor's own request fails; the SDK never closes it. A failure while opening, which can carry the address and the configuration, becomes a sanitized `request_failed`, or `zulip_redirect_rejected` for a redirect.
+The factory's context creates the client and its `requests` session, and closes the session on exit, as it does when the constructor's own request fails; the SDK never closes it. A failure while opening, which can carry the address and the configuration, becomes a sanitized `request_failed`, or `redirect_rejected` for a redirect.
 
 | Concern | Choice | Reason |
 | --- | --- | --- |
-| Timeouts | Every request passes Scorch's timeout through `call_endpoint(timeout=...)` | The named methods always wait 15 seconds |
+| Timeouts | Every request passes Scorch's timeout through `call_endpoint(timeout=...)`; `open_client` checks the timeout again before building anything | The named methods always wait 15 seconds; library callers open the client without the registry, which checks it first |
 | Redirects | Refused by a response hook, which closes the response, before any follow-up request | `requests` follows redirects for every method; credentials and changes must never go to another address, and a redirect answering a change leaves it uncertain |
 | Request trace | The response hook records the status and `Retry-After` of the request in flight; the boundary sends the trace from the event loop once the thread returns, named by the endpoint's first part and the method, such as `messages.delete` | The SDK returns neither, and observers run on the event loop. The constructor's request is the one not traced |
 | Cookies | None kept between requests | The API authenticates every request with the API key |
@@ -50,7 +50,7 @@ The named methods do not take a timeout, so the provider calls each endpoint thr
 
 The SDK retries a 5xx answer, a timeout, and a connection error up to ten times, sleeping a second between, unless `retry_on_errors=False`. The provider passes `False`: a change whose answer was lost must never be sent again.
 
-The SDK does not wait out a rate limit. The provider retries an answer with code `RATE_LIMIT_HIT` at most three times, each after the `retry-after` its body states when that is a number from 0 to 60 seconds; anything else stops the run as `ratelimited`. Zulip refuses a rate-limited request before acting on it ([observed](behaviour.md#rate-limits)), so this holds for changes too. Each wait is reported through the provider-neutral observer and never counts as progress.
+The SDK does not wait out a rate limit. The provider retries an answer with code `RATE_LIMIT_HIT` at most three times, each after the `retry-after` its body states when that is a number from 0 to 60 seconds; anything else stops the run as `ratelimited`. Zulip refuses a rate-limited request before acting on it ([observed](behaviour.md#rate-limits)), so this holds for changes too. Each wait is reported through the provider-neutral observer, its end even when the wait is cancelled or fails (`wait_out`), and never counts as progress.
 
 ## Error codes and messages
 

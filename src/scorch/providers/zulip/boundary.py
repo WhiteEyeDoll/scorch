@@ -18,27 +18,18 @@ from pydantic import ValidationError
 
 from scorch.errors import FailureOutcome, ProviderError
 from scorch.models import Payload
-from scorch.providers.events import (
-    RateLimitWait,
-    RequestTrace,
-    notify_rate_limit,
-    notify_request,
-)
+from scorch.providers.capabilities import ProviderCapability
+from scorch.providers.events import trace_request, wait_out
+from scorch.providers.transport import RedirectRefusedError
 from scorch.providers.zulip.errors import (
     MUTATIONS,
-    Mutation,
     adapter_error,
     is_authentication,
     refusal,
     transport_failure,
 )
 from scorch.providers.zulip.payloads import Reply
-from scorch.providers.zulip.session import (
-    CURRENT_EXCHANGE,
-    Exchange,
-    RedirectRefusedError,
-    ZulipClient,
-)
+from scorch.providers.zulip.session import CURRENT_EXCHANGE, Exchange, ZulipClient
 
 type Method = Literal["GET", "POST", "PATCH", "DELETE"]
 # How a change ended: the server made it, or the item was already gone.
@@ -57,21 +48,20 @@ def _operation(endpoint: str, method: Method) -> str:
 
 
 def _trace(
-    operation: str, exchange: Exchange, *, started: float, failure: str | None
+    operation: str,
+    exchange: Exchange,
+    *,
+    started: float,
+    failure: BaseException | None = None,
 ) -> None:
-    try:
-        trace = RequestTrace(
-            operation=operation,
-            seconds=time.monotonic() - started,
-            status=exchange.status,
-            failure=failure,
-            retry_after=_whole_seconds(exchange.retry_after),
-        )
-    except ValidationError:
-        # Trace boundary: a record that cannot be built is left out, never
-        # raised into the request it describes.
-        return
-    notify_request(trace)
+    """Trace one request that has ended, with what its answer said."""
+    trace_request(
+        operation,
+        seconds=time.monotonic() - started,
+        status=exchange.status,
+        failure=failure,
+        retry_after=_whole_seconds(exchange.retry_after),
+    )
 
 
 def _whole_seconds(value: object) -> int | None:
@@ -109,14 +99,14 @@ async def _send(
             timeout=client.timeout,
         )
     except RedirectRefusedError:
-        _trace(operation, exchange, started=started, failure=None)
-        raise adapter_error("zulip_redirect_rejected", outcome=outcome) from None
+        _trace(operation, exchange, started=started)
+        raise adapter_error("redirect_rejected", outcome=outcome) from None
     except Exception as error:  # noqa: BLE001 - Sanitization boundary: requests and SDK errors carry the address and the request.
-        _trace(operation, exchange, started=started, failure=type(error).__name__)
+        _trace(operation, exchange, started=started, failure=error)
         raise transport_failure(error, outcome=outcome) from None
     finally:
         CURRENT_EXCHANGE.reset(token)
-    _trace(operation, exchange, started=started, failure=None)
+    _trace(operation, exchange, started=started)
     return answer
 
 
@@ -159,9 +149,7 @@ async def _answered(
         if delay is None or waited == RETRIES:
             # The server refused it before acting, so nothing changed.
             raise adapter_error("ratelimited")
-        notify_rate_limit(RateLimitWait(seconds=delay))
-        await client.wait(delay)
-        notify_rate_limit(RateLimitWait())
+        await wait_out(delay, client.wait)
         waited += 1
 
 
@@ -201,10 +189,13 @@ async def read[Model: Payload](
 
 
 async def settle(
-    answer: Reply, mutation: Mutation, *, gone: Callable[[], Awaitable[bool]]
+    answer: Reply,
+    capability: ProviderCapability,
+    *,
+    gone: Callable[[], Awaitable[bool]],
 ) -> Applied:
     """How the change ``answer`` answers ended, as ``MUTATIONS`` judges
-    ``mutation``: ``changed``, or ``gone`` for an item already gone; every
+    ``capability``: ``changed``, or ``gone`` for an item already gone; every
     other answer raises how it counts.
 
     A refusal that does not say whether the item is gone changed nothing,
@@ -212,7 +203,7 @@ async def settle(
     counts it as there. Only that refusal of an item still there permits a
     fallback.
     """
-    rules = MUTATIONS[mutation]
+    rules = MUTATIONS[capability]
     code = answer.code
     if answer.result == "success":
         return "changed"

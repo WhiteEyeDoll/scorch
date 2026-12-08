@@ -15,7 +15,7 @@ def zulip() -> ZulipServer:
 async def test_literals_resolve_for_pins_and_dynamic_references_stay_none(provider):
     resolved = await provider.resolve_literals(["General", "set:all", "dm:10", "x-*"])
     assert [channel.id if channel else None for channel in resolved] == [
-        "3",
+        "id:3",
         None,
         "dm:9,10",
         None,
@@ -27,9 +27,9 @@ async def test_literals_resolve_for_pins_and_dynamic_references_stay_none(provid
 async def test_each_reference_has_its_entry_in_order(provider):
     resolved = await provider.resolve_literals(["general", "set:all", "general"])
     assert [channel.id if channel else None for channel in resolved] == [
-        "3",
+        "id:3",
         None,
-        "3",
+        "id:3",
     ]
     assert await provider.resolve_literals([]) == []
 

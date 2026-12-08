@@ -4,8 +4,7 @@ from typing import Protocol
 
 from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import (
-    CHANGE_PROTOCOLS,
-    READ_PROTOCOLS,
+    OPTIONAL_PROTOCOLS,
     ChannelLabeler,
     ExclusionResolver,
     FileDeleter,
@@ -19,12 +18,8 @@ from scorch.providers.capabilities import (
     ReactionLister,
 )
 
-# The core contract, every change's protocol, and every read's.
-PROTOCOLS: tuple[type, ...] = (
-    ChatProvider,
-    *CHANGE_PROTOCOLS.values(),
-    *READ_PROTOCOLS,
-)
+# The core contract, and every read's and change's protocol.
+PROTOCOLS: tuple[type, ...] = (ChatProvider, *OPTIONAL_PROTOCOLS)
 
 
 def typed_as_protocols(

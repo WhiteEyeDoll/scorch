@@ -35,6 +35,7 @@ from scorch.providers.models import (
     Limitation,
     Reaction,
 )
+from scorch.providers.resolution import OwnerCheck
 from scorch.providers.slack.boundary import DELETED, change, read
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.errors import adapter_error
@@ -57,11 +58,9 @@ from scorch.providers.slack.payloads import (
     essentials,
 )
 from scorch.providers.slack.scopes import REACTION_DISCOVERY
-from scorch.providers.slack.times import day_start, widened
+from scorch.providers.slack.times import epoch_bound
 from scorch.providers.slack.validation import (
     CHANNEL_ID,
-    AccountUser,
-    check_owner,
     check_target,
     timestamp_instant,
     valid_emoji_name,
@@ -291,13 +290,14 @@ async def _scan(
     """Own reactions in ``conversation``'s history and threads within the
     limits; ``on_read`` receives how many messages each page held once they
     are checked, a thread's replies without its first message."""
-    wide = widened(hints)
     found: list[Reaction] = []
     limited = False
+    # History reads take exact timestamps, so the hints are read as they are,
+    # never widened as search's day-granular filters need.
     window = HistoryWindow(
         channel_id=conversation.id,
-        oldest=day_start(wide.after, as_message_ts=True),
-        latest=day_start(wide.before, as_message_ts=True),
+        oldest=epoch_bound(hints.start, as_message_ts=True),
+        latest=epoch_bound(hints.end, as_message_ts=True),
     )
     async for page in history_pages(
         client, window, _ScanPage, limit=CURSOR_PAGE_SIZE, purpose="reaction scanning"
@@ -405,21 +405,21 @@ def _check_target(reaction: Reaction) -> None:
         CHANNEL_ID, reaction.channel_id, reaction.user_id, timestamp=reaction.message_id
     )
     if not valid_emoji_name(reaction.name) or reaction.emoji_id != reaction.name:
-        raise adapter_error("invalid_reaction")
+        raise adapter_error("invalid_emoji_id")
 
 
 async def delete_reaction(
-    client: AsyncWebClient, reaction: Reaction, *, account_user: AccountUser
+    client: AsyncWebClient, reaction: Reaction, *, check_owner: OwnerCheck
 ) -> DeleteOutcome:
     """Remove one own reaction; reactions.remove acknowledges without an echo."""
     _check_target(reaction)
-    await check_owner(reaction.user_id, account_user)
+    await check_owner(reaction.user_id)
     applied = await change(
         client.reactions_remove(
             name=reaction.name,
             channel=reaction.channel_id,
             timestamp=reaction.message_id,
         ),
-        "reaction_remove",
+        "reaction_delete",
     )
     return DELETED[applied]

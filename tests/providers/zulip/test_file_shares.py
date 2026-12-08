@@ -31,16 +31,16 @@ PATH = upload_path(1)
 LINK = f"[report](/user_uploads/{PATH})"
 EDIT = "PATCH /api/v1/messages/11"
 DELETE = "DELETE /api/v1/messages/11"
-HELD = ShareMessage(channel_id="3", message_id="11", author_id=str(USER_ID))
+HELD = ShareMessage(channel_id="id:3", message_id="11", author_id=str(USER_ID))
 SHARE = FileShare(
     file=File(
         id="1",
         owner_id=str(USER_ID),
         created_at=datetime.fromtimestamp(SENT, UTC),
-        channel_ids=("3", "4"),
+        channel_ids=("id:3", "id:4"),
         share_messages=(
             HELD,
-            ShareMessage(channel_id="4", message_id="12", author_id=str(USER_ID)),
+            ShareMessage(channel_id="id:4", message_id="12", author_id=str(USER_ID)),
         ),
         deletable=True,
     ),
@@ -128,6 +128,26 @@ async def test_a_message_scorch_must_not_edit_is_never_sent(
 
 
 @pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"message_id": "0"}, "invalid_message_id"),
+        # A channel's bare Zulip ID, which reads as a name: not an ID Scorch
+        # writes, and never one the upload's listing names.
+        ({"channel_id": "3"}, "invalid_channel_id"),
+    ],
+)
+async def test_a_share_message_no_listing_names_is_refused_before_any_request(
+    provider, zulip, changes, code
+):
+    opened = len(zulip.sent)
+    held = SHARE.message.model_copy(update=changes)
+    with pytest.raises(ProviderError) as caught:
+        await provider.remove_file_share(SHARE.model_copy(update={"message": held}))
+    assert caught.value.code == code
+    assert zulip.routes()[opened:] == []
+
+
+@pytest.mark.parametrize(
     "listed", [attachments(), attachments(attachment(1, 12))], ids=["gone", "unlinked"]
 )
 async def test_a_share_already_gone_is_not_sent(provider, zulip, listed):
@@ -166,7 +186,7 @@ async def test_a_listing_names_each_linking_message_and_its_sender(provider, zul
     [listed] = await provider.list_files(me, channels, files_scope="channels")
     assert listed.share_messages == (
         HELD,
-        ShareMessage(channel_id="4", message_id="12", author_id="10"),
+        ShareMessage(channel_id="id:4", message_id="12", author_id="10"),
     )
 
 
@@ -176,5 +196,5 @@ async def test_exclusions_are_resolved_alone_and_may_match_nothing(provider, zul
     )
     zulip.answers["GET /api/v1/users"] = members({9: "Test Me"})
     excluded = await provider.resolve_exclusions(["random", "nothing-*"])
-    assert [channel.id for channel in excluded] == ["4"]
+    assert [channel.id for channel in excluded] == ["id:4"]
     assert await provider.resolve_exclusions([]) == []

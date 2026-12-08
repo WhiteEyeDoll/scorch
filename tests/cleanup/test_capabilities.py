@@ -15,7 +15,7 @@ import pytest
 from scorch.cleanup import CleanupProgress, MessageAction, MessageCleanup
 from scorch.errors import ChatError
 from scorch.models import Record
-from scorch.providers.capabilities import CHANGE_PROTOCOLS, ProviderCapability
+from scorch.providers.capabilities import CHANGES, ProviderCapability
 from scorch.providers.conformance import implements
 from tests.support.items import GENERAL, ME, RANDOM
 from tests.support.providers import (
@@ -240,7 +240,7 @@ async def test_discovery_needs_no_change_operation(subject):
         stock.files,
         stock.reactions,
     )
-    assert not any(implements(provider, change) for change in CHANGE_PROTOCOLS)
+    assert not any(implements(provider, change) for change in CHANGES)
     plan = await subject.engine(provider).discover(["C1"])
     assert len(getattr(plan, subject.items_field)) == 3
     assert GET_IDENTITY in provider.log

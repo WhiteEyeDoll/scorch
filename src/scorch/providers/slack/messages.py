@@ -4,13 +4,12 @@ from pydantic import MISSING, JsonValue, StrictBool, StrictStr
 from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.providers.models import DeleteOutcome, Message, RedactionOutcome
+from scorch.providers.resolution import OwnerCheck
 from scorch.providers.slack.boundary import DELETED, REDACTED, Echo, change
 from scorch.providers.slack.errors import adapter_error
 from scorch.providers.slack.payloads import SlackPayload, differs
 from scorch.providers.slack.validation import (
     CHANNEL_ID,
-    AccountUser,
-    check_owner,
     check_target,
     user_content,
 )
@@ -142,13 +141,13 @@ def _answer_confirms_redaction(answer: _Updated, message: Message) -> bool:
 
 
 async def delete_message(
-    client: AsyncWebClient, message: Message, *, account_user: AccountUser
+    client: AsyncWebClient, message: Message, *, check_owner: OwnerCheck
 ) -> DeleteOutcome:
     _check_target(message, edit=False)
-    await check_owner(message.author_id, account_user)
+    await check_owner(message.author_id)
     applied = await change(
         client.chat_delete(channel=message.channel_id, ts=message.id),
-        "delete",
+        "message_delete",
         echo=Echo(
             model=_Deleted,
             confirms=lambda answer: (
@@ -161,11 +160,11 @@ async def delete_message(
 
 
 async def redact_message(
-    client: AsyncWebClient, message: Message, *, account_user: AccountUser
+    client: AsyncWebClient, message: Message, *, check_owner: OwnerCheck
 ) -> RedactionOutcome:
     """Clear visible content; this does not erase files or retained copies."""
     _check_target(message, edit=True)
-    await check_owner(message.author_id, account_user)
+    await check_owner(message.author_id)
     applied = await change(
         client.chat_update(
             channel=message.channel_id,
@@ -176,7 +175,7 @@ async def redact_message(
             parse="none",
             link_names=False,
         ),
-        "edit",
+        "message_redact",
         echo=Echo(
             model=_Updated,
             confirms=lambda answer: _answer_confirms_redaction(answer, message),

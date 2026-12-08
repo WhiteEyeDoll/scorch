@@ -9,17 +9,10 @@ from scorch.errors import RefusedInputError
 from scorch.providers.base import ChatProvider
 from scorch.providers.registration import Registration
 from scorch.providers.sign_in import CredentialField, EnteredValues, SignInMethod
+from scorch.providers.values import credential_text, optional_credential_text
 from scorch.providers.zulip.provider import ZulipProvider
 from scorch.providers.zulip.selector_help import SELECTOR_HELP
 from scorch.providers.zulip.session import ZulipCredentials, open_client
-from scorch.values import has_controls
-
-
-def _text(credentials: Mapping[str, str], key: str) -> str:
-    value = credentials.get(key)
-    if not isinstance(value, str) or has_controls(value) or not value.strip():
-        raise RefusedInputError(f"Zulip credentials need a valid {key}.")
-    return value.strip()
 
 
 def _site(value: str) -> str:
@@ -50,18 +43,16 @@ def _site(value: str) -> str:
 
 def validate_credentials(credentials: Mapping[str, str]) -> ZulipCredentials:
     """The credentials, checked without any request or file read."""
-    email = _text(credentials, "email")
-    api_key = _text(credentials, "api_key")
+    email = credential_text(credentials, "email")
+    api_key = credential_text(credentials, "api_key")
     if "@" not in email or any(character.isspace() for character in api_key):
         raise RefusedInputError("Invalid Zulip email or API key.")
-    ca_file = credentials.get("ca_file", "")
-    if not isinstance(ca_file, str) or has_controls(ca_file):
-        raise RefusedInputError("Invalid Zulip CA certificate file.")
-    path = Path(ca_file.strip()).expanduser() if ca_file.strip() else None
+    ca_file = optional_credential_text(credentials, "ca_file")
+    path = None if ca_file is None else Path(ca_file).expanduser()
     if path is not None and not path.is_absolute():
         raise RefusedInputError("The Zulip CA certificate file needs a full path.")
     return ZulipCredentials(
-        site=_site(_text(credentials, "site")),
+        site=_site(credential_text(credentials, "site")),
         email=email,
         api_key=api_key,
         ca_file=path,

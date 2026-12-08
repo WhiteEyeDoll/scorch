@@ -1,4 +1,5 @@
-from datetime import UTC, date, datetime
+from collections.abc import Container
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -23,6 +24,17 @@ ProviderName = Annotated[str, Field(pattern=PROVIDER_NAME_PATTERN)]
 # A provider's credentials: what its factory receives, never empty. Never
 # shown: a record holding them declares the field with ``repr=False``.
 Credentials = Annotated[StringMap, Field(min_length=1)]
+
+
+def _credential_text(value: str) -> str:
+    if has_controls(value) or not value.strip():
+        raise ValueError("A credential value must be nonblank text on one line.")
+    return value.strip()
+
+
+# One value of a provider's credentials, such as a token: nonblank text on
+# one line, without the spaces around it, which a paste may add.
+CredentialText = Annotated[str, AfterValidator(_credential_text)]
 
 
 def _checked_id(value: str) -> str:
@@ -84,6 +96,25 @@ class DateHints(Record):
 
     before: Day | None = None
     after: Day | None = None
+
+    @property
+    def start(self) -> datetime | None:
+        """The first instant the hints admit, for a read between exact
+        times: midnight UTC after the day ``after`` excludes. None without
+        ``after``, or when it is the last supported date, past which no
+        instant can be left out."""
+        if self.after is None or self.after == date.max:
+            return None
+        return datetime.combine(self.after + timedelta(days=1), time(), tzinfo=UTC)
+
+    @property
+    def end(self) -> datetime | None:
+        """The first instant the hints leave out, for a read between exact
+        times: midnight UTC starting the day ``before`` excludes; None
+        without ``before``."""
+        if self.before is None:
+            return None
+        return datetime.combine(self.before, time(), tzinfo=UTC)
 
 
 # Hints without limits: discovery over every date.
@@ -241,6 +272,30 @@ class File(Record):
                 "A file's share messages are in exactly its shared channels."
             )
         return self
+
+    def in_listing(self, files_scope: FileScope, channels: Container[OpaqueId]) -> bool:
+        """Whether a listing of ``files_scope`` over the selected ``channels``
+        returns this file (``FileLister``): for ``channels``, one shared in
+        any of them; for ``orphaned``, one shared nowhere the service
+        places, hidden shares or not; for ``channels_and_orphaned``, either."""
+        if not self.channel_ids:
+            return files_scope != "channels"
+        return files_scope != "orphaned" and any(
+            channel in channels for channel in self.channel_ids
+        )
+
+    def changed_since(self, planned: File) -> bool:
+        """Whether this file, read again right before its deletion, is no
+        longer the one ``planned`` was judged as (``FileDeleter``): it has a
+        share the plan did not show, more hidden shares than the plan
+        counted, or is no longer deletable, as a file whose share list the
+        provider cannot read in full is. A plan that could not count hidden
+        shares counted none."""
+        return (
+            not self.deletable
+            or not set(self.channel_ids) <= set(planned.channel_ids)
+            or (self.hidden_shares or 0) > (planned.hidden_shares or 0)
+        )
 
 
 class FileShare(Record):

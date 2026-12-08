@@ -21,17 +21,13 @@ from scorch.providers.models import (
     Message,
     RedactionOutcome,
 )
+from scorch.providers.resolution import OwnerCheck
 from scorch.providers.values import REDACTION_TEXT
 from scorch.providers.zulip.boundary import call, settle
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.history import message_gone
 from scorch.providers.zulip.session import ZulipClient
-from scorch.providers.zulip.validation import (
-    CONVERSATION_ID,
-    ID,
-    AccountUser,
-    check_owner,
-)
+from scorch.providers.zulip.validation import require_conversation, require_id
 
 RESTORABLE = Limitation(
     code="deleted_messages_restorable",
@@ -55,7 +51,7 @@ UPLOADS_FOLLOW = Limitation(
 )
 
 
-async def _check(message: Message, account_user: AccountUser, *, edit: bool) -> int:
+async def _check(message: Message, check_owner: OwnerCheck, *, edit: bool) -> int:
     """The message's ID, once it passes every check made before a request:
     one the listing found the user may delete, or with ``edit``, edit.
 
@@ -63,34 +59,32 @@ async def _check(message: Message, account_user: AccountUser, *, edit: bool) -> 
     authoritative; this keeps a direct call, or an engine regression, from
     changing a message the listing did not offer, or another user's.
     """
+    require_conversation(message.channel_id)
+    message_id = require_id(message.id, "invalid_message_id")
     allowed = message.can_edit if edit else message.deletable
-    if (
-        allowed is not True
-        or not ID.fullmatch(message.id)
-        or not CONVERSATION_ID.fullmatch(message.channel_id)
-    ):
+    if allowed is not True:
         raise adapter_error("message_not_changeable")
-    await check_owner(message.author_id, account_user)
-    return int(message.id)
+    await check_owner(message.author_id)
+    return message_id
 
 
 async def delete_message(
-    client: ZulipClient, message: Message, *, account_user: AccountUser
+    client: ZulipClient, message: Message, *, check_owner: OwnerCheck
 ) -> DeleteOutcome:
-    message_id = await _check(message, account_user, edit=False)
+    message_id = await _check(message, check_owner, edit=False)
     answer = await call(
         client, f"messages/{message_id}", method="DELETE", outcome="uncertain"
     )
     applied = await settle(
-        answer, "delete", gone=lambda: message_gone(client, message_id)
+        answer, "message_delete", gone=lambda: message_gone(client, message_id)
     )
     return "already_gone" if applied == "gone" else "deleted"
 
 
 async def redact_message(
-    client: ZulipClient, message: Message, *, account_user: AccountUser
+    client: ZulipClient, message: Message, *, check_owner: OwnerCheck
 ) -> RedactionOutcome:
-    message_id = await _check(message, account_user, edit=True)
+    message_id = await _check(message, check_owner, edit=True)
     expected = hashlib.sha256(message.text.encode()).hexdigest()
     answer = await call(
         client,
@@ -100,6 +94,6 @@ async def redact_message(
         outcome="uncertain",
     )
     applied = await settle(
-        answer, "edit", gone=lambda: message_gone(client, message_id)
+        answer, "message_redact", gone=lambda: message_gone(client, message_id)
     )
     return "already_gone" if applied == "gone" else "redacted"

@@ -56,22 +56,25 @@ class Subject(Record):
     # The fallback a refusal allows when the item is still there.
     fallback: ChangeKind | None
     read_back: ReadBack
-    # Targets refused before any request, as changes to ``target``, and
-    # their code.
-    malformed: tuple[dict[str, Any], ...]
-    malformed_code: str
+    # Targets refused before any request, as changes to ``target``, each
+    # with the code that refuses it.
+    malformed: tuple[tuple[dict[str, Any], str], ...]
     # The target's field naming the user it belongs to.
     owner: str
+    # Whether the change edits the message with its expected content, which
+    # Zulip refuses once the message was edited since it was read.
+    edits: bool = False
 
 
 _MESSAGE_READ_BACK = ReadBack(
     route=MESSAGES, present=by_ids([message_row(11)]), gone=by_ids([])
 )
 _MALFORMED_MESSAGES = (
-    {"deletable": False},
-    {"id": "4x"},
-    {"id": "0"},
-    {"channel_id": "dm:9,"},
+    ({"id": "4x"}, "invalid_message_id"),
+    ({"id": "0"}, "invalid_message_id"),
+    ({"channel_id": "dm:9,"}, "invalid_channel_id"),
+    # A channel's bare Zulip ID, which reads as a name: not an ID Scorch writes.
+    ({"channel_id": "3"}, "invalid_channel_id"),
 )
 SUBJECTS = {
     "message_delete": Subject(
@@ -81,8 +84,10 @@ SUBJECTS = {
         changed="deleted",
         fallback="redact",
         read_back=_MESSAGE_READ_BACK,
-        malformed=_MALFORMED_MESSAGES,
-        malformed_code="message_not_changeable",
+        malformed=(
+            *_MALFORMED_MESSAGES,
+            ({"deletable": False, "editable": True}, "message_not_changeable"),
+        ),
         owner="author_id",
     ),
     "message_redact": Subject(
@@ -92,9 +97,12 @@ SUBJECTS = {
         changed="redacted",
         fallback="delete",
         read_back=_MESSAGE_READ_BACK,
-        malformed=_MALFORMED_MESSAGES,
-        malformed_code="message_not_changeable",
+        malformed=(
+            *_MALFORMED_MESSAGES,
+            ({"editable": False}, "message_not_changeable"),
+        ),
         owner="author_id",
+        edits=True,
     ),
     "file_delete": Subject(
         operation="delete_file",
@@ -106,8 +114,11 @@ SUBJECTS = {
         read_back=ReadBack(
             route=ATTACHMENTS, present=attachments(attachment(1)), gone=attachments()
         ),
-        malformed=({"deletable": False}, {"id": "x1"}, {"id": "01"}),
-        malformed_code="file_not_deletable",
+        malformed=(
+            ({"deletable": False}, "file_not_deletable"),
+            ({"id": "x1"}, "invalid_file_id"),
+            ({"id": "01"}, "invalid_file_id"),
+        ),
         owner="owner_id",
     ),
     "reaction_delete": Subject(
@@ -119,11 +130,11 @@ SUBJECTS = {
         # A message gone answers BAD_REQUEST, as for any change of it.
         read_back=_MESSAGE_READ_BACK,
         malformed=(
-            {"emoji_id": "thumbs_up"},
-            {"emoji_id": "new_emoji:1f44d"},
-            {"message_id": "0"},
+            ({"emoji_id": "thumbs_up"}, "invalid_emoji_id"),
+            ({"emoji_id": "new_emoji:1f44d"}, "invalid_emoji_id"),
+            ({"message_id": "0"}, "invalid_message_id"),
+            ({"channel_id": "3"}, "invalid_channel_id"),
         ),
-        malformed_code="message_not_changeable",
         owner="user_id",
     ),
 }
@@ -228,14 +239,28 @@ async def test_an_answer_scorch_does_not_know_is_uncertain(
     assert zulip.routes().count(subject.route) == 1
 
 
+async def test_a_changed_message_answer_refuses_only_an_edit(provider, zulip, subject):
+    # Only an edit sends the content it expects; to any other change, the
+    # answer is one Scorch does not expect.
+    zulip.answers[subject.route] = error("EXPECTATION_MISMATCH")
+    with pytest.raises(ProviderError) as caught:
+        await make(provider, subject)
+    assert (caught.value.code, caught.value.outcome) == (
+        ("message_changed", "refused")
+        if subject.edits
+        else ("expectation_mismatch", "uncertain")
+    )
+    assert zulip.routes().count(subject.route) == 1
+
+
 async def test_a_target_scorch_could_not_have_found_is_never_read_or_sent(
     provider, zulip, subject
 ):
     opened = len(zulip.sent)
-    for changes in subject.malformed:
+    for changes, code in subject.malformed:
         with pytest.raises(ProviderError) as caught:
             await make(provider, subject, **changes)
-        assert caught.value.code == subject.malformed_code
+        assert caught.value.code == code, changes
     assert zulip.routes()[opened:] == []
 
 

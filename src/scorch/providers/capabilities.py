@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Literal, Protocol, runtime_checkable
 
+from scorch.models import Record
 from scorch.providers.models import (
     NO_HINTS,
     Channel,
@@ -142,10 +143,11 @@ class FileLister(Protocol):
     channel, so a provider can serve the whole discovery from one listing. It
     returns, each carrying every channel it is shared in: for ``channels``,
     files shared in any of ``channels``; for ``orphaned``, own files with no
-    remaining shares, and ``channels`` is empty; for ``channels_and_orphaned``,
-    both. A file may be listed once per channel it is found in. The listing
-    is read-only, paginates completely or fails, and returns only files owned
-    by the identity.
+    share the service places, hidden shares or not, and ``channels`` is
+    empty; for ``channels_and_orphaned``, both. ``File.in_listing`` says
+    which files that is. A file may be listed once per channel it is found
+    in. The listing is read-only, paginates completely or fails, and returns
+    only files owned by the identity.
     """
 
     async def list_files(
@@ -165,11 +167,13 @@ class FileDeleter(Protocol):
     Before any request, a file the plan did not mark ``deletable`` is refused
     with ``file_not_deletable``. Right before each deletion, the provider then
     reads the file again and refuses it with
-    ProviderError("file_changed", outcome="refused") when it now has a share
-    the plan did not show, a share list it cannot read in full, or is no
-    longer deletable; a re-read that disagrees on the file itself, or fails,
-    stops the run. Returns ``"already_gone"`` for a missing file and follows
-    the same sanitized error and no-replay rules as message deletion.
+    ProviderError("file_changed", outcome="refused") when it changed since
+    the plan as ``File.changed_since`` says: it now has a share the plan did
+    not show, more hidden shares than the plan counted, or is no longer
+    deletable, as a file whose share list the provider cannot read in full
+    is. A re-read that disagrees on the file itself, or fails, stops the
+    run. Returns ``"already_gone"`` for a missing file and follows the same
+    sanitized error and no-replay rules as message deletion.
     """
 
     async def delete_file(self, file: File) -> DeleteOutcome: ...
@@ -227,25 +231,22 @@ class ReactionDeleter(Protocol):
     async def delete_reaction(self, reaction: Reaction) -> DeleteOutcome: ...
 
 
-# The protocol that implements each capability, for every capability.
-CHANGE_PROTOCOLS: Mapping[ProviderCapability, type] = MappingProxyType(
-    {
-        "message_delete": MessageDeleter,
-        "message_redact": MessageRedactor,
-        "file_delete": FileDeleter,
-        "file_share_remove": FileShareRemover,
-        "reaction_delete": ReactionDeleter,
-    }
-)
+class Change(Record):
+    """One change a provider may support: the protocol that implements it,
+    and the subject whose items it changes."""
 
-# The cleanup subject each change belongs to.
-CHANGE_SUBJECTS: Mapping[ProviderCapability, SubjectName] = MappingProxyType(
+    protocol: type
+    subject: SubjectName
+
+
+# Every capability's change.
+CHANGES: Mapping[ProviderCapability, Change] = MappingProxyType(
     {
-        "message_delete": "messages",
-        "message_redact": "messages",
-        "file_delete": "files",
-        "file_share_remove": "files",
-        "reaction_delete": "reactions",
+        "message_delete": Change(protocol=MessageDeleter, subject="messages"),
+        "message_redact": Change(protocol=MessageRedactor, subject="messages"),
+        "file_delete": Change(protocol=FileDeleter, subject="files"),
+        "file_share_remove": Change(protocol=FileShareRemover, subject="files"),
+        "reaction_delete": Change(protocol=ReactionDeleter, subject="reactions"),
     }
 )
 
@@ -254,12 +255,17 @@ SUBJECT_LISTERS: Mapping[SubjectName, type] = MappingProxyType(
     {"messages": MessageLister, "files": FileLister, "reactions": ReactionLister}
 )
 
-# The optional reads, which need only their protocol.
+# The optional reads, which need only their protocol: each subject's listing,
+# and the reads that serve the application around a cleanup.
 READ_PROTOCOLS: tuple[type, ...] = (
-    MessageLister,
-    FileLister,
-    ReactionLister,
+    *SUBJECT_LISTERS.values(),
     LiteralResolver,
     ExclusionResolver,
     ChannelLabeler,
+)
+
+# Every optional protocol a provider may implement, reads and changes.
+OPTIONAL_PROTOCOLS: tuple[type, ...] = (
+    *READ_PROTOCOLS,
+    *(change.protocol for change in CHANGES.values()),
 )

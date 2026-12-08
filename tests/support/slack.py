@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
+from urllib.parse import parse_qs, urlsplit
 
 from aiohttp.client_reqrep import ConnectionKey
 from slack_sdk.errors import SlackApiError
@@ -30,20 +31,31 @@ from scorch.providers.models import (
 )
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.channel_resolution import resolve_channels
+from scorch.providers.slack.errors import adapter_error
 from scorch.providers.slack.identity import account_ids
 from scorch.providers.slack.message_discovery import discover_messages
 from scorch.providers.slack.provider import SlackProvider
 from scorch.providers.slack.scopes import USER_SCOPES
 from scorch.providers.slack.selectors import ConversationType, parse_selection
-from scorch.providers.slack.session import open_client
+from scorch.providers.slack.session import SlackCredentials, open_client
 from scorch.providers.values import REDACTION_TEXT
-from tests.support.builtins import ChangeCase, ProviderProfile, ShareCase
+from tests.support.builtins import (
+    ChangeCase,
+    ProviderProfile,
+    ResolutionCase,
+    ShareCase,
+)
 from tests.support.secrets import COOKIE, REFRESH_TOKEN, ROTATING_TOKEN, TOKEN
 from tests.support.wire import Answer, RecordedWaits, Request, json_answer
 
 FIRST = "1700000000.000001"
 SECOND = "1700000000.000002"
 THIRD = "1700000000.000003"
+# What a Slack session sends: a token alone, as an app's sign-in, or with a
+# d cookie, as a browser session's.
+TOKEN_ONLY = SlackCredentials(token=TOKEN)
+TOKEN_AND_COOKIE = SlackCredentials(token=TOKEN, cookie=COOKIE)
+
 IDENTITY = Identity(user_id="U123", workspace_id="T123")
 # IDENTITY with the labels ``mock_client`` reports for it.
 LABELLED_IDENTITY = Identity(
@@ -372,9 +384,11 @@ def assert_no_conversation_read(client: AsyncMock) -> None:
     client.users_info.assert_not_awaited()
 
 
-async def signed_in_user() -> str:
-    """The user ``mock_client`` signs in as, for a change made without a provider."""
-    return IDENTITY.user_id
+async def owned_by_identity(owner: object) -> None:
+    """The owner check of a change made without a provider: ``IDENTITY``,
+    whom ``mock_client`` signs in as, must own the item."""
+    if owner != IDENTITY.user_id:
+        raise adapter_error("item_owner_mismatch")
 
 
 def mock_client() -> AsyncMock:
@@ -540,7 +554,7 @@ def _respond(
 
 @asynccontextmanager
 async def _open_at(url: str) -> AsyncGenerator[SlackProvider]:
-    async with open_client(TOKEN) as client:
+    async with open_client(TOKEN_ONLY) as client:
         client.base_url = f"{url}api/"
         yield SlackProvider(client)
 
@@ -606,10 +620,36 @@ _REACTION = Reaction(
     created_at=datetime(2023, 11, 14, 22, 13, 20, 1, tzinfo=UTC),
 )
 
+# A public channel, and a direct message, each listed and described alike.
+_CONVERSATIONS: Mapping[ConversationType, dict[str, object]] = {
+    "public_channel": conversation_row("C123", "general"),
+    "im": conversation_row("D123", kind="im"),
+}
+
+
+def _resolution(request: Request) -> Answer:
+    """Answers channel resolution: ``conversations.list`` of the types it
+    asks for, with the read scopes, and ``conversations.info`` by ID."""
+    parts = urlsplit(request.path)
+    asked = parse_qs(parts.query) | parse_qs(request.body.decode())
+    if parts.path == "/api/conversations.list":
+        types = asked["types"][0].split(",")
+        rows = [row for kind, row in _CONVERSATIONS.items() if kind in types]
+        return json_answer(
+            {"ok": True, "channels": rows, "response_metadata": {"next_cursor": ""}},
+            **{"X-OAuth-Scopes": READ_SCOPES},
+        )
+    if parts.path == "/api/conversations.info":
+        by_id = {row["id"]: row for row in _CONVERSATIONS.values()}
+        return json_answer({"ok": True, "channel": by_id[asked["channel"][0]]})
+    return json_answer(_ANSWERS[parts.path])
+
+
 PROFILE = ProviderProfile(
     sdk_packages=("slack_sdk", "aiohttp"),
     request_methods=("slack_sdk.web.async_client.AsyncWebClient.api_call",),
     offline=lambda: SlackProvider(mock_client()),
+    shared_error=adapter_error,
     open_at=_open_at,
     changes=(
         _case("message_delete", lambda p: p.delete_message(message()), "deleted"),
@@ -626,6 +666,9 @@ PROFILE = ProviderProfile(
             answers=_SHARE_ANSWERS,
         ),
         _case("reaction_delete", lambda p: p.delete_reaction(_REACTION), "deleted"),
+    ),
+    resolution=ResolutionCase(
+        respond=_resolution, references=("general", "set:direct_messages")
     ),
     unreadable_shares=ShareCase(
         respond=_respond(

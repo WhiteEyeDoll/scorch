@@ -5,6 +5,7 @@ from scorch.providers.models import Channel
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.provider import SlackProvider
 from scorch.providers.slack.selector_help import SELECTOR_HELP
+from scorch.providers.values import shown_reference
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
     DIRECT_MESSAGE,
@@ -70,23 +71,20 @@ async def test_unknown_set_names_the_entry_and_lists_the_supported_sets():
     with pytest.raises(RefusedInputError) as caught:
         await resolve(client, [unknown])
     diagnostic = str(caught.value)
-    # test_selector_help pins the sets the help advertises.
+    # The help lists every set of the grammar.
     for supported in SELECTOR_HELP.sets:
         assert supported.selector in diagnostic
     assert unknown in diagnostic
     assert client.mock_calls == []
 
 
-async def test_invalid_selector_is_named_with_controls_escaped_and_length_capped():
+@pytest.mark.parametrize("selector", ["bad name\x1b[2J", "x" * 200])
+async def test_an_invalid_selector_is_repeated_as_every_provider_does(selector):
     client = mock_client()
     with pytest.raises(RefusedInputError) as caught:
-        await resolve(client, ["bad name\x1b[2J"])
-    assert "bad name\\x1b[2J" in str(caught.value)
+        await resolve(client, [selector])
+    assert shown_reference(selector) in str(caught.value)
     assert "\x1b" not in str(caught.value)
-    with pytest.raises(RefusedInputError) as caught:
-        await resolve(client, ["x" * 200 + " "])
-    assert "x" * 77 + "..." in str(caught.value)
-    assert "x" * 78 not in str(caught.value)
     assert client.mock_calls == []
 
 

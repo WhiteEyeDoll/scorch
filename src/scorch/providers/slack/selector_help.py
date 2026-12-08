@@ -3,8 +3,9 @@
 from scorch.providers.selector_help import (
     SelectorExample,
     SelectorHelp,
-    SelectorSet,
+    selector_sets,
 )
+from scorch.providers.slack.selectors import SETS
 
 SELECTOR_HELP = SelectorHelp(
     literals=(
@@ -15,35 +16,7 @@ SELECTOR_HELP = SelectorHelp(
         "private channel names and are case-sensitive; they never match IDs or "
         "direct messages."
     ),
-    sets=(
-        SelectorSet(
-            selector="set:public_channels",
-            description=(
-                "Every public channel your token can see, including archived ones and "
-                "ones you have not joined."
-            ),
-        ),
-        SelectorSet(
-            selector="set:private_channels",
-            description="Every private channel your token can see.",
-        ),
-        SelectorSet(
-            selector="set:direct_messages",
-            description="Your one-to-one direct messages.",
-        ),
-        SelectorSet(
-            selector="set:group_direct_messages",
-            description="The group direct messages you are in.",
-        ),
-        SelectorSet(
-            selector="set:all",
-            description="All of the above.",
-        ),
-        SelectorSet(
-            selector="set:archived",
-            description="Archived public and private channels.",
-        ),
-    ),
+    sets=selector_sets(SETS),
     examples=(
         SelectorExample(description="One channel by name.", include=("general",)),
         SelectorExample(

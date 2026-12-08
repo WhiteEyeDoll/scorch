@@ -9,7 +9,7 @@ explicitly (docs/providers/zulip/sdk-integration.md).
 """
 
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
@@ -22,7 +22,9 @@ import zulip
 from pydantic import Field
 
 from scorch.models import MutableRecord, Record
-from scorch.providers.transport import environment_proxy
+from scorch.providers.events import Wait
+from scorch.providers.transport import RedirectRefusedError, environment_proxy
+from scorch.providers.values import validate_timeout
 from scorch.providers.zulip.errors import adapter_error, transport_failure
 
 # A path that never exists, so the SDK never reads ~/.zuliprc or ZULIP_CONFIG.
@@ -30,8 +32,6 @@ _NO_CONFIG_FILE = "/nonexistent/scorch/zuliprc"
 # What every request names itself as; the SDK's own adds the operating
 # system's distribution and version.
 USER_AGENT = "Scorch"
-# How a rate-limit wait is waited out; tests pass one that records.
-type Wait = Callable[[float], Awaitable[None]]
 # The HTTP statuses of a redirect.
 _REDIRECTS = range(300, 400)
 
@@ -61,10 +61,6 @@ class Exchange(MutableRecord):
 CURRENT_EXCHANGE: ContextVar[Exchange | None] = ContextVar(
     "zulip_exchange", default=None
 )
-
-
-class RedirectRefusedError(Exception):
-    """A redirect answered a request, which is never followed."""
 
 
 def _on_response(response: requests.Response, *args: Any, **kwargs: Any) -> None:
@@ -152,12 +148,15 @@ async def open_client(
 ) -> AsyncGenerator[ZulipClient]:
     """The configured client, built in a worker thread because the SDK reads
     the server's settings while it is built; its session closes on exit."""
+    # create_provider checked it already; library callers open this client
+    # directly too, so it checks again.
+    timeout = validate_timeout(timeout, label="Zulip timeout")
     try:
         client = await asyncio.to_thread(
             ZulipClient, credentials, timeout=timeout, wait=wait
         )
     except RedirectRefusedError:
-        raise adapter_error("zulip_redirect_rejected") from None
+        raise adapter_error("redirect_rejected") from None
     except Exception as error:  # noqa: BLE001 - Sanitization boundary: SDK failures carry the address and its configuration.
         raise transport_failure(error) from None
     try:

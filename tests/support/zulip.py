@@ -18,9 +18,15 @@ from scorch.providers.models import (
     Reaction,
     ShareMessage,
 )
+from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.provider import ZulipProvider
 from scorch.providers.zulip.session import ZulipClient, ZulipCredentials, open_client
-from tests.support.builtins import ChangeCase, ProviderProfile, ShareCase
+from tests.support.builtins import (
+    ChangeCase,
+    ProviderProfile,
+    ResolutionCase,
+    ShareCase,
+)
 from tests.support.wire import Answer, Request, json_answer
 
 API_KEY = "zulip-test-api-key-0123456789abcd"
@@ -331,7 +337,7 @@ _SENT_AT = datetime.fromtimestamp(SENT, UTC)
 # targets of the change tests too (tests/providers/zulip/test_changes.py).
 MESSAGE = Message(
     id="11",
-    channel_id="3",
+    channel_id="id:3",
     author_id=str(USER_ID),
     created_at=_SENT_AT,
     deletable=True,
@@ -340,14 +346,16 @@ MESSAGE = Message(
 ORPHAN = File(
     id="1", owner_id=str(USER_ID), created_at=_SENT_AT, channel_ids=(), deletable=True
 )
-_HELD = ShareMessage(channel_id="3", message_id="11", author_id=str(USER_ID))
+_HELD = ShareMessage(channel_id="id:3", message_id="11", author_id=str(USER_ID))
 _SHARE = FileShare(
     file=ORPHAN.model_copy(
         update={
-            "channel_ids": ("3", "4"),
+            "channel_ids": ("id:3", "id:4"),
             "share_messages": (
                 _HELD,
-                ShareMessage(channel_id="4", message_id="12", author_id=str(USER_ID)),
+                ShareMessage(
+                    channel_id="id:4", message_id="12", author_id=str(USER_ID)
+                ),
             ),
         }
     ),
@@ -355,7 +363,7 @@ _SHARE = FileShare(
 )
 # The test user's thumbs up on message 11 in general, sent at SENT + 11.
 REACTION = Reaction(
-    channel_id="3",
+    channel_id="id:3",
     message_id="11",
     user_id=str(USER_ID),
     emoji_id="unicode_emoji:1f44d",
@@ -415,6 +423,7 @@ PROFILE = ProviderProfile(
     sdk_packages=("zulip", "requests"),
     request_methods=("zulip.Client.call_endpoint",),
     offline=lambda: ZulipProvider(MagicMock(spec=ZulipClient)),
+    shared_error=adapter_error,
     open_at=_open_at,
     changes=(
         _case(
@@ -451,6 +460,9 @@ PROFILE = ProviderProfile(
             "deleted",
             write="DELETE /api/v1/messages/11/reactions",
         ),
+    ),
+    resolution=ResolutionCase(
+        respond=ZulipServer(ORGANISATION), references=("general", "dm:10", "dm:8,10")
     ),
     unreadable_shares=ShareCase(
         respond=ZulipServer(

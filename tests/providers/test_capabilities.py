@@ -1,6 +1,6 @@
 import pytest
 
-from scorch.providers.capabilities import CHANGE_PROTOCOLS, ProviderCapability
+from scorch.providers.capabilities import CHANGES, ProviderCapability
 from scorch.values import Choice
 
 
@@ -13,8 +13,8 @@ def test_provider_capability_vocabulary_has_stable_string_values():
 
 
 def test_every_capability_has_exactly_one_change_protocol():
-    protocols = CHANGE_PROTOCOLS
-    assert set(protocols) == set(Choice[ProviderCapability](ProviderCapability).values)
-    assert len(set(protocols.values())) == len(protocols)
+    assert set(CHANGES) == set(Choice[ProviderCapability](ProviderCapability).values)
+    protocols = {change.protocol for change in CHANGES.values()}
+    assert len(protocols) == len(CHANGES)
     with pytest.raises(TypeError):
-        protocols["message_delete"] = object  # ty: ignore[invalid-assignment]
+        CHANGES["message_delete"] = CHANGES["file_delete"]  # ty: ignore[invalid-assignment]

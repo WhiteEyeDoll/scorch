@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from scorch.errors import ProviderError
-from scorch.providers.capabilities import CHANGE_PROTOCOLS
+from scorch.providers.capabilities import CHANGES
 from scorch.providers.conformance import implements
 from scorch.providers.models import (
     Channel,
@@ -30,7 +30,7 @@ from tests.support.slack import (
 
 def test_slack_makes_every_change_scorch_makes():
     provider = SlackProvider(mock_client())
-    assert all(implements(provider, change) for change in CHANGE_PROTOCOLS)
+    assert all(implements(provider, change) for change in CHANGES)
 
 
 async def test_identity_mapping_and_caller_owned_session():

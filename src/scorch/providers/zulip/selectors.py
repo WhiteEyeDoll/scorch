@@ -15,9 +15,10 @@ from typing import Literal
 from scorch.errors import RefusedInputError
 from scorch.models import Record
 from scorch.providers.models import ChannelKind
-from scorch.providers.values import channel_references
+from scorch.providers.values import channel_references, shown_reference
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.validation import ID
+from scorch.values import DisplayText
 
 # How a selector names conversations.
 type SelectorKind = Literal["name", "id", "dm", "set", "pattern"]
@@ -33,21 +34,43 @@ DM_KINDS: frozenset[ChannelKind] = frozenset({"direct", "group_direct"})
 
 class SetRule(Record):
     """Which conversations a set expands to: these kinds, in this archive
-    state; ``archived`` None takes either. Zulip reports every channel's
-    state, and a direct message is never archived."""
+    state, ``archived`` None taking either; and how its selector help
+    describes it. Zulip reports every channel's state, and a direct message
+    is never archived."""
 
     kinds: frozenset[ChannelKind]
     archived: bool | None = None
+    description: DisplayText
 
 
-_SETS: Mapping[str, SetRule] = MappingProxyType(
+# Every set, in the order its help lists them.
+SETS: Mapping[str, SetRule] = MappingProxyType(
     {
-        "set:public_channels": SetRule(kinds=frozenset({"public"})),
-        "set:private_channels": SetRule(kinds=frozenset({"private"})),
-        "set:direct_messages": SetRule(kinds=frozenset({"direct"})),
-        "set:group_direct_messages": SetRule(kinds=frozenset({"group_direct"})),
-        "set:all": SetRule(kinds=CHANNEL_KINDS | DM_KINDS),
-        "set:archived": SetRule(kinds=CHANNEL_KINDS, archived=True),
+        "set:public_channels": SetRule(
+            kinds=frozenset({"public"}),
+            description=(
+                "Every public channel you can see, including archived ones and ones "
+                "you have not joined."
+            ),
+        ),
+        "set:private_channels": SetRule(
+            kinds=frozenset({"private"}),
+            description="Every private channel you are in.",
+        ),
+        "set:direct_messages": SetRule(
+            kinds=frozenset({"direct"}),
+            description="Your direct messages with one other person, or yourself.",
+        ),
+        "set:group_direct_messages": SetRule(
+            kinds=frozenset({"group_direct"}),
+            description="Your direct messages with two or more other people.",
+        ),
+        "set:all": SetRule(
+            kinds=CHANNEL_KINDS | DM_KINDS, description="All of the above."
+        ),
+        "set:archived": SetRule(
+            kinds=CHANNEL_KINDS, archived=True, description="Archived channels."
+        ),
     }
 )
 # Zulip's longest channel name.
@@ -71,7 +94,7 @@ class Selector(Record):
     def kinds(self) -> frozenset[ChannelKind]:
         """The kinds of conversation a set or pattern can match."""
         if self.kind == "set":
-            return _SETS[self.value].kinds
+            return SETS[self.value].kinds
         return CHANNEL_KINDS if self.kind == "pattern" else frozenset()
 
     def matches(self, conversation: Conversation) -> bool:
@@ -80,7 +103,7 @@ class Selector(Record):
         if conversation.kind not in self.kinds:
             return False
         if self.kind == "set":
-            archived = _SETS[self.value].archived
+            archived = SETS[self.value].archived
             return archived is None or conversation.archived == archived
         return fnmatchcase(conversation.name.casefold(), self.value.casefold())
 
@@ -121,18 +144,22 @@ def _ids(text: str) -> tuple[int, ...] | None:
 
 
 def _refused(reference: str) -> RefusedInputError:
+    if reference.startswith("set:"):
+        return RefusedInputError(
+            f"Unknown Zulip channel set {shown_reference(reference)}. Supported "
+            "sets: " + ", ".join(SETS) + "."
+        )
     return RefusedInputError(
-        "A Zulip channel reference is not a channel name, id:<channel ID>, "
-        "dm:<user IDs>, a pattern with *, or a known set:… selector."
-        if not reference.startswith("set:")
-        else "Unknown Zulip channel set; see the channel syntax for the sets."
+        f"Invalid Zulip channel reference {shown_reference(reference)}; only "
+        "channel names, id:<channel ID>, dm:<user IDs>, sets, and '*' name "
+        "patterns are allowed."
     )
 
 
 def parse_selector(reference: str) -> Selector:
-    """One reference, or ``RefusedInputError`` naming no part of it."""
+    """One reference, or ``RefusedInputError`` repeating it."""
     text = reference.strip()
-    if text in _SETS:
+    if text in SETS:
         return Selector(kind="set", value=text)
     prefix, separator, rest = text.partition(":")
     # Always these forms: a channel whose name starts so is named by its ID.
@@ -152,45 +179,26 @@ def parse_selector(reference: str) -> Selector:
     return Selector(kind="pattern" if "*" in name else "name", value=name)
 
 
-def _references(value: object, *, empty: bool) -> list[str]:
-    """``value``'s references, in order and each as often as given, refused
-    unless it is a sequence of them; a lone string would be read letter by
-    letter."""
-    references = (
-        None
-        if isinstance(value, (str, bytes)) or not isinstance(value, Sequence)
-        else list(value)
-    )
-    if (
-        references is None
-        or channel_references(references) is None
-        or (not references and not empty)
-    ):
+def parse_references(references: Sequence[str]) -> tuple[Selector, ...]:
+    """Each reference of either list, parsed before any request, one
+    selector for each, in order; it may be empty."""
+    if channel_references(references) is None:
         raise RefusedInputError("Invalid Zulip channel references.")
-    return references
+    return tuple(parse_selector(reference) for reference in references)
 
 
-def parse_references(references: object) -> tuple[Selector, ...]:
-    """Each reference, parsed before any request, one selector for each, in
-    order; it may be empty."""
-    return tuple(
-        parse_selector(reference) for reference in _references(references, empty=True)
-    )
-
-
-def parse_exclusions(exclude: object) -> ChannelSelection:
+def parse_exclusions(exclude: Sequence[str]) -> ChannelSelection:
     """An exclusion list on its own, checked before any request; it may be
     empty."""
     return ChannelSelection(included=(), excluded=parse_references(exclude))
 
 
-def parse_selection(include: object, exclude: object) -> ChannelSelection:
+def parse_selection(include: Sequence[str], exclude: Sequence[str]) -> ChannelSelection:
     """Both lists, checked before any request. The engine refuses an empty
     inclusion list too and stays authoritative; this keeps a direct call from
     selecting nothing."""
+    if not include:
+        raise RefusedInputError("No Zulip channel references were given.")
     return ChannelSelection(
-        included=tuple(
-            parse_selector(reference) for reference in _references(include, empty=False)
-        ),
-        excluded=parse_references(exclude),
+        included=parse_references(include), excluded=parse_references(exclude)
     )

@@ -26,6 +26,7 @@ from scorch.errors import (
     ProviderError,
 )
 from scorch.models import ReadOnlyMap, Record, empty_map
+from scorch.providers.capabilities import ProviderCapability
 
 # Zulip's refusals of the credentials themselves, lowercased.
 _AUTHENTICATION = frozenset(
@@ -37,8 +38,8 @@ type ZulipOnlyCode = Literal[
     "server_too_old",
     # The credentials belong to a bot, which acts for itself, not the user.
     "bot_unsupported",
-    # A redirect answered a request; nothing is sent to another address.
-    "zulip_redirect_rejected",
+    # A change's target names a message by an ID Zulip could not have listed.
+    "invalid_message_id",
     # The server refused a change, and the item is still there.
     "change_refused",
     # The message was edited since the plan, so redacting it was refused.
@@ -73,6 +74,9 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
             "The upload is now linked from a channel the plan did not show, or "
             "from more messages you cannot see than it counted; it was not deleted"
         ),
+        "redirect_rejected": (
+            "The Zulip server answered with a redirect; check the server address"
+        ),
         "file_not_deletable": "The plan did not mark this Zulip upload deletable",
         "message_not_changeable": (
             "The plan did not mark this Zulip message as one Scorch may change"
@@ -98,6 +102,10 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
             "The Zulip credentials now act as another account than the one the "
             "channels were resolved for"
         ),
+        "channel_not_resolved": (
+            "The conversation is not one this connection to the Zulip server "
+            "resolved last"
+        ),
         "server_too_old": (
             "The Zulip server is older than Zulip Server 13.0, the first release "
             "Scorch supports"
@@ -106,8 +114,11 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
             "These credentials are a bot's; a bot can neither find nor change "
             "your own messages. Use your own account's API key"
         ),
-        "zulip_redirect_rejected": (
-            "The Zulip server answered with a redirect; check the server address"
+        "invalid_channel_id": "A Zulip conversation ID is malformed",
+        "invalid_file_id": "A Zulip upload ID is malformed",
+        "invalid_message_id": "A Zulip message ID is malformed",
+        "invalid_emoji_id": (
+            "A reaction's emoji ID is not a Zulip reaction type and emoji code"
         ),
         "unauthorized": "The Zulip server refused the email and API key",
         "invalid_api_key": "The Zulip server refused the API key",
@@ -116,11 +127,12 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
     }
 )
 
+# What each Zulip code that asks something of the user means; the shared
+# codes mean what COMMON_MEANINGS says.
 _MEANINGS: Mapping[str, FailureMeaning] = MappingProxyType(
     {
         "bot_unsupported": "setup_required",
         "server_too_old": "setup_required",
-        "item_owner_mismatch": "other_account",
     }
 )
 
@@ -129,17 +141,13 @@ _WORDING = ErrorWording(
     messages=MESSAGES, meanings=_MEANINGS, authentication=_AUTHENTICATION
 )
 
-# One of the changes Scorch makes, as Zulip's answers to it are judged.
-type Mutation = Literal[
-    "delete", "edit", "file_delete", "share_remove", "reaction_remove"
-]
-
 # Zulip refuses alike an item that is gone and one the user may not change,
 # and tells them apart only in its translated words, which Scorch never reads
 # (docs/providers/zulip/behaviour.md).
 _AMBIGUOUS = frozenset({"BAD_REQUEST"})
 # The message was edited since it was read: Zulip refuses an edit whose
-# ``prev_content_sha256`` no longer matches.
+# ``prev_content_sha256`` no longer matches. Only edits send it; to any other
+# change, the answer is one Scorch does not expect, and uncertain.
 _EDITED: Mapping[str, AdapterCode] = MappingProxyType(
     {"EXPECTATION_MISMATCH": "message_changed"}
 )
@@ -164,18 +172,16 @@ class MutationRules(Record):
     fallback: ChangeKind | None = None
 
 
-MUTATIONS: Mapping[Mutation, MutationRules] = MappingProxyType(
+MUTATIONS: Mapping[ProviderCapability, MutationRules] = MappingProxyType(
     {
-        "delete": MutationRules(denials=_EDITED, fallback="redact"),
-        "edit": MutationRules(denials=_EDITED, fallback="delete"),
+        "message_delete": MutationRules(fallback="redact"),
+        "message_redact": MutationRules(denials=_EDITED, fallback="delete"),
         "file_delete": MutationRules(),
         # The upload stays linked there; no other change takes it out.
-        "share_remove": MutationRules(denials=_EDITED),
+        "file_share_remove": MutationRules(denials=_EDITED),
         # Removing a reaction that is gone; on a message that is gone, Zulip
         # answers as for any change of the message.
-        "reaction_remove": MutationRules(
-            gone=frozenset({"REACTION_DOES_NOT_EXIST"}), denials=_EDITED
-        ),
+        "reaction_delete": MutationRules(gone=frozenset({"REACTION_DOES_NOT_EXIST"})),
     }
 )
 

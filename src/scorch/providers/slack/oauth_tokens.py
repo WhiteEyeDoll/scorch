@@ -122,7 +122,7 @@ async def _post(form: Mapping[str, str], timeout: float) -> dict:
     """``oauth.v2.access``'s answer to ``form``, sent once and never retried."""
 
     async def send() -> AsyncSlackResponse:
-        async with open_client(timeout=timeout, retries=False) as client:
+        async with open_client(None, timeout=timeout, retries=False) as client:
             return await client.api_call(
                 "oauth.v2.access", http_verb="POST", data=dict(form)
             )

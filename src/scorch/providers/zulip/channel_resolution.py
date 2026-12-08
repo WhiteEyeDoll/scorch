@@ -5,12 +5,12 @@ from collections.abc import Sequence
 
 from pydantic import Field
 
-from scorch.errors import RefusedInputError
 from scorch.models import MutableRecord
 from scorch.providers.models import Channel
-from scorch.providers.resolution import subtract
+from scorch.providers.resolution import matched, subtract
 from scorch.providers.zulip.catalog import (
     Conversation,
+    channel_id,
     direct_message,
     list_channels,
     list_direct_messages,
@@ -72,7 +72,7 @@ def _matches(selector: Selector, catalog: Catalog) -> set[str]:
     if selector.kind == "name":
         found = _named(selector, catalog)
     elif selector.kind == "id":
-        found = {str(selector.ids[0])} & catalog.conversations.keys()
+        found = {channel_id(selector.ids[0])} & catalog.conversations.keys()
     else:
         found = _direct_message(selector, catalog)
     if not found:
@@ -101,13 +101,6 @@ async def resolve_channels(
         unmatched=lambda: adapter_error("selector_no_matches"),
     )
     selected = [catalog.conversations[key] for key in chosen]
-    # An empty selection never means every channel (ChatProvider); the engine
-    # refuses one too and stays authoritative. This says why, in Zulip's terms.
-    if not selected:
-        raise RefusedInputError(
-            "Zulip channel selection is empty: the exclusions remove every "
-            "selected conversation."
-        )
     return sorted(selected, key=lambda item: (item.name.casefold(), item.id))
 
 
@@ -117,9 +110,9 @@ async def resolve_exclusions(
     """Every conversation the selection's exclusions match, matched as
     ``resolve_channels`` subtracts them; it may be none."""
     catalog = await _catalog(client, selection, user_id)
-    excluded: set[str] = set()
-    for selector in selection.excluded:
-        excluded |= _matches(selector, catalog)
+    excluded = matched(
+        selection.excluded, matches=lambda selector: _matches(selector, catalog)
+    )
     return sorted(
         (catalog.conversations[key] for key in excluded),
         key=lambda item: (item.name.casefold(), item.id),
@@ -144,6 +137,6 @@ async def resolve_literals(
         if selector.broad:
             resolved.append(None)
             continue
-        (channel_id,) = _matches(selector, catalog)
-        resolved.append(catalog.conversations[channel_id].channel())
+        (key,) = _matches(selector, catalog)
+        resolved.append(catalog.conversations[key].channel())
     return resolved

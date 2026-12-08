@@ -4,9 +4,8 @@ from collections.abc import Mapping, Sequence
 
 from slack_sdk.web.async_client import AsyncWebClient
 
-from scorch.errors import RefusedInputError
 from scorch.providers.models import Channel
-from scorch.providers.resolution import subtract
+from scorch.providers.resolution import matched, subtract
 from scorch.providers.slack.catalog import (
     Conversation,
     add_conversation,
@@ -106,13 +105,6 @@ async def resolve_channels(
             unmatched=lambda: adapter_error("selector_no_matches"),
         )
     ]
-    # An empty selection never means every channel (ChatProvider); the engine
-    # refuses one too and stays authoritative. This says why, in Slack's terms.
-    if not selected:
-        raise RefusedInputError(
-            "Slack channel selection is empty: the exclusions remove every "
-            "selected conversation."
-        )
     return sorted(
         selected, key=lambda conversation: (conversation.name, conversation.id)
     )
@@ -124,9 +116,9 @@ async def resolve_exclusions(
     """Every conversation of workspace ``team_id`` the selection's exclusions
     match, matched as ``resolve_channels`` subtracts them; it may be none."""
     catalog = await _catalog(client, selection, team_id)
-    excluded: set[str] = set()
-    for selector in selection.excluded:
-        excluded |= _matches(selector, catalog)
+    excluded = matched(
+        selection.excluded, matches=lambda selector: _matches(selector, catalog)
+    )
     return sorted(
         (catalog[channel_id] for channel_id in excluded),
         key=lambda conversation: (conversation.name, conversation.id),

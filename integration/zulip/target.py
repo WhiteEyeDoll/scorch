@@ -30,6 +30,7 @@ from scorch.cli.config import config_file, load_config, select_workspace
 from scorch.errors import ChatError, ProviderError
 from scorch.models import Array, Record
 from scorch.providers.models import Channel, Identity
+from scorch.providers.zulip import catalog
 from scorch.providers.zulip.boundary import Method, read
 from scorch.providers.zulip.identity import read_account
 from scorch.providers.zulip.payloads import Reply, ZulipPayload
@@ -224,7 +225,7 @@ class ZulipTarget:
             "me", "get_stream_id", _Created, params={"stream": name}
         ).stream_id
         self.created[channel_id] = name
-        return Channel(id=str(channel_id), name=name)
+        return Channel(id=catalog.channel_id(channel_id), name=name)
 
     def close(self) -> None:
         archiver: Person = "owner" if "owner" in self._credentials else "me"
@@ -261,11 +262,18 @@ class ZulipTarget:
             method="POST",
             params={
                 "type": "stream",
-                "to": int(channel.id),
+                "to": self._stream_of(channel),
                 "topic": TOPIC,
                 "content": content,
             },
         ).id
+
+    def _stream_of(self, channel: Channel) -> int:
+        """The Zulip ID of ``channel``, one this run made."""
+        (stream_id,) = [
+            key for key, name in self.created.items() if name == channel.name
+        ]
+        return stream_id
 
     def upload(self, who: Person, name: str) -> Upload:
         """Upload a small file as ``who``; it is shared once a message links it."""

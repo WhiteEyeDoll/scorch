@@ -10,11 +10,11 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
+from scorch.providers.models import NO_HINTS, DateHints
 from scorch.providers.zulip.boundary import read
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.payloads import Fetched, Identified, Page, Row
 from scorch.providers.zulip.session import ZulipClient
-from scorch.providers.zulip.times import WHOLE, ReadWindow
 
 # Messages a page asks for; the server allows 5000, and recommends 1000.
 PAGE_SIZE = 1000
@@ -30,10 +30,12 @@ async def read_narrow[Item: Row](
     narrow: Sequence[Term],
     page: type[Page[Item]],
     *,
-    window: ReadWindow = WHOLE,
+    hints: DateHints = NO_HINTS,
 ) -> list[Item]:
-    """The messages of ``narrow`` within ``window``, oldest first, each read
-    as ``page`` reads its rows."""
+    """The messages of ``narrow`` within ``hints``, oldest first, each read
+    as ``page`` reads its rows: from the hints' start, or the oldest message,
+    to the newest, or no further than the first page that reaches their end.
+    Messages past the end may be read too; the engine filters."""
     found: list[Item] = []
     request: dict[str, Any] = {
         "narrow": json.dumps(list(narrow)),
@@ -42,8 +44,9 @@ async def read_narrow[Item: Row](
         "num_after": PAGE_SIZE,
         "apply_markdown": "false",
     }
-    if window.start is not None:
-        request |= {"anchor": "date", "anchor_date": window.start.isoformat()}
+    start, stop = hints.start, hints.end
+    if start is not None:
+        request |= {"anchor": "date", "anchor_date": start.isoformat()}
     for _ in range(PAGE_LIMIT):
         answer = await read(client, "messages", page, params=request)
         if answer.history_limited:
@@ -57,7 +60,6 @@ async def read_narrow[Item: Row](
         ):
             raise adapter_error("invalid_pagination")
         found.extend(rows)
-        stop = window.stop
         if answer.found_newest or (
             stop is not None and rows and rows[-1].timestamp >= stop.timestamp()
         ):

@@ -2,7 +2,15 @@ import math
 
 import pytest
 
-from scorch.providers.values import REDACTION_TEXT, channel_references, validate_timeout
+from scorch.errors import RefusedInputError
+from scorch.providers.values import (
+    REDACTION_TEXT,
+    channel_references,
+    credential_text,
+    optional_credential_text,
+    shown_reference,
+    validate_timeout,
+)
 
 
 def test_redaction_marker_attributes_the_edit_to_the_author():
@@ -26,13 +34,52 @@ def test_valid_timeouts_become_floats(value, expected):
     assert type(result) is float
 
 
-def test_channel_references_are_stripped_and_deduplicated_in_order():
-    assert channel_references([" b ", "a", "b"]) == ["b", "a"]
-    assert channel_references([]) == []
+@pytest.mark.parametrize("value", [[" b ", "a", "b"], (" b ", "a", "b")])
+def test_channel_references_are_stripped_and_deduplicated_in_order(value):
+    assert channel_references(value) == ["b", "a"]
+    assert channel_references(()) == []
 
 
 @pytest.mark.parametrize(
-    "value", [None, "a", ("a",), [""], ["a", "  "], [1], [b"a"], {"a": 1}]
+    "value", [None, "a", b"a", [""], ["a", "  "], [1], [b"a"], {"a": 1}, {"a"}]
 )
-def test_channel_references_must_be_a_list_of_nonempty_strings(value):
+def test_channel_references_must_be_a_sequence_of_nonempty_strings(value):
     assert channel_references(value) is None
+
+
+def test_a_reference_is_repeated_quoted_shortened_and_with_controls_escaped():
+    assert shown_reference("general") == "'general'"
+    assert shown_reference("bad name\x1b[2J") == "'bad name\\x1b[2J'"
+    assert shown_reference("x" * 80) == repr("x" * 80)
+    assert shown_reference("x" * 200) == repr("x" * 77 + "...")
+
+
+def test_a_credential_value_is_read_without_the_spaces_around_it():
+    assert credential_text({"key": " PRIVATE-value "}, "key") == "PRIVATE-value"
+    assert optional_credential_text({"key": " PRIVATE-value "}, "key") == (
+        "PRIVATE-value"
+    )
+
+
+@pytest.mark.parametrize(
+    "credentials",
+    [{}, {"key": ""}, {"key": " "}, {"key": None}, {"key": 1}]
+    + [{"key": f"PRIVATE{control}value"} for control in "\r\n\t\x00\x7f\x9b"],
+)
+def test_a_credential_value_is_nonblank_text_on_one_line(credentials):
+    with pytest.raises(RefusedInputError) as caught:
+        credential_text(credentials, "key")
+    # The refusal names the key, never the value.
+    assert "key" in str(caught.value)
+    assert "PRIVATE" not in str(caught.value)
+
+
+@pytest.mark.parametrize("credentials", [{}, {"key": ""}, {"key": " "}])
+def test_an_optional_credential_value_left_out_or_blank_is_none(credentials):
+    assert optional_credential_text(credentials, "key") is None
+
+
+@pytest.mark.parametrize("value", [None, 1, "PRIVATE\nvalue"])
+def test_an_optional_credential_value_given_is_held_to_the_rule(value):
+    with pytest.raises(RefusedInputError):
+        optional_credential_text({"key": value}, "key")

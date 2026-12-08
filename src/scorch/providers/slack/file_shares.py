@@ -20,6 +20,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 from scorch.errors import ProviderError
 from scorch.models import Array, ReadOnlyMap
 from scorch.providers.models import File, FileShare, RemovalOutcome, ShareMessage
+from scorch.providers.resolution import OwnerCheck
 from scorch.providers.slack.boundary import REMOVED, Echo, change
 from scorch.providers.slack.errors import FILE_GONE, AdapterCode, adapter_error
 from scorch.providers.slack.files import check_file, reread
@@ -32,8 +33,6 @@ from scorch.providers.slack.payloads import (
 )
 from scorch.providers.slack.validation import (
     CHANNEL_ID,
-    AccountUser,
-    check_owner,
     valid_timestamp,
 )
 
@@ -127,7 +126,7 @@ def _echo(channel_id: str, ts: str, code: AdapterCode) -> Echo[_Changed]:
 
 
 async def remove_file_share(
-    client: AsyncWebClient, share: FileShare, *, account_user: AccountUser
+    client: AsyncWebClient, share: FileShare, *, check_owner: OwnerCheck
 ) -> RemovalOutcome:
     """Take ``share``'s file out of its conversation, after reading the file
     and the message again right before."""
@@ -136,8 +135,8 @@ async def remove_file_share(
     CHANNEL_ID.require(held.channel_id)
     if not valid_timestamp(held.message_id):
         raise adapter_error("invalid_timestamp")
-    await check_owner(file.owner_id, account_user)
-    await check_owner(held.author_id, account_user)
+    await check_owner(file.owner_id)
+    await check_owner(held.author_id)
     try:
         _current, record = await reread(client, file)
     except ProviderError as error:
@@ -153,8 +152,7 @@ async def remove_file_share(
     holder = None if reply else await _holder(client, held.channel_id, held.message_id)
     if holder is None:
         raise adapter_error("share_not_removable", outcome="refused")
-    if holder.user != await account_user():
-        raise adapter_error("item_owner_mismatch")
+    await check_owner(holder.user)
     if _refused(holder, file.id):
         # Slack still lists the share, yet nothing Scorch edits would take it
         # out, or Scorch leaves the message alone.
@@ -164,7 +162,7 @@ async def remove_file_share(
         # Nothing but the file: the message goes with it.
         applied = await change(
             client.chat_delete(channel=held.channel_id, ts=held.message_id),
-            "delete",
+            "message_delete",
             echo=_echo(held.channel_id, held.message_id, "invalid_delete_response"),
         )
         return REMOVED[applied]
@@ -179,7 +177,7 @@ async def remove_file_share(
             if holder.blocks is MISSING
             else [dict(block) for block in holder.blocks],
         ),
-        "share_remove",
+        "file_share_remove",
         echo=_echo(held.channel_id, held.message_id, "invalid_update_response"),
     )
     return REMOVED[applied]

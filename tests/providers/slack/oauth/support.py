@@ -177,7 +177,7 @@ class BrowserFlow:
         finally:
             await asyncio.gather(*self.jobs)
             if self.api_requests:
-                self.factory.assert_called_once_with(timeout=30.0, retries=False)
+                self.factory.assert_called_once_with(None, timeout=30.0, retries=False)
                 self.sdk.oauth_v2_access.assert_not_awaited()
 
     def assert_closed(self):

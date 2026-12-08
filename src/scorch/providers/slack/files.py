@@ -9,6 +9,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
 from scorch.models import Array, ReadOnlyMap, Record, empty_map
+from scorch.providers.events import per_channel
 from scorch.providers.models import (
     NO_HINTS,
     DateHints,
@@ -19,6 +20,7 @@ from scorch.providers.models import (
     Limitation,
     ShareMessage,
 )
+from scorch.providers.resolution import OwnerCheck
 from scorch.providers.slack.boundary import DELETED, change, read
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.errors import FILE_GONE, AdapterCode, adapter_error
@@ -28,7 +30,6 @@ from scorch.providers.slack.pages import (
     OverBudgetError,
     combined_listing,
     numbered_pages,
-    per_channel,
 )
 from scorch.providers.slack.payloads import (
     ChannelId,
@@ -40,11 +41,9 @@ from scorch.providers.slack.payloads import (
     UserId,
 )
 from scorch.providers.slack.scopes import FILE_DISCOVERY
-from scorch.providers.slack.times import day_start, widened
+from scorch.providers.slack.times import epoch_bound
 from scorch.providers.slack.validation import (
     FILE_ID,
-    AccountUser,
-    check_owner,
     check_target,
 )
 from scorch.values import unique
@@ -313,8 +312,7 @@ async def _list(
     completed for the files it lists, so stopping early never drops one. A
     listing across every channel reports its pages as discovery progress.
     """
-    user_id, selected = wanted.user_id, wanted.selected
-    wide = widened(wanted.hints)
+    user_id, selected, hints = wanted.user_id, wanted.selected, wanted.hints
 
     async def page(number: int) -> FilePage[FileRecord]:
         return await read(
@@ -323,8 +321,10 @@ async def _list(
                 channel=channel_id,
                 count=PAGE_SIZE_LIMIT,
                 page=number,
-                ts_from=day_start(wide.after),
-                ts_to=day_start(wide.before),
+                # files.list takes exact timestamps, so the hints are read as
+                # they are, never widened as search's day-granular dates are.
+                ts_from=epoch_bound(hints.start),
+                ts_to=epoch_bound(hints.end),
             ),
             FilePage[FileRecord],
             "invalid_file_list",
@@ -374,26 +374,19 @@ async def list_files(
     """
     selected = frozenset(conversation.id for conversation in conversations)
     scope = _Wanted(user_id=user_id, selected=selected, hints=hints)
-
-    def wanted(file: File) -> bool:
-        if not file.channel_ids:
-            return files_scope != "channels"
-        return files_scope != "orphaned" and bool(
-            selected.intersection(file.channel_ids)
-        )
-
     if files_scope != "channels":
         every = await _list(client, scope, channel_id=None)
-        return [file for file in every if wanted(file)]
-    every = await combined_listing(
-        conversations,
-        lambda budget: _list(client, scope, channel_id=None, budget=budget),
-    )
+    else:
+        every = await combined_listing(
+            conversations,
+            lambda budget: _list(client, scope, channel_id=None, budget=budget),
+        )
     if every is not None:
-        return [file for file in every if wanted(file)]
+        return [file for file in every if file.in_listing(files_scope, selected)]
     return await per_channel(
         conversations,
         lambda conversation: _list(client, scope, channel_id=conversation.id),
+        step="search",
     )
 
 
@@ -422,7 +415,7 @@ async def _still_present(client: AsyncWebClient, file: File) -> bool:
         if error.code in FILE_GONE:
             return False
         raise
-    if not current.deletable or not set(current.channel_ids) <= set(file.channel_ids):
+    if current.changed_since(file):
         raise adapter_error("file_changed", outcome="refused")
     return True
 
@@ -435,11 +428,11 @@ def check_file(file: File) -> None:
 
 
 async def delete_file(
-    client: AsyncWebClient, file: File, *, account_user: AccountUser
+    client: AsyncWebClient, file: File, *, check_owner: OwnerCheck
 ) -> DeleteOutcome:
     """Delete one own file; files.delete acknowledges without echoing the target."""
     check_file(file)
-    await check_owner(file.owner_id, account_user)
+    await check_owner(file.owner_id)
     if not await _still_present(client, file):
         return "already_gone"
     applied = await change(client.files_delete(file=file.id), "file_delete")

@@ -7,7 +7,12 @@ import json
 import pytest
 
 from scorch.errors import ProviderError
-from scorch.providers.events import DiscoveryNote, observe_discovery_notes
+from scorch.providers.events import (
+    DiscoveryNote,
+    DiscoveryProgress,
+    observe_discovery_notes,
+    observe_discovery_progress,
+)
 from scorch.providers.models import Identity
 from scorch.providers.zulip.provider import ZulipProvider
 from tests.support.zulip import (
@@ -67,15 +72,15 @@ async def test_each_conversation_is_scanned_for_the_users_own_reactions(
     with observe_discovery_notes(notes.append):
         found = await listed(provider)
     assert [(r.channel_id, r.message_id, r.emoji_id, r.name) for r in found] == [
-        ("3", "11", "unicode_emoji:1f44d", "thumbs_up"),
-        ("3", "11", "realm_emoji:42", "thumbs_up"),
-        ("4", "12", "unicode_emoji:1f389", "tada"),
+        ("id:3", "11", "unicode_emoji:1f44d", "thumbs_up"),
+        ("id:3", "11", "realm_emoji:42", "thumbs_up"),
+        ("id:4", "12", "unicode_emoji:1f389", "tada"),
     ]
     assert found[0].created_at == REACTION.created_at
     assert found[0].text == "private message text"
     assert [(note.kind, note.channel_id) for note in notes] == [
-        ("reaction_scan", "3"),
-        ("reaction_scan", "4"),
+        ("reaction_scan", "id:3"),
+        ("reaction_scan", "id:4"),
     ]
     narrows = [
         json.loads(s.params["narrow"]) for s in zulip.sent if s.route == MESSAGES
@@ -83,6 +88,23 @@ async def test_each_conversation_is_scanned_for_the_users_own_reactions(
     assert narrows[0] == [
         {"operator": "has", "operand": "reaction"},
         {"operator": "channel", "operand": 3},
+    ]
+
+
+async def test_each_conversation_scanned_is_announced_then_reported_as_progress(
+    provider,
+):
+    events: list[DiscoveryNote | DiscoveryProgress] = []
+    with (
+        observe_discovery_notes(events.append),
+        observe_discovery_progress(events.append),
+    ):
+        await listed(provider)
+    assert events == [
+        DiscoveryNote(kind="reaction_scan", channel_id="id:3"),
+        DiscoveryProgress(step="scan", unit="channels", done=1, total=2),
+        DiscoveryNote(kind="reaction_scan", channel_id="id:4"),
+        DiscoveryProgress(step="scan", unit="channels", done=2, total=2),
     ]
 
 

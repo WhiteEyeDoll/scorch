@@ -45,7 +45,7 @@ The syntax follows Slack's where the platforms agree, so a saved selection reads
 | `set:all` | All four sets above |
 | `set:archived` | Archived channels |
 
-A reference that starts with `id:` or `dm:` is always one of those forms, so a channel whose name starts that way is named by its ID. A channel's ID in a plan is its Zulip ID; a direct message's is `dm:` and its participants' sorted user IDs, including the user's own, so that the same conversation always has the same ID. The final scope is sorted by name without regard to case, then by ID. Channels are listed with `GET /streams` (with `include_all` and archived channels) and the user's subscriptions; a listing comes in one answer, so its completeness rests on that answer. Direct messages have no listing: `set:direct_messages` and `set:group_direct_messages` are read from the user's direct message history (`is:dm`), page by page to its end. Zulip keeps channel names unique regardless of case ([observed](behaviour.md#messages-and-channels)); a name that matches two channels still fails as ambiguous rather than guess. Direct messages with Zulip's system bots, which `GET /users` does not list, resolve but get no label. The labels come from one `GET /users` listing; when the server refuses it, no direct message is labelled and the run goes on, as labels are display only.
+A reference that starts with `id:` or `dm:` is always one of those forms, so a channel whose name starts that way is named by its ID. Each conversation's ID in a plan is the reference that selects it, so that a pin, which sends the ID back, selects the same conversation: a channel's is `id:` and its Zulip ID, as in `id:42`, since a bare number could be a channel's name; a direct message's is `dm:` and its participants' sorted user IDs, including the user's own, so that the same conversation always has the same ID. The final scope is sorted by name without regard to case, then by ID. Channels are listed with `GET /streams` (with `include_all` and archived channels) and the user's subscriptions; a listing comes in one answer, so its completeness rests on that answer. Direct messages have no listing: `set:direct_messages` and `set:group_direct_messages` are read from the user's direct message history (`is:dm`), page by page to its end. Zulip keeps channel names unique regardless of case ([observed](behaviour.md#messages-and-channels)); a name that matches two channels still fails as ambiguous rather than guess. Direct messages with Zulip's system bots, which `GET /users` does not list, resolve but get no label. The labels come from one `GET /users` listing; when the server refuses it, no direct message is labelled and the run goes on, as labels are display only.
 
 ## Message discovery
 
@@ -71,7 +71,7 @@ Each change is one request, run in a worker thread, then classified by the chang
 | any | `UNAUTHORIZED`, `INVALID_API_KEY`, `USER_DEACTIVATED`, `REALM_DEACTIVATED` | Failed, stop |
 | any | another code, no answer, an answer that is not JSON, or a redirect | Uncertain, stop |
 
-A read-back follows only a refusal, which changed nothing, so one that fails counts the change as refused rather than uncertain. Before any request, a message the plan did not mark deletable, or with IDs Zulip could not have sent, is refused as `message_not_changeable`, and one another user wrote as `item_owner_mismatch`.
+A read-back follows only a refusal, which changed nothing, so one that fails counts the change as refused rather than uncertain. Before any request, a message, upload, or reaction with an ID no listing could have given is refused (`invalid_message_id`, `invalid_channel_id`, `invalid_file_id`, or `invalid_emoji_id`), one the plan did not mark deletable, or editable for a redaction, as `message_not_changeable` or `file_not_deletable`, and one another user wrote as `item_owner_mismatch`.
 
 ## Redaction
 
@@ -121,11 +121,11 @@ After Slack's division of responsibilities:
 | --- | --- |
 | `provider.py` | Composes the rest into `ZulipProvider`, and binds it to one account |
 | `session.py`, `boundary.py`, `registration.py` | The configured SDK client and its safeguards; the one request boundary, threads, rate-limit waits, answers parsed into payload models, and what a change's answer means by its rules; the factory and registration |
-| `payloads.py`, `validation.py`, `errors.py` | Answer models; the shapes of Zulip's IDs, and whose a change's target must be; codes, messages, and the refusal table (`MUTATIONS`), how each change's answers are judged |
+| `payloads.py`, `validation.py`, `errors.py` | Answer models; the shapes of Zulip's IDs, in answers and as Scorch writes them; codes, messages, and the refusal table (`MUTATIONS`), how each change's answers are judged |
 | `identity.py`, `settings.py`, `groups.py` | The account, the organisation, the minimum version; who may delete and edit what, and until when; the user groups a user is in |
 | `selectors.py`, `selector_help.py`, `catalog.py`, `channel_resolution.py` | Channel syntax and its help, channel and direct message listing, subtraction by ID |
 | `people.py` | Users' names, and the labels of direct messages made from them |
-| `history.py`, `times.py` | Reading a narrow, and messages by ID; date hints as the window a read covers |
+| `history.py` | Reading a narrow within the date hints, and messages by ID |
 | `message_discovery.py`, `messages.py` | Finding the user's messages, each with whether it may be deleted and edited; deleting and redacting them |
 | `files.py`, `file_shares.py`, `reactions.py` | Listing and deleting uploads; taking an upload out of a conversation; reaction scans and removal |
 

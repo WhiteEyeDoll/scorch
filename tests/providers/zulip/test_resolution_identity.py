@@ -5,7 +5,7 @@ conversations."""
 import pytest
 
 from scorch.errors import ProviderError
-from scorch.providers.models import Channel, Identity
+from scorch.providers.models import Identity
 from tests.support.zulip import (
     ORGANISATION,
     REALM_UUID,
@@ -33,13 +33,15 @@ async def test_another_account_is_refused_before_anything_is_listed(provider, zu
 
 
 async def test_only_the_latest_resolutions_conversations_are_listed(provider):
-    channels = await provider.resolve_channels(["general"])
-    await provider.resolve_channels(["project-old"])
+    earlier = await provider.resolve_channels(["general"])
+    latest = await provider.resolve_channels(["project-old"])
+    with pytest.raises(ProviderError, match="channel_not_resolved"):
+        await provider.list_messages(ME, earlier)
+    # A resolution that fails leaves nothing listable either.
     with pytest.raises(ProviderError, match="channel_not_found"):
-        await provider.list_messages(ME, channels)
-    renamed = Channel(id="7", name="renamed", kind="public")
-    with pytest.raises(ProviderError, match="channel_not_found"):
-        await provider.list_messages(ME, [renamed])
+        await provider.resolve_channels(["random"])
+    with pytest.raises(ProviderError, match="channel_not_resolved"):
+        await provider.list_messages(ME, latest)
 
 
 async def test_a_listing_for_another_account_is_refused(provider, zulip):

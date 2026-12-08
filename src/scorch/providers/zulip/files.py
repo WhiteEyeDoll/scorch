@@ -16,8 +16,9 @@ from pathlib import PurePosixPath
 
 from scorch.models import Record
 from scorch.providers.models import DeleteOutcome, File, FileScope, ShareMessage
+from scorch.providers.resolution import OwnerCheck
 from scorch.providers.zulip.boundary import call, read, settle
-from scorch.providers.zulip.catalog import Conversation, direct_message
+from scorch.providers.zulip.catalog import Conversation, channel_id, direct_message
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.history import by_ids
 from scorch.providers.zulip.payloads import (
@@ -28,7 +29,7 @@ from scorch.providers.zulip.payloads import (
     Row,
 )
 from scorch.providers.zulip.session import ZulipClient
-from scorch.providers.zulip.validation import AccountUser, check_owner
+from scorch.providers.zulip.validation import require_id
 
 # Messages one read back asks for.
 _BATCH = 100
@@ -47,7 +48,7 @@ def _conversation_of(row: Row) -> str:
     if isinstance(row.display_recipient, str):
         if row.type != "stream" or row.stream_id is None:
             raise adapter_error("invalid_response")
-        return str(row.stream_id)
+        return channel_id(row.stream_id)
     if row.type != "private":
         raise adapter_error("invalid_response")
     return direct_message({person.id for person in row.display_recipient}).id
@@ -109,12 +110,6 @@ async def _attachments(client: ZulipClient) -> list[Attachment]:
     return list(listed.attachments)
 
 
-def _wanted(file: File, scope: FileScope, channels: frozenset[str]) -> bool:
-    if not file.channel_ids:
-        return scope != "channels"
-    return scope != "orphaned" and bool(channels.intersection(file.channel_ids))
-
-
 async def list_files(
     client: ZulipClient,
     conversations: Iterable[Conversation],
@@ -127,7 +122,7 @@ async def list_files(
     found = []
     for attachment in await _attachments(client):
         file = await _file(client, attachment, user_id)
-        if _wanted(file, files_scope, channels):
+        if file.in_listing(files_scope, channels):
             found.append(file)
     return found
 
@@ -154,26 +149,24 @@ async def current_upload(
 
 
 def check_file(file: File) -> None:
-    """Refuse, before any request, an upload the listing could not have offered."""
-    if file.deletable is not True or not file.id.isdecimal() or file.id.startswith("0"):
+    """Refuse, before any request, an upload the listing could not have
+    offered: one with an ID no listing gives, or not marked deletable."""
+    require_id(file.id, "invalid_file_id")
+    if file.deletable is not True:
         raise adapter_error("file_not_deletable")
 
 
 async def delete_file(
-    client: ZulipClient, file: File, *, account_user: AccountUser
+    client: ZulipClient, file: File, *, check_owner: OwnerCheck
 ) -> DeleteOutcome:
     """Delete one upload, after reading it again right before."""
     check_file(file)
-    await check_owner(file.owner_id, account_user)
+    await check_owner(file.owner_id)
     user_id = int(file.owner_id)
     upload = await current_upload(client, file, user_id)
     if upload is None:
         return "already_gone"
-    current = upload.file
-    # A share the plan did not show, or more hidden ones than it warned about.
-    if not set(current.channel_ids) <= set(file.channel_ids) or (
-        current.hidden_shares or 0
-    ) > (file.hidden_shares or 0):
+    if upload.file.changed_since(file):
         raise adapter_error("file_changed", outcome="refused")
     answer = await call(
         client, f"attachments/{file.id}", method="DELETE", outcome="uncertain"

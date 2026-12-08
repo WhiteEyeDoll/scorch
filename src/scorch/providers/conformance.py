@@ -16,8 +16,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from scorch.models import STRICT_ADAPTER_CONFIG
 from scorch.providers.capabilities import (
-    CHANGE_PROTOCOLS,
-    CHANGE_SUBJECTS,
+    CHANGES,
     SUBJECT_LISTERS,
     ProviderCapability,
 )
@@ -68,7 +67,7 @@ def declared_limitations(provider: object) -> tuple[Limitation, ...] | None:
 
 def implements(provider: object, capability: ProviderCapability) -> bool:
     """Whether ``provider`` implements ``capability``'s protocol (``conforms``)."""
-    return conforms(provider, CHANGE_PROTOCOLS[capability])
+    return conforms(provider, CHANGES[capability].protocol)
 
 
 def supported_changes(
@@ -85,9 +84,9 @@ def supported_changes(
     for subject, lister in SUBJECT_LISTERS.items():
         changes = frozenset(
             capability
-            for capability, protocol in CHANGE_PROTOCOLS.items()
-            if CHANGE_SUBJECTS[capability] == subject
-            and _conforms(provider_class, protocol, unbound=True)
+            for capability, change in CHANGES.items()
+            if change.subject == subject
+            and _conforms(provider_class, change.protocol, unbound=True)
         )
         if _conforms(provider_class, lister, unbound=True):
             supported[subject] = changes

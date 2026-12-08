@@ -18,6 +18,7 @@ from tests.support.slack import (
     IDENTITY,
     SECOND,
     THIRD,
+    TOKEN_AND_COOKIE,
     auth_test_body,
     history_row,
     message,
@@ -71,7 +72,7 @@ async def test_real_sdk_marker_formatting_preserves_confirmed_and_uncertain_outc
 
     async with (
         server(handler) as base_url,
-        slack_session.open_client(TOKEN, cookie=COOKIE) as client,
+        slack_session.open_client(TOKEN_AND_COOKIE) as client,
     ):
         client.base_url = base_url
         cleanup = MessageCleanup(SlackProvider(client))

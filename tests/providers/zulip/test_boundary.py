@@ -5,6 +5,7 @@ reads parsed or refused, and a trace of every request sent.
 The real SDK runs against the local server in tests/support/wire.py.
 """
 
+import asyncio
 import time
 
 import pytest
@@ -80,6 +81,28 @@ async def test_rate_limits_are_waited_out_at_most_three_times(client, zulip, wai
     assert zulip.routes().count(ROUTE) == RETRIES + 1
 
 
+async def test_a_cancelled_wait_still_ends_the_countdown_and_sends_nothing_again(
+    url, zulip
+):
+    waiting, never = asyncio.Event(), asyncio.Event()
+
+    async def wait(delay: float) -> None:
+        waiting.set()
+        await never.wait()
+
+    answering(zulip, rate_limited(1))
+    events: list[RateLimitWait] = []
+    async with open_client(credentials(url), timeout=5, wait=wait) as client:
+        with observe_rate_limits(events.append):
+            task = asyncio.create_task(delete(client))
+            await waiting.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    assert events == [RateLimitWait(seconds=1), RateLimitWait()]
+    assert zulip.routes().count(ROUTE) == 1
+
+
 async def test_a_lost_answer_to_a_change_is_uncertain_and_sanitized(url, zulip):
     def slow(sent: object) -> Answer:
         time.sleep(0.5)
@@ -112,7 +135,7 @@ async def test_a_redirect_answering_a_change_is_refused_and_uncertain(client, zu
     with pytest.raises(ProviderError) as caught:
         await delete(client)
     assert (caught.value.code, caught.value.outcome) == (
-        "zulip_redirect_rejected",
+        "redirect_rejected",
         "uncertain",
     )
     assert "GET /api/v1/elsewhere" not in zulip.routes()
@@ -165,10 +188,10 @@ async def test_a_request_that_fails_is_traced_by_the_failures_type(client):
     assert (trace.status, trace.failure) == (None, "ConnectionError")
 
 
-async def test_a_trace_that_cannot_be_built_is_left_out(client, zulip):
-    # A status HTTP does not define cannot be traced; the answer still counts.
+async def test_a_status_http_does_not_define_is_traced_as_unknown(client, zulip):
+    # The answer still counts.
     answering(zulip, Answer(status=600, body=b'{"result": "success"}'))
     traces: list[RequestTrace] = []
     with observe_requests(traces.append):
         assert (await delete(client)).result == "success"
-    assert traces == []
+    assert [(t.operation, t.status) for t in traces] == [("messages.delete", None)]

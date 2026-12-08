@@ -211,7 +211,7 @@ def test_channels_are_made_for_both_members_and_archived_by_the_owner(
     server.sign_in(state_dir, suite, "local", identify=_me)
     target = _target(suite, state_dir)
     channel = target.create_channel("Some_Test")
-    assert (channel.id, channel.name) == ("31", "scorch-it-t1-some_test")
+    assert (channel.id, channel.name) == ("id:31", "scorch-it-t1-some_test")
     [subscribed] = [s for s in zulip.sent if s.route.endswith("/subscriptions")]
     assert json.loads(subscribed.params["principals"]) == [USER_ID, 10]
     target.close()
@@ -253,6 +253,7 @@ def test_what_the_suite_sets_up_is_sent_as_the_person_named(
         ("other", "stream"),
         ("me", "private"),
     ]
+    assert posts[0].params["to"] == "31"
     assert target.links(upload) == (77,)
 
 

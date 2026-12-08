@@ -17,7 +17,7 @@ from tests.providers.slack.transport.support import (
     signed_in,
 )
 from tests.support.secrets import COOKIE, TOKEN, assert_sanitized
-from tests.support.slack import CONVERSATION, file_page_body, file_row
+from tests.support.slack import CONVERSATION, TOKEN_AND_COOKIE, file_page_body, file_row
 
 FILE = File(
     id="F0123ABCD",
@@ -76,7 +76,7 @@ async def test_real_sdk_file_deletion_sends_the_id_once_and_reads_the_outcome(
 
     async with (
         server(signed_in(handler)) as base_url,
-        slack_session.open_client(TOKEN, cookie=COOKIE) as client,
+        slack_session.open_client(TOKEN_AND_COOKIE) as client,
     ):
         client.base_url = base_url
         assert await SlackProvider(client).delete_file(FILE) is outcome
@@ -91,7 +91,7 @@ async def test_real_sdk_file_deletion_sends_the_id_once_and_reads_the_outcome(
         ({"ok": False, "error": "cant_delete_file"}, 200, "cant_delete_file", False),
         ({"ok": False, "error": "invalid_auth"}, 200, "invalid_auth", True),
         ({"ok": False, "error": "internal_error"}, 500, "http_error", True),
-        ({"ok": True, "private": "detail"}, 302, "slack_redirect_rejected", True),
+        ({"ok": True, "private": "detail"}, 302, "redirect_rejected", True),
         # A 429 changed nothing whatever its body; the SDK cannot parse this one.
         (BODY, 429, "ratelimited", True),
     ],
@@ -114,7 +114,7 @@ async def test_real_sdk_file_deletion_failures_stop_or_continue_without_replay(
 
     async with (
         server(signed_in(handler)) as base_url,
-        slack_session.open_client(TOKEN, cookie=COOKIE) as client,
+        slack_session.open_client(TOKEN_AND_COOKIE) as client,
     ):
         client.base_url = base_url
         with pytest.raises(ProviderError) as caught:
@@ -144,7 +144,7 @@ async def test_real_sdk_reaction_removal_names_the_exact_target(body, outcome):
 
     async with (
         server(signed_in(handler)) as base_url,
-        slack_session.open_client(TOKEN, cookie=COOKIE) as client,
+        slack_session.open_client(TOKEN_AND_COOKIE) as client,
     ):
         client.base_url = base_url
         assert await SlackProvider(client).delete_reaction(REACTION) is outcome
@@ -168,7 +168,7 @@ async def test_real_sdk_reaction_removal_failure_is_sanitized_and_not_replayed()
 
     async with (
         server(signed_in(handler)) as base_url,
-        slack_session.open_client(TOKEN, cookie=COOKIE) as client,
+        slack_session.open_client(TOKEN_AND_COOKIE) as client,
     ):
         client.base_url = base_url
         with pytest.raises(ProviderError) as caught:
@@ -202,7 +202,7 @@ async def test_real_sdk_file_listing_completes_omitted_shares_through_files_info
 
     async with (
         server(handler) as base_url,
-        slack_session.open_client(TOKEN, cookie=COOKIE) as client,
+        slack_session.open_client(TOKEN_AND_COOKIE) as client,
     ):
         client.base_url = base_url
         [found] = await slack_files.list_files(

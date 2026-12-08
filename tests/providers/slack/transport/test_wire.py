@@ -17,7 +17,7 @@ from tests.support.secrets import (
     ROTATING_TOKEN,
     TOKEN,
 )
-from tests.support.slack import oauth_access_body, rotated_access_body
+from tests.support.slack import TOKEN_AND_COOKIE, oauth_access_body, rotated_access_body
 
 
 async def test_real_sdk_headers_bodies_and_dummy_cookie_jar():
@@ -33,7 +33,7 @@ async def test_real_sdk_headers_bodies_and_dummy_cookie_jar():
 
     async with (
         server(handler) as base_url,
-        slack_session.open_client(TOKEN, cookie=COOKIE) as client,
+        slack_session.open_client(TOKEN_AND_COOKIE) as client,
     ):
         client.base_url = base_url
         await client.chat_postMessage(channel="C123", text=BODY)
@@ -134,7 +134,7 @@ async def test_sdk_logger_does_not_emit_secrets_at_root_or_sdk_debug(caplog):
 
     async with (
         server(handler) as base_url,
-        slack_session.open_client(TOKEN, cookie=COOKIE) as client,
+        slack_session.open_client(TOKEN_AND_COOKIE) as client,
     ):
         client.base_url = base_url
         with pytest.raises(SlackApiError):

@@ -15,21 +15,16 @@ emoji and a custom one, so a reaction is identified by its type and code
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from scorch.providers.events import (
-    DiscoveryNote,
-    DiscoveryProgress,
-    notify_discovery_note,
-    notify_discovery_progress,
-)
+from scorch.providers.events import DiscoveryNote, notify_discovery_note, per_channel
 from scorch.providers.models import NO_HINTS, DateHints, DeleteOutcome, Reaction
+from scorch.providers.resolution import OwnerCheck
 from scorch.providers.zulip.boundary import call, settle
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.history import message_gone, read_narrow
 from scorch.providers.zulip.payloads import Page, ReactedRow
 from scorch.providers.zulip.session import ZulipClient
-from scorch.providers.zulip.times import within
-from scorch.providers.zulip.validation import ID, AccountUser, check_owner
+from scorch.providers.zulip.validation import require_conversation, require_id
 
 # The kinds of emoji Zulip reacts with: Unicode, the organisation's own, and
 # Zulip's extra ones.
@@ -75,9 +70,8 @@ async def list_reactions(
     hints: DateHints = NO_HINTS,
 ) -> list[Reaction]:
     """The user's reactions on messages of ``conversations``, scanned."""
-    window = within(hints)
-    found: list[Reaction] = []
-    for done, conversation in enumerate(conversations, start=1):
+
+    async def scan(conversation: Conversation) -> list[Reaction]:
         notify_discovery_note(
             DiscoveryNote(kind="reaction_scan", channel_id=conversation.id)
         )
@@ -88,35 +82,33 @@ async def list_reactions(
                 conversation.where(user_id),
             ],
             Page[ReactedRow],
-            window=window,
+            hints=hints,
         )
-        for row in rows:
-            found.extend(_reactions(row, conversation, user_id))
-        notify_discovery_progress(
-            DiscoveryProgress(
-                step="scan", unit="channels", done=done, total=len(conversations)
-            )
-        )
-    return found
+        return [
+            reaction
+            for row in rows
+            for reaction in _reactions(row, conversation, user_id)
+        ]
+
+    return await per_channel(conversations, scan, step="scan")
 
 
 def _emoji(reaction: Reaction) -> tuple[str, str]:
     """The reaction's type and code, or a refusal before any request."""
     reaction_type, _, emoji_code = reaction.emoji_id.partition(":")
     if reaction_type not in _REACTION_TYPES or not emoji_code:
-        raise adapter_error("message_not_changeable")
+        raise adapter_error("invalid_emoji_id")
     return reaction_type, emoji_code
 
 
 async def delete_reaction(
-    client: ZulipClient, reaction: Reaction, *, account_user: AccountUser
+    client: ZulipClient, reaction: Reaction, *, check_owner: OwnerCheck
 ) -> DeleteOutcome:
     """Remove one of the user's reactions; the message is unchanged."""
     reaction_type, emoji_code = _emoji(reaction)
-    if not ID.fullmatch(reaction.message_id):
-        raise adapter_error("message_not_changeable")
-    await check_owner(reaction.user_id, account_user)
-    message_id = int(reaction.message_id)
+    require_conversation(reaction.channel_id)
+    message_id = require_id(reaction.message_id, "invalid_message_id")
+    await check_owner(reaction.user_id)
     answer = await call(
         client,
         f"messages/{message_id}/reactions",
@@ -129,6 +121,6 @@ async def delete_reaction(
         outcome="uncertain",
     )
     applied = await settle(
-        answer, "reaction_remove", gone=lambda: message_gone(client, message_id)
+        answer, "reaction_delete", gone=lambda: message_gone(client, message_id)
     )
     return "already_gone" if applied == "gone" else "deleted"

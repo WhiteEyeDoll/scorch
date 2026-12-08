@@ -5,8 +5,8 @@ from collections.abc import Sequence
 
 from slack_sdk.web.async_client import AsyncWebClient
 
-from scorch.errors import RefusedInputError
 from scorch.models import Record
+from scorch.providers.events import Wait
 from scorch.providers.models import (
     NO_HINTS,
     Channel,
@@ -25,7 +25,7 @@ from scorch.providers.models import (
     RedactionOutcome,
     RemovalOutcome,
 )
-from scorch.providers.resolution import AccountBinding
+from scorch.providers.resolution import AccountBinding, ResolvedChannels
 from scorch.providers.slack import file_shares, files, messages, reactions
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.channel_resolution import (
@@ -39,13 +39,11 @@ from scorch.providers.slack.message_discovery import discover_messages
 from scorch.providers.slack.payloads import UserId
 from scorch.providers.slack.people import channel_labels
 from scorch.providers.slack.selectors import (
-    is_selector_list,
     parse_exclusions,
+    parse_references,
     parse_selection,
-    parse_selector,
 )
-from scorch.providers.slack.session import Wait
-from scorch.providers.slack.validation import CHANNEL_ID, USER_ID
+from scorch.providers.slack.validation import USER_ID
 
 
 class _Listing(Record):
@@ -75,29 +73,21 @@ class SlackProvider:
         """``wait`` sleeps between search attempts after Slack's index lags."""
         self._client = client
         self._wait = wait
-        # The account that resolved the channels below.
+        # The account that resolved the channels below; a change binds it
+        # with one ``auth.test`` when no read has yet.
         self._binding = AccountBinding(
-            lambda: adapter_error("channel_identity_mismatch")
+            verify=lambda: account_ids(client),
+            mismatch=lambda: adapter_error("channel_identity_mismatch"),
+            other_owner=lambda: adapter_error("item_owner_mismatch"),
         )
-        self._conversations: dict[str, Conversation] = {}
+        self._resolved = ResolvedChannels[Conversation](
+            lambda: adapter_error("channel_not_resolved")
+        )
         # Each account's email, looked up once for this provider's session.
         self._accounts: Accounts = {}
 
     async def get_identity(self) -> Identity:
-        identity = await get_identity(self._client, self._accounts)
-        # The account a change must belong to, when no read has bound one;
-        # the engine asks for it right before the first change.
-        if self._binding.account is None:
-            self._binding.bind(identity)
-        return identity
-
-    async def _account_user(self) -> str:
-        """The user a change's target must belong to: the bound account's,
-        binding it with one ``auth.test`` when no read has yet."""
-        bound = self._binding.account
-        if bound is None:
-            bound = self._binding.bind(await account_ids(self._client))
-        return bound.user_id
+        return self._binding.adopt(await get_identity(self._client, self._accounts))
 
     async def _bound_account(self) -> Identity:
         """The account the credential acts as, which must be the bound one."""
@@ -112,18 +102,13 @@ class SlackProvider:
         # Selectors are checked before any request.
         selection = parse_selection(include, exclude)
         current = await self._bound_account()
-        # Only the latest resolution's channels may be listed, so channels an
-        # earlier selection named, or one that failed, never leak into a later
-        # listing.
-        self._conversations = {}
+        # A resolution that fails leaves nothing to list.
+        self._resolved.replace(())
         resolved = await resolve_channels(
             self._client, selection, team_id=current.workspace_id
         )
         self._binding.bind(current)
-        self._conversations = {
-            conversation.id: conversation for conversation in resolved
-        }
-        return [conversation.channel() for conversation in resolved]
+        return self._resolved.replace(resolved)
 
     async def resolve_exclusions(
         self, exclude: Sequence[ChannelReference]
@@ -141,19 +126,14 @@ class SlackProvider:
         bound = self._binding.account
         if bound is None:
             return {}
-        resolved = [
-            self._conversations[channel.id]
-            for channel in channels
-            if channel.id in self._conversations
-        ]
-        return await channel_labels(self._client, resolved, me=bound.user_id)
+        return await channel_labels(
+            self._client, self._resolved.among(channels), me=bound.user_id
+        )
 
     async def resolve_literals(
         self, references: Sequence[ChannelReference]
     ) -> list[Channel | None]:
-        if not is_selector_list(references):
-            raise RefusedInputError("Invalid Slack channel references to resolve.")
-        selectors = [parse_selector(reference) for reference in references]
+        selectors = parse_references(references)
         current = await self._bound_account()
         return await resolve_literals(
             self._client, selectors, team_id=current.workspace_id
@@ -167,20 +147,12 @@ class SlackProvider:
         resolution returned it. A listing without channels, such as one of
         orphaned files, is verified the same way."""
         user_id = USER_ID.require(identity.user_id)
-        conversations = tuple(self._resolved(channel) for channel in channels)
+        conversations = tuple(self._resolved.require(channel) for channel in channels)
         current = await self._bound_account()
         if not identity.same_account(current):
             raise adapter_error("channel_identity_mismatch")
         self._binding.bind(current)
         return _Listing(user_id=user_id, conversations=conversations)
-
-    def _resolved(self, channel: Channel) -> Conversation:
-        """The channel as the latest resolution returned it."""
-        CHANNEL_ID.require(channel.id)
-        resolved = self._conversations.get(channel.id)
-        if resolved is None:
-            raise adapter_error("channel_not_resolved")
-        return resolved
 
     async def list_messages(
         self,
@@ -200,12 +172,12 @@ class SlackProvider:
 
     async def delete_message(self, message: Message) -> DeleteOutcome:
         return await messages.delete_message(
-            self._client, message, account_user=self._account_user
+            self._client, message, check_owner=self._binding.check_owner
         )
 
     async def redact_message(self, message: Message) -> RedactionOutcome:
         return await messages.redact_message(
-            self._client, message, account_user=self._account_user
+            self._client, message, check_owner=self._binding.check_owner
         )
 
     async def list_files(
@@ -233,12 +205,12 @@ class SlackProvider:
 
     async def delete_file(self, file: File) -> DeleteOutcome:
         return await files.delete_file(
-            self._client, file, account_user=self._account_user
+            self._client, file, check_owner=self._binding.check_owner
         )
 
     async def remove_file_share(self, share: FileShare) -> RemovalOutcome:
         return await file_shares.remove_file_share(
-            self._client, share, account_user=self._account_user
+            self._client, share, check_owner=self._binding.check_owner
         )
 
     async def list_reactions(
@@ -260,5 +232,5 @@ class SlackProvider:
 
     async def delete_reaction(self, reaction: Reaction) -> DeleteOutcome:
         return await reactions.delete_reaction(
-            self._client, reaction, account_user=self._account_user
+            self._client, reaction, check_owner=self._binding.check_owner
         )

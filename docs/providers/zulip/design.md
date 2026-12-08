@@ -23,7 +23,7 @@ Zulip's one sign-in method, `api-key`, asks for the credentials at prompts:
 | `api_key` | Yes | The account's API key, from Zulip's *Personal settings › Account & privacy* |
 | `ca_file` | No, optional | A CA certificate file for a server whose certificate the system does not trust, such as a self-hosted one |
 
-The factory checks them without a request: an `https` address with no path beyond the organisation's, a plain email, an API key of the expected characters, and an existing, readable `ca_file`. A bot's API key acts as the bot, which can neither find nor change the user's messages, and is refused once identity shows a bot.
+The factory checks them without a request or a file read: an `https` address with no path beyond the organisation's, an email with an `@`, an API key without spaces, and a full path for `ca_file`. A `ca_file` that does not exist is refused when the provider's context opens, before any request (`request_failed`). A bot's API key acts as the bot, which can neither find nor change the user's messages, and is refused once identity shows a bot.
 
 ## Identity
 

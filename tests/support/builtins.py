@@ -11,8 +11,9 @@ from contextlib import AbstractAsyncContextManager
 from typing import Any
 
 from scorch.errors import CommonCode, ProviderError
-from scorch.models import Record
+from scorch.models import ReadOnlyMap, Record
 from scorch.providers import registry
+from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.models import File
 from tests.support.wire import Answer, Request
@@ -69,10 +70,18 @@ class ProviderProfile(Record):
     # suites that must not reach the network replace.
     request_methods: tuple[str, ...]
     # Builds the provider without credentials or network, for conformance.
-    offline: Callable[[], object]
+    offline: Callable[[], ChatProvider]
     # The provider's own error for a code every provider shares, as it
     # reports one.
     shared_error: Callable[[CommonCode], ProviderError]
+    # The codes only this provider reports, beside the shared ones.
+    own_codes: tuple[str, ...]
+    # The provider's words for every code it describes, its own and the
+    # shared ones.
+    messages: ReadOnlyMap[str, str]
+    # The provider's parser of a channel selection: inclusions and
+    # exclusions in, a selection with one selector for each out.
+    parse_selection: Callable[[tuple[str, ...], tuple[str, ...]], Any]
     # Opens the provider against the local server at an address.
     open_at: Callable[[str], AbstractAsyncContextManager[Any]]
     # One case for each change the provider declares.

@@ -3,11 +3,11 @@ fields a sign-in asks for, and the provider the factory opens."""
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
 from scorch.errors import ProviderError, RefusedInputError
-from scorch.providers.conformance import conforms
 from scorch.providers.sign_in import EnteredValues
 from scorch.providers.zulip import registration
 from scorch.providers.zulip.provider import ZulipProvider
@@ -16,8 +16,7 @@ from scorch.providers.zulip.registration import (
     create,
     validate_credentials,
 )
-from scorch.providers.zulip.session import ZulipCredentials
-from tests.support.protocols import PROTOCOLS, typed_as_every_protocol
+from scorch.providers.zulip.session import ZulipClient, ZulipCredentials
 from tests.support.wire import local_server
 from tests.support.zulip import ZulipServer
 
@@ -96,11 +95,8 @@ def test_a_sign_in_asks_for_the_address_email_key_and_optional_ca_file():
     assert "refuses" not in archived.description
 
 
-async def test_the_provider_implements_every_protocol(provider: ZulipProvider):
-    views = typed_as_every_protocol(provider)
-    assert len(views) == len(PROTOCOLS)
-    for protocol in PROTOCOLS:
-        assert conforms(provider, protocol), protocol.__name__
+def test_the_provider_states_each_limitation_once():
+    provider = ZulipProvider(MagicMock(spec=ZulipClient))
     assert provider.name == "zulip"
     assert [limitation.code for limitation in provider.limitations] == [
         "left_channels_unseen",

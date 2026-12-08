@@ -14,7 +14,9 @@ Use a disposable workspace. The suite creates, edits, and deletes data there.
 - channel patterns and sets, including pattern exclusions and `set:archived` excluded, and checks that a private channel is listed; `set:archived` as an inclusion with a Slack-app alias only, because a browser session would scan every archived channel;
 - group direct messages, when the workspace has two other people to open one with;
 - pinning names to IDs, stale pins, and a channel rename (skipped when workspace policy forbids renaming);
-- moving credentials between stores, and renewing a Slack-app sign-in in place.
+- renewing a Slack-app sign-in in place.
+
+The tests every provider runs alike, such as moving credentials between stores, run for a Slack alias too ([integration tests](../../development.md#integration-tests)).
 
 [Observed Slack behaviour](behaviour.md) records what Scorch relies on and which live test checks it.
 

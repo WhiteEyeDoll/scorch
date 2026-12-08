@@ -5,10 +5,11 @@ from datetime import UTC, datetime, timedelta
 from integration.slack.seeding import SeedPlan
 from integration.slack.target import SlackTarget
 from integration.support import eventually
+from scorch.providers.models import Channel
 
 
-def test_reactions_are_found_and_removed(live: SlackTarget, channel: str):
-    manifest = live.seed(channel, count=2, plan=SeedPlan(reactions=("fire", "tada")))
+def test_reactions_are_found_and_removed(live: SlackTarget, channel: Channel):
+    manifest = live.seed(channel.id, count=2, plan=SeedPlan(reactions=("fire", "tada")))
     # The report names each reaction by its message; the emoji is content,
     # which JSON never holds. Two emoji on each of two messages.
     reacted = sorted(
@@ -22,7 +23,7 @@ def test_reactions_are_found_and_removed(live: SlackTarget, channel: str):
             "remove",
             "--preview",
             "--include",
-            channel,
+            channel.id,
             "--after",
             since,
             "-v",
@@ -46,10 +47,10 @@ def test_reactions_are_found_and_removed(live: SlackTarget, channel: str):
         assert run.omits("scanned"), run
 
     removed = live.cli(
-        "reactions", "remove", "--include", channel, "--after", since, "--no-confirm"
+        "reactions", "remove", "--include", channel.id, "--after", since, "--no-confirm"
     )
     assert removed.exit_code == 0, removed
     assert removed.result().deleted == len(reacted), removed
-    for row in live.history(channel):
+    for row in live.history(channel.id):
         for reaction in row.reactions:
             assert live.user_id not in reaction.users

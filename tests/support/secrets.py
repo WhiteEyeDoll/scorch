@@ -7,32 +7,20 @@ from typer.testing import Result
 
 from tests.support.cli_harness import assert_hidden
 
-# Shaped like Slack's tokens and cookie, because Slack's suite plants the same
-# values; shared code and the fake treat every value as opaque text.
-TOKEN = "xoxp-private-token-never-print"
-COOKIE = "xoxd-private-cookie-never-print"
+# Every credential a test plants holds this marker, whatever form a
+# provider's own test support gives it, such as Slack's token prefixes, so
+# the checks below find each of them without a list of every provider's.
+NEVER_PRINT = "never-print"
+
+# Opaque text, as shared code and the fake provider treat every credential.
+TOKEN = f"private-token-{NEVER_PRINT}"
+COOKIE = f"private-cookie-{NEVER_PRINT}"
 # Saved before a test signs in again, or by another workspace.
-OLD_TOKEN = "xoxp-private-old-token-never-print"
-OTHER_TOKEN = "xoxp-private-other-token-never-print"
-UNINSTALLED_PROVIDER_TOKEN = "private-archived-provider-secret"
-# A rotating sign-in's refresh token, and an app's client secret.
-REFRESH_TOKEN = "xoxe-1-private-refresh-token-never-print"
-CLIENT_SECRET = "private-client-secret-never-print"
-# An app sign-in's single-use authorization code, and the access token a
-# rotating sign-in receives for it.
-AUTHORIZATION_CODE = "private-one-use-code"
-ROTATING_TOKEN = "xoxe.xoxp-private-rotating-token"
-CREDENTIALS = (
-    TOKEN,
-    COOKIE,
-    OLD_TOKEN,
-    OTHER_TOKEN,
-    UNINSTALLED_PROVIDER_TOKEN,
-    REFRESH_TOKEN,
-    CLIENT_SECRET,
-    AUTHORIZATION_CODE,
-    ROTATING_TOKEN,
-)
+OLD_TOKEN = f"private-old-token-{NEVER_PRINT}"
+OTHER_TOKEN = f"private-other-token-{NEVER_PRINT}"
+UNINSTALLED_PROVIDER_TOKEN = f"private-archived-provider-secret-{NEVER_PRINT}"
+# A renewing sign-in's refresh token.
+REFRESH_TOKEN = f"private-refresh-token-{NEVER_PRINT}"
 
 # Message text, file names, and reacted messages' text are as private as
 # credentials; only --verbose shows them.
@@ -44,11 +32,11 @@ CONTENT = (MESSAGE_TEXT, PRIVATE_FILE_NAME, REACTED_TEXT)
 
 def assert_private(result: Result, *, verbose: bool = False) -> None:
     """No credential and no traceback; private content only with --verbose."""
-    assert_hidden(result, values=(*CREDENTIALS, *(() if verbose else CONTENT)))
+    assert_hidden(result, values=(NEVER_PRINT, *(() if verbose else CONTENT)))
 
 
 def assert_sanitized(error: BaseException, *values: str) -> None:
     """No credential and none of ``values`` appear anywhere in the traceback."""
     rendered = "".join(traceback.format_exception(error))
-    for value in (*CREDENTIALS, *values):
+    for value in (NEVER_PRINT, *values):
         assert value not in rendered

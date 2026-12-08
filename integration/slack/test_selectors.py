@@ -9,14 +9,16 @@ from integration.support import eventually
 
 
 def test_patterns_and_sets_select_exactly_the_matching_channels(live: SlackTarget):
-    matching = {
+    created = [
         live.create_channel("pattern-a"),
         live.create_channel("pattern-b"),
         live.create_channel("pattern-private", private=True),
-    }
-    outside = live.create_channel("outside")
-    private = next(c for c in matching if live.channel_name(c).endswith("private"))
-    prefix = live.channel_name(private).removesuffix("private")
+    ]
+    matching = {channel.id for channel in created}
+    outside = live.create_channel("outside").id
+    named_private = next(c for c in created if c.name.endswith("private"))
+    private = named_private.id
+    prefix = named_private.name.removesuffix("private")
     pattern = f"{prefix}*"
 
     for channel in (*matching, outside):
@@ -65,8 +67,8 @@ def test_patterns_and_sets_select_exactly_the_matching_channels(live: SlackTarge
 
 
 def test_archived_set_is_expanded_in_both_lists(live: SlackTarget):
-    archived = live.create_channel("archived")
-    open_channel = live.create_channel("open")
+    archived = live.create_channel("archived").id
+    open_channel = live.create_channel("open").id
     live.archive(archived)
 
     if not live.browser_session:

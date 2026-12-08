@@ -75,7 +75,6 @@ def _epoch_seconds(value: object) -> object:
         raise ValueError("Slack time out of range.") from None
 
 
-# A JSON array as an immutable tuple of its validated items.
 # A non-negative JSON integer; never a boolean.
 type Count = Annotated[StrictInt, Field(ge=0)]
 # A message timestamp, kept as the exact string Slack sent: it is the

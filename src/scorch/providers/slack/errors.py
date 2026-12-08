@@ -271,6 +271,7 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "invalid_file_list": "Slack returned a file list Scorch could not verify",
         "invalid_identity": "Slack returned account details Scorch could not verify",
         "invalid_message": "Slack returned a message Scorch could not verify",
+        "invalid_message_id": "A message timestamp, its ID, is malformed",
         "invalid_message_list": "Slack returned a message list Scorch could not verify",
         "invalid_user": "Slack returned member details Scorch could not verify",
         "invalid_user_list": "Slack returned a member list Scorch could not verify",
@@ -284,7 +285,7 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
             "Slack returned search results Scorch could not verify"
         ),
         "invalid_search_target": "A search target is malformed",
-        "invalid_timestamp": "A message timestamp is malformed",
+        "invalid_timestamp": "Slack returned a message timestamp Scorch could not read",
         "invalid_update_response": (
             "Slack's answer to an edit did not show only the redaction marker; the "
             "message may be changed"

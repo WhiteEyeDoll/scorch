@@ -13,12 +13,8 @@ from tests.providers.slack.oauth.support import (
     closed_unanswered,
     invalid_requests,
 )
-from tests.support.secrets import (
-    AUTHORIZATION_CODE,
-    CLIENT_SECRET,
-    TOKEN,
-    assert_sanitized,
-)
+from tests.support.secrets import assert_sanitized
+from tests.support.slack import AUTHORIZATION_CODE, CLIENT_SECRET, TOKEN
 
 
 async def test_unsolicited_and_malformed_requests_do_not_consume_attempt(monkeypatch):

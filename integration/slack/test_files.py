@@ -6,10 +6,13 @@ from integration.slack.seeding import SeedPlan
 from integration.slack.target import SlackTarget
 from integration.support import eventually
 from scorch.errors import ProviderError
+from scorch.providers.models import Channel
 
 
-def test_uploads_are_scoped_then_orphaned_then_deleted(live: SlackTarget, channel: str):
-    live.seed(channel, count=1, plan=SeedPlan(files=2))
+def test_uploads_are_scoped_then_orphaned_then_deleted(
+    live: SlackTarget, channel: Channel
+):
+    live.seed(channel.id, count=1, plan=SeedPlan(files=2))
     # files.list indexes a fresh upload only after roughly half a minute.
     # The JSON report lists the files themselves only with --verbose.
     run = eventually(
@@ -19,7 +22,7 @@ def test_uploads_are_scoped_then_orphaned_then_deleted(live: SlackTarget, channe
             "--preview",
             "--all-dates",
             "--include",
-            channel,
+            channel.id,
             "--verbose",
         ),
         lambda run: run.exit_code == 0 and run.report().eligible == 2,
@@ -29,26 +32,26 @@ def test_uploads_are_scoped_then_orphaned_then_deleted(live: SlackTarget, channe
     assert preview.eligible == 2, run
     assert preview.files is not None, run
     uploaded = {item.id for item in preview.files}
-    assert all(item.channel_ids == (channel,) for item in preview.files), run
+    assert all(item.channel_ids == (channel.id,) for item in preview.files), run
 
     # Deleting the share messages leaves the files behind as orphans. Search
     # must list all three first (the message and both upload comments): a
     # deletion planned before then misses some and leaves the files shared.
     eventually(
         lambda: live.cli(
-            "messages", "delete", "--preview", "--all-dates", "--include", channel
+            "messages", "delete", "--preview", "--all-dates", "--include", channel.id
         ),
         lambda run: run.exit_code == 0 and run.report().eligible == 3,
     )
     deleted = live.cli(
-        "messages", "delete", "--all-dates", "--include", channel, "--no-confirm"
+        "messages", "delete", "--all-dates", "--include", channel.id, "--no-confirm"
     )
     assert deleted.exit_code == 0, deleted
     assert deleted.result().deleted == 3, deleted
     # files.list then drops the removed shares after a lag.
     scoped = eventually(
         lambda: live.cli(
-            "files", "delete", "--preview", "--all-dates", "--include", channel
+            "files", "delete", "--preview", "--all-dates", "--include", channel.id
         ),
         lambda run: run.exit_code == 0 and run.report().eligible == 0,
     )
@@ -91,7 +94,7 @@ def test_uploads_in_several_channels_are_found_and_deleted_together(
 ):
     """Selecting several channels lists the user's files across all of them:
     once for every channel, or channel by channel when that is cheaper."""
-    channels = [live.create_channel("files-a"), live.create_channel("files-b")]
+    channels = [live.create_channel(suffix).id for suffix in ("files-a", "files-b")]
     for channel in channels:
         live.seed(channel, count=1, plan=SeedPlan(files=1))
     selection = [
@@ -124,7 +127,7 @@ def test_uploads_in_several_channels_are_found_and_deleted_together(
 
 def test_channel_files_and_orphaned_ones_are_deleted_in_one_run(live: SlackTarget):
     """--orphaned also plans a channel's files and the user's orphans together."""
-    kept, emptied = live.create_channel("with-a"), live.create_channel("with-b")
+    kept, emptied = (live.create_channel(suffix).id for suffix in ("with-a", "with-b"))
     shared = live.seed(kept, count=1, plan=SeedPlan(files=1))
     orphan = live.seed(emptied, count=1, plan=SeedPlan(files=1))
     shared_id, orphan_id = (
@@ -201,7 +204,7 @@ def test_a_file_shared_beyond_the_chosen_channel_is_only_taken_out(
 ):
     """The file leaves the chosen channel and stays in the other one; the
     message that shared it keeps its text."""
-    chosen, kept = live.create_channel("out-a"), live.create_channel("out-b")
+    chosen, kept = (live.create_channel(suffix).id for suffix in ("out-a", "out-b"))
     comment = "*scorch* take-out <https://example.com|probe>"
     file_id = live.upload_shared([chosen, kept], comment=comment)
     run = eventually(
@@ -236,7 +239,7 @@ def test_a_file_shared_beyond_the_chosen_channel_is_only_taken_out(
 def test_everywhere_deletes_a_file_shared_beyond_unless_excluded(live: SlackTarget):
     """An exclusion keeps --everywhere to taking the file out; without it,
     the whole file is deleted."""
-    chosen, beyond = live.create_channel("all-a"), live.create_channel("all-b")
+    chosen, beyond = (live.create_channel(suffix).id for suffix in ("all-a", "all-b"))
     file_id = live.upload_shared([chosen, beyond], comment="scorch everywhere probe")
     selection = ("--all-dates", "--include", chosen, "--everywhere")
     protected = eventually(
@@ -262,7 +265,7 @@ def test_a_link_preview_of_a_file_is_kept_not_planned(live: SlackTarget):
     """A link to a message holding an upload, posted and previewed in another
     channel, makes Slack list the upload as shared there; nothing Scorch
     edits takes it out, so the plan keeps it in that channel."""
-    source, previewing = live.create_channel("pv-a"), live.create_channel("pv-b")
+    source, previewing = live.create_channel("pv-a").id, live.create_channel("pv-b")
     comment = "scorch previewed upload"
     file_id = live.upload_shared([source], comment=comment)
     # The upload's message appears in the channel a moment after the upload.
@@ -271,8 +274,8 @@ def test_a_link_preview_of_a_file_is_kept_not_planned(live: SlackTarget):
         lambda rows: len(rows) == 1,
     )
     [shared] = rows
-    live.preview_message(previewing, (source, shared.ts))
-    selection = ("--all-dates", "--include", live.channel_name(previewing))
+    live.preview_message(previewing.id, (source, shared.ts))
+    selection = ("--all-dates", "--include", previewing.name)
     # files.list shows a fresh upload only after about half a minute, and
     # the preview's share arrives when Slack has rendered it.
     run = eventually(
@@ -282,4 +285,4 @@ def test_a_link_preview_of_a_file_is_kept_not_planned(live: SlackTarget):
     assert run.exit_code == 0, run
     plan = run.report()
     assert (plan.eligible, plan.kept_in_channels) == (0, 1), run
-    assert live.shared_in(file_id) == {source, previewing}
+    assert live.shared_in(file_id) == {source, previewing.id}

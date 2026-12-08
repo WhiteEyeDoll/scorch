@@ -31,7 +31,7 @@ from scorch.providers.models import (
 )
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.channel_resolution import resolve_channels
-from scorch.providers.slack.errors import adapter_error
+from scorch.providers.slack.errors import MESSAGES, SlackOnlyCode, adapter_error
 from scorch.providers.slack.identity import account_ids
 from scorch.providers.slack.message_discovery import discover_messages
 from scorch.providers.slack.provider import SlackProvider
@@ -39,14 +39,27 @@ from scorch.providers.slack.scopes import USER_SCOPES
 from scorch.providers.slack.selectors import ConversationType, parse_selection
 from scorch.providers.slack.session import SlackCredentials, open_client
 from scorch.providers.values import REDACTION_TEXT
+from scorch.values import Choice
 from tests.support.builtins import (
     ChangeCase,
     ProviderProfile,
     ResolutionCase,
     ShareCase,
 )
-from tests.support.secrets import COOKIE, REFRESH_TOKEN, ROTATING_TOKEN, TOKEN
+from tests.support.secrets import NEVER_PRINT
 from tests.support.wire import Answer, RecordedWaits, Request, json_answer
+
+# The credentials Slack's suites plant, in the forms Slack gives them,
+# such as the user token an app's sign-in must return; each holds the
+# marker every privacy check looks for.
+TOKEN = f"xoxp-private-token-{NEVER_PRINT}"
+COOKIE = f"xoxd-private-cookie-{NEVER_PRINT}"
+# A rotating sign-in's access and refresh tokens.
+ROTATING_TOKEN = f"xoxe.xoxp-private-rotating-token-{NEVER_PRINT}"
+REFRESH_TOKEN = f"xoxe-1-private-refresh-token-{NEVER_PRINT}"
+# An app's client secret, and a sign-in's single-use authorization code.
+CLIENT_SECRET = f"private-client-secret-{NEVER_PRINT}"
+AUTHORIZATION_CODE = f"private-one-use-code-{NEVER_PRINT}"
 
 FIRST = "1700000000.000001"
 SECOND = "1700000000.000002"
@@ -650,6 +663,9 @@ PROFILE = ProviderProfile(
     request_methods=("slack_sdk.web.async_client.AsyncWebClient.api_call",),
     offline=lambda: SlackProvider(mock_client()),
     shared_error=adapter_error,
+    own_codes=Choice[SlackOnlyCode](SlackOnlyCode).values,
+    messages=MESSAGES,
+    parse_selection=parse_selection,
     open_at=_open_at,
     changes=(
         _case("message_delete", lambda p: p.delete_message(message()), "deleted"),

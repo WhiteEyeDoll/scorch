@@ -7,8 +7,7 @@ from yarl import URL
 
 from scorch.providers.slack import session as slack_session
 from tests.providers.slack.transport.support import server
-from tests.support.secrets import TOKEN
-from tests.support.slack import TOKEN_ONLY
+from tests.support.slack import TOKEN, TOKEN_ONLY
 
 
 @pytest.mark.parametrize("credentials", [None, TOKEN_ONLY])

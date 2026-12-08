@@ -141,9 +141,11 @@ type CommonCode = Literal[
     "message_not_changeable",
     "item_owner_mismatch",
     "share_not_removable",
-    # A channel, file, or emoji ID that is malformed, in an answer or in a
-    # change's target, which Scorch then could not have found.
+    # A channel, message, file, or emoji ID that is malformed, which Scorch
+    # then could not have found: in a change's target, and for some, in an
+    # answer.
     "invalid_channel_id",
+    "invalid_message_id",
     "invalid_file_id",
     "invalid_emoji_id",
 ]

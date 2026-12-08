@@ -326,7 +326,7 @@ def test_only_a_policy_refusal_skips_a_rename(
     slack.client.conversations_rename.side_effect = SlackApiError("refused", refusal)
     with pytest.raises(PermissionError if refused else ProviderError):
         target.rename_channel(channel, "moved")
-    assert target.channel_name(channel) == "scorch-it-t1-renamed"
+    assert channel.name == "scorch-it-t1-renamed"
 
 
 def test_a_group_dm_is_opened_with_two_other_people(

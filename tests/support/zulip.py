@@ -18,18 +18,22 @@ from scorch.providers.models import (
     Reaction,
     ShareMessage,
 )
-from scorch.providers.zulip.errors import adapter_error
+from scorch.providers.zulip.errors import MESSAGES, ZulipOnlyCode, adapter_error
 from scorch.providers.zulip.provider import ZulipProvider
+from scorch.providers.zulip.selectors import parse_selection
 from scorch.providers.zulip.session import ZulipClient, ZulipCredentials, open_client
+from scorch.values import Choice
 from tests.support.builtins import (
     ChangeCase,
     ProviderProfile,
     ResolutionCase,
     ShareCase,
 )
+from tests.support.secrets import NEVER_PRINT
 from tests.support.wire import Answer, Request, json_answer
 
-API_KEY = "zulip-test-api-key-0123456789abcd"
+# Holds the marker every privacy check looks for.
+API_KEY = f"zulip-private-api-key-{NEVER_PRINT}"
 EMAIL = "me@example.test"
 REALM_UUID = "c1fcc03f-b2e2-4922-bb4b-032d62500778"
 USER_ID = 9
@@ -424,6 +428,9 @@ PROFILE = ProviderProfile(
     request_methods=("zulip.Client.call_endpoint",),
     offline=lambda: ZulipProvider(MagicMock(spec=ZulipClient)),
     shared_error=adapter_error,
+    own_codes=Choice[ZulipOnlyCode](ZulipOnlyCode).values,
+    messages=MESSAGES,
+    parse_selection=parse_selection,
     open_at=_open_at,
     changes=(
         _case(

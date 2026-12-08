@@ -25,11 +25,10 @@ from scorch.providers.sign_in import BrowserApproval, CredentialField, Grant
 from tests.support.cli_harness import ConfigDirCli, assert_hidden, json_output
 from tests.support.fake import FAKE, register_fake
 from tests.support.providers import FakeProvider
-from tests.support.secrets import COOKIE, CREDENTIALS, TOKEN
+from tests.support.secrets import COOKIE, NEVER_PRINT, TOKEN
 
 # A sign-in that was saved with a session's token and cookie.
-SESSION_TOKEN = "matrix-session-token"
-SECRETS = (*CREDENTIALS, SESSION_TOKEN)
+SESSION_TOKEN = f"matrix-session-token-{NEVER_PRINT}"
 
 CONFIG = """version: 1
 timeout: 5
@@ -386,7 +385,7 @@ def test_every_command_path_keeps_the_shared_contract(
     output = result.stdout + result.stderr
     # Every failure is one the CLI handled: an exit, never an escaped exception.
     assert result.exception is None or isinstance(result.exception, SystemExit)
-    assert_hidden(result, values=SECRETS)
+    assert_hidden(result, values=(NEVER_PRINT,))
     assert result.exit_code in (0, 1, 2), output
     is_help = case.shows_help or "--help" in case.args or "--version" in case.args
     if mode == "json" and not is_help and case.args:

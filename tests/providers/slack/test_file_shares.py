@@ -120,6 +120,28 @@ async def test_a_message_scorch_does_not_edit_is_refused_unsent(client):
     assert writes(client) == 0
 
 
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"message_id": "1e9"}, "invalid_message_id"),
+        ({"channel_id": "not-a-channel"}, "invalid_channel_id"),
+    ],
+)
+async def test_a_share_message_no_listing_names_is_refused_before_any_request(
+    changes, code
+):
+    client = client_holding()
+    held = HOLDER.model_copy(update=changes)
+    with pytest.raises(ProviderError) as caught:
+        await remove_file_share(
+            client,
+            SHARE.model_copy(update={"message": held}),
+            check_owner=owned_by_identity,
+        )
+    assert caught.value.code == code
+    assert client.files_info.await_count == writes(client) == 0
+
+
 def _gone_file():
     client = client_holding()
     client.files_info.side_effect = api_error("file_not_found")

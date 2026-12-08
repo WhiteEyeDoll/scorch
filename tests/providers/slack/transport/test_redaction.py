@@ -11,13 +11,15 @@ from scorch.providers.slack import session as slack_session
 from scorch.providers.slack.provider import SlackProvider
 from scorch.providers.values import REDACTION_TEXT
 from tests.providers.slack.transport.support import BODY, server
-from tests.support.secrets import COOKIE, TOKEN, assert_sanitized
+from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
     CHANNEL,
+    COOKIE,
     FIRST,
     IDENTITY,
     SECOND,
     THIRD,
+    TOKEN,
     TOKEN_AND_COOKIE,
     auth_test_body,
     history_row,

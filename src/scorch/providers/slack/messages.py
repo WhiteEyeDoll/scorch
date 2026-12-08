@@ -23,7 +23,7 @@ def _check_target(message: Message, *, edit: bool) -> None:
     """Refuse, before any request, a message Scorch did not find it may
     delete, or with ``edit``, edit."""
     check_target(
-        CHANNEL_ID, message.channel_id, message.author_id, timestamp=message.id
+        CHANNEL_ID, message.channel_id, message.author_id, message_id=message.id
     )
     allowed = message.can_edit if edit else message.deletable
     if allowed is not True:

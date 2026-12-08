@@ -23,7 +23,6 @@ from scorch.providers.zulip.session import ZulipClient, open_client
 from tests.support.secrets import assert_sanitized
 from tests.support.wire import Answer, local_server
 from tests.support.zulip import (
-    API_KEY,
     ZulipServer,
     credentials,
     error,
@@ -114,7 +113,7 @@ async def test_a_lost_answer_to_a_change_is_uncertain_and_sanitized(url, zulip):
             await delete(client)
     assert caught.value.code == "request_failed"
     assert caught.value.outcome == "uncertain"
-    assert_sanitized(caught.value, url, API_KEY)
+    assert_sanitized(caught.value, url)
     # Never sent again: the SDK's own retries are off.
     assert zulip.routes().count(ROUTE) == 1
 

@@ -10,14 +10,16 @@ from scorch.providers.sign_in import Grant
 from scorch.providers.slack import oauth_tokens
 from scorch.providers.slack import session as slack_session
 from tests.providers.slack.transport.support import BODY, request_params, server
-from tests.support.secrets import (
+from tests.support.slack import (
     AUTHORIZATION_CODE,
     COOKIE,
     REFRESH_TOKEN,
     ROTATING_TOKEN,
     TOKEN,
+    TOKEN_AND_COOKIE,
+    oauth_access_body,
+    rotated_access_body,
 )
-from tests.support.slack import TOKEN_AND_COOKIE, oauth_access_body, rotated_access_body
 
 
 async def test_real_sdk_headers_bodies_and_dummy_cookie_jar():

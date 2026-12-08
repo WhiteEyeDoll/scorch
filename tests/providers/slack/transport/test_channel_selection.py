@@ -7,9 +7,10 @@ from scorch.providers.models import Channel
 from scorch.providers.slack import session as slack_session
 from scorch.providers.slack.provider import SlackProvider
 from tests.providers.slack.transport.support import BODY, server
-from tests.support.secrets import TOKEN, assert_sanitized
+from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
     READ_SCOPES,
+    TOKEN,
     TOKEN_ONLY,
     auth_test_body,
     conversation_row,

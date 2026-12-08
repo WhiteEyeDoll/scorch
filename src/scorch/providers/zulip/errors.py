@@ -38,8 +38,6 @@ type ZulipOnlyCode = Literal[
     "server_too_old",
     # The credentials belong to a bot, which acts for itself, not the user.
     "bot_unsupported",
-    # A change's target names a message by an ID Zulip could not have listed.
-    "invalid_message_id",
     # The server refused a change, and the item is still there.
     "change_refused",
     # The message was edited since the plan, so redacting it was refused.

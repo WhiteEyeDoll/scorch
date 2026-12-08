@@ -1,6 +1,6 @@
 from scorch.providers import registry
 from scorch.providers.slack.selector_help import SELECTOR_HELP
-from scorch.providers.slack.selectors import CONVERSATION_TYPES, parse_selection
+from scorch.providers.slack.selectors import parse_selection
 from tests.support.cli_harness import ConfigDirCli
 
 
@@ -41,50 +41,6 @@ def test_slack_pattern_help_agrees_with_case_sensitive_full_channel_name_matchin
     assert not selector.matches("other-project-one", "public_channel")
     assert not selector.matches("project-one", "im")
     assert not selector.matches("project-one", "mpim")
-
-
-def _texts() -> list[str]:
-    help_ = SELECTOR_HELP
-    return [
-        help_.literals,
-        help_.patterns or "",
-        *(entry.description for entry in help_.sets),
-        *(example.description for example in help_.examples),
-    ]
-
-
-def test_slack_help_describes_slack_and_names_no_cli_option():
-    # The CLI states the options and how exclusions combine, for every provider.
-    assert not [text for text in _texts() if "--" in text]
-
-
-def test_slack_examples_are_selector_data_and_agree_with_parser():
-    assert tuple(
-        (example.include, example.exclude) for example in SELECTOR_HELP.examples
-    ) == (
-        (("general",), ()),
-        (("project-*",), ("project-protected-*",)),
-        (("set:all",), ("set:group_direct_messages",)),
-    )
-    selections = tuple(
-        parse_selection(list(example.include), list(example.exclude))
-        for example in SELECTOR_HELP.examples
-    )
-    for example, selection in zip(SELECTOR_HELP.examples, selections, strict=True):
-        assert (
-            tuple(selector.value for selector in selection.included) == example.include
-        )
-        assert (
-            tuple(selector.value for selector in selection.excluded) == example.exclude
-        )
-    assert tuple(selection.included[0].kind for selection in selections) == (
-        "literal",
-        "pattern",
-        "set",
-    )
-    assert selections[1].excluded[0].kind == "pattern"
-    assert selections[2].excluded[0].types == frozenset({"mpim"})
-    assert selections[2].types == CONVERSATION_TYPES
 
 
 def test_slack_reference_renders_once_through_the_cli_without_a_configuration(

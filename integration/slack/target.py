@@ -2,36 +2,31 @@
 
 The target owns the connection to the workspace and the operations the suite
 needs around Scorch itself: creating, renaming, and archiving channels,
-seeding them through ``integration.slack.seeding``, reading what remains, and running
-the ``scorch`` CLI against the alias in the suite's own configuration
-directory.
+seeding them through ``integration.slack.seeding``, and reading what
+remains; ``integration.target`` holds the run's directory and runs the CLI.
 """
 
 import asyncio
-import os
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from contextlib import suppress
+from contextlib import AbstractAsyncContextManager, suppress
 from pathlib import Path
 
 from pydantic import JsonValue, StrictBool, StrictStr
 from slack_sdk.web.async_client import AsyncWebClient
 
-from integration import directory
-from integration.cli import CliRun, run_cli
 from integration.slack.seeding import (
     ChannelCount,
-    Connect,
     Manifest,
     ManifestData,
     SeedPlan,
     SlackSeeder,
     Upload,
-    connect,
     post_items,
 )
 from integration.support import LiveRun
-from scorch.cli.authentication import check_identity, prepare_sign_in
+from integration.target import Connect, LiveTarget
+from scorch.cli.authentication import prepare_sign_in
 from scorch.cli.config import (
     ConfigError,
     WorkspaceSelection,
@@ -42,7 +37,7 @@ from scorch.cli.config import (
 from scorch.cli.credentials import SignIn
 from scorch.errors import ProviderError
 from scorch.models import Array
-from scorch.providers.models import Identity
+from scorch.providers.models import Channel
 from scorch.providers.registry import registration_of
 from scorch.providers.slack.boundary import ok_response, read
 from scorch.providers.slack.errors import FILE_GONE
@@ -58,6 +53,16 @@ from scorch.providers.slack.payloads import (
     SlackTimestamp,
     UserId,
 )
+from scorch.providers.slack.registration import validate_credentials
+from scorch.providers.slack.session import open_client
+
+
+def connect(
+    credentials: Mapping[str, str], timeout: float
+) -> AbstractAsyncContextManager[AsyncWebClient]:
+    """The SDK client for saved credentials, opened as Scorch opens its own."""
+    return open_client(validate_credentials(credentials), timeout=timeout)
+
 
 # Definitive conversations.rename refusals that leave the channel unchanged.
 _RENAME_REFUSALS = frozenset(
@@ -136,14 +141,18 @@ def _renewal_near(sign_in: SignIn) -> bool:
     return sign_in.expires_at.timestamp() < time.time() + 900
 
 
-class SlackTarget:
+class SlackTarget(LiveTarget[AsyncWebClient]):
     """The workspace behind one alias, for the length of one run.
 
-    The run holds its configuration directory and checks every credential it
-    loads against the account the tested alias signed in as.
+    Every credential it loads is checked against the account the tested
+    alias signed in as.
     """
 
-    def __init__(self, run: LiveRun, *, connect: Connect = connect) -> None:
+    read_identity = staticmethod(get_identity)
+
+    def __init__(
+        self, run: LiveRun, *, connect: Connect[AsyncWebClient] = connect
+    ) -> None:
         """Test ``run.alias``; ``run.setup_alias`` makes the suite's own calls.
 
         The suite creates, renames, archives, and seeds channels directly,
@@ -151,64 +160,42 @@ class SlackTarget:
         setup alias (for example a browser session of the same person) does
         that work, so the tested alias keeps exactly the documented scopes.
         """
-        self.alias = run.alias
-        self.tag = run.tag
-        self.keep = run.keep
-        self.config_dir = run.config_dir
-        self._connect = connect
-        self.created: list[str] = []
-        self._names: dict[str, str] = {}
-        self._setup: SignIn | None = None
-        self._lock = directory.claim(self.config_dir)
-        try:
-            identity = self._start(run)
-        except BaseException:
-            os.close(self._lock)
-            raise
-        self.user_id = identity.user_id
-        self.workspace_id = identity.workspace_id
-
-    def _start(self, run: LiveRun) -> Identity:
         if run.setup_alias == run.alias:
             raise ConfigError("The setup alias must differ from the tested one.")
-        config = load_config(config_file(self.config_dir))
-        self._selection = select_workspace(config, run.alias)
-        self._setup_selection = (
-            None
-            if run.setup_alias is None
-            else select_workspace(config, run.setup_alias)
-        )
-        directory.reset(self.config_dir, self._selection)
-        self._timeout = config.request_timeout
-        # Renew a due token in place, as any command would.
-        sign_in = asyncio.run(
-            prepare_sign_in(self._selection, self.config_dir, self._timeout)
-        )
+        self.created: list[str] = []
+        self._setup_alias = run.setup_alias
+        self._setup: SignIn | None = None
+        super().__init__(run, connect=connect)
+
+    def _started(self, sign_in: SignIn) -> None:
         self._credentials = sign_in.credentials
         # Browser sessions scan history for reactions and do not renew.
         self.browser_session = sign_in.method == "browser-session"
-        identity = asyncio.run(self._identity(self._credentials))
-        # Like the CLI, refuse credentials that now sign in as another account
-        # before creating, posting, or archiving anything.
-        check_identity(sign_in.account, identity)
-        # Fixed for the whole run; every credential load is checked against it.
-        self._account = identity
-        if self._setup_selection is not None:
+        self.user_id = self.account.user_id
+        self.workspace_id = self.account.workspace_id
+        self._setup_selection: WorkspaceSelection | None = None
+        if self._setup_alias is not None:
+            config = load_config(config_file(self.config_dir))
+            self._setup_selection = select_workspace(config, self._setup_alias)
             asyncio.run(self._setup_credentials(self._setup_selection))
-        return identity
+
+    def _clean_up(self) -> None:
+        for channel_id in self.created:
+            # Uncertain-outcome boundary: a failed archive may or may not have
+            # taken effect and is never retried. The channel is disposable
+            # test data either way, and the remaining channels are still
+            # archived before the directory is released.
+            with suppress(Exception):
+                self.archive(channel_id)
 
     # -- plumbing -----------------------------------------------------------
-
-    async def _identity(self, credentials: Mapping[str, str]) -> Identity:
-        async with self._connect(credentials, self._timeout) as client:
-            return await get_identity(client)
 
     async def _require_account(
         self, credentials: Mapping[str, str], refusal: str
     ) -> None:
         """Refuse credentials that sign in as another account than the run's."""
-        seen = await self._identity(credentials)
-        if not seen.same_account(self._account):
+        seen = await self.identity_of(credentials)
+        if not seen.same_account(self.account):
             raise ConfigError(refusal)
 
     async def _setup_credentials(
@@ -260,13 +247,10 @@ class SlackTarget:
 
         return asyncio.run(go())
 
-    def cli(self, *args: str) -> CliRun:
-        """Run the CLI in JSON mode against the tested alias."""
-        return run_cli(self.config_dir, self.alias, *args)
-
     # -- channels -------------------------------------------------------------
 
-    def create_channel(self, suffix: str, *, private: bool = False) -> str:
+    def create_channel(self, suffix: str, *, private: bool = False) -> Channel:
+        """A new channel of the run, named after ``suffix``."""
         name = f"scorch-it-{self.tag}-{suffix}".lower()
 
         async def create(client: AsyncWebClient) -> str:
@@ -279,8 +263,7 @@ class SlackTarget:
 
         channel_id = self._run(create)
         self.created.append(channel_id)
-        self._names[channel_id] = name
-        return channel_id
+        return Channel(id=channel_id, name=name)
 
     def open_group_dm(self) -> str | None:
         """A group direct message with two other people; None without them.
@@ -311,23 +294,19 @@ class SlackTarget:
 
         return self._run(open_group)
 
-    def channel_name(self, channel_id: str) -> str:
-        """The current name of a channel this target created or renamed."""
-        return self._names[channel_id]
-
-    def rename_channel(self, channel_id: str, suffix: str) -> str:
-        """Rename a channel this target created; returns the new name.
+    def rename_channel(self, channel: Channel, suffix: str) -> str:
+        """Rename a channel this run created; returns the new name.
 
         Raises ``PermissionError`` when workspace policy refuses the rename.
         """
-        if channel_id not in self._names:
+        if channel.id not in self.created:
             raise ValueError("Only channels created by this run may be renamed.")
         name = f"scorch-it-{self.tag}-{suffix}".lower()
 
         async def rename(client: AsyncWebClient) -> None:
             try:
                 await ok_response(
-                    client.conversations_rename(channel=channel_id, name=name)
+                    client.conversations_rename(channel=channel.id, name=name)
                 )
             except ProviderError as error:
                 if error.code in _RENAME_REFUSALS:
@@ -335,7 +314,6 @@ class SlackTarget:
                 raise
 
         self._run(rename)
-        self._names[channel_id] = name
         return name
 
     def archive(self, channel_id: str) -> None:
@@ -353,7 +331,7 @@ class SlackTarget:
         async def create(client: AsyncWebClient) -> ManifestData:
             identity = await get_identity(client)
             # Seeded data must be the tested person's own, as the manifest says.
-            if not identity.same_account(self._account):
+            if not identity.same_account(self.account):
                 raise ConfigError(
                     "Seeding would post as another account than this run's; "
                     "nothing was posted."
@@ -386,7 +364,7 @@ class SlackTarget:
 
         async def upload(client: AsyncWebClient) -> str:
             identity = await get_identity(client)
-            if not identity.same_account(self._account):
+            if not identity.same_account(self.account):
                 raise ConfigError(
                     "The upload would be another account's than this run's; "
                     "nothing was uploaded."
@@ -502,15 +480,6 @@ class SlackTarget:
             lambda client: ok_response(client.chat_delete(channel=channel_id, ts=ts))
         )
 
-    def close(self) -> None:
-        try:
-            if not self.keep:
-                for channel_id in self.created:
-                    # Uncertain-outcome boundary: a failed archive may or may
-                    # not have taken effect and is never retried. The channel
-                    # is disposable test data either way, and the remaining
-                    # channels are still archived before the lock is released.
-                    with suppress(Exception):
-                        self.archive(channel_id)
-        finally:
-            os.close(self._lock)
+
+# The live suite's target for Slack aliases (integration/conftest.py).
+TARGET = SlackTarget

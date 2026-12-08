@@ -175,7 +175,7 @@ async def test_slack_factory_owns_real_session_lifecycle(outcome, monkeypatch):
         await asyncio.gather(task, return_exceptions=True)
 
 
-def test_slack_offers_the_app_then_a_token_then_a_browser_session():
+def test_slack_offers_the_app_then_a_browser_session():
     registered = registry.registration_of("slack")
     assert [method.name for method in registered.sign_in] == [
         "app",
@@ -229,11 +229,11 @@ def test_slack_limits_name_what_they_slow_or_refuse(details):
     )
 
 
-def test_slack_limits_leave_setup_and_options_to_others():
-    # Permissions are settled at sign-in, and the CLI states its own options;
-    # the limits are Slack's facts for running a cleanup.
+def test_slack_limits_leave_setup_to_sign_in():
+    # Permissions are settled at sign-in; the limits are Slack's facts for
+    # running a cleanup.
     assert not [
         limit
         for limit in registration.REGISTRATION.platform_limits
-        if "permission" in limit or ":read" in limit or "--" in limit
+        if "permission" in limit or ":read" in limit
     ]

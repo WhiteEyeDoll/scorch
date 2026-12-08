@@ -109,6 +109,7 @@ source = [
     "integration.slack.create_test_data",
     "integration.slack.seeding",
     "integration.slack.target",
+    "integration.target",
     "integration.zulip.server",
     "integration.zulip.target",
 ]

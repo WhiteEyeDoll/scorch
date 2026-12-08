@@ -14,7 +14,7 @@ How the Slack provider implements the shared contracts in the [architecture](../
 | `selectors.py`, `selector_help.py`, `catalog.py`, `channel_resolution.py` | Channel syntax and its help text, channel listing with permission evidence, and subtraction by ID |
 | `identity.py`, `search.py`, `message_discovery.py`, `history.py`, `times.py` | The signed-in account; message search, its paging checks and retries, and the choice between one search and one per channel; confirming each hit against history and replies; history and replies reads and the rows they find; date hints widened for search's day-granular filters, or read as exact times |
 | `people.py`                                  | Member names, and the labels of direct and group direct messages made from them, within a lookup budget |
-| `messages.py`, `files.py`, `reactions.py`    | Message deletion and redaction; file and reaction listing and removal                              |
+| `messages.py`, `files.py`, `file_shares.py`, `reactions.py` | Message deletion and redaction; file listing and deletion; taking a file out of one conversation by editing or deleting the message that shares it; reaction listing and removal |
 | `session.py`, `registration.py`              | The owned SDK session with its transport safeguards; the factory and the registration             |
 | `oauth.py`, `oauth_callback.py`, `oauth_tokens.py` | The desktop sign-in with PKCE: the flow, the loopback listener, and the token exchange      |
 

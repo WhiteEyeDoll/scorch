@@ -19,20 +19,21 @@ from typing import Annotated
 import typer
 from pydantic import ValidationError
 from rich.console import Console
+from slack_sdk.web.async_client import AsyncWebClient
 
 from integration.directory import AnotherRunError, claim, default_directory
 from integration.slack.seeding import (
     ChannelCount,
-    Connect,
     Manifest,
     ManifestData,
     SeededChannel,
     SeedError,
     SeedPlan,
     SlackSeeder,
-    connect,
     post_items,
 )
+from integration.slack.target import connect
+from integration.target import Connect
 from scorch.cli.authentication import check_identity, prepare_sign_in
 from scorch.cli.config import (
     ConfigError,
@@ -174,7 +175,10 @@ async def _create(seeder: SlackSeeder, manifest: Manifest) -> ManifestData:
 
 
 async def seed(
-    request: SeedRequest, *, connect: Connect, confirm: Callable[[], bool]
+    request: SeedRequest,
+    *,
+    connect: Connect[AsyncWebClient],
+    confirm: Callable[[], bool],
 ) -> ManifestData | None:
     """Preview the request, or create it after ``confirm`` and record a manifest."""
     with observe_rate_limits(_report_rate_limit):
@@ -225,7 +229,7 @@ def _confirmation(request: SeedRequest) -> Callable[[], bool]:
     return confirm
 
 
-def run(request: SeedRequest, *, connect: Connect) -> int:
+def run(request: SeedRequest, *, connect: Connect[AsyncWebClient]) -> int:
     """Run the request in the live suite's marked directory; the exit code."""
     try:
         lock = claim(request.config_dir)
@@ -253,7 +257,7 @@ def run(request: SeedRequest, *, connect: Connect) -> int:
     return 0
 
 
-def command(connect: Connect = connect) -> typer.Typer:
+def command(connect: Connect[AsyncWebClient] = connect) -> typer.Typer:
     """The command, opening its Slack client with ``connect``."""
     app = typer.Typer(
         context_settings={"help_option_names": ["-h", "--help"]},

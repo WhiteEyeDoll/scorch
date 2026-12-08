@@ -118,7 +118,7 @@ async def test_a_server_that_is_not_zulip_is_refused_privately(answer):
         async with open_client(credentials(url), timeout=5):
             pass
     assert caught.value.code == "request_failed"
-    assert_sanitized(caught.value, url, API_KEY)
+    assert_sanitized(caught.value, url)
 
 
 async def test_an_unreachable_server_is_described_without_its_address():
@@ -129,7 +129,7 @@ async def test_an_unreachable_server_is_described_without_its_address():
             pass
     assert caught.value.code == "request_failed"
     assert "Could not reach the Zulip server" in str(caught.value)
-    assert_sanitized(caught.value, url, API_KEY)
+    assert_sanitized(caught.value, url)
 
 
 async def test_the_session_closes_even_when_the_caller_fails(monkeypatch):

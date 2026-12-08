@@ -402,7 +402,10 @@ async def list_reactions(
 def _check_target(reaction: Reaction) -> None:
     """Refuse, before any request, a reaction Scorch could not have found."""
     check_target(
-        CHANNEL_ID, reaction.channel_id, reaction.user_id, timestamp=reaction.message_id
+        CHANNEL_ID,
+        reaction.channel_id,
+        reaction.user_id,
+        message_id=reaction.message_id,
     )
     if not valid_emoji_name(reaction.name) or reaction.emoji_id != reaction.name:
         raise adapter_error("invalid_emoji_id")

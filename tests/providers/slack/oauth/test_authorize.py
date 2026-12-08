@@ -17,18 +17,16 @@ from scorch.providers.sign_in import Grant
 from scorch.providers.slack import oauth, scopes
 from scorch.providers.transport import RedirectRefusedError
 from tests.providers.slack.oauth.support import CLIENT_ID, BrowserFlow, credentials
-from tests.support.secrets import (
+from tests.support.secrets import assert_sanitized
+from tests.support.slack import (
     AUTHORIZATION_CODE,
     CLIENT_SECRET,
     COOKIE,
+    IDENTITY,
     REFRESH_TOKEN,
     ROTATING_TOKEN,
-    TOKEN,
-    assert_sanitized,
-)
-from tests.support.slack import (
-    IDENTITY,
     SCOPE,
+    TOKEN,
     oauth_access_body,
     rotated_access_body,
     sdk_response,

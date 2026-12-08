@@ -93,10 +93,10 @@ class Subject(Record):
 
 
 _MESSAGE_REFUSALS = (
-    ({"timestamp": "1e9"}, "invalid_timestamp"),
-    ({"timestamp": "0.000000"}, "invalid_timestamp"),
-    ({"timestamp": "1.1234567"}, "invalid_timestamp"),
-    ({"timestamp": "9999999999999999999999.000001"}, "invalid_timestamp"),
+    ({"timestamp": "1e9"}, "invalid_message_id"),
+    ({"timestamp": "0.000000"}, "invalid_message_id"),
+    ({"timestamp": "1.1234567"}, "invalid_message_id"),
+    ({"timestamp": "9999999999999999999999.000001"}, "invalid_message_id"),
     ({"channel_id": "C123 "}, "invalid_channel_id"),
     ({"author_id": "B123"}, "invalid_user_id"),
     ({"deletable": False}, "message_not_changeable"),
@@ -151,7 +151,7 @@ SUBJECTS = (
         gone="already_gone",
         refused=(
             ({"channel_id": "not-a-channel"}, "invalid_channel_id"),
-            ({"message_id": "1e9"}, "invalid_timestamp"),
+            ({"message_id": "1e9"}, "invalid_message_id"),
             ({"user_id": "B123"}, "invalid_user_id"),
             ({"name": "fire:face"}, "invalid_emoji_id"),
             # Slack's emoji is its name; another provider's key is not one.

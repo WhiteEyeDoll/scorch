@@ -9,8 +9,8 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
 from scorch.providers.slack import session as slack_session
-from tests.support.secrets import COOKIE, TOKEN, assert_sanitized
-from tests.support.slack import TOKEN_AND_COOKIE
+from tests.support.secrets import assert_sanitized
+from tests.support.slack import COOKIE, TOKEN, TOKEN_AND_COOKIE
 
 
 def test_shared_api_context_construction_needs_no_running_loop(monkeypatch):

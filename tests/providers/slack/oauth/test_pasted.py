@@ -9,9 +9,11 @@ from scorch.errors import ProviderError, RefusedInputError
 from scorch.providers.sign_in import PastedSignIn
 from scorch.providers.slack import oauth
 from tests.providers.slack.oauth.support import CLIENT_ID
-from tests.support.secrets import AUTHORIZATION_CODE, TOKEN, assert_sanitized
+from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
+    AUTHORIZATION_CODE,
     IDENTITY,
+    TOKEN,
     oauth_access_body,
     rotated_access_body,
     sdk_response,

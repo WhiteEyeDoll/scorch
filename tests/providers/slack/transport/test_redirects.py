@@ -4,8 +4,8 @@ from aiohttp import web
 from scorch.providers.slack import session as slack_session
 from scorch.providers.transport import RedirectRefusedError
 from tests.providers.slack.transport.support import BODY, server
-from tests.support.secrets import AUTHORIZATION_CODE, TOKEN, assert_sanitized
-from tests.support.slack import TOKEN_AND_COOKIE
+from tests.support.secrets import assert_sanitized
+from tests.support.slack import AUTHORIZATION_CODE, TOKEN, TOKEN_AND_COOKIE
 
 
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])

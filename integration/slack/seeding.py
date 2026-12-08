@@ -10,8 +10,8 @@ run.
 
 import json
 import os
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Literal
@@ -41,27 +41,9 @@ from scorch.providers.slack.payloads import (
     SlackTimestamp,
     UserId,
 )
-from scorch.providers.slack.registration import validate_credentials
 from scorch.providers.slack.selectors import parse_selection
-from scorch.providers.slack.session import open_client
 from scorch.providers.slack.validation import CHANNEL_ID, valid_emoji_name
 from scorch.values import Choice
-
-# Opens an SDK client for a sign-in's credentials, with a request timeout.
-type Connect = Callable[
-    [Mapping[str, str], float], AbstractAsyncContextManager[AsyncWebClient]
-]
-
-
-@asynccontextmanager
-async def connect(
-    credentials: Mapping[str, str], timeout: float
-) -> AsyncGenerator[AsyncWebClient]:
-    """The SDK client for saved credentials, opened as Scorch opens its own."""
-    async with open_client(
-        validate_credentials(credentials), timeout=timeout
-    ) as client:
-        yield client
 
 
 class SeedError(ChatError):

@@ -16,8 +16,15 @@ from tests.providers.slack.transport.support import (
     server,
     signed_in,
 )
-from tests.support.secrets import COOKIE, TOKEN, assert_sanitized
-from tests.support.slack import CONVERSATION, TOKEN_AND_COOKIE, file_page_body, file_row
+from tests.support.secrets import assert_sanitized
+from tests.support.slack import (
+    CONVERSATION,
+    COOKIE,
+    TOKEN,
+    TOKEN_AND_COOKIE,
+    file_page_body,
+    file_row,
+)
 
 FILE = File(
     id="F0123ABCD",

@@ -113,7 +113,7 @@ def valid_group_dm_name(value: object) -> TypeGuard[str]:
     )
 
 
-def valid_timestamp(value: object) -> bool:
+def valid_timestamp(value: object) -> TypeGuard[str]:
     return (
         isinstance(value, str)
         and _TIMESTAMP.fullmatch(value) is not None
@@ -121,34 +121,50 @@ def valid_timestamp(value: object) -> bool:
     )
 
 
-def timestamp_instant(timestamp: str) -> datetime:
-    """The instant a raw message timestamp names; refused if malformed."""
+def _instant(timestamp: object) -> datetime | None:
+    """The instant a raw message timestamp names, or ``None`` if malformed."""
     if not valid_timestamp(timestamp):
-        raise adapter_error("invalid_timestamp")
+        return None
     seconds, fraction = timestamp.split(".")
     if len(fraction) > _MICROSECOND_DIGITS:
-        raise adapter_error("invalid_timestamp")
+        return None
     try:
         return EPOCH + timedelta(
             seconds=int(seconds), microseconds=int(fraction.ljust(6, "0"))
         )
     except ValueError, OverflowError:
-        raise adapter_error("invalid_timestamp") from None
+        return None
+
+
+def timestamp_instant(timestamp: str) -> datetime:
+    """The instant a message timestamp in Slack's answer names; refused as
+    ``invalid_timestamp`` if malformed."""
+    instant = _instant(timestamp)
+    if instant is None:
+        raise adapter_error("invalid_timestamp")
+    return instant
+
+
+def check_message_id(message_id: object) -> None:
+    """Refuse, before any request, a change's message whose ID, its
+    timestamp, no listing could have given (``invalid_message_id``)."""
+    if _instant(message_id) is None:
+        raise adapter_error("invalid_message_id")
 
 
 def check_target(
-    id_shape: SlackId, target: object, owner: object, *, timestamp: str | None = None
+    id_shape: SlackId, target: object, owner: object, *, message_id: str | None = None
 ) -> None:
     """Refuse, before any request, a change's target Scorch could not have found.
 
-    ``target`` must be an ``id_shape`` ID, ``owner`` a user ID, and ``timestamp``,
-    for a message or what is on one, a message timestamp. Whether the target
-    may be changed is each subject's own check.
+    ``target`` must be an ``id_shape`` ID, ``owner`` a user ID, and
+    ``message_id``, for a message or what is on one, a message's timestamp.
+    Whether the target may be changed is each subject's own check.
     """
     id_shape.require(target)
     USER_ID.require(owner)
-    if timestamp is not None:
-        timestamp_instant(timestamp)
+    if message_id is not None:
+        check_message_id(message_id)
 
 
 def user_content(

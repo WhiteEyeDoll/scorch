@@ -14,8 +14,7 @@ from scorch.providers.slack import SlackProvider
 from scorch.providers.slack import session as slack_session
 from scorch.providers.transport import RedirectRefusedError
 from tests.providers.slack.transport.support import BODY, server, signed_in
-from tests.support.secrets import COOKIE, TOKEN
-from tests.support.slack import TOKEN_AND_COOKIE, message
+from tests.support.slack import COOKIE, TOKEN, TOKEN_AND_COOKIE, message
 from tests.support.wire import RecordedWaits
 
 

@@ -31,10 +31,7 @@ from scorch.providers.slack.payloads import (
     SlackPayload,
     SlackTimestamp,
 )
-from scorch.providers.slack.validation import (
-    CHANNEL_ID,
-    valid_timestamp,
-)
+from scorch.providers.slack.validation import CHANNEL_ID, check_message_id
 
 
 class _Attached(SlackPayload):
@@ -133,8 +130,7 @@ async def remove_file_share(
     file, held = share.file, share.message
     check_file(file)
     CHANNEL_ID.require(held.channel_id)
-    if not valid_timestamp(held.message_id):
-        raise adapter_error("invalid_timestamp")
+    check_message_id(held.message_id)
     await check_owner(file.owner_id)
     await check_owner(held.author_id)
     try:

@@ -98,7 +98,7 @@ MessageCleanup(provider).apply(
 ) -> CleanupResult
 ```
 
-The plan's `action` decides how each message changes. Before the first change the engine rebuilds the plan through its model and checks the provider and its limitations, the items, the capabilities, and the signed-in account again; [revalidation](design/cleanup-execution.md#revalidation-before-the-first-change) lists the checks. A missing capability fails before the identity check, before any progress callback, and even for an empty plan; the operations are checked in the order the action uses them:
+The plan's `action` decides how each message changes. Before the first change the engine rebuilds the plan through its model and checks the provider and its limitations, the items, the operations, and the signed-in account again; [revalidation](design/cleanup-execution.md#revalidation-before-the-first-change) lists the checks. A missing capability fails before the identity check, before any progress callback, and even for an empty plan; the operations are checked in the order the action uses them:
 
 | `action`                 | Required capabilities                                                         |
 | ------------------------ | ----------------------------------------------------------------------------- |
@@ -211,8 +211,8 @@ To show discovery progress, wrap discovery in `observe_discovery_progress(callba
 
 A provider is any object that satisfies `scorch.providers.base.ChatProvider` plus the operation protocols it supports. To add one:
 
-1. Implement `name`, `capabilities` (declared on the class), `limitations`, `get_identity()`, and `resolve_channels()`.
-2. Implement the protocols you support (`MessageLister`/`MessageDeleter`/`MessageRedactor`, `FileLister`/`FileDeleter`/`FileShareRemover`, `ReactionLister`/`ReactionDeleter`, `LiteralResolver`, `ExclusionResolver`, `ChannelLabeler`) and declare the capability of each change among them; reads have none.
+1. Implement `name`, `limitations`, `get_identity()`, and `resolve_channels()`.
+2. Implement the protocols you support (`MessageLister`/`MessageDeleter`/`MessageRedactor`, `FileLister`/`FileDeleter`/`FileShareRemover`, `ReactionLister`/`ReactionDeleter`, `LiteralResolver`, `ExclusionResolver`, `ChannelLabeler`): implementing one is what makes the provider offer it.
 3. Write a synchronous factory `factory(credentials, timeout)` that validates the credentials and returns an async context manager yielding the provider. `create_provider` validates the timeout before calling it, so the factory receives a finite, positive float. The context owns network resources; the provider object needs no `__aenter__` or `__aexit__`.
 4. Register it with `register_provider(Registration(name=..., display_name=..., provider_class=..., factory=..., ...))`, from `scorch.providers.registry` and `scorch.providers.registration`, optionally with sign-in methods, channel-syntax help, and platform limits. `display_name` is the service's name as people know it, which `scorch providers NAME` heads its page with, and `provider_class` is the class of the providers the factory opens.
 
@@ -221,11 +221,9 @@ This in-memory example deletes only from its own list:
 ```python
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
-from typing import ClassVar
 
 from scorch.cli.main import app
 from scorch.errors import RefusedInputError
-from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.models import (
     NO_HINTS,
     Channel,
@@ -241,9 +239,6 @@ from scorch.providers.sign_in import CredentialField, EnteredValues, SignInMetho
 
 class MemoryProvider:
     name = "custom"
-    capabilities: ClassVar[frozenset[ProviderCapability]] = frozenset(
-        {"message_delete"}
-    )
     limitations = ()
 
     def __init__(self):
@@ -411,7 +406,7 @@ An adapter may also report each request it sends through `notify_request` once t
 
 ### Operation capabilities
 
-`capabilities` is a `frozenset` of `ProviderCapability` values, the strings below, declared on the provider's class (a `ClassVar`), so an application can tell what a provider offers without signing in. A read-only provider declares `frozenset()`. `Registration.cleanups()` reads it from `provider_class`: each subject whose listing the class implements, which a preview needs, with the changes for it that the class declares and implements, none for a subject it only previews; a subject it cannot list is left out. `create_provider` refuses, when the provider opens, a provider that is not an instance of its registration's `provider_class`, or that declares other capabilities than the class does.
+A provider supports a change by implementing its protocol; the `ProviderCapability` below names it, in plans and reports. `Registration.cleanups()` reads them from `provider_class`, so an application can tell what a provider offers without signing in: each subject whose listing the class implements, which a preview needs, with the changes for it that the class implements, none for a subject it only previews; a subject it cannot list is left out. `create_provider` refuses, when the provider opens, a provider whose class is not its registration's `provider_class`.
 
 | Capability        | Interface                                                     |
 | ----------------- | ------------------------------------------------------------- |
@@ -421,11 +416,11 @@ An adapter may also report each request it sends through `notify_request` once t
 | `file_share_remove` | `FileShareRemover.remove_file_share(FileShare) -> RemovalOutcome` |
 | `reaction_delete` | `ReactionDeleter.delete_reaction(Reaction) -> DeleteOutcome`  |
 
-`DeleteOutcome` is `"deleted"` or `"already_gone"`, and `RedactionOutcome` is `"redacted"` or `"already_gone"`. The engine reads a declaration and each outcome as these exact strings and fails safe on anything else: a capability it does not know makes the declaration invalid, and an answer that is not one of the operation's outcomes counts as a change whose outcome is unknown, recorded as an uncertain `invalid_delete_outcome` or `invalid_redaction_outcome`, which stops the run. An object that is not a string never counts as one of these values, however it compares.
+`DeleteOutcome` is `"deleted"` or `"already_gone"`, and `RedactionOutcome` is `"redacted"` or `"already_gone"`. The engine reads each outcome as these exact strings and fails safe on anything else: an answer that is not one of the operation's outcomes counts as a change whose outcome is unknown, recorded as an uncertain `invalid_delete_outcome` or `invalid_redaction_outcome`, which stops the run. An object that is not a string never counts as one of these values, however it compares.
 
-Capabilities exist only for changes; `SlackProvider` declares all five. The interfaces are runtime-checkable protocols, so inheritance is optional, but a method alone never opts a provider in: `apply()` requires the declaration and a callable method, and fails closed when either is missing. The other way round, `create_provider` raises `RefusedInputError` when the provider opens if it declares a capability whose method it lacks, or capabilities that are not a `frozenset` of `ProviderCapability` values. Code typed as `ChatProvider` must narrow to the protocol before calling a mutation. Unsupported operations get no placeholder methods.
+Capabilities exist only for changes; `SlackProvider` and `ZulipProvider` implement all five. The interfaces are runtime-checkable protocols, so inheritance is optional: `apply()` requires a method under the protocol's name that is callable the way Scorch calls it, and fails closed without one. Code typed as `ChatProvider` must narrow to the protocol before calling a mutation. Unsupported operations get no placeholder methods.
 
-Reads need only their protocol, with no capability: `MessageLister`, `FileLister`, and `ReactionLister` for discovery, `ChannelLabeler` (below) for labels, and `LiteralResolver` (below) for the CLI's `pin` command. A read-only provider declaring `frozenset()` can therefore preview every subject it lists; a change is refused by `check_changes()`, which the CLI calls before discovery for a change subcommand, and by `apply()`. Every protocol method is also checked against its signature (`scorch.providers.conformance.conforms`): it must be a coroutine function that accepts the protocol's parameters, positional ones by position and keyword-only ones by name, both all of them and only the required ones. Extra parameters with defaults, `*args`, and `**kwargs` are accepted; a method whose signature cannot be read is refused. `create_provider` refuses, when the provider opens, a provider whose core methods or reads do not conform; discovery refuses the same before any call, and `check_changes()` and `apply()` count a change method that does not conform as missing. Annotations are not compared, so type-check your provider against the protocols as well.
+Reads are named by their protocol alone, with no capability: `MessageLister`, `FileLister`, and `ReactionLister` for discovery, `ChannelLabeler` (below) for labels, and `LiteralResolver` (below) for the CLI's `pin` command. A read-only provider, implementing no change, can therefore preview every subject it lists; a change is refused by `check_changes()`, which the CLI calls before discovery for a change subcommand, and by `apply()`. Every protocol method is also checked against its signature (`scorch.providers.conformance.conforms`): it must be a coroutine function that accepts the protocol's parameters, positional ones by position and keyword-only ones by name, both all of them and only the required ones. Extra parameters with defaults, `*args`, and `**kwargs` are accepted; a method whose signature cannot be read is refused. `create_provider` refuses, when the provider opens, a provider whose core methods, reads, or changes do not conform; discovery refuses the same before any call, and `check_changes()` and `apply()` count a change method that does not conform as missing. Annotations are not compared, so type-check your provider against the protocols as well.
 
 `LiteralResolver.resolve_literals(references: Sequence[ChannelReference]) -> list[Channel | None]` returns, in order, the one channel each literal name or ID denotes, or `None` for a set or pattern; a missing or ambiguous literal fails. It only reads.
 

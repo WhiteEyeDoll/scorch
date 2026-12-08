@@ -1,4 +1,4 @@
-"""The changes a provider may declare, and the protocol of each optional
+"""The changes a provider may support, and the protocol of each optional
 operation; ``scorch.providers.conformance`` checks a provider against them."""
 
 from collections.abc import Mapping, Sequence
@@ -23,10 +23,9 @@ from scorch.providers.models import (
     SubjectName,
 )
 
-# A change a provider supports: declared per provider, checked before use.
-# A declaration is a deliberate opt-in to changing data, so a method that only
-# happens to exist never makes a change. Reads, which change nothing, need
-# only their protocol and have no capability.
+# A change a provider supports by implementing its protocol, which the engine
+# checks is callable the way Scorch calls it before the first change. Reads,
+# which change nothing, are named by their protocol alone.
 type ProviderCapability = Literal[
     "message_delete",
     "message_redact",
@@ -187,7 +186,7 @@ class FileShareRemover(Protocol):
     holds it, returns ``"already_gone"``; a file whose re-read disagrees on
     the file itself stops the run. The same sanitized error and no-replay
     rules as deletion apply. A file listed with a share message is one the
-    provider can remove this way, so a provider that declares this capability
+    provider can remove this way, so a provider that implements this protocol
     lists them (``File.share_messages``).
     """
 

@@ -42,7 +42,7 @@ Parse external payloads (SDK responses, YAML, JSON, pasted input) once, at the e
 - Use the named aliases in signatures too: an ID parameter is `OpaqueId`, not `str`.
 - Datetimes are always timezone-aware and normalized to UTC. Never create a naive datetime or call `datetime.now()` without `UTC`. Date limits are UTC instants, the start included and the end excluded; the CLI's dates and times both exclude what they name.
 - `None` means absent or unknown. Do not use `""`, `0`, or `-1` as sentinels.
-- A value a provider hands back, such as a capability, a change's outcome, or a refusal's `outcome` and `fallback`, is read through `Choice` and fails safe when it is not an exact member: an unknown capability is refused, an unknown outcome is uncertain, and an unknown fallback is none.
+- A value a provider hands back, such as a change's outcome, or a refusal's `outcome` and `fallback`, is read through `Choice` and fails safe when it is not an exact member: an unknown outcome is uncertain, and an unknown fallback is none.
 - Options that exclude each other are one field, not several booleans, such as `MessageAction` (`"delete"`, `"redact"`, `"delete_or_redact"`, or `"redact_or_delete"`) and `ProviderError.fallback` (`"redact"`, `"delete"`, or `None`). Boolean parameters are keyword-only.
 
 ## Component responsibilities

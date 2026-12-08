@@ -10,8 +10,8 @@ reported in full is never deletable.
 
 import pytest
 
-from scorch.providers.capabilities import FileLister
-from scorch.providers.conformance import declared_capabilities
+from scorch.providers.capabilities import CHANGE_PROTOCOLS, FileLister
+from scorch.providers.conformance import implements
 from scorch.providers.events import observe_rate_limits, observe_requests
 from tests.support.builtins import ChangeCase, builtin_names, profile
 from tests.support.wire import Answer, Request, local_server
@@ -57,11 +57,13 @@ async def _change(name: str, writes: Writes) -> object:
 
 
 @pytest.mark.parametrize("name", builtin_names())
-def test_every_declared_change_and_file_listing_has_a_case(name):
+def test_every_supported_change_and_file_listing_has_a_case(name):
     built = profile(name)
-    assert {case.capability for case in built.changes} == declared_capabilities(
-        built.offline()
-    )
+    assert {case.capability for case in built.changes} == {
+        capability
+        for capability in CHANGE_PROTOCOLS
+        if implements(built.offline(), capability)
+    }
     lists_files = isinstance(built.offline(), FileLister)
     assert (built.unreadable_shares is not None) is lists_files
 

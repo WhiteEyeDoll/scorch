@@ -2,9 +2,7 @@
 one account."""
 
 from collections.abc import Sequence
-from typing import ClassVar
 
-from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.models import (
     NO_HINTS,
     Channel,
@@ -38,11 +36,6 @@ from scorch.providers.zulip.identity import get_identity
 from scorch.providers.zulip.selectors import parse_exclusions, parse_selection
 from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.settings import read_permissions
-
-# Messages are deleted, or redacted with the hash of their content.
-_MESSAGE_CHANGES: tuple[ProviderCapability, ...] = ("message_delete", "message_redact")
-# Uploads are deleted, or taken out of a conversation.
-_UPLOAD_CHANGES: tuple[ProviderCapability, ...] = ("file_delete", "file_share_remove")
 
 # Zulip stops showing the user their own messages in a private channel they
 # left (docs/providers/zulip/behaviour.md), and nothing tells such a channel
@@ -96,10 +89,6 @@ class ZulipProvider:
     It binds to the account of its first resolution and refuses any other
     before reading, so channels resolved for one account never serve another.
     """
-
-    capabilities: ClassVar[frozenset[ProviderCapability]] = frozenset(
-        {*_MESSAGE_CHANGES, *_UPLOAD_CHANGES, "reaction_delete"}
-    )
 
     def __init__(self, client: ZulipClient) -> None:
         self._client = client

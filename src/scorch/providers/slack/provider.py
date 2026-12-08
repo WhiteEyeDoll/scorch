@@ -2,13 +2,11 @@
 
 import asyncio
 from collections.abc import Sequence
-from typing import ClassVar
 
 from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import RefusedInputError
 from scorch.models import Record
-from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.models import (
     NO_HINTS,
     Channel,
@@ -68,15 +66,6 @@ class SlackProvider:
     """
 
     name: ProviderName = "slack"
-    capabilities: ClassVar[frozenset[ProviderCapability]] = frozenset(
-        {
-            "message_delete",
-            "message_redact",
-            "file_delete",
-            "file_share_remove",
-            "reaction_delete",
-        }
-    )
     limitations: tuple[Limitation, ...] = (
         files.UNREPORTED_SHARES,
         reactions.SCAN_THREADS,

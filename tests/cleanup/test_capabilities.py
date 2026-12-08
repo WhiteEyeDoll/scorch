@@ -2,9 +2,9 @@
 
 Apply checks every operation a plan's change uses, first then fallback,
 before it asks for the identity or reports progress. test_subjects.py covers
-each subject's own change operation being undeclared, missing, or not
-callable; this module covers the message actions' other operations, every
-shape of malformed capability metadata, and what is never checked.
+each subject's own change operation being missing or not callable; this
+module covers the message actions' other operations, and what is never
+checked.
 """
 
 import asyncio
@@ -15,10 +15,10 @@ import pytest
 from scorch.cleanup import CleanupProgress, MessageAction, MessageCleanup
 from scorch.errors import ChatError
 from scorch.models import Record
-from scorch.providers.capabilities import ProviderCapability
+from scorch.providers.capabilities import CHANGE_PROTOCOLS, ProviderCapability
+from scorch.providers.conformance import implements
 from tests.support.items import GENERAL, ME, RANDOM
 from tests.support.providers import (
-    ALL_CAPABILITIES,
     GET_IDENTITY,
     CoreProvider,
     DeleteOnlyProvider,
@@ -27,7 +27,6 @@ from tests.support.providers import (
     FileListing,
     ReactionListing,
     RedactOnlyProvider,
-    declare,
     deletion,
     message_plan,
     other_parameters,
@@ -85,23 +84,16 @@ POLICY_OPERATIONS = [
 def lacking(operation: Operation, problem: str) -> FakeProvider:
     """A message fake that has every operation but a usable ``operation``."""
     if problem == "missing":
-        provider = operation.without()
-        declare(provider, ALL_CAPABILITIES)
-        return provider
+        return operation.without()
     provider = DeletingRedactingProvider()
-    if problem == "undeclared":
-        # Every other capability, the other subjects' included, is declared.
-        declare(provider, ALL_CAPABILITIES - {operation.capability})
-    elif problem == "mismatched":
+    if problem == "mismatched":
         setattr(provider, operation.method, other_parameters)
     else:
         setattr(provider, operation.method, False)
     return provider
 
 
-@pytest.mark.parametrize(
-    "problem", ["undeclared", "missing", "uncallable", "mismatched"]
-)
+@pytest.mark.parametrize("problem", ["missing", "uncallable", "mismatched"])
 @pytest.mark.parametrize(("action", "operation"), POLICY_OPERATIONS)
 async def test_every_operation_a_policy_uses_is_checked_before_identity(
     action, operation, problem
@@ -231,123 +223,45 @@ async def test_operations_checked_before_identity_are_the_ones_used(monkeypatch)
     assert provider.log == [GET_IDENTITY, deletion("a"), deletion("b"), redaction("b")]
 
 
+# A fake of each subject that lists it and changes nothing.
+LISTERS: dict[str, type[CoreProvider]] = {
+    "message": FakeProvider,
+    "file": FileListing,
+    "reaction": ReactionListing,
+}
+
+
 @subjects
 async def test_discovery_needs_no_change_operation(subject):
     stock = subject.provider([1, 2, 3])
-    lister = {
-        "message": FakeProvider,
-        "file": FileListing,
-        "reaction": ReactionListing,
-    }[subject.name]
-    provider = lister(identity=ME, channels=(GENERAL, RANDOM))
+    provider = LISTERS[subject.name](identity=ME, channels=(GENERAL, RANDOM))
     provider.messages, provider.files, provider.reactions = (
         stock.messages,
         stock.files,
         stock.reactions,
     )
-    assert provider.capabilities == frozenset()
+    assert not any(implements(provider, change) for change in CHANGE_PROTOCOLS)
     plan = await subject.engine(provider).discover(["C1"])
     assert len(getattr(plan, subject.items_field)) == 3
     assert GET_IDENTITY in provider.log
     assert provider.changes == []
 
 
-@pytest.mark.parametrize("problem", ["metadata", "undeclared"])
 @subjects
-async def test_an_empty_plan_is_still_refused_without_its_operation(
-    subject, problem, monkeypatch
-):
-    provider, plan = await planned(subject, [])
+async def test_an_empty_plan_is_still_refused_without_its_operation(subject):
+    _, plan = await planned(subject, [])
     assert getattr(plan, subject.items_field) == ()
-    provider.log.clear()
-    if problem == "metadata":
-        # The declaration in another spelling, which names no capability.
-        monkeypatch.setattr(
-            provider, "capabilities", frozenset({subject.capability.upper()})
-        )
-        refused = "^Invalid provider capabilities\\.$"
-    else:
-        declare(provider, frozenset())
-        refused = subject.refusal
+    provider = LISTERS[subject.name]()
     events: list[CleanupProgress] = []
-    with pytest.raises(ChatError, match=refused):
+    with pytest.raises(ChatError, match=subject.refusal):
         await subject.engine(provider).apply(plan, on_progress=events.append)
-    assert provider.log == events == []
-
-
-class _Spelled(str):
-    """A string subclass that spells a capability, as another library's enum
-    member might."""
-
-
-class _RaisingSet(frozenset):
-    """A frozenset that raises private data once iterated."""
-
-    def __iter__(self):
-        raise RuntimeError("private capability data")
-
-
-# Capability metadata that is not a frozenset of ``ProviderCapability``
-# members, built around the subject's own capability.
-MALFORMED = {
-    "raising-set": lambda capability: _RaisingSet({capability}),
-    "none": lambda capability: None,
-    "string": lambda capability: capability,
-    "set": lambda capability: {capability},
-    "list": lambda capability: [capability],
-    "other-case": lambda capability: frozenset({capability.upper()}),
-    "bytes": lambda capability: frozenset({capability.encode()}),
-    "private-extra": lambda capability: frozenset(
-        {capability, "private capability data"}
-    ),
-}
-
-
-@subjects
-async def test_a_capability_is_read_as_scorchs_own_member(subject, monkeypatch):
-    _, plan = await planned(subject, [1])
-    provider = subject.provider([1])
-    # Not typed as a declaration: a provider's own objects can arrive.
-    monkeypatch.setattr(
-        provider, "capabilities", frozenset({_Spelled(subject.capability)})
-    )
-    result = await subject.engine(provider).apply(plan)
-    assert result.deleted == 1
-
-
-@pytest.mark.parametrize("problem", [*MALFORMED, "absent", "raising"])
-@subjects
-async def test_malformed_capability_metadata_is_refused_without_details(
-    subject, problem, monkeypatch
-):
-    _, plan = await planned(subject, [1])
-    provider = subject.provider([1])
-    if problem in {"absent", "raising"}:
-        # The fakes declare theirs on each class; reading an absent one raises
-        # AttributeError.
-        error = AttributeError if problem == "absent" else RuntimeError
-
-        def capabilities(self: FakeProvider) -> frozenset[ProviderCapability]:
-            raise error("private capability data")
-
-        monkeypatch.setattr(type(provider), "capabilities", property(capabilities))
-    else:
-        monkeypatch.setattr(
-            provider, "capabilities", MALFORMED[problem](subject.capability)
-        )
-    events: list[CleanupProgress] = []
-    with pytest.raises(ChatError, match=r"^Invalid provider capabilities\.$") as caught:
-        await subject.engine(provider).apply(plan, on_progress=events.append)
-    assert type(caught.value) is ChatError
-    assert_sanitized(caught.value, "private capability data")
     assert provider.log == events == []
 
 
 @subjects
 async def test_plan_checks_come_before_capability_checks(subject):
-    provider, plan = await planned(subject, [1])
-    provider.log.clear()
-    declare(provider, frozenset())
+    _, plan = await planned(subject, [1])
+    provider = LISTERS[subject.name]()
     foreign = plan.model_copy(
         update={subject.items_field: (subject.item(1, "someone"),)}
     )

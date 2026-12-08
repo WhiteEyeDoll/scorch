@@ -6,7 +6,7 @@ Scorch supports several providers through shared interfaces; nothing in the engi
 
 ## What every provider must satisfy
 
-- **Contract.** It implements `ChatProvider` and only the operation protocols the platform really supports, each change declared in `capabilities` on its class; there are no placeholder methods. The [adapter responsibilities](../library.md#adapter-responsibilities) list the rules.
+- **Contract.** It implements `ChatProvider` and only the operation protocols the platform really supports, which is what makes it offer a cleanup or a change; there are no placeholder methods. The [adapter responsibilities](../library.md#adapter-responsibilities) list the rules.
 - **Resources.** Its factory validates its credentials locally and returns an async context that opens and closes the network resources. The registry validates the timeout before calling the factory, so the factory does not check it again. The provider never loads files, prompts, or prints.
 - **Identity.** It binds to one workspace or server. `workspace_id` tells deployments apart, so the same IDs on two servers never match; names and emails are display labels and authorize nothing.
 - **Channel references.** It owns its syntax and parses both lists before any request. Exclusions are subtracted by ID and always win. A set or pattern in `include` must match something; an unknown or ambiguous literal fails in either list; an empty result fails. Expanding a set or pattern needs evidence that the credential could see the whole listing. A kind of conversation it can list but not clean may be excluded, and stops the run if any is left in scope.

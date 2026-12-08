@@ -7,18 +7,13 @@ provider passes its own to ``register_provider``.
 
 from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager
-from typing import Annotated
 
-from pydantic import AfterValidator, InstanceOf
+from pydantic import InstanceOf
 
 from scorch.models import Record
 from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import ProviderCapability
-from scorch.providers.conformance import (
-    INVALID_CAPABILITIES,
-    declared_capabilities,
-    supported_changes,
-)
+from scorch.providers.conformance import supported_changes
 from scorch.providers.models import ProviderName, SubjectName
 from scorch.providers.selector_help import SelectorHelp
 from scorch.providers.sign_in import SignInMethod, SignInMethods
@@ -31,19 +26,12 @@ type ProviderFactory = Callable[
 ]
 
 
-def _declaring(provider_class: type) -> type:
-    """``provider_class``, when its class declares its capabilities."""
-    if declared_capabilities(provider_class) is None:
-        raise ValueError(INVALID_CAPABILITIES)
-    return provider_class
-
-
 class Registration(Record):
     """Everything registered for one provider: its factory and its metadata.
 
     ``display_name`` is the service's name as people know it, such as
     ``Slack``. ``provider_class`` is the class of the providers ``factory``
-    opens, which declares their capabilities. ``sign_in`` lists the
+    opens, whose protocols say what they can list and change. ``sign_in`` lists the
     provider's sign-in methods, the first its default, and ``selector_help``
     drives an application's channel-syntax help. ``platform_limits`` are what
     to know when running a cleanup, each naming the cleanup it concerns when
@@ -58,7 +46,7 @@ class Registration(Record):
 
     name: ProviderName
     display_name: DisplayText
-    provider_class: Annotated[type, AfterValidator(_declaring)]
+    provider_class: type
     factory: ProviderFactory
     sign_in: SignInMethods = ()
     # Instances only: a look-alike object, such as a dict, is refused.
@@ -71,5 +59,5 @@ class Registration(Record):
 
     def cleanups(self) -> dict[SubjectName, frozenset[ProviderCapability]]:
         """The cleanups the provider supports: each subject it can list, and
-        so preview, with the changes it declares and implements for it."""
+        so preview, with the changes it implements for it."""
         return supported_changes(self.provider_class)

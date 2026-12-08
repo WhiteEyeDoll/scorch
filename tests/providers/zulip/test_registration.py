@@ -18,7 +18,6 @@ from scorch.providers.zulip.registration import (
 )
 from scorch.providers.zulip.session import ZulipCredentials, open_client
 from tests.support.protocols import PROTOCOLS, typed_as_every_protocol
-from tests.support.providers import ALL_CAPABILITIES
 from tests.support.wire import local_server
 from tests.support.zulip import ZulipServer, credentials
 
@@ -106,7 +105,6 @@ async def test_the_provider_implements_every_protocol():
     for protocol in PROTOCOLS:
         assert conforms(provider, protocol), protocol.__name__
     assert provider.name == "zulip"
-    assert provider.capabilities == ALL_CAPABILITIES
     assert [limitation.code for limitation in provider.limitations] == [
         "left_channels_unseen",
         "deleted_messages_restorable",

@@ -21,6 +21,7 @@ from scorch.errors import ProviderError, RefusedInputError
 from scorch.providers.models import DeleteOutcome
 from tests.support.cli_cleanup import (
     COMMANDS,
+    WITHOUT_CHANGE,
     CleanupProvider,
     CommandSubject,
     Item,
@@ -29,7 +30,8 @@ from tests.support.cli_cleanup import (
     changed,
     every_command,
     observer_failed,
-    undeclare,
+    serve,
+    workspace_provider,
 )
 from tests.support.cli_harness import Terminal, assert_error, json_output
 from tests.support.fake import FAKE
@@ -614,22 +616,14 @@ def test_discovery_errors_end_the_run_without_changes(
 
 
 @every_command
-def test_a_provider_without_the_capability_refuses_the_change(
-    *,
-    workspace_cli,
-    served: Served,
-    provider: CleanupProvider,
-    items,
-    command: CommandSubject,
+def test_a_provider_without_the_change_refuses_it(
+    *, workspace_cli, isolated_registry, command: CommandSubject
 ):
-    # The method exists, but only declared capabilities count, and the other
-    # subjects' capabilities do not stand in for this one's.
-    needed = {
-        "messages": "message_delete",
-        "files": "file_delete",
-        "reactions": "reaction_delete",
-    }[command.name]
-    undeclare(served, needed)
+    # The provider makes the other subjects' changes, which do not stand in
+    # for this one's.
+    provider = workspace_provider(WITHOUT_CHANGE[command.name])
+    command.stock_keys(provider, "K1", "K2")
+    served = serve(provider)
     result = apply_change(workspace_cli, command, output_format="json")
     assert result.exit_code == 2, result.output
     data = json_output(result)

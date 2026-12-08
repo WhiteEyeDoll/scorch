@@ -17,7 +17,6 @@ from tests.support.cli_cleanup import (
     Served,
     message,
     serve,
-    undeclare,
     workspace_provider,
 )
 from tests.support.cli_harness import CliHarness, Terminal, json_output
@@ -225,10 +224,10 @@ def test_redact_mode_does_not_need_deletion(
 @pytest.mark.parametrize(
     "flags", [FALLBACK, ("redact",), ("redact", "--delete-on-failure")]
 )
-def test_redaction_needs_the_declared_capability(
-    workspace_cli, served: Served, provider, flags
+def test_redaction_needs_a_provider_that_redacts(
+    workspace_cli, isolated_registry, flags
 ):
-    undeclare(served, "message_redact")
+    provider = serve(workspace_provider()).provider
     result = _apply(workspace_cli, *flags, output_format="json")
     assert result.exit_code == 2, result.output
     error = json_output(result)["error"]
@@ -241,8 +240,8 @@ def test_redaction_needs_the_declared_capability(
     assert_private(result)
 
 
-def test_a_preview_needs_no_change_capability(workspace_cli, served: Served, provider):
-    undeclare(served, "message_redact")
+def test_a_preview_needs_no_change_capability(workspace_cli, isolated_registry):
+    provider = serve(workspace_provider()).provider
     result = _run(workspace_cli, *FALLBACK, "--preview", output_format="json")
     assert result.exit_code == 0, result.output
     assert provider.listings != []

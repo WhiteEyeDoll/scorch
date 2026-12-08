@@ -10,27 +10,24 @@ import pytest
 
 from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import (
+    CHANGE_PROTOCOLS,
     READ_PROTOCOLS,
     ChannelLabeler,
     LiteralResolver,
 )
-from scorch.providers.conformance import conforms, declared_capabilities, implements
+from scorch.providers.conformance import conforms
 from tests.support.builtins import builtin_names, profile
 from tests.support.cli_cleanup import PinningProvider, RedactingCleanupProvider
 from tests.support.protocols import PROTOCOLS, typed_as_protocols
 
 
 @pytest.mark.parametrize("name", builtin_names())
-def test_every_builtin_provider_conforms_to_what_it_declares_and_reads(name):
+def test_every_builtin_provider_conforms_to_what_it_reads_and_changes(name):
     # Each provider's own tests type-check it against the protocols it
     # implements; this holds every built-in to the runtime check as well.
     provider = profile(name).offline()
     assert conforms(provider, ChatProvider)
-    declared = declared_capabilities(provider)
-    assert declared is not None
-    for capability in declared:
-        assert implements(provider, capability), capability
-    for protocol in READ_PROTOCOLS:
+    for protocol in (*READ_PROTOCOLS, *CHANGE_PROTOCOLS.values()):
         if isinstance(provider, protocol):
             assert conforms(provider, protocol), protocol.__name__
 

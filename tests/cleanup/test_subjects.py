@@ -23,10 +23,8 @@ from scorch.errors import ChatError, ProviderError
 from scorch.providers.models import Identity
 from tests.support.items import GENERAL, ME, RANDOM
 from tests.support.providers import (
-    ALL_CAPABILITIES,
     CoreProvider,
     FakeProvider,
-    declare,
     other_parameters,
 )
 from tests.support.subjects import changes, planned, subjects
@@ -148,20 +146,14 @@ async def test_apply_rechecks_every_planned_item_before_any_change(subject, tamp
     assert provider.changes == []
 
 
-@pytest.mark.parametrize(
-    "problem", ["undeclared", "missing", "uncallable", "mismatched"]
-)
+@pytest.mark.parametrize("problem", ["missing", "uncallable", "mismatched"])
 @subjects
 async def test_an_unusable_change_operation_is_refused_before_changes(subject, problem):
     _, plan = await planned(subject, [1])
     provider = subject.provider([1])
-    if problem == "undeclared":
-        # Implemented, but declared only for the other subjects.
-        declare(provider, ALL_CAPABILITIES - {subject.capability})
-    elif problem == "missing":
-        # Declared, but the protocol method is absent.
+    if problem == "missing":
+        # The protocol method is absent: this fake changes nothing.
         provider = FakeProvider(identity=ME, channels=(GENERAL, RANDOM))
-        declare(provider, frozenset({subject.capability}))
     elif problem == "mismatched":
         # Written against another version of the protocol.
         setattr(provider, subject.change("1").operation, other_parameters)

@@ -28,11 +28,7 @@ from scorch.errors import (
 from scorch.models import Record
 from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import ProviderCapability
-from scorch.providers.conformance import (
-    INVALID_CAPABILITIES,
-    declared_capabilities,
-    implements,
-)
+from scorch.providers.conformance import implements
 from scorch.providers.events import ObserverFailure
 from scorch.providers.models import (
     DeleteOutcome,
@@ -146,20 +142,16 @@ class ChangeOperations[Item](Record):
 
 
 def _provider_operation[Item](
-    provider: ChatProvider,
-    capabilities: frozenset[ProviderCapability],
-    operation: Operation[Item],
+    provider: ChatProvider, operation: Operation[Item]
 ) -> Callable[[Item], Awaitable[ChangeOutcome]]:
-    """A declared, implemented, callable provider operation, or ``ChatError``.
+    """An implemented, callable provider operation, or ``ChatError``.
 
     Checked before the first change, so an operation that cannot even be called
     is refused up front instead of being reported as an uncertain change.
     Runtime protocols check member presence, not callability.
     """
     refusal = operation.refusal
-    if operation.capability not in capabilities or not implements(
-        provider, operation.capability
-    ):
+    if not implements(provider, operation.capability):
         raise ChatError(refusal)
     try:
         method = operation.find(provider)
@@ -176,14 +168,11 @@ def first_step[Item](
     """The first step of ``change``, bound to ``provider``, with its fallback,
     refused up front if the provider lacks either; they are checked in the
     order a run uses them."""
-    capabilities = declared_capabilities(provider)
-    if capabilities is None:
-        raise ChatError(INVALID_CAPABILITIES)
-    first = _provider_operation(provider, capabilities, change.first)
+    first = _provider_operation(provider, change.first)
     fallback = None
     if change.fallback is not None:
         fallback = Step(
-            call=_provider_operation(provider, capabilities, change.fallback),
+            call=_provider_operation(provider, change.fallback),
             kind=change.fallback.kind,
         )
     return Step(call=first, kind=change.first.kind, fallback=fallback)

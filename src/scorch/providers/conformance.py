@@ -1,5 +1,6 @@
-"""Whether a provider is what it declares: its name, capabilities, and
-limitations read safely, and its methods callable the way Scorch calls them.
+"""Whether a provider is what it declares: its name and limitations read
+safely, and its methods callable the way Scorch calls them, which is what
+makes it support a read or a change.
 
 Providers are pluggable through the public registry, so each check here reads
 a provider as an untyped object and never lets its errors through.
@@ -21,14 +22,10 @@ from scorch.providers.capabilities import (
     ProviderCapability,
 )
 from scorch.providers.models import Limitation, ProviderName, SubjectName
-from scorch.values import Choice
 
 _POSITIONAL = (Parameter.POSITIONAL_ONLY, Parameter.POSITIONAL_OR_KEYWORD)
-_CAPABILITIES = Choice[ProviderCapability](ProviderCapability)
 _NAME = TypeAdapter[str](ProviderName, config=STRICT_ADAPTER_CONFIG)
 
-# The refusal of capabilities that are malformed or cannot be read.
-INVALID_CAPABILITIES = "Invalid provider capabilities."
 # The refusal of limitations that are malformed or cannot be read.
 INVALID_LIMITATIONS = "Invalid provider limitations."
 
@@ -44,31 +41,6 @@ def declared_name(provider: object) -> ProviderName | None:
         return _NAME.validate_python(name)
     except ValidationError:
         return None
-
-
-def declared_capabilities(provider: object) -> frozenset[ProviderCapability] | None:
-    """``provider``'s declared capabilities, each read as its
-    ``ProviderCapability``; None when they are not a ``frozenset`` of members
-    or cannot be read.
-
-    Providers are pluggable through the public registry, so a broken one must
-    not leak a private error or pass off malformed metadata as a declaration.
-    """
-    # The members as Scorch spells them, never the provider's own objects.
-    members: set[ProviderCapability] = set()
-    try:
-        capabilities = getattr(provider, "capabilities")  # noqa: B009 - Typed as object.
-        if not isinstance(capabilities, frozenset):
-            return None
-        # A frozenset subclass can raise while it is iterated.
-        for capability in capabilities:
-            member = _CAPABILITIES.find(capability)
-            if member is None:
-                return None
-            members.add(member)
-    except Exception:  # noqa: BLE001 - Sanitization boundary: provider metadata may raise private errors.
-        return None
-    return frozenset(members)
 
 
 def declared_limitations(provider: object) -> tuple[Limitation, ...] | None:
@@ -102,21 +74,20 @@ def implements(provider: object, capability: ProviderCapability) -> bool:
 def supported_changes(
     provider_class: type,
 ) -> dict[SubjectName, frozenset[ProviderCapability]]:
-    """The changes ``provider_class`` declares and implements, by subject, for
-    each subject whose items it can list, which a preview needs; a subject it
+    """The changes ``provider_class`` implements, by subject, for each
+    subject whose items it can list, which a preview needs; a subject it
     cannot list is left out, and one it can only preview has none.
 
     Read from the class, so no provider is constructed; the registry refuses
-    a provider whose declaration differs from its class's.
+    a provider whose class is not the one registered.
     """
-    declared = declared_capabilities(provider_class) or frozenset()
     supported: dict[SubjectName, frozenset[ProviderCapability]] = {}
     for subject, lister in SUBJECT_LISTERS.items():
         changes = frozenset(
             capability
-            for capability in declared
+            for capability, protocol in CHANGE_PROTOCOLS.items()
             if CHANGE_SUBJECTS[capability] == subject
-            and _conforms(provider_class, CHANGE_PROTOCOLS[capability], unbound=True)
+            and _conforms(provider_class, protocol, unbound=True)
         )
         if _conforms(provider_class, lister, unbound=True):
             supported[subject] = changes

@@ -49,7 +49,7 @@ from scorch.providers.capabilities import (
     FileLister,
     FileShareRemover,
 )
-from scorch.providers.conformance import declared_capabilities, implements
+from scorch.providers.conformance import implements
 from scorch.providers.models import (
     Channel,
     DeleteOutcome,
@@ -390,10 +390,7 @@ class FileCleanup(Cleanup[FileItem, FilePlan]):
         first_step(self.provider, _DELETE)
 
     def _removes_shares(self) -> bool:
-        capabilities = declared_capabilities(self.provider) or frozenset()
-        return "file_share_remove" in capabilities and implements(
-            self.provider, "file_share_remove"
-        )
+        return implements(self.provider, "file_share_remove")
 
     async def _protected(
         self, arguments: DiscoveryArguments, reach: FileReach

@@ -1,7 +1,6 @@
 from collections.abc import Sequence
-from typing import ClassVar, Protocol
+from typing import Protocol
 
-from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.models import (
     Channel,
     ChannelReference,
@@ -23,17 +22,13 @@ class ChatProvider(Protocol):
     and IDs are opaque to the cleanup engine. No methods print or prompt.
     Resource lifetime belongs to the factory's context manager, not this protocol.
 
-    Expected failures are sanitized ChatError/ProviderError instances. Changes
-    are declared explicitly and implemented through separate protocols; reads
-    are implemented through their protocols alone.
+    Expected failures are sanitized ChatError/ProviderError instances. A
+    provider supports a read or a change by implementing its protocol, so an
+    application can tell what it offers from its class.
     """
 
     @property
     def name(self) -> ProviderName: ...
-
-    # The changes the provider supports, declared on its class, so an
-    # application can tell what it offers without signing in.
-    capabilities: ClassVar[frozenset[ProviderCapability]]
 
     @property
     def limitations(self) -> tuple[Limitation, ...]:

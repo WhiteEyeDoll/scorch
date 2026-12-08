@@ -19,6 +19,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
+from types import MappingProxyType
 from typing import Literal, overload
 
 import pytest
@@ -30,7 +31,6 @@ from scorch.cli.pins import WorkspacePins, load_pins
 from scorch.models import Record
 from scorch.providers import registry
 from scorch.providers.base import ChatProvider
-from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.events import ObserverFailure
 from scorch.providers.models import (
     Channel,
@@ -54,6 +54,7 @@ from tests.support.fake import FAKE, check_credentials, register_fake
 from tests.support.items import GENERAL, LABELLED_ME
 from tests.support.providers import (
     Call,
+    CoreProvider,
     ExclusionResolving,
     FakeProvider,
     FileDeleting,
@@ -111,19 +112,46 @@ UNREPORTED_SHARES = Limitation(
 )
 
 
-class CleanupProvider(
-    MessageDeleting,
-    FileListing,
-    FileDeleting,
-    FileShareRemoving,
-    ExclusionResolving,
-    ReactionListing,
-    ReactionRemoving,
-):
+class _FileSharing(FileListing, FileShareRemoving, ExclusionResolving):
+    """Lists files, takes them out of channels, resolves exclusions, and
+    declares ``UNREPORTED_SHARES``."""
+
+    limitations: tuple[Limitation, ...] = (UNREPORTED_SHARES,)
+
+
+class _FileCleanup(_FileSharing, FileDeleting):
+    """Also deletes files."""
+
+
+class _ReactionCleanup(ReactionListing, ReactionRemoving):
+    """Lists and removes reactions."""
+
+
+class CleanupProvider(MessageDeleting, _FileCleanup, _ReactionCleanup):
     """Deletes messages and files, takes files out of channels, removes
     reactions, resolves exclusions, and declares ``UNREPORTED_SHARES``."""
 
-    limitations: tuple[Limitation, ...] = (UNREPORTED_SHARES,)
+
+class _NoMessageDeletion(FakeProvider, _FileCleanup, _ReactionCleanup):
+    """The cleanup fake, listing messages without deleting them."""
+
+
+class _NoFileDeletion(MessageDeleting, _FileSharing, _ReactionCleanup):
+    """The cleanup fake, listing files without deleting them."""
+
+
+class _NoReactionRemoval(MessageDeleting, _FileCleanup, ReactionListing):
+    """The cleanup fake, listing reactions without removing them."""
+
+
+# The cleanup fake without each command's own change, by the command's name.
+WITHOUT_CHANGE: Mapping[str, type[FakeProvider]] = MappingProxyType(
+    {
+        "messages": _NoMessageDeletion,
+        "files": _NoFileDeletion,
+        "reactions": _NoReactionRemoval,
+    }
+)
 
 
 class ExpandingSelectors(FakeProvider):
@@ -365,10 +393,10 @@ async def observer_failed() -> DeleteOutcome:
 @overload
 def workspace_provider() -> CleanupProvider: ...
 @overload
-def workspace_provider[P: CleanupProvider](kind: type[P]) -> P: ...
+def workspace_provider[P: CoreProvider](kind: type[P]) -> P: ...
 def workspace_provider(
-    kind: type[CleanupProvider] = CleanupProvider,
-) -> CleanupProvider:
+    kind: type[CoreProvider] = CleanupProvider,
+) -> CoreProvider:
     """Alice's workspace: general with two of her messages."""
     provider = kind(
         identity=LABELLED_ME, channels=(GENERAL,), messages=(message(1), message(2))
@@ -458,16 +486,6 @@ def serve[P: ChatProvider](provider: P) -> Served[P]:
     served = Served(provider, check=check_credentials)
     register_fake(served.factory, provider_class=type(provider))
     return served
-
-
-def undeclare(served: Served[CleanupProvider], capability: ProviderCapability) -> None:
-    """Make ``served``'s provider, and the class registered for it, one that
-    implements ``capability`` but does not declare it."""
-    base = type(served.provider)
-    served.provider.__class__ = type(
-        base.__name__, (base,), {"capabilities": base.capabilities - {capability}}
-    )
-    register_fake(served.factory, provider_class=type(served.provider))
 
 
 def serve_as[P: FakeProvider](

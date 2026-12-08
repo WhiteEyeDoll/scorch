@@ -97,10 +97,7 @@ _API_KEY_FIELDS = (
     ),
     CredentialField(
         key="ca_file",
-        label=(
-            "CA certificate file for a self-hosted server, as a full path "
-            "(Enter for none)"
-        ),
+        label="CA certificate file for a self-hosted server, as a full path",
         required=False,
         secret=False,
     ),
@@ -108,9 +105,21 @@ _API_KEY_FIELDS = (
 
 REGISTRATION = Registration(
     name="zulip",
+    display_name="Zulip",
     provider_class=ZulipProvider,
     factory=create,
     selector_help=SELECTOR_HELP,
+    platform_limits=(
+        (
+            "Direct messages have no listing: their sets read your whole direct "
+            "message history, which takes longer than naming one."
+        ),
+        (
+            "Archived channels stay in scope, where Zulip refuses to delete or "
+            "edit your messages; they are counted as not eligible, and excluding "
+            "set:archived leaves them out."
+        ),
+    ),
     sign_in=(
         SignInMethod(
             name="api-key",

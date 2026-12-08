@@ -2,7 +2,6 @@ import pytest
 from pydantic import ValidationError
 
 from scorch.providers import registry
-from scorch.providers.registration import Registration
 from scorch.providers.sign_in import (
     BrowserApproval,
     CredentialField,
@@ -12,8 +11,8 @@ from scorch.providers.sign_in import (
 from tests.support.builtins import builtin_names
 from tests.support.providers import FakeProvider
 from tests.support.registry import (
+    build_registration,
     unreachable_authorize,
-    unreachable_factory,
     unreachable_refresh,
 )
 
@@ -48,7 +47,7 @@ def test_optional_auth_metadata_does_not_construct_a_provider():
         pytest.fail("Metadata lookup must not construct a provider")
 
     registry.register_provider(
-        Registration(provider_class=FakeProvider, name="by-hand", factory=factory)
+        build_registration("by-hand", FakeProvider, factory=factory)
     )
     assert registry.registration_of("by-hand").sign_in == ()
     assert registry.registration_of("by-hand").method("token") is None
@@ -61,9 +60,9 @@ def test_optional_auth_metadata_does_not_construct_a_provider():
         name="api-key", summary="Paste the key.", flow=EnteredValues(fields=fields)
     )
     registry.register_provider(
-        Registration(
-            provider_class=FakeProvider,
-            name="example",
+        build_registration(
+            "example",
+            FakeProvider,
             factory=factory,
             sign_in=(method,),
             selector_help=None,
@@ -84,6 +83,12 @@ def test_credential_field_texts_are_display_text(attribute, text):
     assert_refused(lambda: CredentialField(key=values["key"], label=values["label"]))
 
 
+# The CLI names an option after the key, such as --client-id.
+@pytest.mark.parametrize("key", ["Client ID", "client-id", "_id", "1st", "API_KEY"])
+def test_a_credential_key_is_lowercase_words_joined_by_underscores(key):
+    assert_refused(lambda: CredentialField(key=key, label="A value"))
+
+
 def test_an_approval_is_frozen_and_registration_is_side_effect_free():
     approval = BrowserApproval(
         fields=(), authorize=unreachable_authorize, refresh=unreachable_refresh
@@ -92,13 +97,12 @@ def test_an_approval_is_frozen_and_registration_is_side_effect_free():
         setattr(approval, "fields", ())  # noqa: B010 - exercise frozen mutation
     method = SignInMethod(name="app", summary="Approve the app.", flow=approval)
     assert method.renews
+    # Approved only in this machine's browser: no pasted address to finish.
+    assert not method.approves_elsewhere
+    pasted = approval.model_copy(update={"start_pasted": unreachable_authorize})
+    assert method.model_copy(update={"flow": pasted}).approves_elsewhere
     registry.register_provider(
-        Registration(
-            provider_class=FakeProvider,
-            name="browser",
-            factory=unreachable_factory,
-            sign_in=(method,),
-        )
+        build_registration("browser", FakeProvider, sign_in=(method,))
     )
     assert registry.registration_of("browser").sign_in == (method,)
 
@@ -140,13 +144,9 @@ def test_typed_values_need_a_field_and_methods_need_unique_names():
     assert_refused(lambda: EnteredValues(fields=()))
     method = SignInMethod(name="token", summary="Paste it.", flow=TYPED)
     assert not method.renews
+    assert not method.approves_elsewhere
     assert_refused(
-        lambda: Registration(
-            provider_class=FakeProvider,
-            name="twice",
-            factory=unreachable_factory,
-            sign_in=(method, method),
-        )
+        lambda: build_registration("twice", FakeProvider, sign_in=(method, method))
     )
     # Deliberately ill-typed: a look-alike flow is refused.
     assert_refused(

@@ -68,7 +68,7 @@ from scorch.providers.models import (
     SubjectName,
     UtcTimestamp,
 )
-from scorch.providers.selector_help import PlatformLimit, SelectorSet
+from scorch.providers.selector_help import SelectorSet
 from scorch.providers.sign_in import MethodName
 from scorch.values import DisplayText, readable, unique
 
@@ -914,12 +914,14 @@ class UsageExample(Record):
 
 class SignInEntry(Record):
     """A sign-in method as ``providers`` reports it: a ``SignInMethod``'s
-    name and summary without its flow, which is code, and whether it is the
-    provider's default."""
+    name and summary without its flow, which is code; whether it is the
+    provider's default; and whether it can be approved on another device,
+    with ``--no-browser``."""
 
     name: MethodName
     summary: DisplayText
     default: bool = False
+    no_browser: bool = False
 
 
 class CleanupEntry(Record):
@@ -931,8 +933,8 @@ class CleanupEntry(Record):
 
 
 class SelectorSyntax(Record):
-    """The syntax part of a provider's ``SelectorHelp``: without its limits
-    and examples, which a reference filters and builds for one subject."""
+    """The syntax part of a provider's ``SelectorHelp``: without its
+    examples, which a reference holds apart as commands."""
 
     literals: DisplayText
     patterns: DisplayText | None = None
@@ -955,21 +957,16 @@ class ProviderList(Record):
 
 
 class ProviderReference(Record):
-    """The outcome of ``providers NAME``, and of ``providers NAME SUBJECT``
-    for one ``subject``: what the provider registered, read without signing
-    in or reading any file.
-
-    For the provider, it holds its sign-in methods, every cleanup, and every
-    limit; for one subject, that cleanup, its limits, and examples that
-    preview its change. Both hold the channel syntax, when the provider
-    registered one.
+    """The outcome of ``providers NAME``: what the provider registered, read
+    without signing in or reading any file. It holds the provider's sign-in
+    methods, its cleanups, its channel syntax when it registered one, every
+    limit, and a few examples of the usual runs.
     """
 
     name: ProviderName
     display_name: DisplayText
-    subject: SubjectName | None = None
     sign_in: tuple[SignInEntry, ...] = ()
     cleanups: tuple[CleanupEntry, ...] = ()
     selectors: SelectorSyntax | None = None
-    limits: tuple[PlatformLimit, ...] = ()
+    limits: tuple[DisplayText, ...] = ()
     examples: tuple[UsageExample, ...] = ()

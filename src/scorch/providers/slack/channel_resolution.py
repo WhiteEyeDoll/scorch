@@ -1,4 +1,4 @@
-"""Resolve channel selectors to concrete conversations of one workspace."""
+"""Resolve selectors to concrete conversations of one workspace."""
 
 from collections.abc import Mapping, Sequence
 

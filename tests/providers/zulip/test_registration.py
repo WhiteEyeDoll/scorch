@@ -87,6 +87,14 @@ def test_a_sign_in_asks_for_the_address_email_key_and_optional_ca_file():
     assert not fields["ca_file"].required
     assert REGISTRATION.name == "zulip"
     assert REGISTRATION.selector_help is not None
+    # Archived channels are a limit on running a cleanup, not set syntax.
+    assert any("set:archived" in limit for limit in REGISTRATION.platform_limits)
+    archived = next(
+        entry
+        for entry in REGISTRATION.selector_help.sets
+        if entry.selector == "set:archived"
+    )
+    assert "refuses" not in archived.description
 
 
 async def test_the_provider_implements_every_protocol():

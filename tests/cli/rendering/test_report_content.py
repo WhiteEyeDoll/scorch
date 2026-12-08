@@ -75,4 +75,4 @@ def test_channel_counts_use_eligible_messages_by_id_including_empty_channels(
         {"id": "C3", "count": 0},
     ]
     assert report.eligible == 3
-    assert "count" in rendered(report, verbose=verbose)
+    assert "Count" in rendered(report, verbose=verbose)

@@ -187,7 +187,7 @@ Expected failures are `ChatError` subclasses whose messages never contain creden
 - `fallback="redact"` or `fallback="delete"` permits that fallback, on a `"refused"` item only; it is ignored otherwise, and so is any other value.
 - `message=` adds guidance, which must already be safe to show. The engine records it, without its final full stop, as the failed item's `reason`, and only when it is one line of printable text. `str(error)` is that reason followed by the code in parentheses, such as Slack's `You are not a member of this channel (not_in_channel).`, or `The provider reported CODE.` without one.
 - The engine reads these attributes back through the same rules when the error reaches it, because they are plain attributes a provider may change after raising. An error whose attributes cannot be read, such as a subclass that skips `ProviderError.__init__`, is recorded as an uncertain `request_failed` failure and stops the run, keeping every outcome already known.
-- `meaning=` says what the failure asks of the user, in terms no provider owns: a `FailureMeaning` from `scorch.errors` (`"sign_in_failed"`, `"expired_during_run"`, `"setup_required"`, `"callback_unavailable"`, `"callback_not_received"`, `"dates_required"`, `"app_sign_in_required"`, `"other_account"`, or `"sign_in_other_account"`), or `None`. The CLI chooses its error code and advice from it and never from `code`, so a failure without a meaning is reported as a failed request. Any other value is dropped.
+- `meaning=` says what the failure asks of the user, in terms no provider owns: a `FailureMeaning` from `scorch.errors` (`"sign_in_failed"`, `"expired_during_run"`, `"setup_required"`, `"callback_unavailable"`, `"callback_not_received"`, `"dates_required"`, `"other_sign_in_required"`, `"other_account"`, or `"sign_in_other_account"`), or `None`. The CLI chooses its error code and advice from it and never from `code`, so a failure without a meaning is reported as a failed request. Any other value is dropped.
 - `AuthenticationError`, a `ProviderError`, means the credentials themselves were refused (invalid, expired, or revoked), so callers can tell a sign-in problem from a failed request. Its meaning is `"sign_in_failed"` unless another is given.
 
 The engine adds its own errors:
@@ -214,7 +214,7 @@ A provider is any object that satisfies `scorch.providers.base.ChatProvider` plu
 1. Implement `name`, `capabilities` (declared on the class), `limitations`, `get_identity()`, and `resolve_channels()`.
 2. Implement the protocols you support (`MessageLister`/`MessageDeleter`/`MessageRedactor`, `FileLister`/`FileDeleter`/`FileShareRemover`, `ReactionLister`/`ReactionDeleter`, `LiteralResolver`, `ExclusionResolver`, `ChannelLabeler`) and declare the capability of each change among them; reads have none.
 3. Write a synchronous factory `factory(credentials, timeout)` that validates the credentials and returns an async context manager yielding the provider. `create_provider` validates the timeout before calling it, so the factory receives a finite, positive float. The context owns network resources; the provider object needs no `__aenter__` or `__aexit__`.
-4. Register it with `register_provider(Registration(name=..., provider_class=..., factory=..., ...))`, from `scorch.providers.registry` and `scorch.providers.registration`, optionally with sign-in methods and channel-syntax help. `provider_class` is the class of the providers the factory opens.
+4. Register it with `register_provider(Registration(name=..., display_name=..., provider_class=..., factory=..., ...))`, from `scorch.providers.registry` and `scorch.providers.registration`, optionally with sign-in methods, channel-syntax help, and platform limits. `display_name` is the service's name as people know it, which `scorch providers NAME` heads its page with, and `provider_class` is the class of the providers the factory opens.
 
 This in-memory example deletes only from its own list:
 
@@ -290,6 +290,7 @@ def factory(credentials, timeout):
 register_provider(
     Registration(
         name="custom",
+        display_name="Custom",
         provider_class=MemoryProvider,
         factory=factory,
         sign_in=(
@@ -316,11 +317,11 @@ A `Registration` lists the provider's sign-in methods in `sign_in`, the first it
 
 - a `name`: lowercase letters and digits, words joined by hyphens, at most 30 characters, unique within the provider. `scorch auth login --method NAME` signs in with it, and plain `scorch auth login` with the first;
 - a `summary`: one line of the provider's own facts about the method, which the CLI shows as its help; it names no CLI option;
-- a `flow`, of a kind the CLI runs: values typed at prompts (`EnteredValues`), or an approval in the browser (`BrowserApproval`). A method renews its credentials when its flow is an approval (`SignInMethod.renews`).
+- a `flow`, of a kind the CLI runs: values typed at prompts (`EnteredValues`), or an approval in the browser (`BrowserApproval`). A method renews its credentials when its flow is an approval (`SignInMethod.renews`), and can be approved on another device when that approval has `start_pasted` (`SignInMethod.approves_elsewhere`).
 
 `EnteredValues(fields=(CredentialField(key=..., label=..., required=True, secret=True, prompt_when=None), ...))`, at least one field:
 
-- The CLI asks for the fields in order, hides input for secret fields, and offers a saved non-secret value as the default. `secret` does nothing else.
+- The CLI asks for the fields in order, hides input for secret fields, and offers a saved non-secret value as the default. A `key` is lowercase letters and digits, starting with a letter, words joined by underscores, such as `client_id`: the CLI offers a field that is not secret as an option named after it (`--client-id`), and reads secret fields from standard input with `--secrets-stdin`, never as options.
 - `prompt_when` receives the values entered so far; a field for which it returns `False` is skipped, not required, and its saved value dropped.
 - The typed values are the provider's credentials, saved as they are and never renewed.
 
@@ -341,10 +342,9 @@ The provider never prints or prompts. The CLI saves each sign-in as one record i
 
 These frozen pydantic models live in `scorch.providers.selector_help` and, like the sign-in metadata, take keyword arguments and validate on construction: every text is a nonblank printable string, collections are tuples, an example includes at least one channel, and set selectors are unique. A `Registration` refuses anything other than a `SelectorHelp`.
 
-- `SelectorHelp(display_name, literals, patterns=None, sets=(), platform_limits=(), examples=())`, where the first two are required strings. It describes the provider's own syntax and limits only: the CLI states how exclusions combine with inclusions and which options pass them, the same for every provider, so the provider's text names no CLI option.
-- `PlatformLimit(text, subjects=None)` is one thing to know when running a cleanup, such as what makes a run slow or what a channel refuses, never setup such as permissions, which the provider's documents cover, nor what a plan cannot do, which its limitations state on each plan. `subjects` names the cleanups it concerns, at least one, or `None` for every one: `scorch providers NAME SUBJECT` shows the limits of every cleanup and of that subject.
+- `SelectorHelp(literals, patterns=None, sets=(), examples=())`, where `literals` is a required string. It describes the provider's own syntax only: the CLI states how exclusions combine with inclusions and which options pass them, the same for every provider, so the provider's text names no CLI option.
 - `SelectorSet(selector, description)` describes one set such as `set:public_channels`.
-- `SelectorExample(description, include, exclude=())` holds channel references, not command strings; the CLI builds a quoted, read-only command from them that previews one cleanup's change, such as `messages delete`, with the placeholder alias `work`, and `scorch providers NAME SUBJECT` shows them.
+- `SelectorExample(description, include, exclude=())` holds channel references, not command strings; the CLI builds a quoted, read-only command from them that previews a cleanup's change, such as `messages delete`, with the placeholder alias `work`; `scorch providers NAME` shows them, each with the provider's next cleanup in turn, so a few examples show the usual run of each.
 
 For the example above, replace its registration with:
 
@@ -355,7 +355,6 @@ from scorch.providers.selector_help import SelectorExample, SelectorHelp
 from scorch.providers.sign_in import CredentialField, EnteredValues, SignInMethod
 
 help_details = SelectorHelp(
-    display_name="Custom",
     literals="Opaque literal references, such as room-one.",
     examples=(
         SelectorExample(
@@ -366,6 +365,7 @@ help_details = SelectorHelp(
 register_provider(
     Registration(
         name="custom",
+        display_name="Custom",
         provider_class=MemoryProvider,
         factory=factory,
         sign_in=(
@@ -385,7 +385,11 @@ assert registration_of("custom").selector_help is help_details
 
 The help is documentation only: `patterns=None` advertises nothing and does not forbid patterns, and none of it grants permissions or affects resolution.
 
-Registrations last for the running process and are shared by everything in it, including the CLI. A name registers once: `register_provider` refuses a second registration of it with `RefusedInputError`. `registration_of(name)` returns the provider's `Registration` record (`name`, `provider_class`, `factory`, `sign_in`, `selector_help`) without calling the factory, its `cleanups()` the subjects the provider can preview, each with the changes it offers for it, `provider_names()` lists the registered names, and an unknown name raises `RefusedInputError`. The built-in providers are registered when `scorch.providers.registry` is first imported.
+### Platform limits
+
+`Registration(..., platform_limits=(...))` is a tuple of sentences, each one thing to know when running a cleanup, such as what makes a run slow or what a channel refuses, naming the cleanup it concerns when not every one. `scorch providers NAME` shows them, with or without selector help. Like the provider's other text, each is a nonblank printable string and names no CLI option. They never cover setup such as permissions, which the provider's documents cover, nor what a plan cannot do, which its limitations state on each plan.
+
+Registrations last for the running process and are shared by everything in it, including the CLI. A name registers once: `register_provider` refuses a second registration of it with `RefusedInputError`. `registration_of(name)` returns the provider's `Registration` record (`name`, `display_name`, `provider_class`, `factory`, `sign_in`, `selector_help`, `platform_limits`) without calling the factory, its `cleanups()` the subjects the provider can preview, each with the changes it offers for it, `provider_names()` lists the registered names, and an unknown name raises `RefusedInputError`. The built-in providers are registered when `scorch.providers.registry` is first imported.
 
 ### Adapter responsibilities
 

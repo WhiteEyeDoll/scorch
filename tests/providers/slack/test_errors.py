@@ -67,7 +67,7 @@ def test_described_slack_codes_keep_their_code_beside_the_description():
         (adapter_error("oauth_callback_timeout"), "callback_not_received"),
         (adapter_error("oauth_authorization_timeout"), "sign_in_failed"),
         (adapter_error("reaction_scan_needs_dates"), "dates_required"),
-        (adapter_error("channel_scopes_unverified"), "app_sign_in_required"),
+        (adapter_error("channel_scopes_unverified"), "other_sign_in_required"),
         (adapter_error("channel_identity_mismatch"), "other_account"),
         (adapter_error("oauth_identity_mismatch"), "sign_in_other_account"),
         (refusal("not_in_channel"), None),

@@ -248,3 +248,28 @@ def test_slack_app_method_names_the_slack_sign_in_hooks():
     assert approval.authorize is oauth.authorize
     assert approval.refresh is oauth.refresh
     assert approval.start_pasted is oauth.PastedAuthorization
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        ("set or pattern", "hundreds of channels", "takes longer"),
+        ("browser session", "reactions", "slow"),
+        ("Archived channels stay in scope", "messages", "exclude set:archived"),
+    ],
+)
+def test_slack_limits_name_what_they_slow_or_refuse(details):
+    assert any(
+        all(detail in limit for detail in details)
+        for limit in registration.REGISTRATION.platform_limits
+    )
+
+
+def test_slack_limits_leave_setup_and_options_to_others():
+    # Permissions are settled at sign-in, and the CLI states its own options;
+    # the limits are Slack's facts for running a cleanup.
+    assert not [
+        limit
+        for limit in registration.REGISTRATION.platform_limits
+        if "permission" in limit or ":read" in limit or "--" in limit
+    ]

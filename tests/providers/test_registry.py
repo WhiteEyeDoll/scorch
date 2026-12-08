@@ -33,6 +33,7 @@ from scorch.providers.sign_in import (
 from tests.support.builtins import builtin_names
 from tests.support.items import message
 from tests.support.registry import (
+    build_registration,
     recording,
     register_builtins,
     unreachable_authorize,
@@ -81,9 +82,7 @@ async def test_registry_explicit_alternate_provider_and_sorted_names():
         return recording(AlternateProvider(), events)
 
     registry.register_provider(
-        Registration(
-            provider_class=AlternateProvider, name="alternate", factory=factory
-        )
+        build_registration("alternate", AlternateProvider, factory=factory)
     )
     assert registry.provider_names() == tuple(sorted(("alternate", *builtin_names())))
     manager = registry.create_provider("alternate", credentials, timeout=7)
@@ -110,9 +109,9 @@ async def test_registry_rejects_mismatched_provider_name_and_closes_context(
     provider.name = returned_name
     events = []
     registry.register_provider(
-        Registration(
-            provider_class=AlternateProvider,
-            name="alternate",
+        build_registration(
+            "alternate",
+            AlternateProvider,
             factory=lambda credentials, timeout: recording(provider, events),
         )
     )
@@ -132,7 +131,7 @@ async def test_registry_rejects_mismatched_provider_name_and_closes_context(
 def test_a_registration_refuses_invalid_names(name):
     factory = MagicMock()
     with pytest.raises(ValidationError):
-        Registration(provider_class=AlternateProvider, name=name, factory=factory)
+        build_registration(name, AlternateProvider, factory=factory)
     factory.assert_not_called()
 
 
@@ -141,9 +140,7 @@ def test_registry_rejects_duplicate_without_overriding_builtin(builtin):
     factory = MagicMock()
     with pytest.raises(RefusedInputError):
         registry.register_provider(
-            Registration(
-                provider_class=AlternateProvider, name=builtin, factory=factory
-            )
+            build_registration(builtin, AlternateProvider, factory=factory)
         )
     factory.assert_not_called()
     with pytest.raises(RefusedInputError):
@@ -152,10 +149,7 @@ def test_registry_rejects_duplicate_without_overriding_builtin(builtin):
 
 def test_every_builtin_provider_is_registered(monkeypatch):
     builtins = [
-        Registration(
-            provider_class=AlternateProvider, name=name, factory=unreachable_factory
-        )
-        for name in ("second", "first")
+        build_registration(name, AlternateProvider) for name in ("second", "first")
     ]
     register_builtins(monkeypatch, builtins)
     assert registry.provider_names() == ("first", "second")
@@ -163,11 +157,7 @@ def test_every_builtin_provider_is_registered(monkeypatch):
 
 
 def test_two_builtins_with_one_name_are_refused(monkeypatch):
-    twice = [
-        Registration(
-            provider_class=AlternateProvider, name="same", factory=unreachable_factory
-        )
-    ] * 2
+    twice = [build_registration("same", AlternateProvider)] * 2
     with pytest.raises(RefusedInputError, match="already registered"):
         register_builtins(monkeypatch, twice)
 
@@ -185,9 +175,7 @@ def test_registry_unknown_name_is_sanitized():
 def test_registry_validates_timeout_before_custom_factory(timeout):
     factory = MagicMock()
     registry.register_provider(
-        Registration(
-            provider_class=AlternateProvider, name="alternate", factory=factory
-        )
+        build_registration("alternate", AlternateProvider, factory=factory)
     )
     with pytest.raises(RefusedInputError):
         registry.create_provider("alternate", {}, timeout=timeout)
@@ -196,6 +184,7 @@ def test_registry_validates_timeout_before_custom_factory(timeout):
 
 # A valid part of every kind; each case below makes one of them invalid.
 _VALID_PARTS: dict[str, object] = {
+    "display_name": "Example",
     "provider_class": AlternateProvider,
     "factory": unreachable_factory,
     "sign_in": (
@@ -212,7 +201,7 @@ _VALID_PARTS: dict[str, object] = {
             flow=EnteredValues(fields=(CredentialField(key="api_key", label="Key"),)),
         ),
     ),
-    "selector_help": SelectorHelp(display_name="Example", literals="References."),
+    "selector_help": SelectorHelp(literals="References."),
 }
 
 
@@ -223,6 +212,8 @@ assert isinstance(_SIGN_IN, tuple)
 @pytest.mark.parametrize(
     ("part", "value"),
     [
+        ("display_name", "private\nname"),
+        ("display_name", None),
         ("provider_class", "private-invalid-class"),
         # A class that declares no capabilities of its own.
         ("provider_class", object),
@@ -233,6 +224,10 @@ assert isinstance(_SIGN_IN, tuple)
         ("sign_in", (_SIGN_IN[0], _SIGN_IN[0])),
         ("selector_help", "private-invalid-metadata"),
         ("selector_help", {}),
+        ("platform_limits", ["Runs are slow."]),
+        ("platform_limits", "private-invalid-limits"),
+        ("platform_limits", (None,)),
+        ("platform_limits", ("private-limit\nsuffix",)),
     ],
 )
 def test_a_registration_refuses_an_invalid_part_without_echoing_it(part, value):
@@ -284,9 +279,9 @@ async def test_cleanup_uses_operations_only_provider_inside_factory_context():
             return "deleted"
 
     registry.register_provider(
-        Registration(
-            provider_class=CleanupProvider,
-            name="alternate",
+        build_registration(
+            "alternate",
+            CleanupProvider,
             factory=lambda credentials, timeout: recording(CleanupProvider(), events),
         )
     )
@@ -378,9 +373,9 @@ def _open(provider) -> AbstractAsyncContextManager[ChatProvider]:
         yield provider
 
     registry.register_provider(
-        Registration(
-            provider_class=AlternateProvider,
-            name="alternate",
+        build_registration(
+            "alternate",
+            AlternateProvider,
             factory=lambda credentials, timeout: context(),
         )
     )
@@ -497,7 +492,5 @@ class _DeletesWithoutListing(AlternateProvider):
 def test_a_registration_offers_the_cleanups_its_class_lists_and_changes(
     provider_class, cleanups
 ):
-    registration = Registration(
-        name="example", provider_class=provider_class, factory=unreachable_factory
-    )
+    registration = build_registration("example", provider_class)
     assert registration.cleanups() == cleanups

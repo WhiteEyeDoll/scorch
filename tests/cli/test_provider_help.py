@@ -11,13 +11,7 @@ from scorch.cli.config import load_config
 from scorch.cli.invocation import CliOptions
 from scorch.cli.provider_help import SelectorHelpCommand, render_selector_hint
 from scorch.providers import registry
-from scorch.providers.registration import Registration
-from scorch.providers.selector_help import (
-    PlatformLimit,
-    SelectorExample,
-    SelectorHelp,
-    SelectorSet,
-)
+from scorch.providers.selector_help import SelectorExample, SelectorHelp, SelectorSet
 from scorch.values import alternatives
 from tests.support.ansi import colour_styles
 from tests.support.cli_cleanup import CleanupProvider
@@ -27,10 +21,11 @@ from tests.support.cli_harness import (
     json_output,
     use_consoles,
 )
-from tests.support.fake import FAKE, SELECTOR_HELP, register_fake
+from tests.support.fake import DISPLAY_NAME, FAKE, register_fake
 from tests.support.providers import FakeProvider
 from tests.support.registry import (
     PROTECTED_EXAMPLE,
+    build_registration,
     replace_factory,
     reregister,
     unreachable_factory,
@@ -38,29 +33,22 @@ from tests.support.registry import (
 from tests.support.reports import unwrapped
 from tests.support.setup import SETUP_REPORT, replace_config_with_workspace
 
+# A provider whose name and syntax look like terminal markup.
+EXAMPLE_NAME = "Example [literal]"
 EXAMPLE_HELP = SelectorHelp(
-    display_name="Example [literal]",
     literals="Opaque references such as !room/one.",
     patterns="Provider-defined '?' wildcard, unlike the fake's '*'.",
     sets=(
         SelectorSet(selector="rooms:team", description="The provider's team rooms."),
     ),
-    platform_limits=(
-        PlatformLimit(text="[red]This is literal text, not terminal markup.[/red]"),
-    ),
     examples=(PROTECTED_EXAMPLE,),
 )
 
-# One limit for every cleanup and one each for two subjects.
-_EVERY, _MESSAGES, _REACTIONS = "Every run.", "Messages only.", "Reactions only."
+# Limits are registered apart from selector help, so a provider without
+# selector help still has them.
+_LIMITS = ("Every run reads each room.", "Archived rooms refuse edits.")
 _TAGGED = SelectorHelp(
-    display_name="Tagged",
     literals="Opaque references.",
-    platform_limits=(
-        PlatformLimit(text=_EVERY),
-        PlatformLimit(text=_MESSAGES, subjects=frozenset({"messages"})),
-        PlatformLimit(text=_REACTIONS, subjects=frozenset({"reactions"})),
-    ),
     examples=(PROTECTED_EXAMPLE,),
 )
 _OPAQUE = SelectorExample(
@@ -69,27 +57,35 @@ _OPAQUE = SelectorExample(
     exclude=("--redact", "!room/keep"),
 )
 
-# How the fake's syntax is headed.
-FAKE_SELECTORS = f"{SELECTOR_HELP.display_name} channel selectors"
+# How the fake's reference is headed, once, above its sections.
+FAKE_HEADING = f"SCORCH · {DISPLAY_NAME}"
 
 
 def _add_example_help() -> None:
-    """Re-register the ``served`` fixture's provider with selector help."""
+    """Re-register the ``served`` fixture's provider as the example."""
     reregister(
         FAKE,
         registry.registration_of(FAKE).model_copy(
-            update={"selector_help": EXAMPLE_HELP}
+            update={"display_name": EXAMPLE_NAME, "selector_help": EXAMPLE_HELP}
         ),
     )
 
 
-def _register(name: str, provider_class: type, details: SelectorHelp | None) -> None:
+def _register(
+    name: str,
+    provider_class: type,
+    details: SelectorHelp | None,
+    *,
+    display_name: str = "Example",
+    limits: tuple[str, ...] = (),
+) -> None:
     registry.register_provider(
-        Registration(
-            name=name,
-            provider_class=provider_class,
-            factory=unreachable_factory,
+        build_registration(
+            name,
+            provider_class,
+            display_name=display_name,
             selector_help=details,
+            platform_limits=limits,
         )
     )
 
@@ -102,12 +98,24 @@ def offline_help(tmp_path, monkeypatch, isolated_registry):
     for name in registry.provider_names():
         replace_factory(name, unreachable_factory)
     register_fake(unreachable_factory, provider_class=CleanupProvider)
-    _register("example_help", CleanupProvider, EXAMPLE_HELP)
+    _register(
+        "example_help",
+        CleanupProvider,
+        EXAMPLE_HELP,
+        display_name=EXAMPLE_NAME,
+        limits=("[red]This is literal text, not terminal markup.[/red]",),
+    )
     _register(
         "tagged", CleanupProvider, _TAGGED.model_copy(update={"examples": (_OPAQUE,)})
     )
     # Lists messages and changes nothing: it only previews messages.
-    _register("without_help", FakeProvider, None)
+    _register(
+        "without_help",
+        FakeProvider,
+        None,
+        display_name="Without help",
+        limits=_LIMITS,
+    )
     config_dir = tmp_path / "private-config"
 
     def reads_and_creates_nothing(result: Result) -> None:
@@ -130,20 +138,24 @@ def _reference(cli: ConfigDirCli, *arguments: str) -> dict:
     return json_output(result)
 
 
+# Where command help sends a reader for one provider's facts.
+POINTER = "scorch providers NAME"
+
+
 @pytest.mark.parametrize(
-    ("command", "pointer"),
+    "command",
     [
-        ("messages redact", "scorch providers NAME messages"),
-        ("messages delete", "scorch providers NAME messages"),
-        ("files delete", "scorch providers NAME files"),
-        ("reactions remove", "scorch providers NAME reactions"),
-        ("reactions", "scorch providers NAME reactions"),
-        ("config", "scorch providers NAME"),
-        ("config add", "scorch providers NAME"),
-        ("config remove", "scorch providers NAME"),
-        ("auth", "scorch providers NAME"),
-        ("auth login", "scorch providers NAME"),
-        ("auth reset", "scorch providers NAME"),
+        "messages redact",
+        "messages delete",
+        "files delete",
+        "reactions remove",
+        "reactions",
+        "config",
+        "config add",
+        "config remove",
+        "auth",
+        "auth login",
+        "auth reset",
     ],
 )
 @pytest.mark.parametrize(
@@ -151,7 +163,7 @@ def _reference(cli: ConfigDirCli, *arguments: str) -> dict:
     [[], ["--workspace", "private-local-alias"]],
 )
 def test_command_help_is_the_same_for_every_provider_and_points_to_the_reference(
-    offline_help, command, pointer, selected
+    offline_help, command, selected
 ):
     result = offline_help.invoke([*selected, *command.split(), "--help"])
     assert result.exit_code == 0, result.output
@@ -160,9 +172,9 @@ def test_command_help_is_the_same_for_every_provider_and_points_to_the_reference
     # No provider's own facts, even for one selected or saved.
     for name in registry.provider_names():
         registration = registry.registration_of(name)
+        assert f"SCORCH · {registration.display_name}" not in result.stdout
         details = registration.selector_help
         if details is not None:
-            assert f"{details.display_name} channel selectors" not in result.stdout
             assert all(entry.selector not in result.stdout for entry in details.sets)
         assert all(
             method.summary not in result.stdout for method in registration.sign_in
@@ -171,8 +183,8 @@ def test_command_help_is_the_same_for_every_provider_and_points_to_the_reference
     # The installed providers, named once, then the reference's command on a
     # line of its own.
     assert alternatives(registry.provider_names()) in unwrapped(result.stdout)
-    assert pointer in result.stdout.splitlines()
-    assert result.stdout.index("Usage:") < result.stdout.index(pointer)
+    assert POINTER in result.stdout.splitlines()
+    assert result.stdout.index("Usage:") < result.stdout.index(POINTER)
 
 
 def test_help_points_to_the_reference_with_click_plain_help(offline_help):
@@ -190,9 +202,7 @@ def test_help_points_to_the_reference_with_click_plain_help(offline_help):
 
     result = CliRunner().invoke(app, ["messages", "--help"])
     assert result.exit_code == 0, result.output
-    assert result.stdout.index("Usage:") < result.stdout.index(
-        "scorch providers NAME messages"
-    )
+    assert result.stdout.index("Usage:") < result.stdout.index(POINTER)
     assert result.stderr == ""
 
 
@@ -206,6 +216,10 @@ def test_providers_lists_each_installed_one_with_what_it_offers(
     if output_format == "table":
         for name in registry.provider_names():
             assert name in result.stdout
+        # The column says what it lists, and which method is the default.
+        assert "Sign-in methods" in result.stdout
+        default = registry.registration_of(FAKE).sign_in[0].name
+        assert f"{default} (default)" in result.stdout
         assert "scorch providers NAME" in result.stdout.splitlines()
         return
     listed = {entry["name"]: entry for entry in json_output(result)["providers"]}
@@ -218,38 +232,37 @@ def test_providers_lists_each_installed_one_with_what_it_offers(
     assert listed["without_help"]["cleanups"] == ["messages"]
 
 
-def test_a_reference_says_what_the_provider_offers_and_that_nothing_was_checked(
+def test_a_reference_names_the_provider_once_and_says_what_it_offers(
     offline_help,
 ):
     result = offline_help.invoke(["--output-format", "table", "providers", FAKE])
     assert result.exit_code == 0, result.output
     assert result.stderr == ""
+    assert FAKE_HEADING in result.stdout.splitlines()[0]
     text = unwrapped(result.stdout)
-    for section in (
-        "sign-in methods",
-        "cleanups",
-        FAKE_SELECTORS,
-        "credentials and permissions were not checked",
-    ):
+    assert text.count(DISPLAY_NAME) == 1
+    for section in ("Sign-in methods", "Cleanups", "Selectors"):
         assert section in text
     # The default method is marked, and only it.
     methods = registry.registration_of(FAKE).sign_in
     assert f"{methods[0].name} (default)" in text
     assert all(f"{method.name} (default)" not in text for method in methods[1:])
     assert all(method.summary in text for method in methods)
-    assert "scorch providers fake SUBJECT" in result.stdout.splitlines()
-    assert "Examples" not in text
+    # Every cleanup is on this one page, with no page of its own to point to.
+    assert "SUBJECT" not in text
+    # Which methods take --no-browser, which login offers only for them.
+    listed = _reference(offline_help, FAKE)["sign_in"]
+    assert [entry["no_browser"] for entry in listed] == [
+        method.approves_elsewhere for method in methods
+    ]
     assert not colour_styles(result.stdout)
 
 
 @pytest.mark.parametrize("provider", [FAKE, "example_help"])
-@pytest.mark.parametrize("subject", [[], ["messages"]])
-def test_every_reference_states_how_exclusions_combine(offline_help, provider, subject):
+def test_every_reference_states_how_exclusions_combine(offline_help, provider):
     # Saved exclusions surviving --include is the CLI's rule (safety contract
     # 3), so it is stated even when a provider's own help says nothing of it.
-    result = offline_help.invoke(
-        ["--output-format", "table", "providers", provider, *subject]
-    )
+    result = offline_help.invoke(["--output-format", "table", "providers", provider])
     assert result.exit_code == 0, result.output
     text = unwrapped(result.stdout)
     assert "always win" in text
@@ -257,27 +270,35 @@ def test_every_reference_states_how_exclusions_combine(offline_help, provider, s
     assert "--exclude only adds more" in text
 
 
-@pytest.mark.parametrize(
-    ("subject", "change"),
-    [("messages", "delete"), ("files", "delete"), ("reactions", "remove")],
-)
-def test_a_subject_s_examples_preview_its_change(offline_help, subject, change):
-    reference = _reference(offline_help, FAKE, subject)
-    assert reference["sign_in"] == []
-    assert [entry["subject"] for entry in reference["cleanups"]] == [subject]
-    assert reference["examples"]
-    for example in reference["examples"]:
-        assert example["command"][:4] == ["--workspace", "work", subject, change]
-        assert example["command"][-1] == "--preview"
-    table = offline_help.invoke(
-        ["--output-format", "table", "providers", FAKE, subject]
+def test_the_examples_take_turns_across_the_cleanups(offline_help):
+    # More examples than cleanups, so the turns come round again.
+    examples = tuple(
+        PROTECTED_EXAMPLE.model_copy(update={"description": f"Example {index}."})
+        for index in range(4)
     )
-    lines = [line.strip("│ ") for line in table.stdout.splitlines()]
-    assert f"scorch --workspace work {subject} {change}" in "\n".join(lines)
+    _register(
+        "turns", CleanupProvider, _TAGGED.model_copy(update={"examples": examples})
+    )
+    reference = _reference(offline_help, "turns")
+    assert [example["command"][:4] for example in reference["examples"]] == [
+        ["--workspace", "work", subject, change]
+        for subject, change in (
+            ("messages", "delete"),
+            ("files", "delete"),
+            ("reactions", "remove"),
+            ("messages", "delete"),
+        )
+    ]
+    assert all(
+        example["command"][-1] == "--preview" for example in reference["examples"]
+    )
+    table = offline_help.invoke(["--output-format", "table", "providers", "turns"])
+    # The usual run: preview, then the same command without --preview.
+    assert "without --preview" in unwrapped(table.stdout)
 
 
 def test_example_selectors_stay_opaque_values_of_their_options(offline_help):
-    (example,) = _reference(offline_help, "tagged", "messages")["examples"]
+    (example,) = _reference(offline_help, "tagged")["examples"]
     arguments = example["command"]
     # An opaque selector stays the value of its option: the one execution
     # flag is the closing --preview, which makes the example change nothing.
@@ -293,7 +314,7 @@ def test_example_selectors_stay_opaque_values_of_their_options(offline_help):
     assert tuple(excluded) == _OPAQUE.exclude
     # The table's line splits back into the same arguments.
     table = offline_help.invoke(
-        ["--output-format", "table", "--no-colour", "providers", "tagged", "messages"],
+        ["--output-format", "table", "--no-colour", "providers", "tagged"],
         terminal_width=4000,
     )
     (line,) = [
@@ -302,39 +323,15 @@ def test_example_selectors_stay_opaque_values_of_their_options(offline_help):
     assert shlex.split(line) == ["scorch", *arguments]
 
 
-@pytest.mark.parametrize(
-    ("subject", "shown"),
-    [
-        ([], {_EVERY, _MESSAGES, _REACTIONS}),
-        (["messages"], {_EVERY, _MESSAGES}),
-        (["files"], {_EVERY}),
-        (["reactions"], {_EVERY, _REACTIONS}),
-    ],
-    ids=str,
-)
-def test_a_reference_shows_the_limits_of_the_cleanups_it_covers(
-    offline_help, subject, shown
-):
-    reference = _reference(offline_help, "tagged", *subject)
-    assert {limit["text"] for limit in reference["limits"]} == shown
-
-
-def test_the_provider_s_limits_name_the_cleanups_they_concern(offline_help):
-    result = offline_help.invoke(["--output-format", "table", "providers", "tagged"])
-    text = unwrapped(result.stdout)
-    assert f"{_MESSAGES} (messages)" in text
-    assert f"{_REACTIONS} (reactions)" in text
-    assert f"{_EVERY} (" not in text
-
-
 def test_provider_owned_syntax_and_markup_are_rendered_literally(offline_help):
     result = offline_help.invoke(
-        ["--output-format", "table", "providers", "example_help", "messages"]
+        ["--output-format", "table", "providers", "example_help"]
     )
     assert result.exit_code == 0, result.output
     assert result.stderr == ""
     for detail in (
-        "Example [literal] channel selectors",
+        f"SCORCH · {EXAMPLE_NAME}",
+        "Selectors",
         "!room/one",
         "rooms:team",
         "Provider-defined '?'",
@@ -342,46 +339,35 @@ def test_provider_owned_syntax_and_markup_are_rendered_literally(offline_help):
     ):
         assert detail in result.stdout
     assert "rooms:all" not in result.stdout
-    assert FAKE_SELECTORS not in result.stdout
+    assert FAKE_HEADING not in result.stdout
 
 
-def test_a_provider_without_selector_help_is_named_and_previews_what_it_lists(
+def test_a_provider_without_selector_help_is_named_and_shows_the_rest(
     offline_help,
 ):
     reference = _reference(offline_help, "without_help")
-    assert reference["display_name"] == "without_help"
+    assert reference["display_name"] == "Without help"
     assert reference["selectors"] is None
     assert reference["cleanups"] == [{"subject": "messages", "changes": []}]
+    assert reference["limits"] == list(_LIMITS)
     table = offline_help.invoke(
         ["--output-format", "table", "providers", "without_help"]
     )
-    assert "messages preview only" in unwrapped(table.stdout)
-    assert "channel selectors" not in table.stdout
+    text = unwrapped(table.stdout)
+    assert "messages preview only" in text
+    assert all(limit in text for limit in _LIMITS)
+    assert "Selectors" not in table.stdout
 
 
 @pytest.mark.parametrize("output_format", ["table", "json"])
-@pytest.mark.parametrize(
-    ("arguments", "message"),
-    [
-        (["private_unknown_provider"], None),
-        ([FAKE, "private_unknown_subject"], "fake has no such cleanup"),
-        # Not listed by the provider's class, so not offered.
-        (["without_help", "reactions"], "choose messages"),
-    ],
-)
-def test_an_unknown_provider_or_cleanup_is_a_usage_error_without_echo(
-    offline_help, output_format, arguments, message
-):
+def test_an_unknown_provider_is_a_usage_error_without_echo(offline_help, output_format):
     result = offline_help.invoke(
-        ["--output-format", output_format, "providers", *arguments]
+        ["--output-format", output_format, "providers", "private_unknown_provider"]
     )
     assert result.exit_code == 2, result.output
     assert "private" not in result.output
     assert_error(
-        result,
-        output_format,
-        code="usage_error",
-        naming=[message] if message else ["Unknown provider", FAKE],
+        result, output_format, code="usage_error", naming=["Unknown provider", FAKE]
     )
 
 
@@ -394,12 +380,11 @@ def test_configuration_hint_describes_only_advertised_forms(
 ):
 
     registry.register_provider(
-        Registration(
-            provider_class=FakeProvider,
-            name="custom",
-            factory=unreachable_factory,
+        build_registration(
+            "custom",
+            FakeProvider,
+            display_name="Custom",
             selector_help=SelectorHelp(
-                display_name="Custom",
                 literals="Names.",
                 patterns=patterns,
                 sets=sets,
@@ -410,7 +395,7 @@ def test_configuration_hint_describes_only_advertised_forms(
     use_consoles(monkeypatch, errors=Console(file=output, width=300))
     render_selector_hint("custom")
     text = output.getvalue()
-    assert "channel names and IDs" in text
+    assert "Custom selectors accept channel names and IDs" in text
     assert ("name patterns" in text) == (patterns is not None)
     assert ("sets" in text) == bool(sets)
     assert "scorch providers custom" in text
@@ -424,9 +409,9 @@ def test_interactive_config_hint_is_provider_owned_and_stays_on_stderr(
     _add_example_help()
     result = cli.run("config", input="!room/one\n!room/two\n\n")
     assert result.exit_code == 0, result.output
-    assert "Example [literal] channel selectors accept" in result.stderr
+    assert f"{EXAMPLE_NAME} selectors accept" in result.stderr
     assert "scorch providers fake" in result.stderr
-    assert "channel selectors accept" not in result.stdout
+    assert "selectors accept" not in result.stdout
     assert served.calls == []
 
     settings = load_config(cli.config_file).providers[FAKE].workspaces["work"]
@@ -449,7 +434,7 @@ def test_config_omits_hint_when_no_target_entry_is_needed(
     replace_config_with_workspace(cli.config_dir, FAKE)
     result = cli.run("config", *arguments, input=input_text)
     assert result.exit_code == 0, result.output
-    assert "channel selectors accept" not in result.output
+    assert "selectors accept" not in result.output
     assert served.calls == []
 
 

@@ -1,20 +1,20 @@
 """The pieces every table-mode view is built from: cells, panels, and tables."""
 
 import shlex
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Literal
 
 from rich import box
-from rich.console import Console, Group
+from rich.console import Console, Group, RenderableType
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
 from scorch.cleanup import CleanupProgress, CleanupResult
 from scorch.cli.console import escape_controls
-from scorch.cli.reports import RenamedEntry
+from scorch.cli.reports import RenamedEntry, UsageExample
 from scorch.cli.subjects import ActionWords
 from scorch.cli.theme import WORDMARK, palette
 from scorch.models import Record
@@ -22,6 +22,35 @@ from scorch.providers.models import Identity
 
 # Bytes in a KiB, and each binary unit in the next one.
 _UNIT = 1024
+
+
+# The title of an Examples panel, in a command's help or a provider's
+# reference.
+_EXAMPLES = "💡 Examples"
+
+
+def help_panel(body: RenderableType, title: str, *, style: str | None = None) -> Panel:
+    """A titled panel, like the panels of a command's help."""
+    return Panel(
+        body,
+        title=Text(title, style=style or palette().header),
+        title_align="left",
+        border_style=palette().border,
+    )
+
+
+def examples_panel(examples: Iterable[UsageExample], *, note: str) -> Panel:
+    """An Examples panel: each example's description over its command line,
+    then ``note``."""
+    colours = palette()
+    grid = Table.grid(expand=True)
+    grid.add_column(ratio=1)
+    for example in examples:
+        grid.add_row(Text(example.description, style=colours.label))
+        grid.add_row(Text(shlex.join(("scorch", *example.command)), style=colours.body))
+        grid.add_row()
+    grid.add_row(Text(note, style=colours.muted))
+    return help_panel(grid, _EXAMPLES)
 
 
 def print_command(console: Console, command: Sequence[str]) -> None:
@@ -147,15 +176,25 @@ def _column_style(column: str) -> str:
     return colours.error if column == "code" else colours.body
 
 
+def _header(record_type: type[Record], column: str) -> str:
+    """A column's header: its field's ``title``, else the field's name in
+    words, such as ``Channel ID`` for ``channel_id``."""
+    title = record_type.model_fields[column].title
+    if title is not None:
+        return title
+    words = " ".join("ID" if word == "id" else word for word in column.split("_"))
+    return words[:1].upper() + words[1:]
+
+
 def print_table(
     console: Console, records: Sequence[Record], *, lines: bool = False
 ) -> None:
     """Print rows of one record type as a table; empty input says so.
 
-    Each field is a column, in field order; a field that is None in the first
-    row is left out, so a record leaves out a column by leaving it unset in
-    every row. ``lines`` rules between rows, for cells that wrap onto several
-    lines.
+    Each field is a column, in field order, headed by ``_header``; a field
+    that is None in the first row is left out, so a record leaves out a
+    column by leaving it unset in every row. ``lines`` rules between rows,
+    for cells that wrap onto several lines.
     """
     if not records:
         console.print(Text("No results.", style=palette().muted))
@@ -175,7 +214,7 @@ def print_table(
         # No column is flexible: a flexible text column would receive only the
         # space left over by unbreakable IDs and timestamps in narrow terminals.
         table.add_column(
-            column,
+            _header(type(records[0]), column),
             style=_column_style(column),
             justify="right" if column in _NUMERIC_COLUMNS else "left",
             overflow="fold",

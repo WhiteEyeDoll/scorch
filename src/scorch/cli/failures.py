@@ -107,9 +107,12 @@ _ADVICE: Mapping[FailureMeaning, _Advice] = MappingProxyType(
             code="invalid_configuration",
             hint="Pass --older-than, --after, or --before.",
         ),
-        "app_sign_in_required": _Advice(
+        "other_sign_in_required": _Advice(
             code="invalid_configuration",
-            hint="Run 'scorch auth login' to sign in with an app.",
+            hint=(
+                "Sign in another way with 'scorch auth login --method METHOD'; "
+                "'scorch providers NAME' lists the methods."
+            ),
         ),
         "other_account": _Advice(code="identity_mismatch"),
         "sign_in_other_account": _Advice(code="identity_mismatch", hint=_SIGN_IN_AGAIN),

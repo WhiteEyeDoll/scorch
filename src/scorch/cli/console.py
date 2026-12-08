@@ -143,6 +143,15 @@ def read_answer(label: str, *, default: str = "", secret: bool = False) -> str:
         )
 
 
+def read_line() -> str:
+    """One line of standard input without its line ending; "" at its end.
+
+    For values piped in, such as secrets kept out of the command line, so
+    nothing is prompted or echoed.
+    """
+    return sys.stdin.readline().rstrip("\r\n")
+
+
 # What a service manager's stop and a closed terminal send. A run treats both
 # as Ctrl-C, so one that is stopped still reports what it changed.
 TERMINATIONS = tuple(

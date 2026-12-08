@@ -18,6 +18,24 @@ from scorch.models import Record
 from scorch.providers.models import Credentials, Identity, UtcTimestamp
 from scorch.values import DisplayText, unique_by
 
+# A credential value's key: lowercase letters and digits, words joined by
+# underscores, such as "client_id"; the CLI names its option after it.
+_CREDENTIAL_KEY = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
+
+
+def _credential_key(key: str) -> str:
+    if not _CREDENTIAL_KEY.fullmatch(key):
+        raise ValueError(
+            "A credential key is lowercase letters and digits, starting with a "
+            "letter, words joined by underscores."
+        )
+    return key
+
+
+type CredentialKey = Annotated[
+    str, Field(strict=True, max_length=40), AfterValidator(_credential_key)
+]
+
 
 class CredentialField(Record):
     """One value a provider asks for when credentials are entered by hand.
@@ -27,7 +45,7 @@ class CredentialField(Record):
     neither asked for nor required, and a stale saved value is dropped.
     """
 
-    key: DisplayText
+    key: CredentialKey
     label: DisplayText
     required: bool = True
     secret: bool = True
@@ -142,6 +160,15 @@ class SignInMethod(Record):
     @property
     def renews(self) -> bool:
         return isinstance(self.flow, BrowserApproval)
+
+    @property
+    def approves_elsewhere(self) -> bool:
+        """Whether the approval can be given on another device, by pasting
+        back the address its browser ends on."""
+        return (
+            isinstance(self.flow, BrowserApproval)
+            and self.flow.start_pasted is not None
+        )
 
 
 # A provider's sign-in methods, the first its default; each name once.

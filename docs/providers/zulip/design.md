@@ -6,7 +6,7 @@ This note is the Zulip provider's design, as [adding a provider](../../design/ad
 
 ## Scope
 
-It covers what Slack's provider does, with the same capabilities: `message_delete`, `message_redact`, `file_delete`, `file_share_remove`, and `reaction_delete`, with message, file, and reaction discovery, literal resolution for pins, exclusions resolved on their own, and labels for direct messages.
+It covers what Slack's provider does, with the same changes: `message_delete`, `message_redact`, `file_delete`, `file_share_remove`, and `reaction_delete`, with message, file, and reaction discovery, literal resolution for pins, exclusions resolved on their own, and labels for direct messages.
 
 It supports Zulip Server 13.0 and later (feature level 517): the release it was tested against, the local server's 13.3 having the same feature level. `realm_uuid`, its workspace ID, arrived with 12.0. An older server is refused when the provider opens, with a code that names the minimum version.
 

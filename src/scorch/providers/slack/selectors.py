@@ -122,7 +122,7 @@ def _selector(value: str) -> Selector:
     if valid_channel_name(value):
         return Selector(value=value, kind="literal")
     raise RefusedInputError(
-        f"Invalid Slack channel selector {_describe(value)}; only names, IDs, "
+        f"Invalid Slack selector {_describe(value)}; only names, IDs, "
         "sets, and '*' name patterns are allowed."
     )
 
@@ -130,7 +130,7 @@ def _selector(value: str) -> Selector:
 def parse_selector(value: str) -> Selector:
     """Validate one saved reference from either list."""
     if not isinstance(value, str):
-        raise RefusedInputError("Invalid Slack channel selector.")
+        raise RefusedInputError("Invalid Slack selector.")
     return _selector(value.strip())
 
 
@@ -146,7 +146,7 @@ def parse_selection(
     # The engine refuses an empty inclusion list before any provider call and
     # stays authoritative; this keeps a direct call from selecting nothing.
     if not is_selector_list(include) or not include:
-        raise RefusedInputError("No Slack channel selectors were given.")
+        raise RefusedInputError("No Slack selectors were given.")
     if not is_selector_list(exclude):
         raise RefusedInputError("Invalid Slack channel exclusions.")
     return ChannelSelection(

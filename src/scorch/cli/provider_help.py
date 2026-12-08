@@ -15,21 +15,18 @@ from rich.text import Text
 from scorch.cli import console as consoles
 from scorch.cli._click import Context, HelpFormatter
 from scorch.cli.invocation import ScorchCommand, ScorchGroup
-from scorch.cli.render.providers import examples_panel
-from scorch.cli.render.widgets import print_command
+from scorch.cli.render.widgets import examples_panel, print_command
 from scorch.cli.reports import UsageExample
 from scorch.cli.theme import palette
-from scorch.providers.models import ProviderName, SubjectName
+from scorch.providers.models import ProviderName
 from scorch.providers.registry import provider_names, registration_of
-from scorch.values import Choice, alternatives
-
-# Each cleanup command is named after its subject.
-_SUBJECTS = Choice[SubjectName](SubjectName)
+from scorch.values import alternatives
 
 
 def render_selector_hint(provider: ProviderName) -> None:
     """Offer syntax help before interactive channel entry, keeping stdout quiet."""
-    details = registration_of(provider).selector_help
+    registration = registration_of(provider)
+    details = registration.selector_help
     if details is None:
         return
     forms = ["channel names and IDs"]
@@ -39,7 +36,7 @@ def render_selector_hint(provider: ProviderName) -> None:
         forms.append("sets")
     consoles.error_console.print(
         Text(
-            f"{details.display_name} channel selectors accept {', '.join(forms)}. "
+            f"{registration.display_name} selectors accept {', '.join(forms)}. "
             f"For the syntax: scorch providers {provider}",
             style=palette().muted,
         )
@@ -59,38 +56,20 @@ def _append_rendered(
     formatter.write(captured.get())
 
 
-def _point_to_providers(
-    console: Console, fact: str, *, subject: SubjectName | None = None
-) -> None:
+def _point_to_providers(console: Console, fact: str) -> None:
     """Say that ``fact`` differs by provider, name the installed ones, and
-    give the command that shows one's, for ``subject`` when given."""
+    give the command that shows one's."""
     console.print(
         Text(
             f"{fact}: {alternatives(provider_names())}. For one, run:",
             style=palette().muted,
         )
     )
-    print_command(
-        console, ["scorch", "providers", "NAME", *([subject] if subject else [])]
-    )
+    print_command(console, ["scorch", "providers", "NAME"])
 
 
-def _point_for_command(ctx: Context, console: Console) -> None:
-    """A cleanup command's pointer names its subject, whose limits and
-    examples the reference adds; any other command's, such as ``config``'s,
-    only the syntax."""
-    typed = ctx.command_path.split()[1:]
-    subject = _SUBJECTS.find(typed[0]) if typed else None
-    if subject is None:
-        _point_to_providers(console, "Channel selectors differ by provider")
-    else:
-        _point_to_providers(
-            console,
-            "Selectors, limits, and examples differ by provider",
-            subject=subject,
-        )
-
-
+# What the help of a command that takes channels, or signs in, points to.
+_SELECTOR_FACT = "Selectors, limits, and examples differ by provider"
 _SIGN_IN_FACT = "Sign-in methods differ by provider"
 
 
@@ -100,7 +79,7 @@ class SelectorHelpCommand(ScorchCommand):
 
     def format_help(self, ctx: Context, formatter: HelpFormatter) -> None:
         super().format_help(ctx, formatter)
-        _append_rendered(formatter, partial(_point_for_command, ctx))
+        _append_rendered(formatter, partial(_point_to_providers, fact=_SELECTOR_FACT))
 
 
 class SelectorHelpGroup(ScorchGroup):
@@ -124,7 +103,7 @@ class SelectorHelpGroup(ScorchGroup):
                         ),
                     )
                 )
-            _point_for_command(ctx, console)
+            _point_to_providers(console, _SELECTOR_FACT)
 
         _append_rendered(formatter, render)
 

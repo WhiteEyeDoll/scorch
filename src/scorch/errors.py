@@ -88,8 +88,9 @@ type FailureMeaning = Literal[
     "callback_not_received",
     # The request needs a date range.
     "dates_required",
-    # The request needs credentials from an app sign-in.
-    "app_sign_in_required",
+    # The request needs another of the provider's sign-in methods than the
+    # one the credentials came from.
+    "other_sign_in_required",
     # The credentials act as another account than the one the run is for.
     "other_account",
     # A sign-in returned another account than the one being signed in.

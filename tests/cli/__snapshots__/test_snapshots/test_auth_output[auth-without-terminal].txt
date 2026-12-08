@@ -1,8 +1,10 @@
 exit code: 2
 --- stdout ---
 --- stderr ---
-Credential entry requires an interactive terminal; use auth check to verify
-credentials already saved.
+Signing in can ask for nothing in JSON mode or without a terminal: name the
+workspace with --workspace and give the sign-in values as options ('auth login
+--provider NAME --help' lists them), or use auth check to verify the saved
+sign-in.
 --- config.yaml ---
 version: 1
 timeout: 14.0

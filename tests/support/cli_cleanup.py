@@ -43,7 +43,6 @@ from scorch.providers.models import (
     ProviderName,
     Reaction,
 )
-from scorch.providers.registration import Registration
 from tests.support import items
 from tests.support.cli_harness import (
     CliHarness,
@@ -71,6 +70,7 @@ from tests.support.providers import (
     reaction_removal,
     share_removal,
 )
+from tests.support.registry import build_registration
 from tests.support.secrets import (
     COOKIE,
     MESSAGE_TEXT,
@@ -478,7 +478,7 @@ def serve_as[P: FakeProvider](
     provider.name = name
     served = Served(provider, check=check)
     registry.register_provider(
-        Registration(name=name, provider_class=type(provider), factory=served.factory)
+        build_registration(name, type(provider), factory=served.factory)
     )
     return served
 

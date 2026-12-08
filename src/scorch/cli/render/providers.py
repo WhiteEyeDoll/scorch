@@ -1,28 +1,30 @@
-"""The views of ``providers``, and the panels help shares with them."""
+"""The views of ``providers``."""
 
-import shlex
 from collections.abc import Iterable, Mapping, Sequence
 from types import MappingProxyType
 
+from pydantic import Field
 from rich.console import Console, RenderableType
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from scorch.cli.render.widgets import print_command, print_table
+from scorch.cli.render.widgets import (
+    examples_panel,
+    heading,
+    help_panel,
+    print_command,
+    print_table,
+)
 from scorch.cli.reports import (
     CleanupEntry,
     ProviderList,
     ProviderReference,
     SelectorSyntax,
-    UsageExample,
 )
 from scorch.cli.theme import palette
 from scorch.models import Record
 from scorch.providers.capabilities import ProviderCapability
-from scorch.providers.models import SubjectName
-from scorch.providers.selector_help import PlatformLimit
-from scorch.values import Choice, alternatives
 
 # The same for every provider, so the CLI states it rather than each
 # provider's help: the engine subtracts exclusions, and the CLI keeps saved
@@ -44,19 +46,19 @@ _CHANGE_WORDS: Mapping[ProviderCapability, str] = MappingProxyType(
     }
 )
 
-_SUBJECTS = Choice[SubjectName](SubjectName)
 
-_UNCHECKED = "Your credentials and permissions were not checked."
+# Each section's title, after its symbol.
+_SIGN_IN = "🔒 Sign-in methods"
+_CLEANUPS = "🧹 Cleanups"
+_SELECTORS = "🔍 Selectors"
+_LIMITS = "⚠ Limits"
 
-
-def help_panel(body: RenderableType, title: str, *, style: str | None = None) -> Panel:
-    """A titled panel, like the panels of a command's help."""
-    return Panel(
-        body,
-        title=Text(title, style=style or palette().header),
-        title_align="left",
-        border_style=palette().border,
-    )
+# How a reference's examples are used: each previews, and the change itself
+# is the same command without --preview.
+_PREVIEW_FIRST = (
+    "Replace work with your workspace alias. Each example previews; run it "
+    "again without --preview to make the change, which asks first."
+)
 
 
 def label_grid(
@@ -75,25 +77,11 @@ def label_grid(
     return grid
 
 
-def examples_panel(examples: Iterable[UsageExample], *, note: str) -> Panel:
-    """An Examples panel: each example's description over its command line,
-    then ``note``."""
-    colours = palette()
-    grid = Table.grid(expand=True)
-    grid.add_column(ratio=1)
-    for example in examples:
-        grid.add_row(Text(example.description, style=colours.label))
-        grid.add_row(Text(shlex.join(("scorch", *example.command)), style=colours.body))
-        grid.add_row()
-    grid.add_row(Text(note, style=colours.muted))
-    return help_panel(grid, "Examples")
-
-
 class _ProviderRow(Record):
     """An installed provider in ``providers``."""
 
     provider: str
-    methods: str
+    sign_in_methods: str = Field(title="Sign-in methods")
     cleanups: str
 
 
@@ -104,7 +92,12 @@ def render_provider_list(report: ProviderList, console: Console) -> None:
         [
             _ProviderRow(
                 provider=entry.name,
-                methods=", ".join(entry.sign_in) or "none",
+                # The first is the provider's default.
+                sign_in_methods=", ".join(
+                    f"{name} (default)" if index == 0 else name
+                    for index, name in enumerate(entry.sign_in)
+                )
+                or "none",
                 cleanups=", ".join(entry.cleanups) or "none",
             )
             for entry in report.providers
@@ -112,7 +105,7 @@ def render_provider_list(report: ProviderList, console: Console) -> None:
     )
     console.print(
         Text(
-            "For one provider's sign-in methods, channel selectors, and limits, run:",
+            "For one provider's sign-in methods, selectors, and limits, run:",
             style=palette().muted,
         )
     )
@@ -120,33 +113,19 @@ def render_provider_list(report: ProviderList, console: Console) -> None:
 
 
 def render_provider_reference(report: ProviderReference, console: Console) -> None:
-    """A provider's reference: its sign-in methods and cleanups, or the one
-    cleanup asked for, then its channel syntax, limits, and examples."""
+    """A provider's reference, under its name: its sign-in methods and
+    cleanups, then its channel syntax, limits, and examples."""
+    console.print(heading(report.display_name, palette().header))
     if report.sign_in:
         console.print(_sign_in_panel(report))
     if report.cleanups:
-        console.print(_cleanups_panel(report.cleanups, report.display_name))
+        console.print(_cleanups_panel(report.cleanups))
     if report.selectors is not None:
-        console.print(_forms_panel(report.selectors, report.display_name))
+        console.print(_forms_panel(report.selectors))
     if report.limits:
-        console.print(_limits_panel(report.limits, tagged=report.subject is None))
+        console.print(_limits_panel(report.limits))
     if report.examples:
-        console.print(
-            examples_panel(
-                report.examples, note="Replace work with your workspace alias."
-            )
-        )
-    console.print(Text(_UNCHECKED, style=palette().muted))
-    subjects = [entry.subject for entry in report.cleanups]
-    if report.subject is None and subjects:
-        console.print(
-            Text(
-                "For the limits and examples of one cleanup "
-                f"({alternatives(subjects)}), run:",
-                style=palette().muted,
-            )
-        )
-        print_command(console, ["scorch", "providers", report.name, "SUBJECT"])
+        console.print(examples_panel(report.examples, note=_PREVIEW_FIRST))
 
 
 def _sign_in_panel(report: ProviderReference) -> Panel:
@@ -156,11 +135,16 @@ def _sign_in_panel(report: ProviderReference) -> Panel:
         name = Text(method.name, style=colours.label)
         if method.default:
             name.append(" (default)", style=colours.muted)
-        rows.append((name, Text(method.summary, style=colours.body)))
-    return help_panel(label_grid(rows), f"{report.display_name} sign-in methods")
+        summary = Text(method.summary, style=colours.body)
+        if method.no_browser:
+            summary.append(
+                " With --no-browser, approve on another device.", style=colours.muted
+            )
+        rows.append((name, summary))
+    return help_panel(label_grid(rows), _SIGN_IN)
 
 
-def _cleanups_panel(cleanups: Sequence[CleanupEntry], display_name: str) -> Panel:
+def _cleanups_panel(cleanups: Sequence[CleanupEntry]) -> Panel:
     colours = palette()
     rows = (
         (
@@ -173,10 +157,10 @@ def _cleanups_panel(cleanups: Sequence[CleanupEntry], display_name: str) -> Pane
         )
         for entry in cleanups
     )
-    return help_panel(label_grid(rows, spaced=False), f"{display_name} cleanups")
+    return help_panel(label_grid(rows, spaced=False), _CLEANUPS)
 
 
-def _forms_panel(syntax: SelectorSyntax, display_name: str) -> Panel:
+def _forms_panel(syntax: SelectorSyntax) -> Panel:
     """The provider's selector forms, then how exclusions combine with them."""
     colours = palette()
     forms: list[tuple[RenderableType, RenderableType]] = [
@@ -209,19 +193,14 @@ def _forms_panel(syntax: SelectorSyntax, display_name: str) -> Panel:
     forms.append(
         (Text("Exclusions", style=colours.label), Text(_EXCLUSIONS, style=colours.body))
     )
-    return help_panel(label_grid(forms), f"{display_name} channel selectors")
+    return help_panel(label_grid(forms), _SELECTORS)
 
 
-def _limits_panel(limits: Sequence[PlatformLimit], *, tagged: bool) -> Panel:
-    """The limits; ``tagged`` names the cleanups a limit concerns, when not
-    every one."""
+def _limits_panel(limits: Sequence[str]) -> Panel:
     colours = palette()
     rows = []
     for limit in limits:
-        text = Text(limit.text, style=colours.body)
-        if tagged and limit.subjects is not None:
-            concerned = [name for name in _SUBJECTS.values if name in limit.subjects]
-            text.append(f" ({', '.join(concerned)})", style=colours.muted)
+        text = Text(limit, style=colours.body)
         # A bullet in a column of its own, so wrapped lines hang under the text.
         rows.append((Text("•"), text))
-    return help_panel(label_grid(rows, spaced=False), "Limits", style=colours.warning)
+    return help_panel(label_grid(rows, spaced=False), _LIMITS, style=colours.warning)

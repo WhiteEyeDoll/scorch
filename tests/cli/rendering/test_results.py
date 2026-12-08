@@ -319,8 +319,8 @@ def test_the_verbose_failure_table_marks_unknown_outcomes_in_any_order(
     )
     rows = table_rows(run(subject, result), "Why they failed")
     header, body = rows[0], rows[1:]
-    assert header[-1] == ("code" if outcomes is None else "outcome")
-    assert "kind" not in header
+    assert header[-1] == ("Code" if outcomes is None else "Outcome")
+    assert "Kind" not in header
     if outcomes is not None:
         assert [row[-1] for row in body] == outcomes
 
@@ -336,6 +336,6 @@ def test_a_verbose_failure_table_keeps_the_reason_column_whatever_comes_first(
     result = CleanupResult(eligible=2, failed=2, failures=failures)
     rows = table_rows(run(subject, result), "Why they failed")
     header, body = rows[0], rows[1:]
-    assert header[-3:] == ["code", "reason", "outcome"]
+    assert header[-3:] == ["Code", "Reason", "Outcome"]
     assert sorted(row[-2] for row in body) == ["", "The time limit passed"]
     assert all(len(row) == len(header) for row in body)

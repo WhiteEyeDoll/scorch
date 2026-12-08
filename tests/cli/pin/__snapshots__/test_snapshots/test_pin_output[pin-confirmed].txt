@@ -13,7 +13,7 @@ Workspace fake/work pinned: 3 pinned · 0 unchanged · 2 dynamic kept · 0 dropp
 
 # Pins
 ╭───────────────┬──────────────────────┬────────────────────────┬────────────────────┬─────────────╮
-│ list          │ reference            │ name                   │ id                 │ result      │
+│ List          │ Reference            │ Name                   │ ID                 │ Result      │
 ├───────────────┼──────────────────────┼────────────────────────┼────────────────────┼─────────────┤
 │ include       │ general              │ general                │ C1                 │ pinned      │
 │ include       │ project-*            │                        │                    │ dynamic     │

@@ -473,7 +473,7 @@ _MEANINGS: Mapping[str, FailureMeaning] = MappingProxyType(
         "oauth_callback_unavailable": "callback_unavailable",
         "oauth_callback_timeout": "callback_not_received",
         "reaction_scan_needs_dates": "dates_required",
-        "channel_scopes_unverified": "app_sign_in_required",
+        "channel_scopes_unverified": "other_sign_in_required",
         "channel_identity_mismatch": "other_account",
         "item_owner_mismatch": "other_account",
         "oauth_identity_mismatch": "sign_in_other_account",

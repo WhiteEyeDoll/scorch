@@ -128,7 +128,7 @@ def test_channel_table_shows_conversation_types_when_the_provider_reports_them()
     output = rendered(report)
     rows = table_rows(output, "# Channels")
     assert rows == [
-        ["name", "type", "id", "count"],
+        ["Name", "Type", "ID", "Count"],
         ["mystery", "unknown", "mystery", "1"],
         ["dm:U1", "direct message", "dm", "4"],
         ["general", "public", "room", "7"],
@@ -138,9 +138,9 @@ def test_channel_table_shows_conversation_types_when_the_provider_reports_them()
     assert "private-room" not in output.split("# Channels")[1]
     # Without any kind there is no type column at all.
     assert table_rows(rendered(message_report()), "# Channels")[0] == [
-        "name",
-        "id",
-        "count",
+        "Name",
+        "ID",
+        "Count",
     ]
 
 
@@ -188,7 +188,7 @@ def test_file_table_lists_names_channel_labels_and_compact_utc_timestamps():
     report = report_of(plan, verbose=True)
     rows = table_rows(rendered(report, verbose=True, width=200), "🗎 Files")
     assert rows == [
-        ["name", "file_type", "size", "uploaded_at", "channels"],
+        ["Name", "File type", "Size", "Uploaded at", "Channels"],
         [
             PRIVATE_FILE_NAME,
             "pdf",
@@ -234,7 +234,7 @@ def test_item_tables_keep_text_readable_in_a_narrow_terminal():
     # The text column keeps a usable share of a 100-column terminal.
     header = output.split("✉ Messages", 1)[1]
     text_width = len(
-        next(line for line in header.splitlines() if "text" in line).split("│")[3]
+        next(line for line in header.splitlines() if "Text" in line).split("│")[3]
     )
     assert text_width >= 40
 
@@ -243,7 +243,7 @@ def test_reaction_table_shows_the_emoji_and_message_time_not_the_message_id():
     report = reaction_report(reacted("1700000000.000001"), verbose=True)
     output = rendered(report, verbose=True, width=100)
     rows = table_rows(output, "☺ Reactions")
-    assert rows[0] == ["channel", "reaction", "message_sent_at", "text"]
+    assert rows[0] == ["Channel", "Reaction", "Message sent at", "Text"]
     assert rows[1] == ["general", ":fire:", "2026-01-01 00:00:00Z", REACTED_TEXT]
     assert "1700000000.000001" not in output
 

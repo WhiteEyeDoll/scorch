@@ -4,11 +4,13 @@
 methods, its first unless ``--method`` names another, ``reset`` does the same
 from nothing, and ``check`` verifies the saved sign-in. The CLI runs each
 method's flow by its kind: values typed at prompts, or an approval in the
-browser, here or on another device.
+browser, here or on another device. A method's values can also be given as
+options, its secrets on standard input; Scorch asks only for what is left.
 """
 
 import asyncio
-from collections.abc import Callable, Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated
@@ -18,7 +20,7 @@ from pydantic import Field
 from rich.text import Text
 
 from scorch.cli import console as consoles
-from scorch.cli._click import Command, Context
+from scorch.cli._click import Command, Context, Parameter
 from scorch.cli.authentication import (
     NOT_SIGNED_IN,
     check_identity,
@@ -27,11 +29,7 @@ from scorch.cli.authentication import (
     saved_method,
 )
 from scorch.cli.codes import CliError
-from scorch.cli.commands.setup import (
-    choose_workspace,
-    report_setup,
-    require_terminal,
-)
+from scorch.cli.commands.setup import choose_workspace, report_setup
 from scorch.cli.config import (
     ConfigError,
     WorkspaceConfig,
@@ -43,7 +41,7 @@ from scorch.cli.config import (
     save_config,
     upsert_workspace,
 )
-from scorch.cli.console import escape_controls, read_answer
+from scorch.cli.console import escape_controls, interactive, read_answer, read_line
 from scorch.cli.credentials import (
     RecordedAccount,
     SignIn,
@@ -53,7 +51,7 @@ from scorch.cli.credentials import (
     save_sign_in,
     store_of,
 )
-from scorch.cli.failures import Activity, guarded, provider_code, report_error
+from scorch.cli.failures import Activity, guarded, provider_code
 from scorch.cli.invocation import CliOptions, ScorchCommand
 from scorch.cli.provider_help import (
     SignInHelpCommand,
@@ -66,7 +64,7 @@ from scorch.errors import (
     AuthenticationError,
     BrowserUnavailableError,
 )
-from scorch.models import Record
+from scorch.models import Record, StringMap, empty_map
 from scorch.providers.models import Identity
 from scorch.providers.registration import Registration
 from scorch.providers.registry import provider_names, registration_of
@@ -318,7 +316,7 @@ def _without_browser(registered: Registration, method: SignInMethod) -> str:
     """What to do when no browser opens: approve elsewhere, or another method."""
     others = [other.name for other in registered.sign_in if other is not method]
     hints = []
-    if _approves_elsewhere(method):
+    if method.approves_elsewhere:
         hints.append(
             f"run 'scorch auth login --method {method.name} --no-browser' to "
             "approve on another device"
@@ -331,33 +329,78 @@ def _without_browser(registered: Registration, method: SignInMethod) -> str:
 class SignInRequest(Record):
     """What one sign-in was asked for: a new workspace's provider; a method
     by name, else the provider's first; whether to approve on another
-    device; and whether to start over."""
+    device; whether to start over; the method's values given as options, by
+    key; and whether its secrets come on standard input."""
 
     provider: str | None = None
     method: str | None = None
     no_browser: bool = False
     reset: bool = False
+    values: StringMap = Field(default_factory=empty_map)
+    secrets_stdin: bool = False
+
+
+# What a sign-in that cannot ask says instead.
+_CANNOT_ASK = (
+    "Signing in can ask for nothing in JSON mode or without a terminal: name "
+    "the workspace with --workspace and give the sign-in values as options "
+    "('auth login --provider NAME --help' lists them), or use auth check to "
+    "verify the saved sign-in."
+)
+
+
+def _can_ask(invocation: CliOptions) -> bool:
+    return invocation.output_format != "json" and interactive()
+
+
+def _check_can_ask(invocation: CliOptions) -> None:
+    """Refuse before a prompt, or a browser approval, that no one can answer."""
+    if not _can_ask(invocation):
+        raise CliError(_CANNOT_ASK, code="interactive_auth_required")
+
+
+def _ask(
+    invocation: CliOptions, label: str, *, default: str = "", secret: bool = False
+) -> str:
+    _check_can_ask(invocation)
+    return read_answer(label, default=default, secret=secret)
+
+
+def _check_values(method: SignInMethod, request: SignInRequest) -> None:
+    """Refuse values given for another method, and secrets on standard input
+    for a method that takes none, before any prompt."""
+    keys = {field.key for field in method.flow.fields}
+    other = [_option_name(key) for key in request.values if key not in keys]
+    if other:
+        raise CliError(
+            f"The {method.name} sign-in does not take {', '.join(other)}.",
+            code="invalid_options",
+        )
+    if request.secrets_stdin and not any(field.secret for field in method.flow.fields):
+        raise CliError(
+            f"The {method.name} sign-in takes no secret values; leave out "
+            "--secrets-stdin.",
+            code="invalid_options",
+        )
 
 
 def _sign_in_and_save(invocation: CliOptions, request: SignInRequest) -> Verified:
-    """Ask for credentials or approve in the browser, verify, and save them."""
-    require_terminal(
-        "Credential entry requires an interactive terminal; use auth check to "
-        "verify credentials already saved."
-    )
+    """Take or ask for credentials, or approve in the browser, verify, and
+    save them."""
     # Signing in comes first: auth adds a new workspace to config.yaml once
     # its credentials are verified and saved, and config chooses its
     # channels afterwards.
     config = load_config(config_file(invocation.config_dir), missing_ok=True)
-    selection = choose_workspace(config, invocation, provider=request.provider)
+    selection = choose_workspace(
+        config, invocation, provider=request.provider, ask=partial(_ask, invocation)
+    )
     # Fail before prompting or verifying when the chosen store is unusable.
     check_store(store_of(invocation.config_dir, selection))
     registered = registration_of(selection.provider)
     method = _chosen_method(registered, request.method)
     flow = method.flow
-    if request.no_browser and not (
-        isinstance(flow, BrowserApproval) and flow.start_pasted is not None
-    ):
+    _check_values(method, request)
+    if request.no_browser and not method.approves_elsewhere:
         raise CliError(
             f"The {method.name} sign-in has no approval to move to another device. "
             f"{_without_browser(registered, method)}",
@@ -377,8 +420,11 @@ def _sign_in_and_save(invocation: CliOptions, request: SignInRequest) -> Verifie
         )
     # The values the prompts start from: kept settings, never an old session.
     values = _starting_values(saved, method, reset=request.reset)
-    _prompt_fields(flow.fields, values)
+    _fill_fields(invocation, flow.fields, values, request=request)
     _require_fields(flow.fields, values)
+    if isinstance(flow, BrowserApproval):
+        # Someone must approve, in a browser here or by pasting its address.
+        _check_can_ask(invocation)
     timeout = invocation.request_timeout(selection)
     grant = _grant(
         registered, method, values, pasted=request.no_browser, timeout=timeout
@@ -456,30 +502,71 @@ def _switch_refusal(selection: WorkspaceSelection, identity: Identity) -> str:
     )
 
 
-def _prompt_fields(
-    fields: tuple[CredentialField, ...], credentials: MutableMapping[str, str]
+def _fill_fields(
+    invocation: CliOptions,
+    fields: tuple[CredentialField, ...],
+    credentials: MutableMapping[str, str],
+    *,
+    request: SignInRequest,
 ) -> None:
-    """Ask for each applicable field in order, updating ``credentials`` in place.
+    """Fill each applicable field in order, updating ``credentials`` in place.
 
-    Enter keeps a saved value; a field that no longer applies, judged by what
-    was entered before it, loses its stale value.
+    A field that no longer applies, judged by the values before it, loses
+    its stale value, and a value given for it is refused.
     """
     for field in fields:
         if not field.applies(credentials):
+            if field.key in request.values:
+                raise CliError(
+                    f"{_option_name(field.key)} does not apply with the values "
+                    "given before it.",
+                    code="invalid_options",
+                )
             credentials.pop(field.key, None)
             continue
-        label = field.label
-        if credentials.get(field.key):
-            label += " (Enter to keep existing)"
-        elif not field.required:
-            label += " (optional)"
-        value = read_answer(
-            label,
-            secret=field.secret,
-            default="" if field.secret else credentials.get(field.key, ""),
-        )
+        value = _field_value(invocation, field, credentials, request=request)
         if value:
             credentials[field.key] = value
+        else:
+            credentials.pop(field.key, None)
+
+
+def _field_value(
+    invocation: CliOptions,
+    field: CredentialField,
+    credentials: Mapping[str, str],
+    *,
+    request: SignInRequest,
+) -> str:
+    """A field's value: given as an option; for a secret with
+    ``--secrets-stdin``, the next line of standard input; else asked for,
+    Enter keeping the saved value. Where no one can be asked, only a given
+    value counts, and a required field not given is refused."""
+    if field.key in request.values:
+        return request.values[field.key]
+    if field.secret and request.secrets_stdin:
+        return read_line()
+    if _can_ask(invocation):
+        return _prompt(invocation, field, credentials) or credentials.get(field.key, "")
+    if field.required:
+        _check_can_ask(invocation)
+    return ""
+
+
+def _prompt(
+    invocation: CliOptions, field: CredentialField, credentials: Mapping[str, str]
+) -> str:
+    label = field.label
+    if credentials.get(field.key):
+        label += " (Enter to keep existing)"
+    elif not field.required:
+        label += " (optional)"
+    return _ask(
+        invocation,
+        label,
+        secret=field.secret,
+        default="" if field.secret else credentials.get(field.key, ""),
+    )
 
 
 _SIGN_IN = Activity(
@@ -523,26 +610,9 @@ def _report(
     report_setup(invocation, outcome, activity=activity, with_credentials=True)
 
 
-_NoBrowser = Annotated[
-    bool,
-    typer.Option(
-        "--no-browser",
-        help="Approve on another device, then paste the address the browser ends on.",
-    ),
-]
-
-
 def _sign_in(ctx: typer.Context, request: SignInRequest) -> None:
     """Sign in as ``request`` asks, then add the workspace and report."""
     invocation: CliOptions = ctx.obj
-    if invocation.output_format == "json":
-        report_error(
-            invocation.output_format,
-            "interactive_auth_required",
-            "In JSON mode, auth only checks the saved sign-in: use auth check, or "
-            "--output-format table in an interactive terminal to enter "
-            "credentials or open a browser.",
-        )
     verified = guarded(
         invocation, _SIGN_IN, lambda: _sign_in_and_save(invocation, request)
     )
@@ -552,13 +622,6 @@ def _sign_in(ctx: typer.Context, request: SignInRequest) -> None:
         lambda: _add_to_config(invocation.config_dir, verified.selection),
     )
     _report(invocation, verified, status="authenticated", activity=_SIGNED_IN)
-
-
-def _approves_elsewhere(method: SignInMethod) -> bool:
-    return (
-        isinstance(method.flow, BrowserApproval)
-        and method.flow.start_pasted is not None
-    )
 
 
 # What login and reset do: reset starts over and may switch the account.
@@ -590,56 +653,215 @@ _Provider = Annotated[
 ]
 
 
-def _sign_in_command(name: str) -> Command:
-    """``auth login`` or ``auth reset``: ``--no-browser`` is there only when
-    an installed provider has a method that can be approved on another
-    device. The method is checked once the workspace's provider is known."""
-    reset = name == "reset"
-    app = typer.Typer(add_completion=False)
-    register = app.command(name, help=_SIGN_IN_COMMANDS[name], cls=SignInHelpCommand)
-    installed = [
-        method
-        for provider in provider_names()
-        for method in registration_of(provider).sign_in
-    ]
-    if any(_approves_elsewhere(method) for method in installed):
+# Where a sign-in command's provider-specific options leave their values:
+# they differ by provider, so the command's own signature cannot declare them.
+_GIVEN = "scorch.auth.given"
 
-        def approve(
-            ctx: typer.Context,
-            *,
-            provider: _Provider = None,
-            method: _Method = None,
-            no_browser: _NoBrowser = False,
-        ) -> None:
-            _sign_in(
-                ctx,
-                SignInRequest(
-                    provider=provider, method=method, no_browser=no_browser, reset=reset
+
+def _option_name(key: str) -> str:
+    """The option that gives a credential field's value, such as
+    ``--client-id`` for ``client_id``."""
+    return "--" + key.replace("_", "-")
+
+
+def _keep(ctx: typer.Context, param: Parameter, value: str | bool | None) -> None:
+    """A provider-specific option's callback: keep its value, when given,
+    under the option's name, the key it was built for."""
+    if param.name is not None and value is not None and value is not False:
+        ctx.meta.setdefault(_GIVEN, {})[param.name] = value
+
+
+def _only_option(app: typer.Typer, key: str) -> Parameter:
+    """The one option ``app``'s holder declares, named ``key``. Every holder
+    names its parameter alike, and Click parses each option into its name,
+    so each needs its own."""
+    (option,) = typer.main.get_command(app).params
+    option.name = key
+    return option
+
+
+def _value_option(key: str, *, label: str, panel: str) -> Parameter:
+    """A text option for one field, built by Typer so its help is drawn
+    like the others; its holder only declares it."""
+    app = typer.Typer(add_completion=False)
+
+    @app.command()
+    def holder(
+        value: Annotated[
+            str | None,
+            typer.Option(
+                _option_name(key),
+                metavar="TEXT",
+                help=label,
+                rich_help_panel=panel,
+                show_default=False,
+                expose_value=False,
+                callback=_keep,
+            ),
+        ] = None,
+    ) -> None:
+        """Declares the option; the callback keeps its value."""
+
+    return _only_option(app, key)
+
+
+def _flag(key: str, *, help_text: str) -> Parameter:
+    """A flag, built and kept like a field's option."""
+    app = typer.Typer(add_completion=False)
+
+    @app.command()
+    def holder(
+        value: Annotated[
+            bool,
+            typer.Option(
+                _option_name(key),
+                help=help_text,
+                expose_value=False,
+                callback=_keep,
+            ),
+        ] = False,
+    ) -> None:
+        """Declares the flag; the callback keeps its value."""
+
+    return _only_option(app, key)
+
+
+# The options every sign-in command declares itself, which no field's may
+# take over.
+_OWN_OPTIONS = frozenset({"--provider", "--method", "--help"})
+
+
+def _method_options(methods: Sequence[SignInMethod]) -> list[Parameter]:
+    """``--no-browser`` and ``--secrets-stdin`` where a method takes them,
+    then an option for each field that is not secret, in a panel per method.
+
+    A field several methods share has one option, in the first one's panel.
+    A field whose option would take over a command's own is only asked for.
+    """
+    options: list[Parameter] = []
+    if any(method.approves_elsewhere for method in methods):
+        options.append(
+            _flag(
+                "no_browser",
+                help_text=(
+                    "Approve on another device, then paste the address the "
+                    "browser ends on."
                 ),
             )
+        )
+    secrets = [
+        f"{method.name}: {', '.join(keys)}"
+        for method in methods
+        if (keys := [field.key for field in method.flow.fields if field.secret])
+    ]
+    if secrets:
+        options.append(
+            _flag(
+                "secrets_stdin",
+                help_text=(
+                    "Read the secret values from standard input, one per line "
+                    f"({'; '.join(secrets)})."
+                ),
+            )
+        )
+    taken = {*_OWN_OPTIONS, *(option.opts[0] for option in options)}
+    for index, method in enumerate(methods):
+        panel = f"{method.name} sign-in" + (" (default)" if index == 0 else "")
+        for field in method.flow.fields:
+            name = _option_name(field.key)
+            if field.secret or name in taken:
+                continue
+            taken.add(name)
+            options.append(_value_option(field.key, label=field.label, panel=panel))
+    return options
 
-        register(approve)
-    else:
 
-        def enter(
-            ctx: typer.Context,
-            *,
-            provider: _Provider = None,
-            method: _Method = None,
-        ) -> None:
-            _sign_in(ctx, SignInRequest(provider=provider, method=method, reset=reset))
+def _sign_in_request(ctx: typer.Context, request: SignInRequest) -> SignInRequest:
+    """``request`` with what the provider-specific options gave."""
+    given: Mapping[str, str | bool] = ctx.meta.get(_GIVEN, {})
+    return request.model_copy(
+        update={
+            "no_browser": given.get("no_browser") is True,
+            "secrets_stdin": given.get("secrets_stdin") is True,
+            "values": {
+                key: value for key, value in given.items() if isinstance(value, str)
+            },
+        }
+    )
 
-        register(enter)
-    return typer.main.get_command(app)
+
+def _sign_in_command(name: str, provider: str | None) -> Command:
+    """``auth login`` or ``auth reset`` for ``provider``'s methods, with the
+    options they take; without a provider, none of a provider's own."""
+    reset = name == "reset"
+    app = typer.Typer(add_completion=False)
+
+    @app.command(name, help=_SIGN_IN_COMMANDS[name], cls=SignInHelpCommand)
+    def sign_in(
+        ctx: typer.Context,
+        *,
+        provider: _Provider = None,
+        method: _Method = None,
+    ) -> None:
+        _sign_in(
+            ctx,
+            _sign_in_request(
+                ctx, SignInRequest(provider=provider, method=method, reset=reset)
+            ),
+        )
+
+    command = typer.main.get_command(app)
+    methods = () if provider is None else registration_of(provider).sign_in
+    command.params.extend(_method_options(methods))
+    return command
+
+
+def _named_provider(args: Sequence[str]) -> str | None:
+    """The provider ``--provider`` names among a sign-in command's
+    arguments, read before Click parses them: the options depend on it."""
+    for index, arg in enumerate(args):
+        if arg == "--":
+            break
+        if arg.startswith("--provider="):
+            return arg.removeprefix("--provider=")
+        if arg == "--provider" and index + 1 < len(args):
+            return args[index + 1]
+    return None
+
+
+def _saved_provider(ctx: Context) -> str | None:
+    """The saved workspace's provider, for a run that names none; None for
+    a new workspace, several without a default, or a configuration the run
+    then reports itself. Never read for help."""
+    invocation = ctx.find_object(CliOptions)
+    if invocation is None:
+        return None
+    try:
+        return invocation.saved_workspace().provider
+    except ConfigError:
+        return None
 
 
 class _AuthGroup(SignInHelpGroup):
     """``auth``: ``login``, ``reset``, and ``check``. The first two are built
-    when asked for, with the options the installed providers' methods take."""
+    for the provider ``--provider`` names, else for a run the saved
+    workspace's, so they offer only that provider's options; help without
+    ``--provider`` offers none of a provider's own."""
+
+    def resolve_command(
+        self, ctx: Context, args: list[str]
+    ) -> tuple[str | None, Command | None, list[str]]:
+        name, rest = args[0], args[1:]
+        if name not in _SIGN_IN_COMMANDS:
+            return super().resolve_command(ctx, args)
+        provider = _named_provider(rest)
+        if provider is None and not any(arg in ctx.help_option_names for arg in rest):
+            provider = _saved_provider(ctx)
+        return name, _sign_in_command(name, provider), rest
 
     def get_command(self, ctx: Context, cmd_name: str) -> Command | None:
         if cmd_name in _SIGN_IN_COMMANDS:
-            return _sign_in_command(cmd_name)
+            return _sign_in_command(cmd_name, None)
         return super().get_command(ctx, cmd_name)
 
     def list_commands(self, ctx: Context) -> list[str]:

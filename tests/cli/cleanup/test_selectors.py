@@ -1,4 +1,4 @@
-"""Channel selectors and exclusions, as every cleanup command takes them.
+"""Selectors and exclusions, as every cleanup command takes them.
 
 Saved exclusions survive an --include override and per-run exclusions only
 add to them; a scope without inclusions never means every channel; the

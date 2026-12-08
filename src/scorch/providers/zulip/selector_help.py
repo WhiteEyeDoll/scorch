@@ -1,14 +1,12 @@
 """Zulip's static selector help; the syntax itself is in ``selectors``."""
 
 from scorch.providers.selector_help import (
-    PlatformLimit,
     SelectorExample,
     SelectorHelp,
     SelectorSet,
 )
 
 SELECTOR_HELP = SelectorHelp(
-    display_name="Zulip",
     literals=(
         "Channel names (general or #general, in any case), channel IDs as "
         "id:42, and direct messages by the other people's user IDs, which their "
@@ -39,20 +37,7 @@ SELECTOR_HELP = SelectorHelp(
             description="Your direct messages with two or more other people.",
         ),
         SelectorSet(selector="set:all", description="All of the above."),
-        SelectorSet(
-            selector="set:archived",
-            description=(
-                "Archived channels. Zulip refuses to delete or edit messages there."
-            ),
-        ),
-    ),
-    platform_limits=(
-        PlatformLimit(
-            text=(
-                "Direct messages have no listing: their sets read your whole direct "
-                "message history, which takes longer than naming one."
-            )
-        ),
+        SelectorSet(selector="set:archived", description="Archived channels."),
     ),
     examples=(
         SelectorExample(

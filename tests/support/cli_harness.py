@@ -3,6 +3,7 @@
 import itertools
 import json
 import os
+import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from io import StringIO
 from pathlib import Path
@@ -31,16 +32,26 @@ class Terminal:
 
 
 class _TerminalStream:
-    def __init__(self, is_terminal: Callable[[], bool]) -> None:
+    """A standard stream that answers ``isatty`` from the test, and is the
+    stream the runner set up, read when called, for everything else."""
+
+    def __init__(
+        self, stream: Callable[[], object], is_terminal: Callable[[], bool]
+    ) -> None:
+        self._stream = stream
         self.isatty = is_terminal
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._stream(), name)
 
 
 class _TerminalSys:
-    """Stands in for ``sys`` in modules that only ask whether a stream is a TTY."""
+    """Stands in for ``sys`` in modules that ask whether a stream is a TTY,
+    such as before a prompt, or read standard input."""
 
     def __init__(self, terminal: Terminal) -> None:
-        self.stdin = _TerminalStream(lambda: terminal.stdin)
-        self.stdout = _TerminalStream(lambda: terminal.stdout)
+        self.stdin = _TerminalStream(lambda: sys.stdin, lambda: terminal.stdin)
+        self.stdout = _TerminalStream(lambda: sys.stdout, lambda: terminal.stdout)
 
 
 class TtyStream(StringIO):

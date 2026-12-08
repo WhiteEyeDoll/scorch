@@ -11,8 +11,8 @@ from collections.abc import Mapping
 from scorch.errors import RefusedInputError
 from scorch.providers import registry
 from scorch.providers.models import ProviderName
-from scorch.providers.registration import ProviderFactory, Registration
-from scorch.providers.selector_help import PlatformLimit, SelectorHelp, SelectorSet
+from scorch.providers.registration import ProviderFactory
+from scorch.providers.selector_help import SelectorHelp, SelectorSet
 from scorch.providers.sign_in import (
     BrowserApproval,
     CredentialField,
@@ -20,7 +20,7 @@ from scorch.providers.sign_in import (
     SignInMethod,
 )
 from scorch.values import has_controls
-from tests.support.registry import PROTECTED_EXAMPLE, unregister
+from tests.support.registry import PROTECTED_EXAMPLE, build_registration, unregister
 
 FAKE: ProviderName = "fake"
 # The fake's sign-in methods: an approval in the browser, and a typed token.
@@ -33,16 +33,14 @@ FAKE_FIELDS = (
     CredentialField(key="cookie", label="Session cookie", required=False),
 )
 
+DISPLAY_NAME = "Fake service"
 SELECTOR_HELP = SelectorHelp(
-    display_name="Fake service",
     literals="Room names such as general, or room IDs such as C1.",
     patterns="Use * to match whole room names, such as project-*.",
     sets=(SelectorSet(selector="rooms:all", description="Every room you can read."),),
-    platform_limits=(
-        PlatformLimit(text="The fake service keeps no history beyond its rooms."),
-    ),
     examples=(PROTECTED_EXAMPLE,),
 )
+PLATFORM_LIMITS = ("The fake service keeps no history beyond its rooms.",)
 
 
 def check_credentials(credentials: Mapping[str, str], timeout: float) -> None:
@@ -103,11 +101,13 @@ def register_fake(
         ),
     )
     registry.register_provider(
-        Registration(
-            name=name,
-            provider_class=provider_class,
+        build_registration(
+            name,
+            provider_class,
+            display_name=DISPLAY_NAME,
             factory=factory,
             sign_in=methods,
             selector_help=selector_help,
+            platform_limits=PLATFORM_LIMITS,
         )
     )

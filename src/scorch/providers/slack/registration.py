@@ -96,9 +96,26 @@ def _browser_token(token: str) -> bool:
 # What the registry adds for Slack.
 REGISTRATION = Registration(
     name="slack",
+    display_name="Slack",
     provider_class=SlackProvider,
     factory=create,
     selector_help=SELECTOR_HELP,
+    platform_limits=(
+        (
+            "A set or pattern can cover hundreds of channels, and a run then "
+            "takes longer than for a few names or IDs; narrow it, or the dates, "
+            "to keep runs short."
+        ),
+        (
+            "With a browser session, reactions are found by reading each "
+            "channel's history in the date range, which is slow across many "
+            "channels; keep the channels few and the dates short."
+        ),
+        (
+            "Archived channels stay in scope, where Slack deletes your messages "
+            "but refuses to edit them; exclude set:archived to leave them out."
+        ),
+    ),
     sign_in=(
         SignInMethod(
             name="app",

@@ -15,7 +15,7 @@ These forms work in `include`, `exclude`, `--include`, and `--exclude`. `scorch 
 | `set:direct_messages` | Your direct messages with one other person, or with yourself |
 | `set:group_direct_messages` | Your direct messages with two or more other people |
 | `set:all` | All four sets above |
-| `set:archived` | Archived channels. Zulip refuses to delete or edit messages there, so their messages are counted as not eligible |
+| `set:archived` | Archived channels. Zulip refuses to delete or edit messages there, so their messages are counted as not eligible ([Cleaning up in Zulip](cleanup.md)) |
 
 Resolving channels in Zulip:
 

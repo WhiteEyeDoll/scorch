@@ -1,5 +1,7 @@
 """Offline workspace selection and output shared by the setup commands."""
 
+from collections.abc import Callable
+
 from pydantic import ValidationError
 
 from scorch.cli.config import (
@@ -11,7 +13,7 @@ from scorch.cli.config import (
     matching_workspaces,
     select_workspace,
 )
-from scorch.cli.console import interactive, read_answer
+from scorch.cli.console import interactive
 from scorch.cli.credentials import credential_location, keychain_name
 from scorch.cli.failures import Activity, guarded
 from scorch.cli.invocation import CliOptions
@@ -26,15 +28,15 @@ def require_terminal(instruction: str) -> None:
         raise ConfigError(instruction)
 
 
-def _new_provider(provider: str | None) -> str:
+def _new_provider(provider: str | None, ask: Callable[[str], str]) -> str:
     """A new workspace's provider: the one given, the only one installed, or
-    the one typed."""
+    the one ``ask`` returns."""
     if provider is not None:
         return provider
     registered = provider_names()
     if len(registered) == 1:
         return registered[0]
-    return read_answer(f"Provider ({', '.join(registered)})")
+    return ask(f"Provider ({', '.join(registered)})")
 
 
 # The refusal of a provider other than the one a saved workspace has.
@@ -45,14 +47,19 @@ ANOTHER_PROVIDER = (
 
 
 def choose_workspace(
-    config: ScorchConfig, invocation: CliOptions, *, provider: str | None
+    config: ScorchConfig,
+    invocation: CliOptions,
+    *,
+    provider: str | None,
+    ask: Callable[[str], str],
 ) -> WorkspaceSelection:
     """The saved workspace a sign-in is for, or a new one to create.
 
     --workspace names it, else the saved default, else the only workspace
-    saved, of ``provider`` when one is given, else the one typed. A saved
-    workspace keeps its provider, which ``provider`` must match; a new one
-    takes ``provider``, else the only one installed, else the one typed.
+    saved, of ``provider`` when one is given, else the one ``ask`` returns.
+    A saved workspace keeps its provider, which ``provider`` must match; a
+    new one takes ``provider``, else the only one installed, else the one
+    ``ask`` returns.
     """
     workspace = invocation.workspace
     if workspace is None and config.default is not None:
@@ -64,9 +71,7 @@ def choose_workspace(
             if provider in (None, saved.provider)
         ]
         workspace = (
-            candidates[0].workspace
-            if len(candidates) == 1
-            else read_answer("Workspace name")
+            candidates[0].workspace if len(candidates) == 1 else ask("Workspace name")
         )
     for saved in matching_workspaces(config, workspace):
         if provider not in (None, saved.provider):
@@ -74,7 +79,7 @@ def choose_workspace(
         # An installed provider is required even for an existing workspace.
         registration_of(saved.provider)
         return saved
-    chosen = _new_provider(provider)
+    chosen = _new_provider(provider, ask)
     registration_of(chosen)
     # Validates the names before any credential entry or provider construction.
     try:

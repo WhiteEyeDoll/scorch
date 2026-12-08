@@ -10,6 +10,7 @@ from scorch.cli.commands import auth as auth_command
 from scorch.cli.config import (
     WorkspaceConfig,
     load_config,
+    matching_workspaces,
     save_config,
     upsert_workspace,
 )
@@ -199,6 +200,144 @@ def test_signing_in_without_a_workspace_named_uses_the_default(terminal, cli, se
     assert result.exit_code == 0, result.output
     assert saved_credentials(cli.config_dir, workspace="personal") == {"token": TOKEN}
     assert saved_credentials(cli.config_dir) == {"token": OLD_TOKEN, "cookie": COOKIE}
+
+
+def _offers_no_browser(cli, *arguments: str) -> bool:
+    result = cli.invoke(["auth", "login", *arguments, "--help"])
+    assert result.exit_code == 0, result.output
+    return "--no-browser" in result.stdout
+
+
+def test_login_offers_only_the_named_provider_s_options(cli, served):
+    elsewhere = {
+        name: any(
+            method.approves_elsewhere
+            for method in registry.registration_of(name).sign_in
+        )
+        for name in registry.provider_names()
+    }
+    assert set(elsewhere.values()) == {True, False}, "needs both kinds installed"
+    for name, offered in elsewhere.items():
+        assert _offers_no_browser(cli, "--provider", name) is offered
+        assert _offers_no_browser(cli, f"--provider={name}") is offered
+    # Without a provider, help offers no provider's own options.
+    assert not _offers_no_browser(cli)
+    lacking = next(name for name, offered in elsewhere.items() if not offered)
+    result = cli.invoke(["auth", "login", "--provider", lacking, "--no-browser"])
+    assert result.exit_code == 2, result.output
+    assert "Unknown option" in result.output
+    assert not cli.config_file.exists()
+
+
+# A method whose values are partly secret, and another with none.
+GIVEN_FIELDS = (
+    CredentialField(key="account", label="Account name", secret=False),
+    CredentialField(key="token", label="Access token"),
+    CredentialField(key="cookie", label="Session cookie", required=False),
+)
+SITE_METHOD = "site"
+
+
+@pytest.fixture
+def given(offline_registry, terminal):
+    """The fake provider with ``GIVEN_FIELDS`` first, then a method that
+    takes only a site's address."""
+    served = serve_sign_in(FAKE, fields=GIVEN_FIELDS, check=None)
+    site = SignInMethod(
+        name=SITE_METHOD,
+        summary="Name the site.",
+        flow=EnteredValues(
+            fields=(CredentialField(key="site", label="Site address", secret=False),)
+        ),
+    )
+    registered = registry.registration_of(FAKE)
+    reregister(
+        FAKE, registered.model_copy(update={"sign_in": (*registered.sign_in, site)})
+    )
+    return served
+
+
+def test_login_offers_each_method_s_values_but_never_a_secret_s(cli, given):
+    result = cli.invoke(["auth", "login", "--provider", FAKE, "--help"])
+    assert result.exit_code == 0, result.output
+    text = unwrapped(result.stdout)
+    for shown in (
+        f"{TOKEN_METHOD} sign-in (default)",
+        "--account",
+        f"{SITE_METHOD} sign-in",
+        "--site",
+        "--secrets-stdin",
+    ):
+        assert shown in text
+    # Secrets never go on the command line: --secrets-stdin names them.
+    assert "--token" not in text
+    assert "--cookie" not in text
+    assert f"{TOKEN_METHOD}: token, cookie" in text
+
+
+@pytest.mark.parametrize("output_format", ["table", "json"])
+def test_login_takes_every_value_given_without_asking(cli, given, output_format):
+    result = cli.run(
+        "auth",
+        "login",
+        "--provider",
+        FAKE,
+        "--account",
+        "acme",
+        "--secrets-stdin",
+        output_format=output_format,
+        input=f"{TOKEN}\n{COOKIE}\n",
+    )
+    assert result.exit_code == 0, result.output
+    assert "Access token" not in result.output
+    assert saved_sign_in(cli.config_dir) == signed_in(
+        {"account": "acme", "token": TOKEN, "cookie": COOKIE}
+    )
+    assert matching_workspaces(load_config(cli.config_file), "work")
+    assert_private(result)
+
+
+def test_login_asks_only_for_the_values_not_given(terminal, cli, given):
+    terminal.stdin = True
+    result = cli.run(
+        "auth", "login", "--provider", FAKE, "--account", "acme", input=f"{TOKEN}\n\n"
+    )
+    assert result.exit_code == 0, result.output
+    assert "Account name" not in result.output
+    assert "Access token" in result.output
+    assert saved_sign_in(cli.config_dir) == signed_in(
+        {"account": "acme", "token": TOKEN}
+    )
+    assert_private(result)
+
+
+def test_without_asking_only_the_values_given_count(cli, given):
+    seed_workspace(cli.config_dir)  # saved token and cookie
+    original = saved_files(cli.config_dir)
+    result = cli.run("auth", "login", "--account", "acme", output_format="json")
+    assert result.exit_code == 2, result.output
+    assert json_output(result)["error"]["code"] == "interactive_auth_required"
+    assert saved_files(cli.config_dir) == original
+    assert given.calls == []
+
+
+@pytest.mark.parametrize(
+    ("args", "says"),
+    [
+        (["--site", "https://chat.example"], "does not take --site"),
+        (["--method", SITE_METHOD, "--secrets-stdin"], "takes no secret values"),
+    ],
+)
+def test_values_a_method_does_not_take_are_refused_before_any_prompt(
+    terminal, cli, given, args, says
+):
+    terminal.stdin = True
+    result = cli.run("auth", "login", "--provider", FAKE, *args, input="")
+    assert result.exit_code == 2, result.output
+    assert says in unwrapped(result.output)
+    assert "Access token" not in result.output
+    assert not cli.config_file.exists()
+    assert given.calls == []
 
 
 def test_a_saved_workspace_keeps_its_provider(terminal, cli, served):
@@ -398,7 +537,12 @@ def test_auth_fresh_read_preserves_changes_during_verification(terminal, cli, se
     def update_during_verification():
         config = load_config(cli.config_file)
         settings = WorkspaceConfig(include=("latest-channel",))
-        config = upsert_workspace(config, FAKE, "work", settings=settings, timeout=24)
+        config = upsert_workspace(
+            config.model_copy(update={"timeout": 24.0}),
+            FAKE,
+            "work",
+            settings=settings,
+        )
         config = upsert_workspace(
             config, FAKE, "added", settings=WorkspaceConfig(include=("added",))
         )
@@ -629,7 +773,7 @@ def test_credentials_whose_account_changed_need_reset(
     *, terminal, cli, served, recorded
 ):
     # Approving the wrong workspace in a browser must not silently move the
-    # alias, and with it every saved channel selector, to that workspace.
+    # alias, and with it every saved selector, to that workspace.
     seed_workspace(cli.config_dir)
     bind(cli.config_dir, **recorded)
     original = saved_files(cli.config_dir)

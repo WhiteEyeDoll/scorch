@@ -1,7 +1,7 @@
 exit code: 0
 --- stdout ---
 ╭─────────────────────┬──────────────────────────────┬─────────────┬───────────╮
-│ configuration       │ credentials                  │ include     │ exclude   │
+│ Configuration       │ Credentials                  │ Include     │ Exclude   │
 ├─────────────────────┼──────────────────────────────┼─────────────┼───────────┤
 │ fake/work           │ credentials.yaml in this     │ old-channel │ protected │
 │                     │ directory                    │             │           │

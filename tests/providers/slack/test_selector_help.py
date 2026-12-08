@@ -1,5 +1,3 @@
-import pytest
-
 from scorch.providers import registry
 from scorch.providers.slack.selector_help import SELECTOR_HELP
 from scorch.providers.slack.selectors import CONVERSATION_TYPES, parse_selection
@@ -8,7 +6,7 @@ from tests.support.cli_harness import ConfigDirCli
 
 def test_slack_registers_its_selector_help():
     assert registry.registration_of("slack").selector_help is SELECTOR_HELP
-    assert SELECTOR_HELP.display_name == "Slack"
+    assert registry.registration_of("slack").display_name == "Slack"
 
 
 def test_slack_set_help_agrees_with_selector_grammar():
@@ -85,7 +83,6 @@ def _texts() -> list[str]:
         help_.literals,
         help_.patterns or "",
         *(entry.description for entry in help_.sets),
-        *(limit.text for limit in help_.platform_limits),
         *(example.description for example in help_.examples),
     ]
 
@@ -93,30 +90,6 @@ def _texts() -> list[str]:
 def test_slack_help_describes_slack_and_names_no_cli_option():
     # The CLI states the options and how exclusions combine, for every provider.
     assert not [text for text in _texts() if "--" in text]
-
-
-@pytest.mark.parametrize(
-    ("details", "subjects"),
-    [
-        (("set or pattern", "hundreds of channels", "takes longer"), None),
-        (("browser session", "reactions", "slow"), {"reactions"}),
-        (("Archived channels stay in scope", "exclude set:archived"), {"messages"}),
-    ],
-)
-def test_slack_limits_concern_the_cleanups_they_slow_or_refuse(details, subjects):
-    assert any(
-        all(detail in limit.text for detail in details) and limit.subjects == subjects
-        for limit in SELECTOR_HELP.platform_limits
-    )
-
-
-def test_slack_limits_leave_setup_to_the_documents():
-    # Permissions are settled at sign-in; the limits are for running a cleanup.
-    assert not [
-        limit.text
-        for limit in SELECTOR_HELP.platform_limits
-        if "permission" in limit.text or ":read" in limit.text
-    ]
 
 
 def test_slack_examples_are_selector_data_and_agree_with_parser():
@@ -148,18 +121,18 @@ def test_slack_examples_are_selector_data_and_agree_with_parser():
     assert selections[2].types == CONVERSATION_TYPES
 
 
-@pytest.mark.parametrize("subject", [[], ["messages"]])
 def test_slack_reference_renders_once_through_the_cli_without_a_configuration(
-    tmp_path, monkeypatch, subject
+    tmp_path, monkeypatch
 ):
     # The CLI's rendering of any provider's reference is tested with the
     # shared fake; this shows Slack's own help is what `providers slack` shows.
     monkeypatch.setenv("COLUMNS", "160")
     config_dir = tmp_path / "never-created"
     cli = ConfigDirCli(monkeypatch, config_dir=config_dir, global_args=("--no-colour",))
-    result = cli.invoke(["providers", "slack", *subject])
+    result = cli.invoke(["providers", "slack"])
     assert result.exit_code == 0, result.output
     assert result.stderr == ""
-    assert result.stdout.count("Slack channel selectors") == 1
+    assert "SCORCH · Slack" in result.stdout.splitlines()[0]
+    assert result.stdout.count("Selectors") == 1
     assert "set:public_channels" in result.stdout
     assert not config_dir.exists()

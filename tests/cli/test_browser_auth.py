@@ -692,8 +692,9 @@ def test_no_browser_is_refused_before_prompting_when_unsupported(browser):
     browser.with_hook(pasted=False)
     result = browser.cli.invoke(["auth", "login", "--no-browser"], input="")
     assert result.exit_code == 2
-    # No method of the provider can use it, so it is refused before any prompt.
-    assert "no approval to move to another device" in result.output
+    # No method of the saved workspace's provider can use it, so login does
+    # not offer it, whatever other installed providers offer.
+    assert "Unknown option" in result.output
     assert "Address from the browser" not in result.output
 
 
@@ -725,8 +726,9 @@ def test_no_browser_without_any_approval_points_to_the_other_methods(browser):
     reregister(FAKE, registered.model_copy(update={"sign_in": typed}))
     result = browser.cli.invoke(["auth", "login", "--no-browser"], input="")
     assert result.exit_code == 2
-    assert "no approval to move to another device" in result.output
-    assert f"sign in with --method {TOKEN_METHOD}" not in result.output
+    assert "Unknown option" in result.output
+    help_ = browser.cli.invoke(["auth", "login", "--provider", FAKE, "--help"]).stdout
+    assert "--no-browser" not in help_
 
 
 def test_a_missing_browser_suggests_no_browser_only_when_supported(browser):

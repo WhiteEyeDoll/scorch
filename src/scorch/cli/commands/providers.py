@@ -1,6 +1,7 @@
 """``providers``: what each installed provider offers, read from its
 registration, so it needs no sign-in and reads no file."""
 
+from collections.abc import Sequence
 from typing import Annotated
 
 import typer
@@ -57,6 +58,20 @@ def _entry(name: ProviderName) -> ProviderEntry:
     )
 
 
+def _examples(
+    cleanups: Sequence[CleanupEntry], examples: Sequence[SelectorExample]
+) -> tuple[UsageExample, ...]:
+    """The provider's examples, each a run of the next cleanup in turn, so a
+    few show the usual run of each."""
+    subjects = [entry.subject for entry in cleanups]
+    if not subjects:
+        return ()
+    return tuple(
+        _example(subjects[index % len(subjects)], example)
+        for index, example in enumerate(examples)
+    )
+
+
 def _example(subject: SubjectName, example: SelectorExample) -> UsageExample:
     """``example`` as a preview of ``subject``'s change, for a placeholder
     workspace. A selector stays the value of its option, even one starting
@@ -73,62 +88,31 @@ def _example(subject: SubjectName, example: SelectorExample) -> UsageExample:
     )
 
 
-def _reference(name: ProviderName, subject: SubjectName | None) -> ProviderReference:
+def _reference(name: ProviderName) -> ProviderReference:
     registration = registration_of(name)
     details = registration.selector_help
     cleanups = _cleanups(registration)
-    if subject is not None:
-        cleanups = tuple(entry for entry in cleanups if entry.subject == subject)
-    selectors = (
-        None
-        if details is None
-        else SelectorSyntax(
-            literals=details.literals, patterns=details.patterns, sets=details.sets
-        )
-    )
     return ProviderReference(
         name=name,
-        display_name=name if details is None else details.display_name,
-        subject=subject,
-        sign_in=()
-        if subject is not None
-        else tuple(
-            SignInEntry(name=method.name, summary=method.summary, default=index == 0)
+        display_name=registration.display_name,
+        sign_in=tuple(
+            SignInEntry(
+                name=method.name,
+                summary=method.summary,
+                default=index == 0,
+                no_browser=method.approves_elsewhere,
+            )
             for index, method in enumerate(registration.sign_in)
         ),
         cleanups=cleanups,
-        selectors=selectors,
-        limits=()
+        selectors=None
         if details is None
-        else tuple(
-            limit
-            for limit in details.platform_limits
-            if subject is None or limit.subjects is None or subject in limit.subjects
+        else SelectorSyntax(
+            literals=details.literals, patterns=details.patterns, sets=details.sets
         ),
-        examples=()
-        if details is None or subject is None
-        else tuple(_example(subject, example) for example in details.examples),
+        limits=registration.platform_limits,
+        examples=() if details is None else _examples(cleanups, details.examples),
     )
-
-
-def _checked_subject(
-    invocation: CliOptions, name: ProviderName, subject: str | None
-) -> SubjectName | None:
-    """``subject``, when the provider previews it; else a usage error naming
-    the ones it does. The value typed is never repeated."""
-    if subject is None:
-        return None
-    offered = [entry.subject for entry in _cleanups(registration_of(name))]
-    chosen = _SUBJECTS.find(subject)
-    if chosen is None or chosen not in offered:
-        report_error(
-            invocation.output_format,
-            "usage_error",
-            f"{name} has no such cleanup; choose {alternatives(offered)}."
-            if offered
-            else f"{name} lists nothing to clean up.",
-        )
-    return chosen
 
 
 def providers(
@@ -139,15 +123,6 @@ def providers(
             metavar="NAME",
             help="An installed provider.",
             autocompletion=lambda: list(provider_names()),
-            show_default=False,
-        ),
-    ] = None,
-    subject: Annotated[
-        str | None,
-        typer.Argument(
-            metavar="SUBJECT",
-            help="One cleanup: messages, files, or reactions.",
-            autocompletion=lambda: list(_SUBJECTS.values),
             show_default=False,
         ),
     ] = None,
@@ -164,5 +139,5 @@ def providers(
             "usage_error",
             f"Unknown provider; installed: {alternatives(provider_names())}.",
         )
-    reference = _reference(name, _checked_subject(invocation, name, subject))
+    reference = _reference(name)
     guarded(invocation, _SHOW, lambda: emit(reference, invocation.output_format))

@@ -284,6 +284,23 @@ def removing(files: Iterable[File] = ()) -> ShareRemovingFileProvider:
     )
 
 
+async def test_a_share_the_provider_cannot_take_out_is_kept_not_planned():
+    # As a link preview in C1 holds F2: the provider found it cannot edit it.
+    stuck = file("F2", "C1", "C3", held=True)
+    stuck = stuck.model_copy(
+        update={
+            "share_messages": tuple(
+                message.model_copy(update={"removable": message.channel_id != "C1"})
+                for message in stuck.share_messages
+            )
+        }
+    )
+    provider = removing([stuck, file("F3", "C1", "C3", held=True)])
+    plan = await FileCleanup(provider).discover(["C1", "C2"])
+    assert [(s.file.id, s.message.channel_id) for s in plan.shares] == [("F3", "C1")]
+    assert plan.kept_in_channels == 1
+
+
 async def test_a_file_also_shared_elsewhere_is_taken_out_of_the_selection():
     provider = removing(
         [
@@ -302,7 +319,7 @@ async def test_a_file_also_shared_elsewhere_is_taken_out_of_the_selection():
         ("F2", "C2"),
     ]
     # F3 stays in C1 through someone else's message; F4 cannot be taken out.
-    assert (plan.held_by_others, plan.shared_elsewhere) == (1, 1)
+    assert (plan.kept_in_channels, plan.shared_elsewhere) == (1, 1)
     result = await FileCleanup(provider).apply(plan)
     assert (result.deleted, result.removed) == (1, 2)
     assert provider.changes == [

@@ -185,11 +185,12 @@ def _file_notes(report: CleanupReport) -> list[str]:
             f"{counted(count, 'file is', 'files are')} also shared outside the "
             f"scope and {word(count, 'was', 'were')} skipped"
         )
-    if report.held_by_others:
-        count = report.held_by_others
+    if report.kept_in_channels:
+        count = report.kept_in_channels
         notes.append(
             f"{counted(count, 'file stays', 'files stay')} in a chosen channel "
-            "where someone else's message holds it"
+            "where someone else's message holds it, or one Scorch cannot edit, "
+            "such as a link preview"
         )
     notes.extend(confirmation_warnings(report, limitations=False))
     return notes

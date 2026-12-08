@@ -230,6 +230,10 @@ async def test_several_channels_share_one_listing_of_the_users_files():
 
 async def test_file_discovery_across_channels_keeps_the_scope_rule():
     client = discovery_client([])
+    # The message that shares F2 in C456, which can take it out of there.
+    client.conversations_history.return_value = history_response(
+        [history_row("1.0", files=[{"id": "F2"}])]
+    )
     client.files_list.return_value = file_page(
         [
             file_row("F1", ("C123",)),

@@ -9,7 +9,7 @@ import pytest
 
 from scorch.errors import ProviderError
 from scorch.providers.models import File, FileShare, ShareMessage
-from scorch.providers.slack.file_shares import remove_file_share
+from scorch.providers.slack.file_shares import mark_removable, remove_file_share
 from scorch.providers.slack.files import list_files
 from scorch.providers.slack.provider import SlackProvider
 from tests.support.slack import (
@@ -191,3 +191,63 @@ async def test_a_listing_without_share_messages_is_completed_for_partly_chosen_f
         "C999",
     }
     assert client.files_info.await_count == 1
+
+
+@pytest.mark.parametrize(
+    ("holder", "removable"),
+    [
+        # Holds the file among its own files: an edit takes it out.
+        (history_row("1.0", text="see this", files=[{"id": "F1"}]), True),
+        # Nothing but the file: deleting the message takes it out.
+        (history_row("1.0", text="", files=[{"id": "F1"}]), True),
+        # A link preview or a forward holds the file only in an attachment.
+        (
+            history_row(
+                "1.0",
+                text="see <https://example.test/archives/C999/p1>",
+                attachments=[{"is_msg_unfurl": True, "files": [{"id": "F1"}]}],
+            ),
+            False,
+        ),
+        # Other files and no text: Scorch does not choose between them.
+        (history_row("1.0", text="", files=[{"id": "F1"}, {"id": "F2"}]), False),
+        # Someone else's message.
+        (history_row("1.0", user="U999", files=[{"id": "F1"}]), False),
+        # A thread reply is not in the conversation's history.
+        (None, False),
+    ],
+    ids=["edited", "deleted", "preview", "other-files", "someone-else", "reply"],
+)
+async def test_discovery_marks_the_shares_scorch_can_take_out(holder, removable):
+    client = mock_client()
+    client.conversations_history.return_value = history_response(
+        [] if holder is None else [holder]
+    )
+    [marked] = await mark_removable(
+        client, [SHARE.file], user_id="U123", selected={"C123"}
+    )
+    assert [(m.channel_id, m.removable) for m in marked.share_messages] == [
+        ("C123", removable),
+        # Outside the selected channels: not read, not marked.
+        ("C999", None),
+    ]
+    assert client.conversations_history.await_count == 1
+
+
+@pytest.mark.parametrize(
+    "shared_in", [("C123",), ("C999",)], ids=["inside-only", "outside-only"]
+)
+async def test_discovery_reads_no_message_of_a_file_not_taken_out(shared_in):
+    client = mock_client()
+    file = SHARE.file.model_copy(
+        update={
+            "channel_ids": shared_in,
+            "share_messages": tuple(
+                m for m in SHARE.file.share_messages if m.channel_id in shared_in
+            ),
+        }
+    )
+    assert await mark_removable(client, [file], user_id="U123", selected={"C123"}) == [
+        file
+    ]
+    client.conversations_history.assert_not_awaited()

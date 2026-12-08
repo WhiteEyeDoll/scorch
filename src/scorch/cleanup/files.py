@@ -108,10 +108,11 @@ class FilePlan(Plan):
         unique_by(_key, "A file cleanup plan holds each share once."),
     ] = ()
     # Discovery notes: own files in scope that are also shared outside it and
-    # were skipped, and files that stay in a selected channel because someone
-    # else's message holds them there.
+    # were skipped, and files that stay in a selected channel because a
+    # message that holds them there is someone else's, or one the provider
+    # cannot take them out with.
     shared_elsewhere: int = Field(default=0, ge=0)
-    held_by_others: int = Field(default=0, ge=0)
+    kept_in_channels: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def validate_scope(self) -> Self:
@@ -196,9 +197,12 @@ class _Rules:
         ]
 
     def own(self, file: File) -> list[ShareMessage]:
-        """The user's own messages that hold ``file`` in the selected channels."""
+        """The user's own messages that hold ``file`` in the selected channels
+        and that the provider has not found it cannot take the file out with."""
         return [
-            message for message in self.held(file) if message.author_id == self.user_id
+            message
+            for message in self.held(file)
+            if message.author_id == self.user_id and message.removable is not False
         ]
 
     def file(self, file: File) -> Verdict:
@@ -311,7 +315,7 @@ def _discovered(
             "files": tuple(file for file in triage.planned if isinstance(file, File)),
             "shares": tuple(sorted(shares, key=_order)),
             "shared_elsewhere": triage.shared_elsewhere,
-            "held_by_others": sum(
+            "kept_in_channels": sum(
                 1 for file in partly if len(rules.own(file)) < len(rules.held(file))
             ),
         }

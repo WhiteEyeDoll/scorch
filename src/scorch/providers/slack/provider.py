@@ -227,12 +227,18 @@ class SlackProvider:
         hints: DateHints = NO_HINTS,
     ) -> list[File]:
         listing = await self._listing(identity, channels)
-        return await files.list_files(
+        listed = await files.list_files(
             self._client,
             listing.user_id,
             listing.conversations,
             files_scope=files_scope,
             hints=hints,
+        )
+        return await file_shares.mark_removable(
+            self._client,
+            listed,
+            user_id=listing.user_id,
+            selected={conversation.id for conversation in listing.conversations},
         )
 
     async def delete_file(self, file: File) -> DeleteOutcome:

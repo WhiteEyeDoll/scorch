@@ -57,7 +57,7 @@ CANARY = "PRIVATE_FAILURE_CANARY"
                 "files",
                 "shares",
                 "shared_elsewhere",
-                "held_by_others",
+                "kept_in_channels",
             ],
         ),
         (

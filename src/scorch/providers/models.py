@@ -191,6 +191,10 @@ class ShareMessage(Record):
     channel_id: OpaqueId
     message_id: OpaqueId
     author_id: OpaqueId
+    # Whether the provider can take the file out with this message, as it
+    # found when listing; None when it did not check. A share it cannot take
+    # out is never planned, and taking one out checks again either way.
+    removable: bool | None = None
 
 
 class File(Record):

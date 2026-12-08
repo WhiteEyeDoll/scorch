@@ -106,6 +106,14 @@ class _Created(SlackPayload):
     channel: _NewChannel
 
 
+class _Permalink(SlackPayload):
+    permalink: StrictStr
+
+
+class _Posted(SlackPayload):
+    ts: SlackTimestamp
+
+
 class _Person(SlackPayload):
     id: UserId
     deleted: StrictBool = False
@@ -462,6 +470,31 @@ class SlackTarget:
             }
 
         return self._run(read_all)
+
+    def preview_message(self, channel_id: str, linked: tuple[str, str]) -> str:
+        """Post a link to the message ``linked`` names, by its conversation
+        and timestamp, in ``channel_id``, which Slack previews; returns the
+        posting message's timestamp."""
+        linked_channel, linked_ts = linked
+
+        async def post(client: AsyncWebClient) -> str:
+            link = await read(
+                client.chat_getPermalink(channel=linked_channel, message_ts=linked_ts),
+                _Permalink,
+                "invalid_message",
+            )
+            posted = await read(
+                client.chat_postMessage(
+                    channel=channel_id,
+                    text=f"scorch preview {link.permalink}",
+                    unfurl_links=True,
+                ),
+                _Posted,
+                "invalid_message",
+            )
+            return posted.ts
+
+        return self._run(post)
 
     def delete_message(self, channel_id: str, ts: str) -> None:
         self._run(

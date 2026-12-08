@@ -256,3 +256,30 @@ def test_everywhere_deletes_a_file_shared_beyond_unless_excluded(live: SlackTarg
     assert deleted.report().shared_beyond == 1, deleted
     assert deleted.result().deleted == 1, deleted
     assert live.shared_in(file_id) is None
+
+
+def test_a_link_preview_of_a_file_is_kept_not_planned(live: SlackTarget):
+    """A link to a message holding an upload, posted and previewed in another
+    channel, makes Slack list the upload as shared there; nothing Scorch
+    edits takes it out, so the plan keeps it in that channel."""
+    source, previewing = live.create_channel("pv-a"), live.create_channel("pv-b")
+    comment = "scorch previewed upload"
+    file_id = live.upload_shared([source], comment=comment)
+    # The upload's message appears in the channel a moment after the upload.
+    rows = eventually(
+        lambda: [row for row in live.history(source) if row.text == comment],
+        lambda rows: len(rows) == 1,
+    )
+    [shared] = rows
+    live.preview_message(previewing, (source, shared.ts))
+    selection = ("--all-dates", "--include", live.channel_name(previewing))
+    # files.list shows a fresh upload only after about half a minute, and
+    # the preview's share arrives when Slack has rendered it.
+    run = eventually(
+        lambda: live.cli("files", "delete", *selection, "--preview"),
+        lambda run: run.exit_code == 0 and run.report().kept_in_channels == 1,
+    )
+    assert run.exit_code == 0, run
+    plan = run.report()
+    assert (plan.eligible, plan.kept_in_channels) == (0, 1), run
+    assert live.shared_in(file_id) == {source, previewing}

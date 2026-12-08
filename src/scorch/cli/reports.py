@@ -455,7 +455,7 @@ class CleanupReport(Record):
     file_reach: Annotated[FileReach | None, OMIT_NONE] = None
     shares_to_remove: Annotated[int, OMIT_FALSY] = 0
     shared_beyond: Annotated[int, OMIT_FALSY] = 0
-    held_by_others: Annotated[int, OMIT_FALSY] = 0
+    kept_in_channels: Annotated[int, OMIT_FALSY] = 0
     # Eligible files also shared where the service does not say, which a
     # deletion removes from there too.
     hidden_shares: Annotated[int, OMIT_FALSY] = 0
@@ -503,7 +503,7 @@ class Findings(Record):
     file_reach: FileReach | None = None
     shares_to_remove: int = 0
     shared_beyond: int = 0
-    held_by_others: int = 0
+    kept_in_channels: int = 0
     hidden_shares: int = 0
     may_delete_others: bool = False
     scanned: bool = False
@@ -618,7 +618,7 @@ def file_findings(plan: FilePlan, *, verbose: bool) -> Findings:
             for file in plan.files
             if file.channel_ids and not chosen.issuperset(file.channel_ids)
         ),
-        held_by_others=plan.held_by_others,
+        kept_in_channels=plan.kept_in_channels,
         hidden_shares=sum(1 for file in plan.files if file.hidden_shares),
         total_size=sum(sizes),
         unknown_sizes=len(plan.files) - len(sizes),
@@ -771,7 +771,7 @@ def plan_report(
         file_reach=findings.file_reach,
         shares_to_remove=findings.shares_to_remove,
         shared_beyond=findings.shared_beyond,
-        held_by_others=findings.held_by_others,
+        kept_in_channels=findings.kept_in_channels,
         hidden_shares=findings.hidden_shares,
         scanned=findings.scanned,
         history_limited=findings.history_limited,

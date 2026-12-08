@@ -11,12 +11,15 @@ Slack rebuilds the blocks and turns a link into its literal markup
 file is deleted instead.
 """
 
+from collections.abc import Sequence
+from collections.abc import Set as AbstractSet
+
 from pydantic import MISSING, JsonValue, StrictStr
 from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
 from scorch.models import Array, ReadOnlyMap
-from scorch.providers.models import FileShare, RemovalOutcome
+from scorch.providers.models import File, FileShare, RemovalOutcome, ShareMessage
 from scorch.providers.slack.boundary import REMOVED, Echo, change
 from scorch.providers.slack.errors import FILE_GONE, AdapterCode, adapter_error
 from scorch.providers.slack.files import check_file, reread
@@ -72,6 +75,49 @@ async def _holder(client: AsyncWebClient, channel_id: str, ts: str) -> _Holder |
     return None
 
 
+def _refused(holder: _Holder, file_id: str) -> bool:
+    """Whether Scorch leaves ``holder`` alone rather than take the file out
+    with it: a message that does not hold the file among its own files, as a
+    link preview or a forward holds it, or one with other files and no text,
+    whose files Scorch does not choose between."""
+    others = [attached.id for attached in holder.files if attached.id != file_id]
+    return len(others) == len(holder.files) or (not holder.text and bool(others))
+
+
+async def mark_removable(
+    client: AsyncWebClient,
+    files: Sequence[File],
+    *,
+    user_id: str,
+    selected: AbstractSet[str],
+) -> list[File]:
+    """``files``, each of the user's share messages in ``selected`` of a file
+    also shared beyond them marked with whether Scorch can take the file out
+    with it, by one history read each: a thread reply, which history does
+    not hold, and a message ``_refused`` names cannot. Taking a share out
+    checks again."""
+    marked: list[File] = []
+    for file in files:
+        shares = set(file.channel_ids)
+        if not file.share_messages or not shares & selected or shares <= selected:
+            marked.append(file)
+            continue
+        messages: list[ShareMessage] = []
+        for message in file.share_messages:
+            if message.channel_id not in selected or message.author_id != user_id:
+                messages.append(message)
+                continue
+            holder = await _holder(client, message.channel_id, message.message_id)
+            removable = (
+                holder is not None
+                and holder.user == user_id
+                and not _refused(holder, file.id)
+            )
+            messages.append(message.model_copy(update={"removable": removable}))
+        marked.append(file.model_copy(update={"share_messages": tuple(messages)}))
+    return marked
+
+
 def _echo(channel_id: str, ts: str, code: AdapterCode) -> Echo[_Changed]:
     return Echo(
         model=_Changed,
@@ -109,15 +155,12 @@ async def remove_file_share(
         raise adapter_error("share_not_removable", outcome="refused")
     if holder.user != await account_user():
         raise adapter_error("item_owner_mismatch")
-    others = [attached.id for attached in holder.files if attached.id != file.id]
-    if len(others) == len(holder.files):
-        # Slack still lists the share, yet the message does not hold the file
-        # among its own files, as a forwarded message may not: nothing Scorch
-        # edits would take it out.
+    if _refused(holder, file.id):
+        # Slack still lists the share, yet nothing Scorch edits would take it
+        # out, or Scorch leaves the message alone.
         raise adapter_error("share_not_removable", outcome="refused")
+    others = [attached.id for attached in holder.files if attached.id != file.id]
     if not holder.text:
-        if others:
-            raise adapter_error("share_not_removable", outcome="refused")
         # Nothing but the file: the message goes with it.
         applied = await change(
             client.chat_delete(channel=held.channel_id, ts=held.message_id),

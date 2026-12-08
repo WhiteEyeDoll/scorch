@@ -98,7 +98,7 @@ The rule depends entirely on the share list, so a provider must not decide on an
 
 ## Reactions
 
-`cleanup/reactions.py` follows the message engine for the user's own emoji reactions. Removing a reaction never edits the message, so there is no redaction. Platforms do not record when a reaction was added, so the date limits apply to the time of the reacted message. Reactions are keyed by channel, message, emoji, and reacting user; versions of one reaction that disagree count as `ineligible`, and a `ReactionFailure` names the channel, the message, and the emoji separately.
+`cleanup/reactions.py` follows the message engine for the user's own emoji reactions. Removing a reaction never edits the message, so there is no redaction. Platforms do not record when a reaction was added, so the date limits apply to the time of the reacted message. Reactions are keyed by channel, message, emoji, and reacting user; versions of one reaction that disagree count as `ineligible`, as does one the provider marks not `deletable`, such as Zulip's in an archived channel, and a `ReactionFailure` names the channel, the message, and the emoji separately.
 
 A provider may read an index of the user's reactions or scan the conversations' history within the date limits, and the plan records `scanned`. A provider whose scan reads everyone's messages may refuse one without a date limit, as Slack's does; [Slack's paths](../providers/slack/design.md#reactions) show both.
 

@@ -139,6 +139,7 @@ type CommonCode = Literal[
     "file_changed",
     "file_not_deletable",
     "message_not_changeable",
+    "reaction_not_removable",
     "item_owner_mismatch",
     "share_not_removable",
     # A channel, message, file, or emoji ID that is malformed, which Scorch

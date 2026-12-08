@@ -330,6 +330,7 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
             "Slack is limiting how fast requests may be sent; try again later"
         ),
         "redirect_rejected": "Slack's answer redirected elsewhere; Scorch refused it",
+        "reaction_not_removable": "The reaction is not one Scorch may remove",
         "reaction_scan_needs_dates": (
             "This credential cannot read Slack's reaction index, and scanning channel "
             "history for reactions needs a date limit"

@@ -69,7 +69,9 @@ def _subject_verdict(plan: ReactionPlan) -> Callable[[Reaction], Verdict]:
     selected = frozenset(channel.id for channel in plan.channels)
 
     def verdict(reaction: Reaction) -> Verdict:
-        return "planned" if reaction.channel_id in selected else "outside"
+        if reaction.channel_id not in selected:
+            return "outside"
+        return "planned" if reaction.deletable else "ineligible"
 
     return verdict
 
@@ -131,6 +133,7 @@ _REACTIONS = SubjectRules[Reaction, ReactionPlan](
     collects_notes=True,
     failure=_failure,
     conditions=lambda plan: _SCANNED if plan.scanned else ALWAYS,
+    reason=lambda reaction: reaction.ineligible_reason,
 )
 
 

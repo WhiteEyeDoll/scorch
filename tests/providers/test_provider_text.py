@@ -33,7 +33,8 @@ def _command_lines() -> tuple[str, ...]:
 
 
 def _texts(name: str) -> list[str]:
-    """Everything the provider registers or declares for people to read."""
+    """Everything the provider registers, declares, or gives as a reason
+    for people to read."""
     registered = registry.registration_of(name)
     texts = [*registered.platform_limits]
     for method in registered.sign_in:
@@ -46,8 +47,10 @@ def _texts(name: str) -> list[str]:
             *(entry.description for entry in help_.sets),
             *(example.description for example in help_.examples),
         ]
-    texts += [limitation.message for limitation in profile(name).offline().limitations]
-    return [*texts, *profile(name).messages.values()]
+    built = profile(name)
+    texts += [limitation.message for limitation in built.offline().limitations]
+    texts += [reason.message for reason in built.ineligibilities]
+    return [*texts, *built.messages.values()]
 
 
 @pytest.mark.parametrize("name", builtin_names())

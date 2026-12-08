@@ -68,26 +68,33 @@ ARCHIVED = Ineligibility(code="archived", message="in an archived channel")
 TOO_OLD = Ineligibility(code="too_old", message="past the time limit")
 
 
-async def test_a_plan_counts_the_reasons_a_provider_gave_for_ineligible_items():
-    provider = noting(
+@subjects
+async def test_a_plan_counts_the_reasons_a_provider_gave_for_ineligible_items(
+    subject,
+):
+    provider = subject.provider([1])
+    getattr(provider, subject.items_field).extend(
         [
-            message("ok"),
-            message("a1", reason=ARCHIVED),
-            message("a2", reason=ARCHIVED),
-            message("old", reason=TOO_OLD),
-            message("unexplained", deletable=False),
-            # Not the user's, so neither counted nor explained.
-            message("theirs", author="someone", reason=ARCHIVED),
-        ],
-        {},
+            subject.ineligible(2, ARCHIVED),
+            subject.ineligible(3, ARCHIVED),
+            subject.ineligible(4, TOO_OLD),
+            subject.item(5, "me").model_copy(update={"deletable": False}),
+        ]
     )
-    plan = await MessageCleanup(provider).discover(["C1"])
+    plan = await subject.engine(provider).discover(["C1"])
+    assert [item.created_at for item in getattr(plan, subject.items_field)] == [noon(1)]
     assert plan.ineligible == 4
     assert plan.ineligible_reasons == (
         IneligibleCount(reason=ARCHIVED, count=2),
         IneligibleCount(reason=TOO_OLD, count=1),
     )
-    assert MessagePlan.model_validate(plan.model_dump(mode="python")) == plan
+    assert subject.plan.model_validate(plan.model_dump(mode="python")) == plan
+
+
+async def test_a_reason_on_someone_elses_item_is_neither_counted_nor_explained():
+    provider = noting([message("theirs", author="someone", reason=ARCHIVED)], {})
+    plan = await MessageCleanup(provider).discover(["C1"])
+    assert (plan.ineligible, plan.ineligible_reasons) == (0, ())
 
 
 async def test_a_file_keeps_the_reason_any_of_its_versions_gave():

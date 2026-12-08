@@ -28,7 +28,7 @@ from scorch.cleanup.models import AnyFailure
 from scorch.models import Record
 from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import ProviderCapability
-from scorch.providers.models import File, Message, Reaction
+from scorch.providers.models import File, Ineligibility, Message, Reaction
 from tests.support.items import GENERAL, ME, RANDOM, file, message, reaction
 from tests.support.providers import (
     Call,
@@ -59,6 +59,9 @@ class Subject(Record):
     provider: Callable[[Sequence[int]], CoreProvider]
     # The item created on ``day`` by ``owner``, keyed by the day.
     item: Callable[[int, str], Message | File | Reaction]
+    # The user's item created on ``day``, which the provider marks not
+    # deletable, for ``reason``.
+    ineligible: Callable[[int, Ineligibility], Message | File | Reaction]
     # The plan field, and the provider fake's list, that holds its items.
     items_field: Literal["messages", "files", "reactions"]
     change: Callable[[str], Call]
@@ -86,6 +89,7 @@ SUBJECTS = [
             messages=[message(str(day), day=day) for day in days],
         ),
         item=lambda day, owner: message(str(day), author=owner, day=day),
+        ineligible=lambda day, reason: message(str(day), day=day, reason=reason),
         items_field="messages",
         change=deletion,
         failure=lambda key, code, uncertain: MessageFailure(
@@ -105,6 +109,7 @@ SUBJECTS = [
             files=[file(str(day), "C1", day=day) for day in days],
         ),
         item=lambda day, owner: file(str(day), "C1", owner=owner, day=day),
+        ineligible=lambda day, reason: file(str(day), "C1", day=day, reason=reason),
         items_field="files",
         change=file_deletion,
         failure=lambda key, code, uncertain: FileFailure(
@@ -124,6 +129,7 @@ SUBJECTS = [
             reactions=[reaction(str(day), day=day) for day in days],
         ),
         item=lambda day, owner: reaction(str(day), user=owner, day=day),
+        ineligible=lambda day, reason: reaction(str(day), day=day, reason=reason),
         items_field="reactions",
         change=reaction_removal,
         failure=lambda key, code, uncertain: ReactionFailure(

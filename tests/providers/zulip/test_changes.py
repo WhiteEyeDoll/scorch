@@ -134,6 +134,7 @@ SUBJECTS = {
             ({"emoji_id": "new_emoji:1f44d"}, "invalid_emoji_id"),
             ({"message_id": "0"}, "invalid_message_id"),
             ({"channel_id": "3"}, "invalid_channel_id"),
+            ({"deletable": False}, "reaction_not_removable"),
         ),
         owner="user_id",
     ),

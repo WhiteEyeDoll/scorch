@@ -160,11 +160,17 @@ class ZulipProvider:
         # Uploads have no date filter; the engine filters by date exactly.
         del hints
         listing = await self._listing(identity, channels)
-        return await files.list_files(
+        uploads = await files.list_uploads(
             self._client,
             listing.conversations,
             user_id=int(identity.user_id),
             files_scope=files_scope,
+        )
+        # The settings come with the account the listing verified.
+        return file_shares.mark_removable(
+            uploads,
+            conversations=listing.conversations,
+            permissions=listing.account.permissions,
         )
 
     async def list_reactions(

@@ -10,7 +10,7 @@ shares: the upload stays deletable, and the plan warns about them. An upload
 no message the user can see links is orphaned, hidden shares or not.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
@@ -31,8 +31,6 @@ from scorch.providers.zulip.payloads import (
 from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.validation import require_id
 
-# Messages one read back asks for.
-_BATCH = 100
 # A creation time this large is in milliseconds.
 _MILLISECONDS = 10**11
 
@@ -54,51 +52,40 @@ def _conversation_of(row: Row) -> str:
     return direct_message({person.id for person in row.display_recipient}).id
 
 
-class Shares(Record):
-    """Where the messages that link an upload are: those the user can see,
-    and how many they cannot."""
+class Upload(Record):
+    """An upload as the server lists it now: its listing, the file, and the
+    messages linking it that the user can see, as read."""
 
-    messages: tuple[ShareMessage, ...]
-    hidden: int
-
-    @property
-    def conversations(self) -> frozenset[str]:
-        return frozenset(message.channel_id for message in self.messages)
+    attachment: Attachment
+    file: File
+    linking: tuple[MessageRow, ...]
 
 
-async def _shares(client: ZulipClient, message_ids: Sequence[int]) -> Shares:
-    shares: list[ShareMessage] = []
-    seen: set[int] = set()
-    for start in range(0, len(message_ids), _BATCH):
-        for row in await by_ids(
-            client, message_ids[start : start + _BATCH], Fetched[MessageRow]
-        ):
-            seen.add(row.id)
-            shares.append(
-                ShareMessage(
-                    channel_id=_conversation_of(row),
-                    message_id=str(row.id),
-                    author_id=str(row.sender_id),
-                )
-            )
-    return Shares(messages=tuple(shares), hidden=len(set(message_ids) - seen))
-
-
-async def _file(client: ZulipClient, attachment: Attachment, user_id: int) -> File:
-    shares = await _shares(client, attachment.message_ids)
+async def _upload(client: ZulipClient, attachment: Attachment, user_id: int) -> Upload:
+    linking = await by_ids(client, attachment.message_ids, Fetched[MessageRow])
+    shares = tuple(
+        ShareMessage(
+            channel_id=_conversation_of(row),
+            message_id=str(row.id),
+            author_id=str(row.sender_id),
+        )
+        for row in linking
+    )
+    seen = {row.id for row in linking}
     suffix = PurePosixPath(attachment.name).suffix.lstrip(".").lower()
-    return File(
+    file = File(
         id=str(attachment.id),
         owner_id=str(user_id),
         created_at=_created(attachment),
-        channel_ids=tuple(sorted(shares.conversations)),
-        share_messages=shares.messages,
-        hidden_shares=shares.hidden,
+        channel_ids=tuple(sorted({share.channel_id for share in shares})),
+        share_messages=shares,
+        hidden_shares=len(set(attachment.message_ids) - seen),
         deletable=True,
         file_type=suffix or None,
         size=attachment.size,
         name=attachment.name,
     )
+    return Upload(attachment=attachment, file=file, linking=linking)
 
 
 async def _attachments(client: ZulipClient) -> list[Attachment]:
@@ -110,28 +97,21 @@ async def _attachments(client: ZulipClient) -> list[Attachment]:
     return list(listed.attachments)
 
 
-async def list_files(
+async def list_uploads(
     client: ZulipClient,
     conversations: Iterable[Conversation],
     *,
     user_id: int,
     files_scope: FileScope,
-) -> list[File]:
+) -> list[Upload]:
     """The user's uploads that ``files_scope`` covers, each with every share."""
     channels = frozenset(conversation.id for conversation in conversations)
     found = []
     for attachment in await _attachments(client):
-        file = await _file(client, attachment, user_id)
-        if file.in_listing(files_scope, channels):
-            found.append(file)
+        upload = await _upload(client, attachment, user_id)
+        if upload.file.in_listing(files_scope, channels):
+            found.append(upload)
     return found
-
-
-class Upload(Record):
-    """An upload as the server lists it now: its listing, and the file."""
-
-    attachment: Attachment
-    file: File
 
 
 async def current_upload(
@@ -140,11 +120,11 @@ async def current_upload(
     """The upload as the server lists it now, or None when it is gone."""
     for attachment in await _attachments(client):
         if str(attachment.id) == planned.id:
-            current = await _file(client, attachment, user_id)
-            if current.created_at != planned.created_at:
+            current = await _upload(client, attachment, user_id)
+            if current.file.created_at != planned.created_at:
                 # Not the upload the plan found: nothing can be judged.
                 raise adapter_error("invalid_response")
-            return Upload(attachment=attachment, file=current)
+            return current
     return None
 
 

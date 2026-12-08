@@ -3,7 +3,9 @@ organisation's settings, each channel's, and the user's groups.
 
 Read from the ``POST /register`` answer that verifies the account, once per
 listing; ``groups`` says whom each group setting includes. Being allowed to
-delete anyone's messages lifts the time limit, as it does on the server
+delete anyone's messages lifts the time limit, as it does on the server. An
+archived channel refuses everyone, owners included, every change of its
+messages and their reactions; only an upload can still be deleted
 (docs/providers/zulip/behaviour.md).
 """
 
@@ -17,12 +19,19 @@ from scorch.providers.zulip.payloads import GroupSetting, Realm
 
 ARCHIVED = Ineligibility(
     code="archived_channel",
-    message="in archived channels, where Zulip refuses to delete or edit messages",
+    message="in archived channels, where Zulip refuses to change messages or reactions",
 )
 NOT_PERMITTED = Ineligibility(
     code="deletion_not_permitted",
     message="where the organization does not let you delete your messages",
 )
+
+
+def read_only(conversation: Conversation) -> Ineligibility | None:
+    """Why Zulip refuses everyone every change of a message in
+    ``conversation``, and of its reactions: ``ARCHIVED`` in an archived
+    channel; None otherwise."""
+    return ARCHIVED if conversation.archived else None
 
 
 def _duration(seconds: int) -> str:
@@ -70,8 +79,9 @@ class Permissions(Record):
     ) -> Ineligibility | None:
         """Why the user cannot delete their message sent at ``sent`` in
         ``conversation``, or None when they can."""
-        if conversation.archived:
-            return ARCHIVED
+        refused = read_only(conversation)
+        if refused is not None:
+            return refused
         if self.deletes_any or self._includes(conversation.delete_any):
             return None
         if not (
@@ -88,7 +98,7 @@ class Permissions(Record):
     ) -> bool:
         """Whether the server lets the user edit their message. Edits are
         accepted a little past the limit; the plain limit is the safe side."""
-        if conversation.archived or not self.editing:
+        if read_only(conversation) is not None or not self.editing:
             return False
         limit = self.edit_limit
         return limit is None or now - sent < timedelta(seconds=limit)

@@ -20,6 +20,8 @@ from scorch.providers.zulip.session import ZulipClient
 PAGE_SIZE = 1000
 # Pages one narrow may take: a million messages.
 PAGE_LIMIT = 1000
+# Messages one read by ID asks for.
+_BATCH = 100
 
 # One operator of a narrow, such as ``{"operator": "is", "operand": "dm"}``.
 type Term = dict[str, Any]
@@ -75,21 +77,25 @@ async def by_ids[Item: Identified](
     client: ZulipClient, message_ids: Sequence[int], fetched: type[Fetched[Item]]
 ) -> tuple[Item, ...]:
     """The messages among ``message_ids`` the user can see, each read as
-    ``fetched`` reads its rows, in their raw content; Zulip leaves out the
-    others, gone or hidden alike. A message not asked for makes the answer
-    invalid."""
-    answer = await read(
-        client,
-        "messages",
-        fetched,
-        params={
-            "message_ids": json.dumps(list(message_ids)),
-            "apply_markdown": "false",
-        },
-    )
-    if not {message.id for message in answer.messages} <= set(message_ids):
-        raise adapter_error("invalid_response")
-    return answer.messages
+    ``fetched`` reads its rows, in their raw content, a hundred to a request;
+    Zulip leaves out the others, gone or hidden alike. A message not asked
+    for makes the answer invalid."""
+    found: list[Item] = []
+    for start in range(0, len(message_ids), _BATCH):
+        batch = message_ids[start : start + _BATCH]
+        answer = await read(
+            client,
+            "messages",
+            fetched,
+            params={
+                "message_ids": json.dumps(list(batch)),
+                "apply_markdown": "false",
+            },
+        )
+        if not {message.id for message in answer.messages} <= set(batch):
+            raise adapter_error("invalid_response")
+        found.extend(answer.messages)
+    return tuple(found)
 
 
 async def message_gone(client: ZulipClient, message_id: int) -> bool:

@@ -400,7 +400,8 @@ async def list_reactions(
 
 
 def _check_target(reaction: Reaction) -> None:
-    """Refuse, before any request, a reaction Scorch could not have found."""
+    """Refuse, before any request, a reaction Scorch could not have found,
+    or one the plan did not mark deletable."""
     check_target(
         CHANNEL_ID,
         reaction.channel_id,
@@ -409,6 +410,8 @@ def _check_target(reaction: Reaction) -> None:
     )
     if not valid_emoji_name(reaction.name) or reaction.emoji_id != reaction.name:
         raise adapter_error("invalid_emoji_id")
+    if reaction.deletable is not True:
+        raise adapter_error("reaction_not_removable")
 
 
 async def delete_reaction(

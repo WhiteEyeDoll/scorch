@@ -58,6 +58,7 @@ def reaction(
     user_id: str = "U123",
     name: str = "fire",
     emoji_id: str | None = None,
+    deletable: bool = True,
 ) -> Reaction:
     return Reaction(
         channel_id=channel_id,
@@ -66,6 +67,7 @@ def reaction(
         emoji_id=emoji_id or name,
         name=name,
         created_at=datetime.fromtimestamp(float(FIRST), UTC),
+        deletable=deletable,
     )
 
 
@@ -156,6 +158,7 @@ SUBJECTS = (
             ({"name": "fire:face"}, "invalid_emoji_id"),
             # Slack's emoji is its name; another provider's key is not one.
             ({"emoji_id": "unicode_emoji:1f525"}, "invalid_emoji_id"),
+            ({"deletable": False}, "reaction_not_removable"),
         ),
         owner="user_id",
     ),

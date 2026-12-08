@@ -160,9 +160,10 @@ class Channel(Record):
 
 
 class Ineligibility(Record):
-    """Why the provider marked one of the user's items not deletable: a code
-    for reports and scripts, and the provider's own words, which a plan's
-    notes show after the number of items, such as "in an archived channel"."""
+    """Why the provider marked one of the user's items, a message, a file, or
+    a reaction, not deletable: a code for reports and scripts, and the
+    provider's own words, which a plan's notes show after the number of
+    items, such as "in an archived channel"."""
 
     code: SafeCode
     message: DisplayText
@@ -339,6 +340,12 @@ class Reaction(Record):
     emoji_id: OpaqueId
     name: str = Field(min_length=1)
     created_at: UtcTimestamp
+    # Whether the service lets the user remove it. A user's own reaction
+    # usually is, so it is unless the provider marks it, such as False in
+    # Zulip's archived channels.
+    deletable: bool = True
+    # Why it is not deletable, when the provider can say; None otherwise.
+    ineligible_reason: Ineligibility | None = None
     # The reacted message's text can be as private as any message body; empty
     # when the message has none. Kept out of the record's repr.
     text: str = Field(default="", repr=False)
@@ -349,6 +356,11 @@ class Reaction(Record):
         if has_controls(value) or any(char.isspace() for char in value):
             raise ValueError("Reaction names contain no whitespace or controls.")
         return value
+
+    @model_validator(mode="after")
+    def _reason_matches(self) -> Self:
+        _reason_only_when_not_deletable(self.deletable, self.ineligible_reason)
+        return self
 
 
 # What a deletion or a redaction found: the item changed, or it was already

@@ -1,6 +1,7 @@
 """Taking an upload out of one Zulip conversation: every link to it is
 edited out of the user's own message, which keeps its other text, or the
-message is deleted when it holds nothing else; and resolving exclusions on
+message is deleted when it holds nothing else; a share the organisation's
+rules would refuse to take out is never planned; and resolving exclusions on
 their own."""
 
 import hashlib
@@ -8,6 +9,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from scorch.cleanup import FileCleanup
 from scorch.errors import ProviderError
 from scorch.providers.models import File, FileShare, ShareMessage
 from scorch.providers.zulip.file_shares import without_links
@@ -21,12 +23,17 @@ from tests.support.zulip import (
     error,
     members,
     message_row,
+    registered,
     stream,
     streams,
     success,
     upload_path,
 )
 
+STREAMS = "GET /api/v1/streams"
+MESSAGES = "GET /api/v1/messages"
+REGISTER = "POST /api/v1/register"
+RANDOM = stream(4, "random")
 PATH = upload_path(1)
 LINK = f"[report](/user_uploads/{PATH})"
 EDIT = "PATCH /api/v1/messages/11"
@@ -179,15 +186,69 @@ async def test_a_listing_names_each_linking_message_and_its_sender(provider, zul
         stream(3, "general"), stream(4, "random")
     )
     zulip.answers["GET /api/v1/messages"] = by_ids(
-        [message_row(11), message_row(12, stream_id=4, sender=10)]
+        [message_row(11, content=LINK), message_row(12, stream_id=4, sender=10)]
     )
     channels = await provider.resolve_channels(["general"])
     me = await provider.get_identity()
     [listed] = await provider.list_files(me, channels, files_scope="channels")
+    # Only the user's own message in a selected channel is judged.
     assert listed.share_messages == (
-        HELD,
+        HELD.model_copy(update={"removable": True}),
         ShareMessage(channel_id="id:4", message_id="12", author_id="10"),
     )
+
+
+_LIMIT = 600
+
+
+@pytest.mark.parametrize(
+    ("answers", "planned"),
+    [
+        ({}, True),
+        ({STREAMS: streams(stream(3, "general", archived=True), RANDOM)}, False),
+        ({REGISTER: registered(realm_allow_message_editing=False)}, False),
+        (
+            {REGISTER: registered(realm_message_content_edit_limit_seconds=_LIMIT)},
+            False,
+        ),
+        # Only the link: the message is deleted, which the deletion limit
+        # decides, not the edit limit.
+        (
+            {
+                MESSAGES: by_ids(holding(LINK)),
+                REGISTER: registered(realm_message_content_edit_limit_seconds=_LIMIT),
+            },
+            True,
+        ),
+        (
+            {
+                MESSAGES: by_ids(holding(LINK)),
+                REGISTER: registered(realm_message_content_delete_limit_seconds=_LIMIT),
+            },
+            False,
+        ),
+        ({MESSAGES: by_ids(holding(f"`/user_uploads/{PATH}` here"))}, False),
+    ],
+    ids=[
+        "editable",
+        "archived",
+        "editing-off",
+        "past-edit-limit",
+        "only-link-past-edit-limit",
+        "only-link-past-delete-limit",
+        "not-a-link",
+    ],
+)
+async def test_a_share_zulip_would_refuse_to_take_out_is_never_planned(
+    provider, zulip, answers, planned
+):
+    zulip.answers.update({STREAMS: streams(stream(3, "general"), RANDOM)} | answers)
+    plan = await FileCleanup(provider).discover(["general"])
+    taken_out = [
+        (share.message.message_id, share.message.removable) for share in plan.shares
+    ]
+    assert taken_out == ([("11", True)] if planned else [])
+    assert plan.kept_in_channels == (0 if planned else 1)
 
 
 async def test_exclusions_are_resolved_alone_and_may_match_nothing(provider, zulip):

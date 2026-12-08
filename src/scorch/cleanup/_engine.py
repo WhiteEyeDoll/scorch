@@ -191,10 +191,10 @@ class SubjectRules[Item: (Message, File | FileShare, Reaction), PlanT: Plan](Rec
     # record none leaves a caller's own discovery observer in place.
     collects_notes: bool
     failure: FailureBuilder[Item]
+    # Why the provider marked an item not deletable, if it said.
+    reason: Callable[[Item], Ineligibility | None]
     # The limitation conditions a plan meets, such as a scan it records.
     conditions: Callable[[PlanT], frozenset[LimitationCondition]] = lambda _plan: ALWAYS
-    # Why the provider marked an item not deletable, if it said.
-    reason: Callable[[Item], Ineligibility | None] = lambda _item: None
 
     @property
     def label(self) -> str:

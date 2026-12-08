@@ -225,7 +225,9 @@ class ReactionDeleter(Protocol):
     """Optional removal of one own reaction; the message itself is unchanged.
 
     Returns ``"already_gone"`` when the reaction or message no longer exists and
-    follows the same sanitized error and no-replay rules as deletion.
+    follows the same sanitized error and no-replay rules as deletion. Before
+    any request, a reaction the plan did not mark ``deletable`` is refused
+    with ``reaction_not_removable``.
     """
 
     async def delete_reaction(self, reaction: Reaction) -> DeleteOutcome: ...

@@ -1,6 +1,7 @@
 """Reactions through ``ZulipProvider``: always found by a ``has:reaction``
 scan of each conversation, the user's own told apart by emoji type and code,
-and removed with the name, code, and type together."""
+not deletable in an archived channel, and removed with the name, code, and
+type together."""
 
 import json
 
@@ -15,6 +16,7 @@ from scorch.providers.events import (
 )
 from scorch.providers.models import Identity
 from scorch.providers.zulip.provider import ZulipProvider
+from scorch.providers.zulip.settings import ARCHIVED
 from tests.support.zulip import (
     REACTION,
     REALM_UUID,
@@ -105,6 +107,19 @@ async def test_each_conversation_scanned_is_announced_then_reported_as_progress(
         DiscoveryProgress(step="scan", unit="channels", done=1, total=2),
         DiscoveryNote(kind="reaction_scan", channel_id="id:4"),
         DiscoveryProgress(step="scan", unit="channels", done=2, total=2),
+    ]
+
+
+async def test_a_reaction_in_an_archived_channel_is_not_deletable(provider, zulip):
+    # Zulip refuses to remove it, owners included.
+    zulip.answers["GET /api/v1/streams"] = streams(
+        stream(3, "general"), stream(4, "random", archived=True)
+    )
+    found = await listed(provider)
+    assert [(r.channel_id, r.deletable, r.ineligible_reason) for r in found] == [
+        ("id:3", True, None),
+        ("id:3", True, None),
+        ("id:4", False, ARCHIVED),
     ]
 
 

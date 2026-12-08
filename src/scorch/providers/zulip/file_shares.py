@@ -12,15 +12,19 @@ happens here: the upload is also shared elsewhere.
 
 import hashlib
 import re
+from collections.abc import Sequence
+from datetime import UTC, datetime
 
-from scorch.providers.models import FileShare, Limitation, RemovalOutcome
+from scorch.providers.models import File, FileShare, Limitation, RemovalOutcome
 from scorch.providers.resolution import OwnerCheck
 from scorch.providers.zulip.boundary import call, settle
+from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.errors import adapter_error
-from scorch.providers.zulip.files import check_file, current_upload
-from scorch.providers.zulip.history import by_ids, message_gone
-from scorch.providers.zulip.payloads import Fetched, MessageRow
+from scorch.providers.zulip.files import Upload, check_file, current_upload
+from scorch.providers.zulip.history import message_gone
+from scorch.providers.zulip.payloads import MessageRow
 from scorch.providers.zulip.session import ZulipClient
+from scorch.providers.zulip.settings import Permissions
 from scorch.providers.zulip.validation import require_conversation, require_id
 
 # Once an upload was linked in a public channel, Zulip keeps it open to every
@@ -57,6 +61,69 @@ def without_links(content: str, path_id: str) -> str | None:
     return kept.strip()
 
 
+def _removable(
+    row: MessageRow,
+    conversation: Conversation,
+    path_id: str,
+    *,
+    permissions: Permissions,
+    now: datetime,
+) -> bool:
+    """Whether Zulip lets the user take the upload at ``path_id`` out of
+    ``row``, their message in ``conversation``, as ``remove_file_share``
+    would: edit its links out, or delete it when they are all it holds,
+    which neither an archived channel nor a passed time limit allows."""
+    content = without_links(row.content, path_id)
+    if content is None:
+        return False
+    sent = datetime.fromtimestamp(row.timestamp, UTC)
+    if content:
+        return permissions.editable(conversation, sent=sent, now=now)
+    return permissions.deletion(conversation, sent=sent, now=now) is None
+
+
+def mark_removable(
+    uploads: Sequence[Upload],
+    *,
+    conversations: Sequence[Conversation],
+    permissions: Permissions,
+) -> list[File]:
+    """The uploads' files, each of the user's messages in ``conversations``
+    that links an upload also linked beyond them marked with whether Scorch
+    can take the upload out with it, judged now from the messages the
+    listing read: a share Zulip would refuse to take out is left out of the
+    plan rather than refused when the run gets to it. Taking a share out
+    checks again."""
+    selected = {conversation.id: conversation for conversation in conversations}
+    user_id = str(permissions.user_id)
+    now = datetime.now(UTC)
+    marked: list[File] = []
+    for upload in uploads:
+        file = upload.file
+        if set(file.channel_ids) <= selected.keys():
+            marked.append(file)
+            continue
+        rows = {str(row.id): row for row in upload.linking}
+        messages = tuple(
+            message.model_copy(
+                update={
+                    "removable": _removable(
+                        rows[message.message_id],
+                        selected[message.channel_id],
+                        upload.attachment.path_id,
+                        permissions=permissions,
+                        now=now,
+                    )
+                }
+            )
+            if message.channel_id in selected and message.author_id == user_id
+            else message
+            for message in file.share_messages
+        )
+        marked.append(file.model_copy(update={"share_messages": messages}))
+    return marked
+
+
 async def remove_file_share(
     client: ZulipClient, share: FileShare, *, check_owner: OwnerCheck
 ) -> RemovalOutcome:
@@ -76,10 +143,8 @@ async def remove_file_share(
     if upload is None or not linked:
         # Gone, or no longer linked by that message: already out of there.
         return "already_gone"
-    found = await by_ids(client, [message_id], Fetched[MessageRow])
-    if not found:
-        return "already_gone"
-    message = found[0]
+    # Read with the upload, just now.
+    message = next(row for row in upload.linking if row.id == message_id)
     await check_owner(str(message.sender_id))
     content = without_links(message.content, upload.attachment.path_id)
     if content is None:

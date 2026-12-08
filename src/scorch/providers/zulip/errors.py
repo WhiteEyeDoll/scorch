@@ -79,6 +79,9 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "message_not_changeable": (
             "The plan did not mark this Zulip message as one Scorch may change"
         ),
+        "reaction_not_removable": (
+            "The plan did not mark this Zulip reaction as one Scorch may remove"
+        ),
         "item_owner_mismatch": (
             "The item belongs to another Zulip user than the one signed in"
         ),

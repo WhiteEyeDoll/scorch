@@ -20,7 +20,7 @@ from scorch.cleanup import (
     TimeBounds,
 )
 from scorch.errors import ChatError, ProviderError
-from scorch.providers.models import Identity
+from scorch.providers.models import Identity, Ineligibility
 from tests.support.items import GENERAL, ME, RANDOM
 from tests.support.providers import (
     CoreProvider,
@@ -28,6 +28,8 @@ from tests.support.providers import (
     other_parameters,
 )
 from tests.support.subjects import changes, planned, subjects
+
+NOT_DELETABLE = Ineligibility(code="archived", message="in an archived channel")
 
 
 @subjects
@@ -115,6 +117,7 @@ async def test_a_cancelled_run_stays_a_cancellation_its_canceller_handles(subjec
     "tampered",
     [
         pytest.param("not-own", id="not-own"),
+        pytest.param("not-deletable", id="not-deletable"),
         pytest.param("after-upper-limit", id="after-upper-limit"),
         pytest.param(
             TimeBounds(end=datetime(2024, 1, 10, tzinfo=UTC)), id="narrowed-end"
@@ -137,6 +140,8 @@ async def test_apply_rechecks_every_planned_item_before_any_change(subject, tamp
     provider, plan = await planned(subject, [10])
     if tampered == "not-own":
         update = {subject.items_field: (subject.item(10, "someone"),)}
+    elif tampered == "not-deletable":
+        update = {subject.items_field: (subject.ineligible(10, NOT_DELETABLE),)}
     elif tampered == "after-upper-limit":
         update = {subject.items_field: (subject.item(20, "me"),)}
     else:

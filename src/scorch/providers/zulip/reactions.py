@@ -9,7 +9,9 @@ reactions, so a scan needs no date limit; each conversation sends the
 
 One user can hold two reactions of the same name on one message, a Unicode
 emoji and a custom one, so a reaction is identified by its type and code
-(``emoji_id``), and removal sends the name, code, and type together.
+(``emoji_id``), and removal sends the name, code, and type together. Zulip
+refuses to remove a reaction in an archived channel, so such a reaction is
+listed as not deletable.
 """
 
 from collections.abc import Sequence
@@ -24,6 +26,7 @@ from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.history import message_gone, read_narrow
 from scorch.providers.zulip.payloads import Page, ReactedRow
 from scorch.providers.zulip.session import ZulipClient
+from scorch.providers.zulip.settings import read_only
 from scorch.providers.zulip.validation import require_conversation, require_id
 
 # The kinds of emoji Zulip reacts with: Unicode, the organisation's own, and
@@ -42,6 +45,7 @@ def _reactions(
     if not conversation.holds(row):
         raise adapter_error("invalid_response")
     sent = datetime.fromtimestamp(row.timestamp, UTC)
+    refused = read_only(conversation)
     found: list[Reaction] = []
     for reaction in row.reactions:
         if reaction.user_id != user_id:
@@ -56,6 +60,8 @@ def _reactions(
                 emoji_id=_emoji_id(reaction.reaction_type, reaction.emoji_code),
                 name=reaction.emoji_name,
                 created_at=sent,
+                deletable=refused is None,
+                ineligible_reason=refused,
                 text=row.content,
             )
         )
@@ -108,6 +114,8 @@ async def delete_reaction(
     reaction_type, emoji_code = _emoji(reaction)
     require_conversation(reaction.channel_id)
     message_id = require_id(reaction.message_id, "invalid_message_id")
+    if reaction.deletable is not True:
+        raise adapter_error("reaction_not_removable")
     await check_owner(reaction.user_id)
     answer = await call(
         client,

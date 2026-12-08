@@ -45,16 +45,24 @@ async def ids(provider: ZulipProvider, include: list[str], exclude=()) -> list[s
 @pytest.mark.parametrize(
     ("include", "exclude", "expected"),
     [
-        (["set:all"], [], ["dm:8,9,10", "dm:9,10", "id:3", "id:7", "id:4", "id:5"]),
+        (
+            ["set:all"],
+            [],
+            ["dm:8,9,10", "dm:9,10", "dm:9,20", "id:3", "id:7", "id:4", "id:5"],
+        ),
         (["set:public_channels"], [], ["id:3", "id:7", "id:4"]),
         (["set:private_channels"], [], ["id:5"]),
-        (["set:direct_messages"], [], ["dm:9,10"]),
+        (["set:direct_messages"], [], ["dm:9,10", "dm:9,20"]),
         (["set:group_direct_messages"], [], ["dm:8,9,10"]),
         (["set:archived"], [], ["id:7"]),
         (["project-*"], [], ["id:7", "id:4", "id:5"]),
         (["PROJECT-*"], ["set:archived"], ["id:4", "id:5"]),
         (["#GENERAL", "id:5"], [], ["id:3", "id:5"]),
         (["dm:10", "dm:8,10"], [], ["dm:8,9,10", "dm:9,10"]),
+        # A user the organisation does not list, such as a system bot: only
+        # the conversation in the user's history, which its ID names too.
+        (["dm:20"], [], ["dm:9,20"]),
+        (["dm:9,20"], [], ["dm:9,20"]),
         (["set:all"], EXCLUSIONS, ["id:7", "id:4"]),
     ],
 )
@@ -79,6 +87,8 @@ async def test_a_conversation_is_typed_and_named(provider):
         (["random"], "channel_not_found"),
         (["id:99"], "channel_not_found"),
         (["dm:99"], "channel_not_found"),
+        # Not listed, and no such conversation in the user's history.
+        (["dm:10,20"], "channel_not_found"),
         (["nothing-*"], "selector_no_matches"),
     ],
 )
@@ -123,6 +133,7 @@ async def test_a_listing_scorch_cannot_trust_stops_resolution(
     [
         (["general"], {STREAMS}),
         (["dm:10"], {USERS}),
+        (["dm:20"], {USERS, MESSAGES}),
         (["set:direct_messages"], {MESSAGES}),
     ],
 )

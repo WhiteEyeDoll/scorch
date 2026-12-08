@@ -15,7 +15,7 @@ from scorch.models import ReadOnlyMap, Record
 from scorch.providers import registry
 from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import ProviderCapability
-from scorch.providers.models import File
+from scorch.providers.models import File, Ineligibility
 from tests.support.wire import Answer, Request
 
 
@@ -79,6 +79,9 @@ class ProviderProfile(Record):
     # The provider's words for every code it describes, its own and the
     # shared ones.
     messages: ReadOnlyMap[str, str]
+    # Every reason it gives an item it marks not deletable, which a plan's
+    # notes show in its words.
+    ineligibilities: tuple[Ineligibility, ...]
     # The provider's parser of a channel selection: inclusions and
     # exclusions in, a selection with one selector for each out.
     parse_selection: Callable[[tuple[str, ...], tuple[str, ...]], Any]

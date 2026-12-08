@@ -102,7 +102,7 @@ def test_notes_are_reported_when_present():
                 reactions=(reacted("1.0"),),
                 ineligible=1,
             ),
-            "1 of your reactions is not eligible (system or hidden content",
+            "1 of your reactions is not eligible (not removable",
         ),
     ],
     ids=["messages", "files", "reactions"],

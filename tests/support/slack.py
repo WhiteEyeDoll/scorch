@@ -32,8 +32,12 @@ from scorch.providers.models import (
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.channel_resolution import resolve_channels
 from scorch.providers.slack.errors import MESSAGES, SlackOnlyCode, adapter_error
+from scorch.providers.slack.files import NOT_AN_UPLOAD, SHARES_INCOMPLETE
 from scorch.providers.slack.identity import account_ids
-from scorch.providers.slack.message_discovery import discover_messages
+from scorch.providers.slack.message_discovery import (
+    NOT_USER_CONTENT,
+    discover_messages,
+)
 from scorch.providers.slack.provider import SlackProvider
 from scorch.providers.slack.scopes import USER_SCOPES
 from scorch.providers.slack.selectors import ConversationType, parse_selection
@@ -665,6 +669,7 @@ PROFILE = ProviderProfile(
     shared_error=adapter_error,
     own_codes=Choice[SlackOnlyCode](SlackOnlyCode).values,
     messages=MESSAGES,
+    ineligibilities=(NOT_USER_CONTENT, NOT_AN_UPLOAD, SHARES_INCOMPLETE),
     parse_selection=parse_selection,
     open_at=_open_at,
     changes=(

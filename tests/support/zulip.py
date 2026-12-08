@@ -22,6 +22,7 @@ from scorch.providers.zulip.errors import MESSAGES, ZulipOnlyCode, adapter_error
 from scorch.providers.zulip.provider import ZulipProvider
 from scorch.providers.zulip.selectors import parse_selection
 from scorch.providers.zulip.session import ZulipClient, ZulipCredentials, open_client
+from scorch.providers.zulip.settings import ARCHIVED, NOT_PERMITTED, past_limit
 from scorch.values import Choice
 from tests.support.builtins import (
     ChangeCase,
@@ -316,8 +317,10 @@ def by_ids(rows: list[dict[str, object]]) -> object:
 
 # An organisation to resolve channels in: general (3), Project-One (4), the
 # private project-two (5), and the archived project-old (7); three users, the
-# test user 9 among them; and the test user's direct messages with 10 and with
-# 8 and 10, read two to a page.
+# test user 9 among them; and the test user's direct messages with 10, with
+# 8 and 10, and with 20, a system bot such as Zulip's Notification Bot, which
+# the user listing leaves out, read two to a page.
+SYSTEM_BOT = 20
 ORGANISATION: Mapping[str, object] = {
     "GET /api/v1/streams": streams(
         stream(3, "general"),
@@ -327,7 +330,13 @@ ORGANISATION: Mapping[str, object] = {
     ),
     "GET /api/v1/users": members({8: "Test Owner", 9: "Test Me", 10: "Test Other"}),
     "GET /api/v1/messages": pages(
-        [dm_row(11, 9, 10), dm_row(12, 8, 9, 10), dm_row(13, 9, 10)], size=2
+        [
+            dm_row(11, 9, 10),
+            dm_row(12, 8, 9, 10),
+            dm_row(13, 9, 10),
+            dm_row(14, 9, SYSTEM_BOT),
+        ],
+        size=2,
     ),
 }
 
@@ -430,6 +439,9 @@ PROFILE = ProviderProfile(
     shared_error=adapter_error,
     own_codes=Choice[ZulipOnlyCode](ZulipOnlyCode).values,
     messages=MESSAGES,
+    # The time limit's reason names the organisation's limit, such as its
+    # default ten minutes.
+    ineligibilities=(ARCHIVED, NOT_PERMITTED, past_limit(600)),
     parse_selection=parse_selection,
     open_at=_open_at,
     changes=(
@@ -469,7 +481,8 @@ PROFILE = ProviderProfile(
         ),
     ),
     resolution=ResolutionCase(
-        respond=ZulipServer(ORGANISATION), references=("general", "dm:10", "dm:8,10")
+        respond=ZulipServer(ORGANISATION),
+        references=("general", "dm:10", "dm:8,10", f"dm:{SYSTEM_BOT}"),
     ),
     unreadable_shares=ShareCase(
         respond=ZulipServer(

@@ -41,12 +41,20 @@ async def _catalog(
     found: list[Conversation] = []
     if selection.lists_channels:
         found.extend(await list_channels(client))
-    if selection.lists_direct_messages:
-        found.extend(await list_direct_messages(client, user_id))
     if selection.names_people:
         catalog.users = await people(client)
+    if selection.lists_direct_messages or any(
+        not _listed(selector, catalog) for selector in selection.selectors
+    ):
+        found.extend(await list_direct_messages(client, user_id))
     catalog.conversations = {conversation.id: conversation for conversation in found}
     return catalog
+
+
+def _listed(selector: Selector, catalog: Catalog) -> bool:
+    """Whether every user a ``dm:`` selector names is among the users the
+    organisation lists; any other selector names none."""
+    return selector.kind != "dm" or set(selector.ids) <= catalog.users.keys()
 
 
 def _named(selector: Selector, catalog: Catalog) -> set[str]:
@@ -81,9 +89,13 @@ def _matches(selector: Selector, catalog: Catalog) -> set[str]:
 
 
 def _direct_message(selector: Selector, catalog: Catalog) -> set[str]:
-    if not set(selector.ids) <= catalog.users.keys():
-        return set()
+    """The direct message among the users ``selector`` names and the user:
+    any such conversation when the organisation lists them all, even one
+    never written in; otherwise only one in the user's history, as with
+    Zulip's system bots, which the user listing leaves out."""
     conversation = direct_message({*selector.ids, catalog.user_id})
+    if not _listed(selector, catalog):
+        return {conversation.id} & catalog.conversations.keys()
     catalog.conversations.setdefault(conversation.id, conversation)
     return {conversation.id}
 

@@ -113,8 +113,10 @@ def reaction(
     created_at: datetime | None = None,
     text: str = "",
     emoji_id: str | None = None,
+    reason: Ineligibility | None = None,
 ) -> Reaction:
-    """A reaction; its emoji is its name unless ``emoji_id`` says otherwise."""
+    """A reaction; its emoji is its name unless ``emoji_id`` says otherwise,
+    and ``reason`` makes it not deletable, for that reason."""
     return Reaction(
         channel_id=channel,
         message_id=message_id,
@@ -122,5 +124,7 @@ def reaction(
         emoji_id=emoji_id or name,
         name=name,
         created_at=created_at or noon(day),
+        deletable=reason is None,
+        ineligible_reason=reason,
         text=text,
     )

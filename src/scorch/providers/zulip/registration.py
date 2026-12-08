@@ -106,9 +106,10 @@ REGISTRATION = Registration(
             "message history, which takes longer than naming one."
         ),
         (
-            "Archived channels stay in scope, where Zulip refuses to delete or "
-            "edit your messages; they are counted as not eligible, and excluding "
-            "set:archived leaves them out."
+            "Archived channels stay in scope. Uploads linked there can still be "
+            "deleted, but Zulip refuses to delete or edit messages there and to "
+            "remove reactions, so those are counted as not eligible; excluding "
+            "set:archived skips them."
         ),
     ),
     sign_in=(

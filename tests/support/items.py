@@ -39,13 +39,14 @@ def message(
     *,
     author: str = "me",
     deletable: bool = True,
-    editable: bool = True,
+    editable: bool | None = None,
     day: int = 10,
     created_at: datetime | None = None,
     text: str = "",
     reason: Ineligibility | None = None,
 ) -> Message:
-    """A message; ``reason`` makes it not deletable, for that reason."""
+    """A message; ``reason`` makes it not deletable, for that reason. Whether
+    it may be edited follows that unless ``editable`` says otherwise."""
     return Message(
         id=identifier,
         channel_id=channel,

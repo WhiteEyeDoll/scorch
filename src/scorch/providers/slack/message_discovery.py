@@ -242,9 +242,10 @@ def _message(
         text=row.text,
         deletable=deletable,
         ineligible_reason=None if deletable else NOT_USER_CONTENT,
-        # Slack refuses edits in archived channels (is_inactive); unknown counts
-        # as editable, and a refusal is then recorded as a failure.
-        editable=conversation.archived is not True,
+        # Slack refuses edits in archived channels (is_inactive). Elsewhere it
+        # lets the user edit what they may delete; an archived state not known
+        # counts as editable, and a refusal is then recorded as a failure.
+        editable=False if conversation.archived is True else None,
     )
 
 

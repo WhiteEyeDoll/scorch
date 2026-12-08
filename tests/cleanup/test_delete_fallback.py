@@ -53,22 +53,56 @@ async def run(fake: DeletingRedactingProvider, action: MessageAction) -> Cleanup
     return await MessageCleanup(fake).apply(await discovered(fake, action))
 
 
-async def test_a_refused_edit_falls_back_to_deletion_when_asked():
-    # A message nobody can edit stays in the plan, and its refused edit falls
-    # back like any other.
+@pytest.mark.parametrize(
+    ("action", "flags", "first"),
+    [
+        ("redact_or_delete", {"editable": False}, deletion),
+        ("delete_or_redact", {"deletable": False, "editable": True}, redaction),
+    ],
+)
+async def test_a_message_the_first_change_cannot_reach_starts_with_the_fallback(
+    action, flags, first
+):
+    # The service will not let the user make the first change, so the plan
+    # keeps the message for the other one, and no request is sent that the
+    # service is known to refuse.
+    fake = DeletingRedactingProvider(
+        identity=ME, channels=[GENERAL], messages=[message("a", **flags)]
+    )
+    plan = await discovered(fake, action)
+    assert ([m.id for m in plan.messages], plan.not_editable) == (["a"], 0)
+    await MessageCleanup(fake).apply(plan)
+    assert fake.changes == [first("a")]
+
+
+@pytest.mark.parametrize(
+    ("action", "planned", "not_editable", "ineligible"),
+    [
+        ("delete", ["a", "c"], 0, 1),
+        ("redact", ["a", "b"], 1, 0),
+        ("delete_or_redact", ["a", "b", "c"], 0, 0),
+        ("redact_or_delete", ["a", "b", "c"], 0, 0),
+    ],
+)
+async def test_each_action_takes_the_messages_the_service_lets_it_change(
+    action, planned, not_editable, ineligible
+):
+    # a: both; b: editable past a deletion limit; c: deletable, not editable;
+    # d: neither, such as a system notice.
     fake = DeletingRedactingProvider(
         identity=ME,
         channels=[GENERAL],
-        messages=[message("a", editable=False), message("b")],
+        messages=[
+            message("a"),
+            message("b", deletable=False, editable=True),
+            message("c", editable=False),
+            message("d", deletable=False),
+        ],
     )
-    fake.replies[redaction("a")] = ProviderError(
-        "is_inactive", outcome="refused", fallback="delete"
-    )
-    plan = await discovered(fake, "redact_or_delete")
-    assert plan.not_editable == 0
-    result = await MessageCleanup(fake).apply(plan)
-    assert fake.changes == [redaction("a"), deletion("a"), redaction("b")]
-    assert (result.deleted, result.redacted, result.failed) == (1, 1, 0)
+    plan = await discovered(fake, action)
+    assert [m.id for m in plan.messages] == planned
+    # d counts as ineligible whatever the action.
+    assert (plan.not_editable, plan.ineligible) == (not_editable, ineligible + 1)
 
 
 async def test_redaction_alone_never_deletes():

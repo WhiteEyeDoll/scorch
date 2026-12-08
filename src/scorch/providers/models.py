@@ -144,17 +144,26 @@ class Message(Record):
     channel_id: OpaqueId
     author_id: OpaqueId
     created_at: UtcTimestamp
-    # True for the user's own content, which Scorch may change; adapters must
-    # tell it explicitly apart from system events.
+    # Whether the service lets the user delete it: their own content, within
+    # any limit the service sets; adapters must tell it explicitly apart from
+    # system events.
     deletable: bool
     # Why it is not deletable, when the provider can say; None otherwise.
     ineligible_reason: Ineligibility | None = None
-    # False where the platform refuses edits, such as Slack's archived channels;
-    # a redact-only plan leaves such messages out. True when not known.
-    editable: bool = True
+    # Whether the service lets the user edit it, such as False in Slack's
+    # archived channels, or True past a deletion limit that edits do not
+    # share. None when the provider cannot tell: it then follows
+    # ``deletable``, so content that is not the user's is never edited.
+    editable: bool | None = None
     # The content itself; empty for a message without text. Content, so it
     # stays out of the record's repr.
     text: str = Field(default="", repr=False)
+
+    @property
+    def can_edit(self) -> bool:
+        """Whether a redaction may edit it: ``editable``, or ``deletable``
+        when the provider could not tell."""
+        return self.deletable if self.editable is None else self.editable
 
     @model_validator(mode="after")
     def _reason_matches(self) -> Self:

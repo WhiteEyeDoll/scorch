@@ -26,15 +26,17 @@ from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.validation import CONVERSATION_ID, ID, AccountUser
 
 
-async def _check(message: Message, account_user: AccountUser) -> int:
-    """The message's ID, once it passes every check made before a request.
+async def _check(message: Message, account_user: AccountUser, *, edit: bool) -> int:
+    """The message's ID, once it passes every check made before a request:
+    one the listing found the user may delete, or with ``edit``, edit.
 
     The engine checks the plan before the first change and stays
     authoritative; this keeps a direct call, or an engine regression, from
     changing a message the listing did not offer, or another user's.
     """
+    allowed = message.can_edit if edit else message.deletable
     if (
-        message.deletable is not True
+        allowed is not True
         or not ID.fullmatch(message.id)
         or not CONVERSATION_ID.fullmatch(message.channel_id)
     ):
@@ -82,7 +84,7 @@ async def settled(
 async def delete_message(
     client: ZulipClient, message: Message, *, account_user: AccountUser
 ) -> DeleteOutcome:
-    message_id = await _check(message, account_user)
+    message_id = await _check(message, account_user, edit=False)
     answer = await call(
         client, f"messages/{message_id}", method="DELETE", outcome="uncertain"
     )
@@ -93,7 +95,7 @@ async def delete_message(
 async def redact_message(
     client: ZulipClient, message: Message, *, account_user: AccountUser
 ) -> RedactionOutcome:
-    message_id = await _check(message, account_user)
+    message_id = await _check(message, account_user, edit=True)
     expected = hashlib.sha256(message.text.encode()).hexdigest()
     answer = await call(
         client,

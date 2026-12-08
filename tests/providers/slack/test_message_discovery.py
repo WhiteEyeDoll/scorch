@@ -685,14 +685,16 @@ async def test_close_hits_share_one_read_that_gives_up_early_on_a_dense_span():
 
 
 @pytest.mark.parametrize(
-    ("archived", "editable"), [(True, False), (False, True), (None, True)]
+    ("archived", "editable"), [(True, False), (False, None), (None, None)]
 )
 async def test_messages_in_archived_channels_are_marked_not_editable(
     archived, editable
 ):
-    # Slack refuses edits in archived channels (is_inactive); unknown stays editable.
+    # Slack refuses edits in archived channels (is_inactive). Elsewhere, an
+    # unknown state included, a message may be edited when it may be deleted.
     client = discovery_client([search_hit()])
     channel = CONVERSATION.model_copy(update={"archived": archived})
     found = await discover_messages(client, "U123", [channel], hints=NO_HINTS)
     assert [message.editable for message in found] == [editable]
+    assert [message.can_edit for message in found] == [archived is not True]
     assert all(message.deletable for message in found)

@@ -97,18 +97,23 @@ _CHANGES: Mapping[MessageAction, ChangeOperations[Message]] = MappingProxyType(
 
 def _subject_verdict(plan: MessagePlan) -> Callable[[Message], Verdict]:
     selected = frozenset(channel.id for channel in plan.channels)
-    # An edit-only action cannot change a message the platform will not let
-    # anyone edit.
-    edits_only = plan.action == "redact"
+    action = plan.action
 
     def verdict(message: Message) -> Verdict:
+        # Each action needs what the service lets the user do: a deletion
+        # needs ``deletable``, a redaction ``can_edit``, and an action with a
+        # fallback either one, for the step that can.
         if message.channel_id not in selected:
             return "outside"
-        if not message.deletable:
-            return "ineligible"
-        if edits_only and not message.editable:
-            return "not_editable"
-        return "planned"
+        deletable, editable = message.deletable, message.can_edit
+        if action == "delete":
+            return "planned" if deletable else "ineligible"
+        if action == "redact":
+            if editable:
+                return "planned"
+            # Deletable but not editable: --delete-on-failure reaches it.
+            return "not_editable" if deletable else "ineligible"
+        return "planned" if deletable or editable else "ineligible"
 
     return verdict
 
@@ -154,7 +159,16 @@ class MessageCleanup(Cleanup[Message, MessagePlan]):
     _rules = _MESSAGES
 
     def _steps(self, plan: MessagePlan) -> Callable[[Message], Step[Message]]:
-        return every_item(self.provider, _CHANGES[plan.action])
+        first = every_item(self.provider, _CHANGES[plan.action])
+        if plan.action == "delete_or_redact":
+            # A message the service will not let the user delete starts with
+            # the redaction, instead of a deletion it is known to refuse.
+            redact = every_item(self.provider, _CHANGES["redact"])
+            return lambda message: (first if message.deletable else redact)(message)
+        if plan.action == "redact_or_delete":
+            delete = every_item(self.provider, _CHANGES["delete"])
+            return lambda message: (first if message.can_edit else delete)(message)
+        return first
 
     def check_changes(self, action: MessageAction = "delete") -> None:
         """Refuse, with ``ChatError``, a provider that cannot make ``action``'s

@@ -20,12 +20,14 @@ from scorch.providers.values import REDACTION_TEXT
 _BLOCK_ID_LENGTH = 255
 
 
-def _check_target(message: Message) -> None:
-    """Refuse, before any request, a message Scorch did not find changeable."""
+def _check_target(message: Message, *, edit: bool) -> None:
+    """Refuse, before any request, a message Scorch did not find it may
+    delete, or with ``edit``, edit."""
     check_target(
         CHANNEL_ID, message.channel_id, message.author_id, timestamp=message.id
     )
-    if message.deletable is not True:
+    allowed = message.can_edit if edit else message.deletable
+    if allowed is not True:
         raise adapter_error("message_not_changeable")
 
 
@@ -142,7 +144,7 @@ def _answer_confirms_redaction(answer: _Updated, message: Message) -> bool:
 async def delete_message(
     client: AsyncWebClient, message: Message, *, account_user: AccountUser
 ) -> DeleteOutcome:
-    _check_target(message)
+    _check_target(message, edit=False)
     await check_owner(message.author_id, account_user)
     applied = await change(
         client.chat_delete(channel=message.channel_id, ts=message.id),
@@ -162,7 +164,7 @@ async def redact_message(
     client: AsyncWebClient, message: Message, *, account_user: AccountUser
 ) -> RedactionOutcome:
     """Clear visible content; this does not erase files or retained copies."""
-    _check_target(message)
+    _check_target(message, edit=True)
     await check_owner(message.author_id, account_user)
     applied = await change(
         client.chat_update(

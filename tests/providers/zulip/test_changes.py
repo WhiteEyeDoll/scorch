@@ -220,3 +220,14 @@ async def test_the_account_a_read_bound_is_the_one_changes_must_belong_to(
     assert await make(provider, change) == change.done
     # The bound account answers; nothing is asked again.
     assert zulip.routes().count("GET /api/v1/users/me") == asked
+
+
+async def test_a_message_past_the_deletion_limit_can_still_be_redacted(provider, zulip):
+    # The organisation lets the user edit it, but not delete it any more.
+    past = MESSAGE.model_copy(update={"deletable": False, "editable": True})
+    zulip.answers[REDACT.route] = success()
+    assert await make(provider, REDACT, past) == "redacted"
+    with pytest.raises(ProviderError) as caught:
+        await make(provider, DELETE, past)
+    assert caught.value.code == "message_not_changeable"
+    assert DELETE.route not in zulip.routes()

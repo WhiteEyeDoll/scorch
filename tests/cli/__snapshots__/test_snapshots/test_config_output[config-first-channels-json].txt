@@ -5,10 +5,8 @@ exit code: 0
   "provider": "fake",
   "workspace": "work",
   "status": "configured",
-  "include": [
-    "general",
-    "random"
-  ],
+  "inclusions": 2,
+  "exclusions": 0,
   "credential_store": "file",
   "directory": "<tmp>/nested"
 }

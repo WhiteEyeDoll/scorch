@@ -24,8 +24,8 @@ from scorch.cli.reports import (
     CleanupReport,
     CodedMessage,
     ErrorDocument,
-    PinEntry,
     PinReport,
+    PinState,
     SetupReport,
 )
 from scorch.errors import ProviderError
@@ -275,9 +275,11 @@ def test_each_document_is_read_into_its_own_model(suite: Path):
         workspace="tested",
         status="unchanged",
         identity=IDENTITY,
-        pins=(PinEntry(list="include", reference="general", result="dynamic"),),
+        pins=(PinState(list="include", result="dynamic"),),
     )
-    assert _printed(pins).pin() == pins
+    # JSON gives the account by ID alone; its labels are the table's.
+    unlabelled = IDENTITY.model_copy(update={"user": None, "workspace": None})
+    assert _printed(pins).pin() == pins.model_copy(update={"identity": unlabelled})
     error = CodedMessage(code="invalid_configuration", message="No configuration.")
     assert _printed(ErrorDocument(error=error)).error() == error
 

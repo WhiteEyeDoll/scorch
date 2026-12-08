@@ -1,6 +1,7 @@
 """The shared provider contract's values that are not records: the request
-timeout, the redaction marker, the one check for a list of references, how a
-refusal repeats one reference, and the one reading of a credential value.
+timeout, the redaction marker, the one check for a list of references, the
+refusal of one reference and how it repeats the reference, and the one
+reading of a credential value.
 
 The records and aliases that cross the provider boundary live in
 ``scorch.providers.models``.
@@ -93,6 +94,22 @@ def shown_reference(reference: str) -> str:
         else reference[: _SHOWN - len(_CUT)] + _CUT
     )
     return repr(shortened)
+
+
+class RefusedReferenceError(RefusedInputError):
+    """A provider's refusal of one channel reference the user gave.
+
+    Its message repeats the reference between the provider's words
+    ``before`` and ``after`` it, as ``shown_reference`` shows it, so the
+    person can find it in their configuration or command line. ``problem``
+    is the same words without the reference, for output that may be saved
+    or shared, such as a JSON error document, where the reference, often a
+    channel's name, does not belong.
+    """
+
+    def __init__(self, reference: str, *, before: str, after: str) -> None:
+        self.problem = f"{before}{after}"
+        super().__init__(f"{before} {shown_reference(reference)}{after}")
 
 
 _CREDENTIAL_TEXT = TypeAdapter[str](CredentialText, config=STRICT_ADAPTER_CONFIG)

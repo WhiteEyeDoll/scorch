@@ -217,10 +217,7 @@ def test_a_pin_document_without_renamed_entries_omits_the_list():
     assert "renamed" not in document
     # tests/cli/pin/test_pin.py checks each entry's fields, and the renamed
     # entries a document lists, in the JSON report.
-    assert [pin["reference"] for pin in document["pins"]] == [
-        "set:public_channels",
-        "general",
-    ]
+    assert [pin.get("id") for pin in document["pins"]] == [None, "C1"]
 
 
 def test_a_result_that_reached_every_item_did_not_stop_early():

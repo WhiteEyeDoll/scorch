@@ -12,9 +12,7 @@ exit code: 0
   },
   "identity": {
     "user_id": "me",
-    "workspace_id": "ws",
-    "user": "alice",
-    "workspace": "team"
+    "workspace_id": "ws"
   }
 }
 --- stderr ---

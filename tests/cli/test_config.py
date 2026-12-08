@@ -51,7 +51,7 @@ def test_config_saves_the_channels_of_a_workspace_signed_in_without_any(cli, ser
     assert not credentials_path(cli.config_dir).exists()
     assert cli.config_file.stat().st_mode & 0o777 == 0o600
     # test_snapshots.py's config-new-json pins the whole document.
-    assert json_output(result)["include"] == ["general", "random"]
+    assert json_output(result)["inclusions"] == 2
     assert served.calls == []
     assert_private(result)
 
@@ -401,8 +401,7 @@ def test_config_keeps_saved_lists_on_enter_and_never_touches_the_files(
     )
     assert result.exit_code == 0, result.output
     payload = json_output(result)
-    assert len(payload["include"]) == 2
-    assert payload["exclude"] == ["protected"]
+    assert (payload["inclusions"], payload["exclusions"]) == (2, 1)
     assert saved_settings(cli.config_dir).include == settings.include
 
 
@@ -750,3 +749,54 @@ def test_a_timeout_is_written_as_given(cli, given, shown):
 def test_the_default_timeout_reads_as_whole_seconds(cli):
     result = cli.run("config", "get", "timeout", workspace=None, output_format="json")
     assert '"value": 30,' in result.stdout
+
+
+PLANTED = ("planted-inclusion", "planted-exclusion")
+
+
+@pytest.mark.parametrize("output_format", ["table", "json"])
+def test_a_change_names_the_saved_references_only_in_the_table(
+    cli, served, output_format
+):
+    # A change's report is an outcome, which a script may save: its JSON
+    # counts the lists without naming them, and names only the exclusions it
+    # removed, so a script sees exactly which protection went.
+    seed_workspace(cli.config_dir)
+    included, excluded = PLANTED
+    outputs = [
+        cli.run("config", *change, output_format=output_format)
+        for change in (
+            ("add", "include", included),
+            ("add", "exclude", excluded),
+            ("remove", "exclude", excluded),
+        )
+    ]
+    assert all(result.exit_code == 0 for result in outputs), outputs
+    if output_format == "table":
+        assert all(name in outputs[1].output for name in PLANTED)
+        assert f"No longer excluded: {excluded}" in unwrapped(outputs[2].stdout)
+    else:
+        printed = "".join(result.output for result in outputs[:2])
+        assert not [name for name in PLANTED if name in printed]
+        assert json_output(outputs[1])["exclusions"] == 1
+        assert json_output(outputs[2])["removed_exclusions"] == [excluded]
+        assert included not in outputs[2].output
+
+
+@pytest.mark.parametrize(
+    ("query", "named"),
+    [
+        (("show",), PLANTED),
+        (("list",), PLANTED),
+        (("get", "include"), PLANTED[:1]),
+        (("get", "exclude"), PLANTED[1:]),
+    ],
+)
+def test_a_configuration_query_repeats_the_references_as_saved(
+    cli, served, query, named
+):
+    # A query asks for what config.yaml holds, so its JSON gives it as saved.
+    seed_workspace(cli.config_dir, include=[PLANTED[0]], exclude=(PLANTED[1],))
+    result = cli.run("config", *query, output_format="json")
+    assert result.exit_code == 0, result.output
+    assert tuple(name for name in PLANTED if name in result.stdout) == named

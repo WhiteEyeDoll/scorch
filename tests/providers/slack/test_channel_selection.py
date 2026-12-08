@@ -5,7 +5,7 @@ from scorch.providers.models import Channel
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.provider import SlackProvider
 from scorch.providers.slack.selector_help import SELECTOR_HELP
-from scorch.providers.values import shown_reference
+from scorch.providers.values import RefusedReferenceError, shown_reference
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
     DIRECT_MESSAGE,
@@ -81,10 +81,11 @@ async def test_unknown_set_names_the_entry_and_lists_the_supported_sets():
 @pytest.mark.parametrize("selector", ["bad name\x1b[2J", "x" * 200])
 async def test_an_invalid_selector_is_repeated_as_every_provider_does(selector):
     client = mock_client()
-    with pytest.raises(RefusedInputError) as caught:
+    with pytest.raises(RefusedReferenceError) as caught:
         await resolve(client, [selector])
     assert shown_reference(selector) in str(caught.value)
     assert "\x1b" not in str(caught.value)
+    assert shown_reference(selector) not in caught.value.problem
     assert client.mock_calls == []
 
 

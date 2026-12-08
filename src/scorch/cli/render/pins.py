@@ -67,7 +67,7 @@ def render_pin_preview(report: PinReport, console: Console) -> None:
                 id=entry.id or "",
                 result=entry.result if entry.renamed is None else "renamed",
             )
-            for entry in report.pins
+            for entry in report.entries
         ],
     )
 

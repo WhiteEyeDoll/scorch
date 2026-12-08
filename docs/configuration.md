@@ -104,7 +104,7 @@ A run must name at least one channel, and at least one channel must remain after
 
 An `ENTRY` is a channel reference, as in `include`: for Slack, a name, an ID, `set:NAME`, or a pattern.
 
-Only `config remove exclude`, `config set exclude`, and `config clear exclude` remove a saved exclusion, and each names the exclusions it removed. A cleanup command cannot, and an empty answer at the prompt does not clear the list. Run a preview after changing exclusions.
+Only `config remove exclude`, `config set exclude`, and `config clear exclude` remove a saved exclusion, and each names the exclusions it removed, in the table and in JSON. A cleanup command cannot, and an empty answer at the prompt does not clear the list. Run a preview after changing exclusions.
 
 ## Pinned channels
 

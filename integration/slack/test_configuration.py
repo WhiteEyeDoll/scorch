@@ -14,8 +14,9 @@ from scorch.cli.reports import PinReport
 from scorch.providers.models import Channel
 
 
-def results(report: PinReport) -> dict[str, PinResult]:
-    return {entry.reference: entry.result for entry in report.pins}
+def results(report: PinReport) -> dict[str | None, PinResult]:
+    """Each pin's result by the channel ID it pins; JSON never names it."""
+    return {entry.id: entry.result for entry in report.pins}
 
 
 def check_before_pin(live: SlackTarget, prior: WorkspacePins | None) -> None:
@@ -60,7 +61,9 @@ def check_rename(live: SlackTarget, included: Channel) -> None:
     assert checked.exit_code == 0, checked
     pin = checked.pin()
     assert pin.status == "unchanged", checked
-    assert [entry.reference for entry in pin.renamed] == [included_name], checked
+    assert [(entry.list, entry.id) for entry in pin.renamed] == [
+        ("include", included.id)
+    ], checked
     added = live.cli("config", "add", "include", renamed)
     assert added.exit_code == 0, added
     corrected = live.cli("config", "remove", "include", included_name)
@@ -69,7 +72,7 @@ def check_rename(live: SlackTarget, included: Channel) -> None:
     assert corrected.setup().dropped_pins == 1, corrected
     moved = live.cli("pin", "--no-confirm")
     assert moved.exit_code == 0, moved
-    assert results(moved.pin()) == {renamed: "pinned"}, moved
+    assert results(moved.pin()) == {included.id: "pinned"}, moved
     run = live.cli("messages", "delete", "--preview", "--all-dates")
     assert run.exit_code == 0, run
     assert run.omits("renamed"), run
@@ -114,7 +117,7 @@ def test_pins_bind_names_to_ids_through_renames_and_removals(live: SlackTarget):
     assert run.report().mode == "preview", run
     repinned = live.cli("pin", "--no-confirm")
     assert repinned.exit_code == 0, repinned
-    assert results(repinned.pin()) == {included_name: "unchanged"}, repinned
+    assert results(repinned.pin()) == {included.id: "unchanged"}, repinned
 
     # Last, because workspace policy may forbid it.
     check_rename(live, included)

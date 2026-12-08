@@ -451,7 +451,8 @@ def test_json_configuration_has_no_provider_hint_or_added_report_fields(cli, ser
     assert json_output(result) == {
         **SETUP_REPORT,
         "status": "configured",
-        "include": ["room"],
+        "inclusions": 1,
+        "exclusions": 0,
         "credential_store": "auto",
         "directory": str(cli.config_dir),
         "next_step": "auth",

@@ -97,6 +97,6 @@ Ctrl-C stops the run and reports the known outcomes. A second Ctrl-C is handled 
 | Reports                           | The result goes to standard output (in JSON mode, the one JSON document); plans awaiting confirmation, prompts, progress, and errors go to standard error |
 | Test data created for development | `.cache/test-data/` in a source checkout                                                        |
 
-Scorch keeps no logs of its own. If you keep table output from `--verbose`, remember that it contains message text; JSON reports never do.
+Scorch keeps no logs of its own. If you keep table output from `--verbose`, remember that it contains message text; JSON reports never do, but they hold your account's, workspace's, channels', and items' IDs and times, so keep them private too.
 
-For a bug report, run the command again with `--debug`, or with `--debug-file PATH` in JSON mode or under a timer, and attach the trace: it names each request, its status and time, and where an unexpected error happened, and holds no credentials, content, names, or IDs ([debug trace](cli.md#debug-trace)). A run that seems stuck shows there whether requests are still being answered, or waiting out rate limits.
+For a bug report, run the command again with `--debug`, or with `--debug-file PATH` in JSON mode or under a timer, and attach the trace: it names each request, its status and time, and where an unexpected error happened, and holds no credentials, content, names, or IDs ([debug trace](cli.md#debug-trace)), so it is safe to attach where a report would not be. A run that seems stuck shows there whether requests are still being answered, or waiting out rate limits.

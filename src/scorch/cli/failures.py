@@ -12,7 +12,7 @@ import asyncio
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from types import MappingProxyType
-from typing import NoReturn
+from typing import Annotated, NoReturn
 
 import typer
 from rich.text import Text
@@ -32,7 +32,7 @@ from scorch.cli.console import escape_controls
 from scorch.cli.debug import trace_unexpected
 from scorch.cli.invocation import CliOptions, OutputFormat
 from scorch.cli.output import emit_json
-from scorch.cli.reports import CodedMessage, ErrorDocument
+from scorch.cli.reports import TABLE_ONLY, CodedMessage, ErrorDocument
 from scorch.cli.wording import sentence
 from scorch.errors import (
     ChatError,
@@ -42,16 +42,21 @@ from scorch.errors import (
     classification,
 )
 from scorch.models import Record
+from scorch.providers.values import RefusedReferenceError
 
 
 class Failure(CodedMessage):
     """A sanitized failure, as reports and error documents print it.
 
-    It differs from a report's other coded messages, such as limitations, only
-    in its code: one of the CLI's error codes, so it has an exit status.
+    It differs from a report's other coded messages, such as limitations, in
+    its code: one of the CLI's error codes, so it has an exit status; and in
+    what the table may add, the user's own input that JSON leaves out.
     """
 
     code: ErrorCode
+    # The message as the table shows it, when it repeats what the user gave,
+    # such as a refused channel reference; ``message`` says it without that.
+    shown: Annotated[str | None, TABLE_ONLY] = None
 
 
 # What ends a command without being an error of its own.
@@ -168,6 +173,10 @@ def coded_failure(error: CliError | ApplicationError | RefusedInputError) -> Fai
             return Failure(
                 code=error.code, message=str(error), provider_code=error.provider_code
             )
+        case RefusedReferenceError():
+            return Failure(
+                code="invalid_configuration", message=error.problem, shown=str(error)
+            )
         case _:
             return Failure(code="invalid_configuration", message=str(error))
 
@@ -253,7 +262,8 @@ def report_failure(output_format: OutputFormat, failure: Failure) -> NoReturn:
         if output_format == "json":
             emit_json(ErrorDocument(error=failure))
         else:
-            consoles.error_console.print(Text(escape_controls(failure.message)))
+            shown = failure.message if failure.shown is None else failure.shown
+            consoles.error_console.print(Text(escape_controls(shown)))
     raise typer.Exit(EXIT_STATUS[failure.code]) from None
 
 

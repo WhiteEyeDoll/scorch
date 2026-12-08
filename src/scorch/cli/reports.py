@@ -2,19 +2,24 @@
 
 These models are the explicit field list of a report: a field added to a
 domain model that can hold private data (message, file, reaction) or to the
-configuration stays out of every report until someone adds it here. Two
-domain records are reported without a model of their own, each through one
-serializer here: a cleanup report's account (Identity) by its IDs alone,
-never the names or email the record also holds, and the outcome tally
+configuration stays out of every report until someone adds it here. A
+report of a run or its outcome holds IDs, states, times, codes, and counts in
+JSON, never channel references as saved or typed, except the exclusions a
+config change removed, which it names so a script sees which went; a query of the
+configuration (config show, list, and get) repeats the references as saved,
+which is what it asks for. No JSON holds a name the service gave, of a
+channel, a person, or a workspace. Fields the table alone shows are marked
+``TABLE_ONLY``. Domain records are reported without a model of their own,
+each through one serializer here: an account (Identity) by its IDs alone,
+never the names or email the record also holds; the outcome tally
 (CleanupResult, with its failures, which hold nothing private) with its
-unattempted count added and each failure's kind first. A pin report holds
-the application's records of the saved entries pin resolved (PinEntry and
-RenamedEntry), which hold only what the configuration saves and the names
-and IDs of channels, and the account it signed in as. Field order is the
-JSON key order, and each optional field states when it is left out, so the
-documented contract in docs/cli.md is visible in one place. Reports are
-frozen records: unknown fields are rejected, and validation errors never echo
-the private text a report may hold.
+unattempted count added and each failure's kind first; and pins renamed
+since they were saved (RenamedEntry) by list and channel ID, never the
+reference or the channel's name. Field order is the JSON key order, and
+each optional field states when it is left out, so the documented contract
+in docs/cli.md is visible in one place. Reports are frozen records: unknown
+fields are rejected, and validation errors never echo the private text a
+report may hold.
 """
 
 from collections import Counter
@@ -43,7 +48,7 @@ from scorch.application.config import (
     workspace_label,
 )
 from scorch.application.credentials import CredentialLocation
-from scorch.application.pinning import PinEntry
+from scorch.application.pinning import PinEntry, PinResult
 from scorch.application.pins import RenamedEntry, SentReferences
 from scorch.application.runs import RunMode
 from scorch.application.subjects import SubjectRun
@@ -138,28 +143,44 @@ ReportedResult = Annotated[
 ]
 
 
-# What the table shows but a cleanup report's JSON never holds: content and
-# human-facing names. A saved or shared report keeps IDs, times, and counts,
-# which someone with the credentials can check against the workspace, never
-# what people wrote or what anything is called.
-_TABLE_ONLY = Field(exclude=True)
+# What the table shows but a report's JSON never holds: content, human-facing
+# names, and, in a report of a run or its outcome, channel references as
+# saved or typed, which are often names. A saved or shared report keeps IDs,
+# states, times, and counts, which someone with the credentials can check
+# against the workspace, never what people wrote or what anything is called.
+TABLE_ONLY = Field(exclude=True)
 
 
 class AccountIds(Record):
-    """The account in a cleanup report: its IDs, never the email or the
-    workspace's name, which an ``Identity`` also holds."""
+    """An account in a report: its IDs, never the email or the workspace's
+    name, which an ``Identity`` also holds. Setup and pin reports add whether
+    the service lets it delete what others wrote, when the provider can tell;
+    a cleanup report says that of its subject instead."""
 
     user_id: OpaqueId
     workspace_id: OpaqueId
+    may_delete_others: Annotated[bool | None, OMIT_NONE] = None
 
 
 def _account_ids(identity: Identity) -> AccountIds:
     return AccountIds(user_id=identity.user_id, workspace_id=identity.workspace_id)
 
 
+def _verified_account(identity: Identity) -> AccountIds:
+    return _account_ids(identity).model_copy(
+        update={"may_delete_others": identity.may_delete_others}
+    )
+
+
+# The account a setup or pin report verified, by ID in JSON; the table names it.
+VerifiedAccount = Annotated[
+    Identity, PlainSerializer(_verified_account, return_type=AccountIds)
+]
+
+
 class RenamedId(Record):
-    """A renamed pin in a cleanup report: its list and channel ID, never a
-    name, which a ``RenamedEntry`` also holds."""
+    """A renamed pin in a cleanup or pin report: its list and channel ID,
+    never a name, which a ``RenamedEntry`` also holds."""
 
     list: ListName
     id: OpaqueId
@@ -167,6 +188,24 @@ class RenamedId(Record):
 
 def _renamed_ids(entries: tuple[RenamedEntry, ...]) -> tuple[RenamedId, ...]:
     return tuple(RenamedId(list=entry.list, id=entry.id) for entry in entries)
+
+
+# Renamed pins in JSON, by list and ID; the table names them.
+RenamedIds = Annotated[
+    tuple[RenamedEntry, ...],
+    PlainSerializer(_renamed_ids, return_type=tuple[RenamedId, ...]),
+    OMIT_FALSY,
+]
+
+
+class PinState(Record):
+    """A saved entry in a pin report's JSON: its list, the channel ID it pins
+    unless it is dynamic, and its result; never the reference or the
+    channel's name, which a ``PinEntry`` also holds."""
+
+    list: ListName
+    id: Annotated[OpaqueId | None, OMIT_NONE] = None
+    result: PinResult
 
 
 class ChannelEntry(Record):
@@ -178,14 +217,14 @@ class ChannelEntry(Record):
     """
 
     id: OpaqueId
-    name: Annotated[str | None, _TABLE_ONLY] = None
+    name: Annotated[str | None, TABLE_ONLY] = None
     kind: Annotated[ChannelKind | None, OMIT_NONE] = None
-    pinned_as: Annotated[str | None, _TABLE_ONLY] = None
+    pinned_as: Annotated[str | None, TABLE_ONLY] = None
     count: int
     # What the table shows in place of the name, such as the other member of a
     # direct message. Never written to JSON, which keeps other people's names
     # out of the reports people save and share.
-    label: Annotated[DisplayText | None, _TABLE_ONLY] = None
+    label: Annotated[DisplayText | None, TABLE_ONLY] = None
 
     @property
     def renamed(self) -> RenamedEntry | None:
@@ -203,7 +242,7 @@ class MessageEntry(Record):
     channel_id: OpaqueId
     message_id: OpaqueId
     created_at: IsoTimestamp
-    text: Annotated[str | None, _TABLE_ONLY] = None
+    text: Annotated[str | None, TABLE_ONLY] = None
 
 
 class FileEntry(Record):
@@ -222,7 +261,7 @@ class FileEntry(Record):
     # not known.
     hidden_shares: Annotated[int | None, OMIT_FALSY] = None
     # Only in verbose reports, and only in the table.
-    name: Annotated[str | None, _TABLE_ONLY] = None
+    name: Annotated[str | None, TABLE_ONLY] = None
 
 
 class ReactionEntry(Record):
@@ -234,9 +273,9 @@ class ReactionEntry(Record):
     # The reacted message's time; platforms do not expose the reaction's own.
     message_created_at: IsoTimestamp
     # The emoji's name.
-    name: Annotated[str | None, _TABLE_ONLY] = None
+    name: Annotated[str | None, TABLE_ONLY] = None
     # The reacted message's text; only in verbose reports, and only in the table.
-    text: Annotated[str | None, _TABLE_ONLY] = None
+    text: Annotated[str | None, TABLE_ONLY] = None
 
 
 class CodedMessage(Record):
@@ -276,9 +315,14 @@ class SetupReport(Record):
     provider: ProviderName
     workspace: WorkspaceAlias
     status: SetupStatus
-    # The saved settings: config only.
+    # The saved lists, config only, which the table lists. The JSON of
+    # config show, a query of the configuration, holds them as saved; the
+    # JSON of a config change, an outcome, counts them instead.
+    settings: Annotated[WorkspaceConfig | None, TABLE_ONLY] = None
     include: Annotated[tuple[ChannelReference, ...] | None, OMIT_NONE] = None
     exclude: Annotated[tuple[ChannelReference, ...], OMIT_FALSY] = ()
+    inclusions: Annotated[int | None, OMIT_NONE] = None
+    exclusions: Annotated[int | None, OMIT_NONE] = None
     credential_store: CredentialStore
     # The configuration directory, holding config.yaml, pins.yaml, and any
     # credentials.yaml.
@@ -286,13 +330,14 @@ class SetupReport(Record):
     # Only from the commands that decide or check where credentials are.
     credentials: Annotated[CredentialsEntry | None, OMIT_NONE] = None
     # Only from auth, which verified the account.
-    identity: Annotated[Identity | None, OMIT_NONE] = None
+    identity: Annotated[VerifiedAccount | None, OMIT_NONE] = None
     # Something the user must act on.
     warning: Annotated[CodedMessage | None, OMIT_NONE] = None
     # Only from config: pins removed with the entries they pinned.
     dropped_pins: Annotated[int, OMIT_FALSY] = 0
     # The saved exclusions this config run removed: protection it took away,
-    # said out loud.
+    # said out loud. The one list of references an outcome's JSON holds, so a
+    # script sees exactly which protection went.
     removed_exclusions: Annotated[tuple[ChannelReference, ...], OMIT_FALSY] = ()
     # The setup command still to run before cleanup can: auth, or config.
     next_step: Annotated[NextStep | None, OMIT_NONE] = None
@@ -337,13 +382,19 @@ class SettingReport(Record):
 
 
 class PinReport(Record):
+    """The outcome of ``pin``: the account and each saved entry's result. The
+    table names the entries and their channels; JSON gives their IDs."""
+
     version: DocumentVersion = 1
     provider: ProviderName
     workspace: WorkspaceAlias
     status: PinStatus
-    identity: Identity
-    pins: tuple[PinEntry, ...]
-    renamed: Annotated[tuple[RenamedEntry, ...], OMIT_FALSY] = ()
+    identity: VerifiedAccount
+    # Each saved entry's result: the table names the entries, JSON gives
+    # their IDs.
+    entries: Annotated[tuple[PinEntry, ...], TABLE_ONLY] = ()
+    pins: tuple[PinState, ...]
+    renamed: RenamedIds = ()
 
 
 class CleanupReport(Record):
@@ -360,15 +411,15 @@ class CleanupReport(Record):
     subject: SubjectName
     provider: ProviderName
     # The local alias, as typed; the table shows it.
-    workspace: Annotated[WorkspaceAlias | None, _TABLE_ONLY] = None
+    workspace: Annotated[WorkspaceAlias | None, TABLE_ONLY] = None
     identity: Annotated[Identity, PlainSerializer(_account_ids, return_type=AccountIds)]
     # The service lets this account delete what others wrote, where the
     # subject's changes could reach it.
     may_delete_others: Annotated[bool, OMIT_FALSY] = False
     # What was asked for, as typed; the table shows it, and JSON records the
     # resolved channels by ID instead.
-    include: Annotated[tuple[ChannelReference, ...] | None, _TABLE_ONLY] = None
-    exclude: Annotated[tuple[ChannelReference, ...] | None, _TABLE_ONLY] = None
+    include: Annotated[tuple[ChannelReference, ...] | None, TABLE_ONLY] = None
+    exclude: Annotated[tuple[ChannelReference, ...] | None, TABLE_ONLY] = None
     # File reports only: which files the run covers.
     files_scope: Annotated[FileScope | None, OMIT_NONE] = None
     # The UTC date limits: start is included, end excluded. older_than is the
@@ -382,20 +433,16 @@ class CleanupReport(Record):
     cap: Annotated[int | None, OMIT_NONE] = None
     # What discovery found.
     channels: tuple[ChannelEntry, ...]
-    pinned_by: Annotated[ReadOnlyMap[OpaqueId, ChannelReference], _TABLE_ONLY] = Field(
+    pinned_by: Annotated[ReadOnlyMap[OpaqueId, ChannelReference], TABLE_ONLY] = Field(
         default_factory=empty_map
     )
-    renamed: Annotated[
-        tuple[RenamedEntry, ...],
-        PlainSerializer(_renamed_ids, return_type=tuple[RenamedId, ...]),
-        OMIT_FALSY,
-    ] = ()
+    renamed: RenamedIds = ()
     # Whether names were looked up as written where a pin could hold them: no
     # pins record, or names saved after ``pin`` ran, or an --include override.
     unpinned: Annotated[bool, OMIT_FALSY] = False
     # Which, for the table only: selectors as typed never reach JSON.
-    unpinned_references: Annotated[tuple[ChannelReference, ...], _TABLE_ONLY] = ()
-    typed_references: Annotated[tuple[ChannelReference, ...], _TABLE_ONLY] = ()
+    unpinned_references: Annotated[tuple[ChannelReference, ...], TABLE_ONLY] = ()
+    typed_references: Annotated[tuple[ChannelReference, ...], TABLE_ONLY] = ()
     eligible: int
     oldest: Annotated[IsoTimestamp | None, OMIT_NONE] = None
     newest: Annotated[IsoTimestamp | None, OMIT_NONE] = None
@@ -421,14 +468,14 @@ class CleanupReport(Record):
     history_limited: Annotated[bool, OMIT_FALSY] = False
     limitations: Annotated[tuple[CodedMessage, ...], OMIT_FALSY] = ()
     # The provider's limitations to repeat where the change is confirmed.
-    at_confirmation: Annotated[tuple[DisplayText, ...], _TABLE_ONLY] = ()
+    at_confirmation: Annotated[tuple[DisplayText, ...], TABLE_ONLY] = ()
     # What the Scope row sums up, which the item lists hold only in verbose
     # reports: the files' known sizes and how many have none, the files
     # shared nowhere, and the messages reacted to.
-    total_size: Annotated[int, _TABLE_ONLY] = 0
-    unknown_sizes: Annotated[int, _TABLE_ONLY] = 0
-    orphaned: Annotated[int, _TABLE_ONLY] = 0
-    reacted_messages: Annotated[int, _TABLE_ONLY] = 0
+    total_size: Annotated[int, TABLE_ONLY] = 0
+    unknown_sizes: Annotated[int, TABLE_ONLY] = 0
+    orphaned: Annotated[int, TABLE_ONLY] = 0
+    reacted_messages: Annotated[int, TABLE_ONLY] = 0
     # The items themselves, in verbose reports only.
     messages: Annotated[tuple[MessageEntry, ...] | None, OMIT_NONE] = None
     files: Annotated[tuple[FileEntry, ...] | None, OMIT_NONE] = None
@@ -744,15 +791,21 @@ def setup_report(
     workspace = outcome.workspace
     selection = workspace.selection
     notice = workspace.notice
-    # config shows the saved settings; auth reports the account instead.
+    # config shows the saved settings; auth reports the account instead. Only
+    # a query of the configuration repeats them in JSON; a change counts them.
     settings = selection.settings if outcome.status in _SHOWS_SETTINGS else None
+    shown = settings if outcome.status == "shown" else None
+    counted = None if shown is not None else settings
     return SetupReport(
         provider=selection.provider,
         workspace=selection.workspace,
         status=outcome.status,
-        include=None if settings is None else settings.include,
+        settings=settings,
+        include=None if shown is None else shown.include,
+        exclude=() if shown is None else shown.exclude,
+        inclusions=None if counted is None else len(counted.include),
+        exclusions=None if counted is None else len(counted.exclude),
         credential_store=workspace.credential_store,
-        exclude=() if settings is None else settings.exclude,
         directory=config_dir.absolute(),
         credentials=credentials,
         identity=outcome.identity,
@@ -806,7 +859,11 @@ def pin_report(
         workspace=selection.workspace,
         status=status,
         identity=identity,
-        pins=entries,
+        entries=entries,
+        pins=tuple(
+            PinState(list=entry.list, id=entry.id, result=entry.result)
+            for entry in entries
+        ),
         renamed=_renamed(entries),
     )
 

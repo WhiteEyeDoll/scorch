@@ -5,6 +5,7 @@ import pytest
 from scorch.errors import RefusedInputError
 from scorch.providers.values import (
     REDACTION_TEXT,
+    RefusedReferenceError,
     channel_references,
     credential_text,
     optional_credential_text,
@@ -52,6 +53,12 @@ def test_a_reference_is_repeated_quoted_shortened_and_with_controls_escaped():
     assert shown_reference("bad name\x1b[2J") == "'bad name\\x1b[2J'"
     assert shown_reference("x" * 80) == repr("x" * 80)
     assert shown_reference("x" * 200) == repr("x" * 77 + "...")
+
+
+def test_a_refused_reference_names_the_problem_apart_from_the_reference():
+    refusal = RefusedReferenceError("bad name", before="Invalid", after="; fix it.")
+    assert str(refusal) == "Invalid 'bad name'; fix it."
+    assert refusal.problem == "Invalid; fix it."
 
 
 def test_a_credential_value_is_read_without_the_spaces_around_it():

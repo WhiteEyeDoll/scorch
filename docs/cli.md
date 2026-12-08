@@ -152,7 +152,7 @@ A root `--timeout` applies to one run only and is never saved.
 
 ### Changes
 
-A change that removes saved exclusions, by `remove`, `clear`, or `set`, names them: the panel's `Unprotected` row and the JSON `removed_exclusions` list. Only those three remove an exclusion; a bare `config` only adds. `config` changes only a saved workspace, which `auth login` adds; a workspace not saved is refused with `invalid_configuration`. A change that would leave a workspace that has inclusions without any is refused. A workspace without inclusions, as `auth login` adds it, may take exclusions or a credential store first, but a cleanup refuses it until one is added, such as with `scorch --workspace work config add include general`. `config` writes `config.yaml` when anything in it changes, leaving it untouched otherwise and reporting `unchanged` when the change changed nothing at all, and removes from `pins.yaml` the pins of entries it removed (its summary and the JSON `dropped_pins` count say how many); it never adds a pin. It reads `credentials.yaml` and `pins.yaml` before it saves anything, so a file it cannot use stops it before `config.yaml` changes. It checks only the shape of the lists; channel names, syntax, and access are checked when a cleanup command resolves them. [Shell completion](packaging.md#shell-completion) completes the keys, and for `remove` the entries saved in `config.yaml`.
+A change that removes saved exclusions, by `remove`, `clear`, or `set`, names them exactly as they were saved: the panel's `Unprotected` row and the JSON `removed_exclusions` list. Only those three remove an exclusion; a bare `config` only adds. `config` changes only a saved workspace, which `auth login` adds; a workspace not saved is refused with `invalid_configuration`. A change that would leave a workspace that has inclusions without any is refused. A workspace without inclusions, as `auth login` adds it, may take exclusions or a credential store first, but a cleanup refuses it until one is added, such as with `scorch --workspace work config add include general`. `config` writes `config.yaml` when anything in it changes, leaving it untouched otherwise and reporting `unchanged` when the change changed nothing at all, and removes from `pins.yaml` the pins of entries it removed (its summary and the JSON `dropped_pins` count say how many); it never adds a pin. It reads `credentials.yaml` and `pins.yaml` before it saves anything, so a file it cannot use stops it before `config.yaml` changes. It checks only the shape of the lists; channel names, syntax, and access are checked when a cleanup command resolves them. [Shell completion](packaging.md#shell-completion) completes the keys, and for `remove` the entries saved in `config.yaml`.
 
 See [configuration](configuration.md) for the file format, exclusions, and channel syntax.
 
@@ -338,7 +338,7 @@ Human output shows control characters and invisible Unicode formatting character
 
 Every JSON document Scorch prints, a report or an error, starts with `"version": 1`, like the configuration files. The version increases only when a change would break a script that reads the documents; a script should check it and refuse a version it does not know.
 
-Reports contain metadata even without `--verbose`: plan reports hold account, channel, and item IDs and times, and setup and pin reports the channel references as saved and, for `pin`, the channels' current names; protect them. No report ever contains credentials. `--verbose` shows message text, file names, and the text of messages you reacted to in the table only: JSON reports never contain them, so a saved or shared report holds identifiers and times, never what people wrote.
+JSON documents split by purpose. A report of a run or its outcome (plan reports, `pin`, `auth`, `auth check`, and `config` changes, and every error) holds IDs, states, times, codes, and counts, never a channel reference as saved or typed, with one deliberate exception: a `config` change names the exclusions it removed, in `removed_exclusions`, so a script sees exactly which protection went; a query of the configuration (`config show`, `config list`, `config get`) gives your saved references exactly as in `config.yaml`, names, sets, and patterns, because that is what it asks for. No JSON document holds a name the service gave: no channel's current name, no person's or workspace's name, no label; the table shows those. Reports still contain metadata even without `--verbose`: plan reports hold account, channel, and item IDs and times, and setup and pin reports account and channel IDs; protect them: a user and workspace ID tie a report to one person in one organisation, and item times say when they wrote. Keep reports private and never paste one publicly; for a bug report, attach the [debug trace](#debug-trace) instead. No report ever contains credentials. `--verbose` shows message text, file names, and the text of messages you reacted to in the table only: JSON reports never contain them, so a saved or shared report holds identifiers and times, never what people wrote.
 
 ### Setup reports
 
@@ -348,12 +348,13 @@ Reports contain metadata even without `--verbose`: plan reports hold account, ch
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `provider`, `workspace` | The provider and the local alias                                                                                                            |
 | `status`                | `configured`, `unchanged` (a `config` change that changed nothing, such as adding an entry already saved; nothing was written), `shown` (`config show`), `authenticated`, or `verified` |
-| `include`               | `config` only: the saved inclusions as written (not what they expand to)                                                                  |
-| `exclude`               | `config` only: the saved exclusions as written, only when there are any                                                                   |
+| `include`               | `config show` only: the saved inclusions as written (not what they expand to)                                                             |
+| `exclude`               | `config show` only: the saved exclusions as written, only when there are any                                                              |
+| `inclusions`, `exclusions` | A `config` change only: how many inclusions and exclusions are saved; the panel lists them                                             |
 | `credential_store`      | The chosen store, `auto`, `keychain`, or `file`; `credentials` says where they actually are                                                  |
 | `directory`             | The configuration directory as an absolute path; it holds `config.yaml`, `pins.yaml`, and `credentials.yaml` when one is used              |
 | `credentials`           | `auth`, `auth check`, and `config set credential-store` only: `location` where they are saved, `keychain` or `file`, or null when not signed in; `keychain` names the OS keychain when known |
-| `identity`              | The verified account: `user_id`, `workspace_id`, `user`, `workspace`, and `may_delete_others` when the provider can tell; `auth` and `auth check` only             |
+| `identity`              | The verified account by ID: `user_id`, `workspace_id`, and `may_delete_others` when the provider can tell; `auth` and `auth check` only; the panel names it |
 | `warning`               | `code` and `message` of something you must act on; `config` reports `credentials_unavailable` when it could not read the previous store |
 | `dropped_pins`          | `config` only, when nonzero: how many pins it removed together with the entries they pinned                                               |
 | `removed_exclusions`    | `config` only, when any: the saved exclusions this change removed, exactly as they were saved |
@@ -365,8 +366,8 @@ Reports contain metadata even without `--verbose`: plan reports hold account, ch
   "provider": "slack",
   "workspace": "work",
   "status": "configured",
-  "include": ["general"],
-  "exclude": ["archive-*"],
+  "inclusions": 1,
+  "exclusions": 1,
   "credential_store": "keychain",
   "directory": "/home/user/.config/scorch"
 }
@@ -376,7 +377,7 @@ These reports come from local files and prove nothing about access: a configured
 
 ### Workspace lists
 
-`config list` prints `directory`, the configuration directory as an absolute path, and `workspaces`, one entry per saved workspace in file order, empty when none match. Each entry has `provider`, `workspace`, `include` (the saved inclusions as written, possibly empty), `exclude` when there are any, `credentials` with its `location` (`keychain`, `file`, or null when not signed in), and `next_step` when setup is incomplete, as in setup reports. In table mode it shows one row per workspace, under the `configuration` column as `provider/workspace`, the configuration every panel names, and the directory below them.
+`config list`, a query of the configuration, prints `directory`, the configuration directory as an absolute path, and `workspaces`, one entry per saved workspace in file order, empty when none match. Each entry has `provider`, `workspace`, `include` (the saved inclusions as written, possibly empty), `exclude` when there are any, `credentials` with its `location` (`keychain`, `file`, or null when not signed in), and `next_step` when setup is incomplete, as in setup reports. In table mode it shows one row per workspace, under the `configuration` column as `provider/workspace`, the configuration every panel names, and the directory below them.
 
 ```json
 {
@@ -398,7 +399,7 @@ Like setup reports, it comes from local files alone: `auth check` verifies that 
 
 ### Pin reports
 
-`pin` prints `provider`, `workspace`, `status` (`pinned`, `previewed`, or `unchanged`), `identity` (`user_id`, `workspace_id`, `user`, `workspace`, and `may_delete_others` when the provider can tell), `pins`, and `renamed` when any pinned channel's saved name is out of date. Each entry in `pins` has `list` (`include` or `exclude`), `reference`, `result` (`pinned`, `unchanged`, `dynamic`, or `dropped`), `id` except for dynamic entries, and `name` (the current name, never stored) for entries the provider resolved. `renamed` lists the entries whose `reference` is neither their `id` nor their `name`, with `list`, `reference`, `id`, and the current `name`, as in a cleanup report.
+`pin` prints `provider`, `workspace`, `status` (`pinned`, `previewed`, or `unchanged`), `identity` (`user_id`, `workspace_id`, and `may_delete_others` when the provider can tell), `pins`, and `renamed` when any pinned channel's saved name is out of date. Each entry in `pins` has `list` (`include` or `exclude`), `id` except for dynamic entries, and `result` (`pinned`, `unchanged`, `dynamic`, or `dropped`). `renamed` lists the pinned channels whose saved reference is neither their ID nor their current name, by `list` and `id`, as in a plan report. JSON never holds the references or the channels' names; the table shows both, with the commands that correct a renamed one.
 
 ### Plan reports
 
@@ -506,6 +507,8 @@ A failure before the first change prints only an error object:
   }
 }
 ```
+
+An error that refuses a channel reference the provider cannot read, such as an unknown set, repeats the reference in the table so you can find it, and leaves it out of the JSON `message`, which names the problem alone.
 
 Every code means one thing, decided by what failed and not by the command it failed in: the same failure has the same code and exit status in `messages`, `files`, `reactions`, `pin`, `auth`, and `config`. When the provider reported a more specific code, from the service or of its own, the error object also carries it as `provider_code`, for example `"provider_code": "channel_not_found"`; the [troubleshooting guide](troubleshooting.md) explains the common ones. Where Scorch knows what fixes a provider's code, the message ends with it, such as `Run 'scorch auth login' to sign in again.` for a revoked or rejected sign-in. Error messages never contain credentials, response bodies, or tracebacks; an unexpected failure names only the type of the error.
 

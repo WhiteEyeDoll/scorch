@@ -8,7 +8,7 @@ from typing import Literal
 from scorch.errors import RefusedInputError
 from scorch.models import Record
 from scorch.providers.slack.validation import CHANNEL_ID, valid_channel_name
-from scorch.providers.values import channel_references, shown_reference
+from scorch.providers.values import RefusedReferenceError, channel_references
 from scorch.values import Choice, DisplayText, unique
 
 # Slack's conversation types, as conversations.list names them.
@@ -117,10 +117,10 @@ class ChannelSelection(Record):
 def _selector(value: str) -> Selector:
     if value.startswith("set:"):
         if value not in SETS:
-            raise RefusedInputError(
-                f"Unknown Slack channel set {shown_reference(value)}. Supported sets: "
-                + ", ".join(SETS)
-                + "."
+            raise RefusedReferenceError(
+                value,
+                before="Unknown Slack channel set",
+                after=". Supported sets: " + ", ".join(SETS) + ".",
             )
         return Selector(value=value, kind="set")
     value = value.removeprefix("#")
@@ -128,16 +128,19 @@ def _selector(value: str) -> Selector:
         if value != value.lower():
             # Slack's names are lowercase and patterns match case-sensitively:
             # such a pattern matches nothing, and as an exclusion protects nothing.
-            raise RefusedInputError(
-                f"Slack channel pattern {shown_reference(value)} has uppercase letters "
-                "and could never match; Slack channel names are lowercase."
+            raise RefusedReferenceError(
+                value,
+                before="A Slack channel pattern",
+                after=" has uppercase letters and could never match; Slack channel "
+                "names are lowercase.",
             )
         return Selector(value=value, kind="pattern")
     if valid_channel_name(value):
         return Selector(value=value, kind="literal")
-    raise RefusedInputError(
-        f"Invalid Slack selector {shown_reference(value)}; only names, IDs, "
-        "sets, and '*' name patterns are allowed."
+    raise RefusedReferenceError(
+        value,
+        before="Invalid Slack selector",
+        after="; only names, IDs, sets, and '*' name patterns are allowed.",
     )
 
 

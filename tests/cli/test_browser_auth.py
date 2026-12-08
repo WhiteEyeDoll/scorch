@@ -335,8 +335,6 @@ def test_check_is_read_only_noninteractive_and_uses_saved_credentials(
     assert payload["identity"] == {
         "user_id": "U1",
         "workspace_id": "W1",
-        "user": "bob@example.com",
-        "workspace": "Team",
     }
     assert saved_files(browser.cli.config_dir) == original
     assert browser.sign_in.authorized == []

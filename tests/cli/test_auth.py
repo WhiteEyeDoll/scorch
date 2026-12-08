@@ -82,8 +82,6 @@ def test_auth_check_is_noninteractive_read_only_and_only_fetches_identity(cli, s
         "identity": {
             "user_id": LABELLED_ME.user_id,
             "workspace_id": LABELLED_ME.workspace_id,
-            "user": LABELLED_ME.user,
-            "workspace": LABELLED_ME.workspace,
         },
     }
     assert saved_files(cli.config_dir) == original

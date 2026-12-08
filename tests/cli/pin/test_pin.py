@@ -52,10 +52,11 @@ def run_json(workspace_cli, *arguments):
     return workspace_cli.run(*arguments, output_format="json")
 
 
-def pin_results(result) -> list[tuple[str, str]]:
-    """Each pin entry's reference and result, in report order."""
+def pin_results(result) -> list[tuple[str, str | None, str]]:
+    """Each pin entry's list, channel ID, and result, in report order."""
     return [
-        (entry["reference"], entry["result"]) for entry in json_output(result)["pins"]
+        (entry["list"], entry.get("id"), entry["result"])
+        for entry in json_output(result)["pins"]
     ]
 
 
@@ -122,18 +123,10 @@ def test_json_pin_writes_only_with_no_confirm(workspace_cli, served, skip_confir
     assert data["identity"] == {
         "user_id": LABELLED_ME.user_id,
         "workspace_id": LABELLED_ME.workspace_id,
-        "user": LABELLED_ME.user,
-        "workspace": LABELLED_ME.workspace,
     }
     assert data["pins"] == [
-        {
-            "list": "include",
-            "reference": "general",
-            "id": "C1",
-            "name": "general",
-            "result": "pinned",
-        },
-        {"list": "exclude", "reference": "project-*", "result": "dynamic"},
+        {"list": "include", "id": "C1", "result": "pinned"},
+        {"list": "exclude", "result": "dynamic"},
     ]
     expected = pins(
         {"general": "C1"}, dynamic=DynamicReferences(exclude=("project-*",))
@@ -156,9 +149,7 @@ def test_pin_checks_existing_pins_by_id_and_reports_renamed_references(
     assert data["status"] == "unchanged"
     assert [entry["result"] for entry in data["pins"]] == ["unchanged", "unchanged"]
     # The binding is kept; the saved reference is what needs correcting.
-    assert data["renamed"] == [
-        {"list": "include", "reference": "old-general", "id": "C1", "name": "general"}
-    ]
+    assert data["renamed"] == [{"list": "include", "id": "C1"}]
     assert saved_files(CONFIG_DIR) == before
 
 
@@ -184,8 +175,8 @@ def test_correcting_a_renamed_reference_then_pinning_moves_the_pin(
     result = run_json(workspace_cli, "pin", "--no-confirm")
     assert result.exit_code == 0, result.output
     assert sorted(pin_results(result)) == [
-        ("general", "pinned"),
-        ("old-general", "dropped"),
+        ("include", "C1", "dropped"),
+        ("include", "C1", "pinned"),
     ]
     assert saved_pins() == pins({"general": "C1"})
     result = run_json(workspace_cli, "messages", "delete", "--preview")
@@ -199,7 +190,10 @@ def test_pin_drops_pins_the_lists_no_longer_have(workspace_cli, served):
     result = run_json(workspace_cli, "pin", "--no-confirm")
     assert result.exit_code == 0, result.output
     assert json_output(result)["status"] == "pinned"
-    assert pin_results(result) == [("general", "unchanged"), ("safe", "dropped")]
+    assert pin_results(result) == [
+        ("include", "C1", "unchanged"),
+        ("exclude", "C9", "dropped"),
+    ]
     assert saved_pins() == pins({"general": "C1"})
 
 
@@ -210,9 +204,9 @@ def test_both_lists_are_looked_up_in_one_call(workspace_cli, served, provider):
     # A provider that lists channels to find a name lists them once.
     assert provider.pin_calls == [("general", "project-*", "C9")]
     assert pin_results(result) == [
-        ("general", "pinned"),
-        ("project-*", "dynamic"),
-        ("C9", "pinned"),
+        ("include", "C1", "pinned"),
+        ("include", None, "dynamic"),
+        ("exclude", "C9", "pinned"),
     ]
 
 
@@ -306,7 +300,10 @@ def test_pin_drops_the_pins_left_behind_by_emptied_lists(workspace_cli, served):
     result = run_json(workspace_cli, "pin", "--no-confirm")
     assert result.exit_code == 0, result.output
     assert json_output(result)["status"] == "pinned"
-    assert pin_results(result) == [("general", "dropped"), ("C9", "dropped")]
+    assert pin_results(result) == [
+        ("include", "C1", "dropped"),
+        ("exclude", "C9", "dropped"),
+    ]
     assert saved_pins() == pins()
     assert (
         run_json(
@@ -497,3 +494,32 @@ def test_pin_refuses_credentials_whose_account_changed(workspace_cli, served, pr
     assert served.opened == served.closed == 1
     assert not PINS_PATH.exists()
     assert_private(result)
+
+
+@pytest.mark.parametrize("output_format", ["json", "table"])
+def test_only_the_table_names_the_saved_references_and_channels(
+    *, workspace_cli, served, provider, output_format
+):
+    """A pin report's JSON gives lists, IDs, and results; the reference as
+    saved, the channel's current name, and the account's labels are the
+    table's alone."""
+    merge_workspace_settings(include=["planted-saved-name"])
+    write_pins({"planted-saved-name": "C1"})
+
+    async def renamed(references: list[str]) -> list[Channel | None]:
+        return [Channel(id="C1", name="planted-current-name")]
+
+    provider.pin_reply = renamed
+    result = workspace_cli.run("pin", "--no-confirm", output_format=output_format)
+    assert result.exit_code == 0, result.output
+    named = [
+        "planted-saved-name",
+        "planted-current-name",
+        LABELLED_ME.user,
+        LABELLED_ME.workspace,
+    ]
+    if output_format == "json":
+        assert json_output(result)["renamed"] == [{"list": "include", "id": "C1"}]
+        assert not [name for name in named if name in result.output]
+    else:
+        assert all(name in result.output for name in named)

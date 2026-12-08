@@ -108,9 +108,9 @@ def render_setup(report: SetupReport, console: Console) -> None:
         workspace_label(report.provider, report.workspace), report.identity
     )
     details.add_row("", "")
-    if report.include is not None:
-        details.add_row("Include", _list_cell(report.include))
-        details.add_row("Exclude", _list_cell(report.exclude))
+    if report.settings is not None:
+        details.add_row("Include", _list_cell(report.settings.include))
+        details.add_row("Exclude", _list_cell(report.settings.exclude))
     details.add_row("Directory", _path_cell(report.directory))
     if report.credentials is not None:
         details.add_row("Credentials", _credentials_cell(report.credentials))

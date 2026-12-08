@@ -24,6 +24,7 @@ from scorch.errors import (
     ProviderError,
     RefusedInputError,
 )
+from scorch.providers.values import RefusedReferenceError
 from tests.support.cli_cleanup import (
     CONFIG_PATH,
     CleanupProvider,
@@ -397,6 +398,36 @@ def test_a_provider_configuration_error_during_resolution_is_a_usage_error(
         assert "Invalid channel reference." in result.stderr
     assert provider.changes == []
     assert served.closed == 1
+    assert_private(result)
+
+
+@every_command
+@pytest.mark.parametrize("output_format", ["table", "json"])
+def test_a_refused_reference_is_repeated_only_in_the_table(
+    *,
+    workspace_cli,
+    served: Served,
+    provider: CleanupProvider,
+    command: CommandSubject,
+    output_format: str,
+):
+    # The reference, often a channel's name, helps the person find it; a
+    # JSON error, which may be saved, names the problem alone.
+    provider.resolution_error = RefusedReferenceError(
+        "planted-reference", before="Invalid fake reference", after="; check it."
+    )
+    result = workspace_cli.run(
+        command.name, command.change, "--preview", output_format=output_format
+    )
+    assert result.exit_code == 2, result.output
+    if output_format == "json":
+        assert json_output(result)["error"] == {
+            "code": "invalid_configuration",
+            "message": "Invalid fake reference; check it.",
+        }
+        assert "planted-reference" not in result.output
+    else:
+        assert "Invalid fake reference 'planted-reference'; check it." in result.stderr
     assert_private(result)
 
 

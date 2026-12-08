@@ -15,7 +15,7 @@ from typing import Literal
 from scorch.errors import RefusedInputError
 from scorch.models import Record
 from scorch.providers.models import ChannelKind
-from scorch.providers.values import channel_references, shown_reference
+from scorch.providers.values import RefusedReferenceError, channel_references
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.validation import ID
 from scorch.values import DisplayText
@@ -143,21 +143,23 @@ def _ids(text: str) -> tuple[int, ...] | None:
     return ids if len(set(ids)) == len(ids) else None
 
 
-def _refused(reference: str) -> RefusedInputError:
+def _refused(reference: str) -> RefusedReferenceError:
     if reference.startswith("set:"):
-        return RefusedInputError(
-            f"Unknown Zulip channel set {shown_reference(reference)}. Supported "
-            "sets: " + ", ".join(SETS) + "."
+        return RefusedReferenceError(
+            reference,
+            before="Unknown Zulip channel set",
+            after=". Supported sets: " + ", ".join(SETS) + ".",
         )
-    return RefusedInputError(
-        f"Invalid Zulip channel reference {shown_reference(reference)}; only "
-        "channel names, id:<channel ID>, dm:<user IDs>, sets, and '*' name "
-        "patterns are allowed."
+    return RefusedReferenceError(
+        reference,
+        before="Invalid Zulip channel reference",
+        after="; only channel names, id:<channel ID>, dm:<user IDs>, sets, and "
+        "'*' name patterns are allowed.",
     )
 
 
 def parse_selector(reference: str) -> Selector:
-    """One reference, or ``RefusedInputError`` repeating it."""
+    """One reference, or ``RefusedReferenceError`` repeating it."""
     text = reference.strip()
     if text in SETS:
         return Selector(kind="set", value=text)

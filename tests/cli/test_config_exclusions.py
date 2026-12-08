@@ -54,7 +54,7 @@ def test_config_adds_and_normalizes_exclusions_without_parsing_references(
     )
     original = protected_workspace.providers[FAKE].workspaces["work"]
     assert settings.include == original.include
-    assert json_output(result)["exclude"] == list(settings.exclude)
+    assert json_output(result)["exclusions"] == len(settings.exclude)
     assert served.calls == []
     assert_private(result)
 
@@ -215,7 +215,7 @@ def test_config_exclusions_cannot_supply_missing_positive_scope(cli, served, fla
     result = cli.run("config", *flags, output_format="json")
     assert result.exit_code == 0, result.output
     report = json_output(result)
-    assert (report["include"], report["next_step"]) == ([], "config")
+    assert (report["inclusions"], report["next_step"]) == (0, "config")
     assert saved_settings(cli.config_dir).exclude == tuple(flags[2:])
     assert served.calls == []
     assert_private(result)

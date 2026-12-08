@@ -14,7 +14,6 @@ request that changed something.
 """
 
 import hashlib
-import json
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -22,9 +21,9 @@ from typing import Any
 from scorch.errors import ChangeKind, ProviderError
 from scorch.providers.models import DeleteOutcome, Message, RedactionOutcome
 from scorch.providers.values import REDACTION_TEXT
-from scorch.providers.zulip.boundary import call, read
+from scorch.providers.zulip.boundary import call
 from scorch.providers.zulip.errors import adapter_error, is_authentication, refusal
-from scorch.providers.zulip.payloads import Fetched
+from scorch.providers.zulip.history import by_ids
 from scorch.providers.zulip.session import ZulipClient
 
 _MESSAGE_ID = re.compile(r"[1-9][0-9]{0,18}")
@@ -56,23 +55,18 @@ async def _present(client: ZulipClient, message_id: int) -> bool:
     """Whether the message is still there. A read that fails cannot tell, and
     counts as present: the refusal it follows changed nothing either way."""
     try:
-        fetched = await read(
-            client,
-            "messages",
-            Fetched,
-            params={"message_ids": json.dumps([message_id]), "apply_markdown": "false"},
-        )
+        fetched = await by_ids(client, [message_id])
     except ProviderError:
         return True
     return any(row.get("id") == message_id for row in fetched.messages)
 
 
-async def _gone(
+async def settled(
     client: ZulipClient,
     answer: dict[str, Any],
     *,
     message_id: int,
-    fallback: ChangeKind,
+    fallback: ChangeKind | None,
 ) -> bool:
     """False for a change the server made, True for a message already gone;
     every other answer raises how it counts."""
@@ -99,7 +93,7 @@ async def delete_message(
     answer = await call(
         client, f"messages/{message_id}", method="DELETE", outcome="uncertain"
     )
-    gone = await _gone(client, answer, message_id=message_id, fallback="redact")
+    gone = await settled(client, answer, message_id=message_id, fallback="redact")
     return "already_gone" if gone else "deleted"
 
 
@@ -115,5 +109,5 @@ async def redact_message(
         params={"content": REDACTION_TEXT, "prev_content_sha256": expected},
         outcome="uncertain",
     )
-    gone = await _gone(client, answer, message_id=message_id, fallback="delete")
+    gone = await settled(client, answer, message_id=message_id, fallback="delete")
     return "already_gone" if gone else "redacted"

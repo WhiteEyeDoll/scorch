@@ -139,6 +139,17 @@ def _references(value: object, *, empty: bool) -> list[str]:
     return checked
 
 
+def parse_exclusions(exclude: object) -> ChannelSelection:
+    """An exclusion list on its own, checked before any request; it may be
+    empty."""
+    return ChannelSelection(
+        included=(),
+        excluded=tuple(
+            parse_selector(reference) for reference in _references(exclude, empty=True)
+        ),
+    )
+
+
 def parse_selection(include: object, exclude: object) -> ChannelSelection:
     """Both lists, checked before any request. The engine refuses an empty
     inclusion list too and stays authoritative; this keeps a direct call from

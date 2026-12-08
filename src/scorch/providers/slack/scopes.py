@@ -93,4 +93,7 @@ def history_scope(purpose: str) -> Scope:
 MESSAGE_DELETION = Scope(scopes=("chat:write",), purpose="message deletion")
 MESSAGE_REDACTION = Scope(scopes=("chat:write",), purpose="message redaction")
 FILE_DELETION = Scope(scopes=("files:write",), purpose="file deletion")
+SHARE_REMOVAL = Scope(
+    scopes=("chat:write",), purpose="taking files out of conversations"
+)
 REACTION_REMOVAL = Scope(scopes=("reactions:write",), purpose="reaction removal")

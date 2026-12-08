@@ -16,6 +16,7 @@ from scorch.providers.models import (
     DeleteOutcome,
     File,
     FileScope,
+    FileShare,
     Identity,
     Limitation,
     Message,
@@ -23,12 +24,14 @@ from scorch.providers.models import (
     ProviderName,
     Reaction,
     RedactionOutcome,
+    RemovalOutcome,
 )
 from scorch.providers.resolution import AccountBinding
-from scorch.providers.slack import files, messages, reactions
+from scorch.providers.slack import file_shares, files, messages, reactions
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.channel_resolution import (
     resolve_channels,
+    resolve_exclusions,
     resolve_literals,
 )
 from scorch.providers.slack.errors import adapter_error
@@ -38,6 +41,7 @@ from scorch.providers.slack.payloads import UserId
 from scorch.providers.slack.people import channel_labels
 from scorch.providers.slack.selectors import (
     is_selector_list,
+    parse_exclusions,
     parse_selection,
     parse_selector,
 )
@@ -68,6 +72,7 @@ class SlackProvider:
             "message_delete",
             "message_redact",
             "file_delete",
+            "file_share_remove",
             "reaction_delete",
         }
     )
@@ -129,6 +134,16 @@ class SlackProvider:
             conversation.id: conversation for conversation in resolved
         }
         return [conversation.channel() for conversation in resolved]
+
+    async def resolve_exclusions(
+        self, exclude: Sequence[ChannelReference]
+    ) -> list[Channel]:
+        selection = parse_exclusions(exclude)
+        current = await self._bound_account()
+        excluded = await resolve_exclusions(
+            self._client, selection, team_id=current.workspace_id
+        )
+        return [conversation.channel() for conversation in excluded]
 
     async def label_channels(self, channels: Sequence[Channel]) -> dict[OpaqueId, str]:
         """Labels for the direct and group direct messages among ``channels``
@@ -223,6 +238,11 @@ class SlackProvider:
     async def delete_file(self, file: File) -> DeleteOutcome:
         return await files.delete_file(
             self._client, file, account_user=self._account_user
+        )
+
+    async def remove_file_share(self, share: FileShare) -> RemovalOutcome:
+        return await file_shares.remove_file_share(
+            self._client, share, account_user=self._account_user
         )
 
     async def list_reactions(

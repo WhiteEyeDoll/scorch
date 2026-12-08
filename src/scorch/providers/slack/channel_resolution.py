@@ -118,6 +118,21 @@ async def resolve_channels(
     )
 
 
+async def resolve_exclusions(
+    client: AsyncWebClient, selection: ChannelSelection, *, team_id: TeamId
+) -> list[Conversation]:
+    """Every conversation of workspace ``team_id`` the selection's exclusions
+    match, matched as ``resolve_channels`` subtracts them; it may be none."""
+    catalog = await _catalog(client, selection, team_id)
+    excluded: set[str] = set()
+    for selector in selection.excluded:
+        excluded |= _matches(selector, catalog)
+    return sorted(
+        (catalog[channel_id] for channel_id in excluded),
+        key=lambda conversation: (conversation.name, conversation.id),
+    )
+
+
 async def resolve_literals(
     client: AsyncWebClient, selectors: Sequence[Selector], *, team_id: TeamId
 ) -> list[Channel | None]:

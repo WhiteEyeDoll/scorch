@@ -157,6 +157,17 @@ def test_channel_files_and_orphaned_ones_are_deleted_in_one_run(live: SlackTarge
     assert not {shared_id, orphan_id} & remaining
 
 
+def _without_ids(value: object) -> object:
+    """Blocks without the IDs Slack may give them anew on an edit."""
+    if isinstance(value, dict):
+        return {
+            key: _without_ids(item) for key, item in value.items() if key != "block_id"
+        }
+    if isinstance(value, list):
+        return [_without_ids(item) for item in value]
+    return value
+
+
 def _settled_file_ids(live: SlackTarget) -> set[str] | None:
     """The tested user's file IDs, or None while files.list has not settled."""
     try:
@@ -165,3 +176,55 @@ def _settled_file_ids(live: SlackTarget) -> set[str] | None:
         if error.code in ("incomplete_listing", "listing_changed"):
             return None
         raise
+
+
+def test_a_file_shared_beyond_the_chosen_channel_is_only_taken_out(
+    live: SlackTarget,
+):
+    """The file leaves the chosen channel and stays in the other one; the
+    message that shared it keeps its text."""
+    chosen, kept = live.create_channel("out-a"), live.create_channel("out-b")
+    comment = "*scorch* take-out <https://example.com|probe>"
+    file_id = live.upload_shared([chosen, kept], comment=comment)
+    run = eventually(
+        lambda: live.cli("files", "--all-dates", "--include", chosen, "--verbose"),
+        lambda run: run.exit_code == 0 and run.report().shares_to_remove == 1,
+    )
+    assert run.exit_code == 0, run
+    preview = run.report()
+    assert (preview.eligible, preview.shares_to_remove) == (1, 1), run
+    assert [entry.remove_from for entry in preview.files or ()] == [(chosen,)], run
+
+    [shared] = [row for row in live.history(chosen) if row.blocks]
+    taken = live.cli(
+        "files", "--all-dates", "--include", chosen, "--delete", "--no-confirm"
+    )
+    assert taken.exit_code == 0, taken
+    assert (taken.result().removed, taken.result().deleted) == (1, 0), taken
+    assert live.shared_in(file_id) == {kept}
+    # The message that shared it is still there, with its formatting.
+    [edited] = [row for row in live.history(chosen) if row.ts == shared.ts]
+    assert _without_ids(edited.blocks) == _without_ids(shared.blocks)
+
+
+def test_everywhere_deletes_a_file_shared_beyond_unless_excluded(live: SlackTarget):
+    """An exclusion keeps --everywhere to taking the file out; without it,
+    the whole file is deleted."""
+    chosen, beyond = live.create_channel("all-a"), live.create_channel("all-b")
+    file_id = live.upload_shared([chosen, beyond], comment="scorch everywhere probe")
+    selection = ("files", "--all-dates", "--include", chosen, "--everywhere")
+    protected = eventually(
+        lambda: live.cli(*selection, "--exclude", beyond),
+        lambda run: run.exit_code == 0 and run.report().shares_to_remove == 1,
+    )
+    assert protected.exit_code == 0, protected
+    assert (protected.report().file_reach, protected.report().shared_beyond) == (
+        "everywhere",
+        0,
+    ), protected
+
+    deleted = live.cli(*selection, "--delete", "--no-confirm")
+    assert deleted.exit_code == 0, deleted
+    assert deleted.report().shared_beyond == 1, deleted
+    assert deleted.result().deleted == 1, deleted
+    assert live.shared_in(file_id) is None

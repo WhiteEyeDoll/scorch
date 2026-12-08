@@ -25,7 +25,7 @@ from scorch.cli.subjects import Subject, subject_named
 from scorch.cli.theme import palette
 from scorch.cli.wording import counted, word
 from scorch.models import Record
-from scorch.providers.models import ChannelKind, OpaqueId
+from scorch.providers.models import ChannelKind, FileReach, OpaqueId
 from scorch.providers.values import REDACTION_TEXT
 
 _KIND_CELLS: Mapping[ChannelKind, str] = MappingProxyType(
@@ -39,8 +39,9 @@ _KIND_CELLS: Mapping[ChannelKind, str] = MappingProxyType(
 
 
 def _size_text(report: CleanupReport) -> str:
+    """The size of the files to delete; a share taken out frees nothing."""
     unknown = report.unknown_sizes
-    if unknown == report.eligible:
+    if unknown == report.eligible - report.shares_to_remove:
         return "size unknown"
     text = human_size(report.total_size)
     if unknown:
@@ -143,14 +144,7 @@ def _notes(report: CleanupReport, subject: Subject) -> list[str]:
     notes = _pin_notes(report)
     if report.ineligible:
         notes.append(_ineligible_note(report, subject))
-    if report.shared_elsewhere:
-        count = report.shared_elsewhere
-        notes.append(
-            f"{counted(count, 'file is', 'files are')} also shared outside the "
-            f"scope and {word(count, 'was', 'were')} skipped"
-        )
-    if report.hidden_shares:
-        notes.append(_hidden_shares_note(report.hidden_shares))
+    notes.extend(_file_notes(report))
     if report.not_editable:
         count = report.not_editable
         notes.append(
@@ -172,6 +166,41 @@ def _notes(report: CleanupReport, subject: Subject) -> list[str]:
     return notes
 
 
+def _file_notes(report: CleanupReport) -> list[str]:
+    """What a file plan leaves where it is, and what it reaches beyond the
+    chosen channels."""
+    notes: list[str] = []
+    if report.shared_elsewhere:
+        count = report.shared_elsewhere
+        notes.append(
+            f"{counted(count, 'file is', 'files are')} also shared outside the "
+            f"scope and {word(count, 'was', 'were')} skipped"
+        )
+    if report.held_by_others:
+        count = report.held_by_others
+        notes.append(
+            f"{counted(count, 'file stays', 'files stay')} in a chosen channel "
+            "where someone else's message holds it"
+        )
+    notes.extend(confirmation_warnings(report, limitations=False))
+    return notes
+
+
+def _beyond_note(count: int) -> str:
+    return (
+        f"{counted(count, 'file is', 'files are')} also shared in channels you "
+        f"did not choose; deleting {word(count, 'it', 'them')} removes "
+        f"{word(count, 'it', 'them')} there too"
+    )
+
+
+def _taken_out_note(count: int) -> str:
+    return (
+        f"{counted(count, 'share is', 'shares are')} only taken out of the chosen "
+        "channels; those files stay wherever else they are shared"
+    )
+
+
 def _hidden_shares_note(count: int) -> str:
     return (
         f"{counted(count, 'file is', 'files are')} also shared where you cannot "
@@ -180,14 +209,25 @@ def _hidden_shares_note(count: int) -> str:
     )
 
 
-def confirmation_warnings(report: CleanupReport) -> tuple[str, ...]:
-    """What the prompt that confirms the change repeats from the plan: the
-    files shared where the user cannot see, then the provider's limitations
-    marked for it."""
-    hidden = (
-        (_hidden_shares_note(report.hidden_shares),) if report.hidden_shares else ()
-    )
-    return (*hidden, *report.at_confirmation)
+def confirmation_warnings(
+    report: CleanupReport, *, limitations: bool = True
+) -> tuple[str, ...]:
+    """What the prompt that confirms the change repeats from the plan: where
+    a file plan reaches beyond the chosen channels, and what it leaves
+    there, then the provider's limitations marked for it, unless
+    ``limitations`` is false."""
+    warnings = [
+        note(count)
+        for note, count in (
+            (_beyond_note, report.shared_beyond),
+            (_taken_out_note, report.shares_to_remove),
+            (_hidden_shares_note, report.hidden_shares),
+        )
+        if count
+    ]
+    if limitations:
+        warnings.extend(report.at_confirmation)
+    return tuple(warnings)
 
 
 def _ineligible_note(report: CleanupReport, subject: Subject) -> str:
@@ -227,14 +267,40 @@ def _add_request_rows(details: Table, report: CleanupReport) -> None:
                 "shares, from the whole workspace"
             ),
         )
+    # Said only where a file reaches beyond the chosen channels.
+    if report.file_reach is not None and (
+        report.shares_to_remove or report.shared_beyond
+    ):
+        details.add_row("Reach", Text(_REACH[report.file_reach]))
+
+
+# What happens to a file also shared in channels outside the chosen ones.
+_REACH: Mapping[FileReach, str] = MappingProxyType(
+    {
+        "selected": (
+            "A file also shared in channels you did not choose is only taken out "
+            "of the chosen ones (--everywhere deletes it)"
+        ),
+        "everywhere": (
+            "A file also shared in channels you did not choose is deleted there "
+            "too, unless an excluded channel holds it"
+        ),
+    }
+)
 
 
 def _add_found_rows(details: Table, report: CleanupReport, subject: Subject) -> None:
     """What was found: the scope, and notes on what it leaves out."""
     scope = Text()
-    scope.append(f"{report.eligible:,}", style=palette().emphasis)
-    eligible = word(report.eligible, subject.singular, subject.plural)
-    scope.append(f" eligible {eligible}")
+    emphasis = palette().emphasis
+    shares = report.shares_to_remove
+    eligible = report.eligible - shares
+    scope.append(f"{eligible:,}", style=emphasis)
+    scope.append(f" eligible {word(eligible, subject.singular, subject.plural)}")
+    if shares:
+        scope.append(" to delete · ")
+        scope.append(f"{shares:,}", style=emphasis)
+        scope.append(f" {word(shares, 'share', 'shares')} to take out")
     scope.append(_scope_suffix(report, subject))
     details.add_row("Scope", scope)
     notes = _notes(report, subject)

@@ -5,14 +5,14 @@ from datetime import UTC, datetime
 import typer
 from pydantic import ValidationError
 
-from scorch.cleanup import FileScope, MessageAction, TimeBounds
+from scorch.cleanup import TimeBounds
 from scorch.cli.config import WorkspaceAlias
 from scorch.cli.console import interactive
 from scorch.cli.failures import report_error
 from scorch.cli.invocation import CliOptions, OutputFormat
 from scorch.cli.parsers import Duration, option_references
 from scorch.cli.reports import RunMode
-from scorch.cli.subjects import DiscoveryRequest, Subject
+from scorch.cli.subjects import DiscoveryRequest, Subject, SubjectOptions
 from scorch.models import ReadOnlyMap, Record
 from scorch.providers.models import ChannelReference, OpaqueId, UtcTimestamp
 
@@ -50,8 +50,7 @@ class DateOptions(Record):
 class CleanupOptions(Record):
     """The options of one cleanup command, as given on its command line.
 
-    ``action``, ``files_scope``, and ``scan`` belong to one subject each and keep
-    their defaults for the others.
+    ``own`` holds the options only one subject has.
     """
 
     channels: ChannelOptions = ChannelOptions()
@@ -60,18 +59,14 @@ class CleanupOptions(Record):
     mode: RunMode = "preview"
     skip_confirmation: bool = False
     verbose: bool = False
-    action: MessageAction = "delete"
-    files_scope: FileScope = "channels"
-    scan: bool = False
+    own: SubjectOptions = SubjectOptions()
 
 
 def cleanup_options(
     ctx: typer.Context,
     *,
     change: bool,
-    action: MessageAction = "delete",
-    files_scope: FileScope = "channels",
-    scan: bool = False,
+    own: SubjectOptions | None = None,
 ) -> CleanupOptions:
     """The options of one cleanup command: those every one declares alike,
     read from what Click parsed, and the subject's own.
@@ -101,9 +96,7 @@ def cleanup_options(
         mode="apply" if change else "preview",
         skip_confirmation=given["skip_confirmation"],
         verbose=given["verbose"],
-        action=action,
-        files_scope=files_scope,
-        scan=scan,
+        own=own or SubjectOptions(),
     )
 
 
@@ -197,7 +190,7 @@ def require_confirmable(
         and not options.skip_confirmation
         and (invocation.output_format == "json" or not interactive())
     ):
-        flags = subject.words(options.action).flags
+        flags = subject.words(options.own.action).flags
         report_error(
             invocation.output_format,
             "confirmation_required",

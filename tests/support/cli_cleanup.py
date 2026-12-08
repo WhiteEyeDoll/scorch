@@ -36,6 +36,7 @@ from scorch.providers.models import (
     ChannelReference,
     DeleteOutcome,
     File,
+    FileShare,
     Limitation,
     Message,
     ProviderName,
@@ -53,9 +54,11 @@ from tests.support.fake import FAKE, check_credentials, register_fake
 from tests.support.items import GENERAL, LABELLED_ME
 from tests.support.providers import (
     Call,
+    ExclusionResolving,
     FakeProvider,
     FileDeleting,
     FileListing,
+    FileShareRemoving,
     Item,
     LiteralResolving,
     MessageDeleting,
@@ -65,6 +68,7 @@ from tests.support.providers import (
     deletion,
     file_deletion,
     reaction_removal,
+    share_removal,
 )
 from tests.support.secrets import (
     COOKIE,
@@ -107,10 +111,16 @@ UNREPORTED_SHARES = Limitation(
 
 
 class CleanupProvider(
-    MessageDeleting, FileListing, FileDeleting, ReactionListing, ReactionRemoving
+    MessageDeleting,
+    FileListing,
+    FileDeleting,
+    FileShareRemoving,
+    ExclusionResolving,
+    ReactionListing,
+    ReactionRemoving,
 ):
-    """Deletes messages and files and removes reactions, and declares
-    ``UNREPORTED_SHARES``."""
+    """Deletes messages and files, takes files out of channels, removes
+    reactions, resolves exclusions, and declares ``UNREPORTED_SHARES``."""
 
     limitations: tuple[Limitation, ...] = (UNREPORTED_SHARES,)
 
@@ -180,6 +190,7 @@ def file(
     name: str = PRIVATE_FILE_NAME,
     created_at: datetime | None = None,
     hidden_shares: int | None = None,
+    held: bool = False,
 ) -> File:
     """One of Alice's PDF uploads, shared in ``channels`` (none: orphaned).
 
@@ -195,6 +206,7 @@ def file(
         size=2048,
         name=name,
         hidden_shares=hidden_shares,
+        held=held,
     )
 
 
@@ -265,12 +277,20 @@ class CommandSubject(Record):
                 return deletion(item.id)
             case File():
                 return file_deletion(item.id)
+            case FileShare():
+                return share_removal(item.file.id, item.message.message_id)
             case Reaction():
                 return reaction_removal(item.message_id, item.name)
 
     def key(self, item: Item) -> str:
         """The ID the report and the provider's calls name ``item`` by."""
-        return item.message_id if isinstance(item, Reaction) else item.id
+        match item:
+            case Reaction():
+                return item.message_id
+            case FileShare():
+                return item.file.id
+            case Message() | File():
+                return item.id
 
     def planned_ids(self, document: Mapping[str, object]) -> list[str]:
         """The item IDs a JSON plan lists; messages are listed with --verbose."""

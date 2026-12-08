@@ -8,12 +8,17 @@ on the subject.
 
 from collections.abc import Mapping
 
-from scorch.cleanup import FileFailure, MessageFailure, ReactionFailure
+from scorch.cleanup import (
+    FileFailure,
+    FileShareFailure,
+    MessageFailure,
+    ReactionFailure,
+)
 from scorch.cleanup.models import AnyFailure
 from scorch.cli.render.widgets import compact_timestamp, human_size
-from scorch.cli.reports import CleanupReport
+from scorch.cli.reports import CleanupReport, FileEntry
 from scorch.models import Record
-from scorch.providers.models import File, Message, OpaqueId, Reaction
+from scorch.providers.models import File, FileShare, Message, OpaqueId, Reaction
 
 # Written for a person: IDs and full ISO timestamps stay in the JSON report,
 # and the channel list above already maps channel names to IDs.
@@ -82,6 +87,11 @@ def _message_rows(report: CleanupReport, names: Mapping[str, str]) -> list[ItemR
     ]
 
 
+def _share_text(file: FileEntry, channel_id: str, names: Mapping[str, str]) -> str:
+    name = names.get(channel_id, channel_id)
+    return f"{name} (taken out)" if channel_id in file.remove_from else name
+
+
 def _file_rows(report: CleanupReport, names: Mapping[str, str]) -> list[ItemRow]:
     return [
         FileRow(
@@ -92,7 +102,7 @@ def _file_rows(report: CleanupReport, names: Mapping[str, str]) -> list[ItemRow]
             channels=", ".join(
                 [
                     *(
-                        names.get(channel_id, channel_id)
+                        _share_text(file, channel_id, names)
                         for channel_id in file.channel_ids
                     ),
                     *(
@@ -131,7 +141,7 @@ def item_rows(report: CleanupReport, names: Mapping[str, str]) -> list[ItemRow]:
             return _reaction_rows(report, names)
 
 
-def item_text(item: Message | File | Reaction) -> str:
+def item_text(item: Message | File | FileShare | Reaction) -> str:
     """The item's content as the progress line shows it while it is changed."""
     match item:
         case Message():
@@ -140,6 +150,8 @@ def item_text(item: Message | File | Reaction) -> str:
             return f":{item.name}: {item.text}".rstrip()
         case File():
             return f"{item.id} {item.name}".rstrip()
+        case FileShare():
+            return f"{item.file.id} {item.file.name}".rstrip()
 
 
 def failure_row(
@@ -157,6 +169,15 @@ def failure_row(
             )
         case FileFailure():
             return FailureRow(
+                file_id=failure.file_id,
+                code=failure.code,
+                reason=reason,
+                outcome=outcome,
+            )
+        case FileShareFailure():
+            return FailureRow(
+                channel_id=failure.channel_id,
+                message_id=failure.message_id,
                 file_id=failure.file_id,
                 code=failure.code,
                 reason=reason,

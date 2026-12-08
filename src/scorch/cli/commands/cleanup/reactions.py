@@ -20,7 +20,7 @@ from scorch.cli.commands.options import (
 )
 from scorch.cli.invocation import CliOptions
 from scorch.cli.parsers import Duration
-from scorch.cli.subjects import REACTIONS
+from scorch.cli.subjects import REACTIONS, SubjectOptions
 
 
 def reactions(  # noqa: PLR0913 - Typer declares one parameter per option.
@@ -58,5 +58,5 @@ def reactions(  # noqa: PLR0913 - Typer declares one parameter per option.
     run_cleanup_command(
         invocation,
         REACTIONS,
-        cleanup_options(ctx, change=remove, scan=scan),
+        cleanup_options(ctx, change=remove, own=SubjectOptions(scan=scan)),
     )

@@ -1,0 +1,197 @@
+"""Taking an upload out of one Zulip conversation: every link to it is
+edited out of the user's own message, which keeps its other text, or the
+message is deleted when it holds nothing else; and resolving exclusions on
+their own."""
+
+import hashlib
+from collections.abc import AsyncGenerator, Iterator
+from datetime import UTC, datetime
+
+import pytest
+
+from scorch.errors import ProviderError
+from scorch.providers.models import File, FileShare, ShareMessage
+from scorch.providers.zulip.file_shares import without_links
+from scorch.providers.zulip.provider import ZulipProvider
+from scorch.providers.zulip.session import open_client
+from tests.support.wire import local_server
+from tests.support.zulip import (
+    SENT,
+    USER_ID,
+    ZulipServer,
+    attachment,
+    attachments,
+    by_ids,
+    credentials,
+    error,
+    members,
+    message_row,
+    stream,
+    streams,
+    success,
+    upload_path,
+)
+
+PATH = upload_path(1)
+LINK = f"[report](/user_uploads/{PATH})"
+EDIT = "PATCH /api/v1/messages/11"
+DELETE = "DELETE /api/v1/messages/11"
+HELD = ShareMessage(channel_id="3", message_id="11", author_id=str(USER_ID))
+SHARE = FileShare(
+    file=File(
+        id="1",
+        owner_id=str(USER_ID),
+        created_at=datetime.fromtimestamp(SENT, UTC),
+        channel_ids=("3", "4"),
+        share_messages=(
+            HELD,
+            ShareMessage(channel_id="4", message_id="12", author_id=str(USER_ID)),
+        ),
+        deletable=True,
+    ),
+    message=HELD,
+)
+
+
+def holding(content: str, *, sender: int = USER_ID) -> list[dict[str, object]]:
+    """Message 11 in general holding ``content``, and 12 in random."""
+    return [
+        message_row(11, sender=sender, content=content),
+        message_row(12, stream_id=4, content=LINK),
+    ]
+
+
+@pytest.fixture
+def zulip() -> ZulipServer:
+    return ZulipServer(
+        {
+            "GET /api/v1/attachments": attachments(attachment(1, 11, 12)),
+            "GET /api/v1/messages": by_ids(holding(f"see {LINK} here")),
+            EDIT: success(),
+            DELETE: success(),
+        }
+    )
+
+
+@pytest.fixture
+def url(zulip: ZulipServer) -> Iterator[str]:
+    with local_server(zulip) as address:
+        yield address
+
+
+@pytest.fixture
+async def provider(url: str) -> AsyncGenerator[ZulipProvider]:
+    async with open_client(credentials(url), timeout=5) as client:
+        yield ZulipProvider(client)
+
+
+@pytest.mark.parametrize(
+    ("content", "kept"),
+    [
+        (f"see {LINK} here", "see  here"),
+        (f"![pic](https://chat.example/user_uploads/{PATH}) and text", "and text"),
+        (f"https://chat.example/user_uploads/{PATH}\n\nnotes", "notes"),
+        (f"{LINK}\n{LINK}", ""),
+        (f"`/user_uploads/{PATH}` in code", None),
+        ("no link at all", None),
+    ],
+    ids=["markdown", "image-with-host", "bare", "only-links", "elsewhere", "none"],
+)
+def test_every_link_to_the_upload_is_taken_out(content, kept):
+    assert without_links(content, PATH) == kept
+
+
+async def test_the_message_keeps_its_other_text(provider, zulip):
+    assert await provider.remove_file_share(SHARE) == "removed"
+    [sent] = [sent for sent in zulip.sent if sent.route == EDIT]
+    original = f"see {LINK} here"
+    assert sent.params == {
+        "content": "see  here",
+        "prev_content_sha256": hashlib.sha256(original.encode()).hexdigest(),
+    }
+    assert DELETE not in zulip.routes()
+
+
+async def test_a_message_holding_only_the_link_is_deleted(provider, zulip):
+    zulip.answers["GET /api/v1/messages"] = by_ids(holding(LINK))
+    assert await provider.remove_file_share(SHARE) == "removed"
+    assert zulip.routes().count(DELETE) == 1
+    assert EDIT not in zulip.routes()
+
+
+@pytest.mark.parametrize(
+    ("answers", "code"),
+    [
+        (
+            {"GET /api/v1/messages": by_ids(holding(LINK, sender=10))},
+            "item_owner_mismatch",
+        ),
+        (
+            {"GET /api/v1/messages": by_ids(holding(f"`/user_uploads/{PATH}`"))},
+            "share_not_removable",
+        ),
+    ],
+    ids=["someone-elses", "not-a-link"],
+)
+async def test_a_message_scorch_must_not_edit_is_never_sent(
+    provider, zulip, answers, code
+):
+    zulip.answers.update(answers)
+    with pytest.raises(ProviderError) as caught:
+        await provider.remove_file_share(SHARE)
+    assert caught.value.code == code
+    assert EDIT not in zulip.routes()
+    assert DELETE not in zulip.routes()
+
+
+@pytest.mark.parametrize(
+    "listed", [attachments(), attachments(attachment(1, 12))], ids=["gone", "unlinked"]
+)
+async def test_a_share_already_gone_is_not_sent(provider, zulip, listed):
+    zulip.answers["GET /api/v1/attachments"] = listed
+    assert await provider.remove_file_share(SHARE) == "already_gone"
+    assert EDIT not in zulip.routes()
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        (error("EXPECTATION_MISMATCH"), "message_changed"),
+        (error("BAD_REQUEST"), "change_refused"),
+    ],
+)
+async def test_a_refused_edit_changed_nothing(provider, zulip, answer, code):
+    zulip.answers[EDIT] = answer
+    with pytest.raises(ProviderError) as caught:
+        await provider.remove_file_share(SHARE)
+    assert (caught.value.code, caught.value.outcome, caught.value.fallback) == (
+        code,
+        "refused",
+        None,
+    )
+
+
+async def test_a_listing_names_each_linking_message_and_its_sender(provider, zulip):
+    zulip.answers["GET /api/v1/streams"] = streams(
+        stream(3, "general"), stream(4, "random")
+    )
+    zulip.answers["GET /api/v1/messages"] = by_ids(
+        [message_row(11), message_row(12, stream_id=4, sender=10)]
+    )
+    channels = await provider.resolve_channels(["general"])
+    me = await provider.get_identity()
+    [listed] = await provider.list_files(me, channels, files_scope="channels")
+    assert listed.share_messages == (
+        HELD,
+        ShareMessage(channel_id="4", message_id="12", author_id="10"),
+    )
+
+
+async def test_exclusions_are_resolved_alone_and_may_match_nothing(provider, zulip):
+    zulip.answers["GET /api/v1/streams"] = streams(
+        stream(3, "general"), stream(4, "random")
+    )
+    zulip.answers["GET /api/v1/users"] = members({9: "Test Me"})
+    excluded = await provider.resolve_exclusions(["random", "nothing-*"])
+    assert [channel.id for channel in excluded] == ["4"]
+    assert await provider.resolve_exclusions([]) == []

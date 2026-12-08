@@ -9,6 +9,7 @@ from scorch.providers.models import (
     Identity,
 )
 from scorch.providers.slack.provider import SlackProvider
+from tests.support.providers import ALL_CAPABILITIES
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
     CHANNEL,
@@ -26,13 +27,8 @@ from tests.support.slack import (
 )
 
 
-def test_slack_declares_exactly_its_supported_message_mutations():
-    assert SlackProvider(mock_client()).capabilities == {
-        "message_delete",
-        "message_redact",
-        "file_delete",
-        "reaction_delete",
-    }
+def test_slack_declares_every_change_scorch_makes():
+    assert SlackProvider(mock_client()).capabilities == ALL_CAPABILITIES
 
 
 async def test_identity_mapping_and_caller_owned_session():

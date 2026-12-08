@@ -53,13 +53,15 @@ from scorch.errors import ProviderError
 from scorch.models import Array, Record
 from scorch.providers.models import Identity
 from scorch.providers.slack.boundary import ok_response, read
-from scorch.providers.slack.files import FilePage
+from scorch.providers.slack.errors import FILE_GONE
+from scorch.providers.slack.files import FilePage, FileRecord
 from scorch.providers.slack.history import HistoryPage, HistoryWindow, history_pages
 from scorch.providers.slack.identity import get_identity
 from scorch.providers.slack.pages import numbered_pages
 from scorch.providers.slack.payloads import (
     ChannelId,
     Count,
+    FileId,
     SlackPayload,
     SlackTimestamp,
     UserId,
@@ -87,6 +89,7 @@ class Row(SlackPayload):
     ts: SlackTimestamp
     user: StrictStr | None = None
     text: StrictStr | None = None
+    blocks: JsonValue = None
     attachments: JsonValue = None
     reactions: Array[_Reaction] = ()
     reply_count: Count = 0
@@ -94,6 +97,18 @@ class Row(SlackPayload):
 
 class _NewChannel(SlackPayload):
     id: ChannelId
+
+
+class _UploadedFile(SlackPayload):
+    id: FileId
+
+
+class _Uploaded(SlackPayload):
+    files: Array[_UploadedFile]
+
+
+class _SharedFile(SlackPayload):
+    file: FileRecord
 
 
 class _Created(SlackPayload):
@@ -424,6 +439,49 @@ class SlackTarget:
             return manifest.data
 
         return self._run(create)
+
+    def upload_shared(self, channel_ids: list[str], *, comment: str) -> str:
+        """Upload one file shared in every one of ``channel_ids`` with
+        ``comment``; returns its ID."""
+
+        async def upload(client: AsyncWebClient) -> str:
+            identity = await get_identity(client)
+            if not identity.same_account(self._account):
+                raise ConfigError(
+                    "The upload would be another account's than this run's; "
+                    "nothing was uploaded."
+                )
+            uploaded = await read(
+                client.files_upload_v2(
+                    channels=channel_ids,
+                    content=f"scorch-it-{self.tag}",
+                    filename=f"scorch-it-{self.tag}.txt",
+                    title=f"scorch-it-{self.tag}",
+                    initial_comment=comment,
+                ),
+                _Uploaded,
+                "invalid_file",
+            )
+            return uploaded.files[0].id
+
+        return self._run(upload)
+
+    def shared_in(self, file_id: str) -> set[str] | None:
+        """The conversations ``files.info`` lists the file in now, or None
+        once it is gone."""
+
+        async def info(client: AsyncWebClient) -> set[str] | None:
+            try:
+                current = await read(
+                    client.files_info(file=file_id), _SharedFile, "invalid_file"
+                )
+            except ProviderError as error:
+                if error.code in FILE_GONE:
+                    return None
+                raise
+            return set(current.file.shared_in())
+
+        return self._run(info)
 
     def history(self, channel_id: str) -> list[Row]:
         """Every message in the channel, including thread replies."""

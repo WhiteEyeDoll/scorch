@@ -9,14 +9,22 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 
 import pytest
+from pydantic import ValidationError
 
 from scorch.cleanup import FileCleanup, FilePlan, FileScope, TimeBounds
 from scorch.errors import ChatError
-from scorch.providers.models import File
+from scorch.providers.models import File, FileShare, Limitation
 from scorch.values import Choice
 from tests.support.fake import FAKE
-from tests.support.items import GENERAL, ME, OTHER, RANDOM, file
-from tests.support.providers import FileProvider, Listing
+from tests.support.items import GENERAL, ME, OTHER, RANDOM, file, share_message
+from tests.support.providers import (
+    Call,
+    FileProvider,
+    Listing,
+    ShareRemovingFileProvider,
+    file_deletion,
+    share_removal,
+)
 
 
 def provider_of(files: Iterable[File] = ()) -> FileProvider:
@@ -268,3 +276,151 @@ async def test_apply_rechecks_every_planned_file_before_any_deletion(tampered):
     with pytest.raises(ChatError, match="contains ineligible"):
         await FileCleanup(provider).apply(plan.model_copy(update=tampered))
     assert provider.changes == []
+
+
+def removing(files: Iterable[File] = ()) -> ShareRemovingFileProvider:
+    return ShareRemovingFileProvider(
+        identity=ME, channels=(GENERAL, RANDOM, OTHER), files=files
+    )
+
+
+async def test_a_file_also_shared_elsewhere_is_taken_out_of_the_selection():
+    provider = removing(
+        [
+            file("F1", "C1", held=True),
+            file("F2", "C1", "C2", "C3", held=True),
+            file("F3", "C1", "C3", held=True, others=("C1",)),
+            file("F4", "C1", "C3"),  # its share messages are not known
+        ]
+    )
+    plan = await FileCleanup(provider).discover(["C1", "C2"])
+    # Wholly inside the selection: deleted. Also elsewhere: each of the
+    # user's shares in the selection is taken out, and the file stays.
+    assert [f.id for f in plan.files] == ["F1"]
+    assert [(s.file.id, s.message.channel_id) for s in plan.shares] == [
+        ("F2", "C1"),
+        ("F2", "C2"),
+    ]
+    # F3 stays in C1 through someone else's message; F4 cannot be taken out.
+    assert (plan.held_by_others, plan.shared_elsewhere) == (1, 1)
+    result = await FileCleanup(provider).apply(plan)
+    assert (result.deleted, result.removed) == (1, 2)
+    assert provider.changes == [
+        file_deletion("F1"),
+        share_removal("F2", "C1-1"),
+        share_removal("F2", "C2-1"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("exclude", "deleted", "taken_out"),
+    [([], ["F1", "F2"], []), (["C3"], ["F1"], ["F2"])],
+    ids=["unprotected", "excluded-channel"],
+)
+async def test_reaching_everywhere_deletes_whole_files_except_from_excluded_channels(
+    exclude, deleted, taken_out
+):
+    provider = removing(
+        [file("F1", "C1", "C2", held=True), file("F2", "C1", "C3", held=True)]
+    )
+    plan = await FileCleanup(provider).discover(
+        ["C1"], exclude=exclude, reach="everywhere"
+    )
+    assert [f.id for f in plan.files] == deleted
+    assert [s.file.id for s in plan.shares] == taken_out
+    assert plan.protected == tuple(exclude)
+    # Exclusions are resolved only when there are some.
+    assert (Call(operation="resolve_exclusions") in provider.log) is bool(exclude)
+
+
+async def test_reaching_everywhere_needs_a_provider_that_resolves_exclusions():
+    provider = provider_of([file("F1", "C1", "C3")])
+    with pytest.raises(ChatError, match="cannot resolve exclusions"):
+        await FileCleanup(provider).discover(["C1"], exclude=["C3"], reach="everywhere")
+    assert provider.listings == []
+
+
+async def test_a_provider_that_cannot_take_files_out_skips_them():
+    provider = provider_of([file("F1", "C1", "C3", held=True)])
+    plan = await FileCleanup(provider).discover(["C1"])
+    assert (plan.files, plan.shares, plan.shared_elsewhere) == ((), (), 1)
+
+
+@pytest.mark.parametrize(
+    "share",
+    [
+        # The file is wholly inside the selection: it is deleted, not taken out.
+        FileShare(file=file("F1", "C1", held=True), message=share_message("C1")),
+        # Someone else's message.
+        FileShare(
+            file=file("F1", "C1", "C3", held=True, others=("C1",)),
+            message=share_message("C1", "someone"),
+        ),
+        # A channel outside the selection.
+        FileShare(file=file("F1", "C1", "C3", held=True), message=share_message("C3")),
+    ],
+    ids=["whole-file", "someone-elses", "outside"],
+)
+async def test_apply_refuses_a_share_discovery_would_not_take_out(share):
+    provider = removing([share.file])
+    plan = (await FileCleanup(provider).discover(["C1"])).model_copy(
+        update={"files": (), "shares": (share,)}
+    )
+    with pytest.raises(ChatError, match="ineligible"):
+        await FileCleanup(provider).apply(plan)
+    assert provider.changes == []
+
+
+async def test_share_messages_count_only_when_every_listing_names_them():
+    listed, unnamed = file("F1", "C1", "C3", held=True), file("F1", "C1", "C3")
+    for first, second in ((listed, unnamed), (unnamed, listed)):
+        provider = removing()
+        provider.file_versions = {"C1": [first], "C2": [second]}
+        plan = await FileCleanup(provider).discover(["C1", "C2"])
+        assert (plan.shares, plan.shared_elsewhere) == ((), 1)
+
+
+_TAKE_OUT_GAP = Limitation(
+    code="take_out_gap",
+    message="Taking a file out leaves something behind",
+    subjects=frozenset({"files"}),
+    condition="taken_out",
+)
+
+
+@pytest.mark.parametrize("shared_beyond", [False, True])
+async def test_a_take_out_limitation_is_stated_only_on_a_plan_that_takes_out(
+    shared_beyond,
+):
+    channels = ("C1", "C3") if shared_beyond else ("C1",)
+    provider = removing([file("F1", *channels, held=True)])
+    provider.limitations = (_TAKE_OUT_GAP,)
+    plan = await FileCleanup(provider).discover(["C1"])
+    assert bool(plan.shares) is shared_beyond
+    assert plan.limitations == ((_TAKE_OUT_GAP,) if shared_beyond else ())
+    # A plan that drops it, once it takes something out, is refused.
+    if shared_beyond:
+        with pytest.raises(ChatError, match="does not state"):
+            await FileCleanup(provider).apply(
+                plan.model_copy(update={"limitations": ()})
+            )
+        assert provider.changes == []
+
+
+def test_only_a_file_limitation_can_depend_on_taking_files_out():
+    with pytest.raises(ValidationError):
+        Limitation(
+            code="take_out_gap",
+            message="Taking a file out leaves something behind",
+            subjects=frozenset({"files", "messages"}),
+            condition="taken_out",
+        )
+
+
+async def test_exclusions_are_resolved_only_after_the_provider_passes_its_checks():
+    provider = removing([file("F1", "C1", "C3", held=True)])
+    # A declaration the engine cannot read refuses the provider first.
+    provider.limitations = "not a tuple"  # ty: ignore[invalid-assignment]
+    with pytest.raises(ChatError):
+        await FileCleanup(provider).discover(["C1"], exclude=["C3"], reach="everywhere")
+    assert Call(operation="resolve_exclusions") not in provider.log

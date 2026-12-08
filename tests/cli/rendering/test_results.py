@@ -248,7 +248,12 @@ def test_summaries_label_their_own_changes_and_omit_impossible_redactions(
             "changed a message",
             "the message may already have been deleted or redacted",
         ),
-        ("files", "delete", "deleted a file", "the file may already have been deleted"),
+        (
+            "files",
+            "delete",
+            "changed a file",
+            "the file may already have been deleted or taken out of a channel",
+        ),
         (
             "reactions",
             "delete",

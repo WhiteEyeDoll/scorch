@@ -10,7 +10,6 @@ shares: the upload stays deletable, and the plan warns about them. An upload
 no message links is orphaned.
 """
 
-import json
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
@@ -19,11 +18,17 @@ from pydantic import ValidationError
 
 from scorch.errors import ProviderError
 from scorch.models import Record
-from scorch.providers.models import DeleteOutcome, File, FileScope
+from scorch.providers.models import DeleteOutcome, File, FileScope, ShareMessage
 from scorch.providers.zulip.boundary import call, read
 from scorch.providers.zulip.catalog import Conversation, direct_message
 from scorch.providers.zulip.errors import adapter_error, is_authentication, refusal
-from scorch.providers.zulip.payloads import Attachment, Attachments, Fetched, Row
+from scorch.providers.zulip.history import by_ids
+from scorch.providers.zulip.payloads import (
+    Attachment,
+    Attachments,
+    MessageRow,
+    Row,
+)
 from scorch.providers.zulip.session import ZulipClient
 
 # Messages one read back asks for.
@@ -53,34 +58,39 @@ def _conversation_of(row: Row) -> str:
 
 
 class Shares(Record):
-    """Where the messages that link an upload are: the conversations of those
-    the user can see, and how many they cannot."""
+    """Where the messages that link an upload are: those the user can see,
+    and how many they cannot."""
 
-    conversations: frozenset[str]
+    messages: tuple[ShareMessage, ...]
     hidden: int
+
+    @property
+    def conversations(self) -> frozenset[str]:
+        return frozenset(message.channel_id for message in self.messages)
 
 
 async def _shares(client: ZulipClient, message_ids: Sequence[int]) -> Shares:
-    shares: set[str] = set()
+    shares: list[ShareMessage] = []
     seen: set[int] = set()
     for start in range(0, len(message_ids), _BATCH):
         batch = list(message_ids[start : start + _BATCH])
-        fetched = await read(
-            client,
-            "messages",
-            Fetched,
-            params={"message_ids": json.dumps(batch), "apply_markdown": "false"},
-        )
+        fetched = await by_ids(client, batch)
         try:
-            rows = [Row.model_validate(message) for message in fetched.messages]
+            rows = [MessageRow.model_validate(message) for message in fetched.messages]
         except ValidationError:
             raise adapter_error("invalid_response") from None
         for row in rows:
             if row.id not in batch:
                 raise adapter_error("invalid_response")
             seen.add(row.id)
-            shares.add(_conversation_of(row))
-    return Shares(conversations=frozenset(shares), hidden=len(set(message_ids) - seen))
+            shares.append(
+                ShareMessage(
+                    channel_id=_conversation_of(row),
+                    message_id=str(row.id),
+                    author_id=str(row.sender_id),
+                )
+            )
+    return Shares(messages=tuple(shares), hidden=len(set(message_ids) - seen))
 
 
 async def _file(client: ZulipClient, attachment: Attachment, user_id: int) -> File:
@@ -91,6 +101,7 @@ async def _file(client: ZulipClient, attachment: Attachment, user_id: int) -> Fi
         owner_id=str(user_id),
         created_at=_created(attachment),
         channel_ids=tuple(sorted(shares.conversations)),
+        share_messages=shares.messages,
         hidden_shares=shares.hidden,
         deletable=True,
         file_type=suffix or None,
@@ -131,7 +142,16 @@ async def list_files(
     return found
 
 
-async def _current(client: ZulipClient, planned: File, user_id: int) -> File | None:
+class Upload(Record):
+    """An upload as the server lists it now: its listing, and the file."""
+
+    attachment: Attachment
+    file: File
+
+
+async def current_upload(
+    client: ZulipClient, planned: File, user_id: int
+) -> Upload | None:
     """The upload as the server lists it now, or None when it is gone."""
     for attachment in await _attachments(client):
         if str(attachment.id) == planned.id:
@@ -139,22 +159,28 @@ async def _current(client: ZulipClient, planned: File, user_id: int) -> File | N
             if current.created_at != planned.created_at:
                 # Not the upload the plan found: nothing can be judged.
                 raise adapter_error("invalid_response")
-            return current
+            return Upload(attachment=attachment, file=current)
     return None
+
+
+def check_file(file: File) -> None:
+    """Refuse, before any request, an upload the listing could not have offered."""
+    if file.deletable is not True or not file.id.isdecimal() or file.id.startswith("0"):
+        raise adapter_error("file_not_deletable")
 
 
 async def delete_file(
     client: ZulipClient, file: File, *, account_user: AccountUser
 ) -> DeleteOutcome:
     """Delete one upload, after reading it again right before."""
-    if file.deletable is not True or not file.id.isdecimal() or file.id.startswith("0"):
-        raise adapter_error("file_not_deletable")
+    check_file(file)
     user = await account_user()
     if file.owner_id != user:
         raise adapter_error("item_owner_mismatch")
-    current = await _current(client, file, int(user))
-    if current is None:
+    upload = await current_upload(client, file, int(user))
+    if upload is None:
         return "already_gone"
+    current = upload.file
     # A share the plan did not show, or more hidden ones than it warned about.
     if not set(current.channel_ids) <= set(file.channel_ids) or (
         current.hidden_shares or 0
@@ -180,7 +206,7 @@ async def _outcome(
     # A refusal changed nothing: the upload is gone, or still there. A read
     # that cannot tell counts it as there.
     try:
-        gone = await _current(client, file, user_id) is None
+        gone = await current_upload(client, file, user_id) is None
     except ProviderError:
         gone = False
     if gone:

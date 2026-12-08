@@ -10,6 +10,7 @@ from scorch.errors import ProviderError, RefusedInputError
 from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import (
     ChannelLabeler,
+    ExclusionResolver,
     FileLister,
     LiteralResolver,
     MessageLister,
@@ -98,6 +99,8 @@ async def test_the_provider_conforms_to_what_it_implements_and_no_more():
             provider = ZulipProvider(client)
             views = typed_as_protocols(
                 file_deleter=provider,
+                share_remover=provider,
+                exclusions=provider,
                 file_lister=provider,
                 labeler=provider,
                 resolver=provider,
@@ -106,17 +109,23 @@ async def test_the_provider_conforms_to_what_it_implements_and_no_more():
                 message_lister=provider,
                 chat=provider,
             )
-            assert len(views) == 8
+            assert len(views) == 10
     for protocol in (
         ChatProvider,
         MessageLister,
         FileLister,
         LiteralResolver,
+        ExclusionResolver,
         ChannelLabeler,
     ):
         assert conforms(provider, protocol), protocol.__name__
     assert provider.name == "zulip"
-    assert provider.capabilities == {"message_delete", "message_redact", "file_delete"}
+    assert provider.capabilities == {
+        "message_delete",
+        "message_redact",
+        "file_delete",
+        "file_share_remove",
+    }
     for capability in provider.capabilities:
         assert implements(provider, capability), capability
     assert [limitation.code for limitation in provider.limitations] == [
@@ -124,6 +133,7 @@ async def test_the_provider_conforms_to_what_it_implements_and_no_more():
         "deleted_messages_restorable",
         "edit_history_kept",
         "uploads_follow_messages",
+        "public_uploads_stay_open",
     ]
     assert not isinstance(provider, ReactionLister)
 

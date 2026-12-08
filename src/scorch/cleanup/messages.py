@@ -14,8 +14,9 @@ from scorch.cleanup._engine import (
     Triage,
     Verdict,
     agreed,
+    every_item,
 )
-from scorch.cleanup._execution import ChangeOperations, Operation, first_step
+from scorch.cleanup._execution import ChangeOperations, Operation, Step, first_step
 from scorch.cleanup._validation import RefusingChoice, checked_arguments
 from scorch.cleanup.models import (
     ALL_DATES,
@@ -152,8 +153,8 @@ _MESSAGES = SubjectRules[Message, MessagePlan](
 class MessageCleanup(Cleanup[Message, MessagePlan]):
     _rules = _MESSAGES
 
-    def _changes(self, plan: MessagePlan) -> ChangeOperations[Message]:
-        return _CHANGES[plan.action]
+    def _steps(self, plan: MessagePlan) -> Callable[[Message], Step[Message]]:
+        return every_item(self.provider, _CHANGES[plan.action])
 
     def check_changes(self, action: MessageAction = "delete") -> None:
         """Refuse, with ``ChatError``, a provider that cannot make ``action``'s

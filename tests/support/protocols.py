@@ -5,8 +5,10 @@ from scorch.providers.capabilities import (
     CHANGE_PROTOCOLS,
     READ_PROTOCOLS,
     ChannelLabeler,
+    ExclusionResolver,
     FileDeleter,
     FileLister,
+    FileShareRemover,
     LiteralResolver,
     MessageDeleter,
     MessageLister,
@@ -31,9 +33,11 @@ def typed_as_protocols(
     redactor: MessageRedactor | None = None,
     file_lister: FileLister | None = None,
     file_deleter: FileDeleter | None = None,
+    share_remover: FileShareRemover | None = None,
     reaction_lister: ReactionLister | None = None,
     reaction_deleter: ReactionDeleter | None = None,
     resolver: LiteralResolver | None = None,
+    exclusions: ExclusionResolver | None = None,
     labeler: ChannelLabeler | None = None,
 ) -> tuple[object, ...]:
     """The arguments given, each as the protocol its parameter names.
@@ -48,9 +52,11 @@ def typed_as_protocols(
         redactor,
         file_lister,
         file_deleter,
+        share_remover,
         reaction_lister,
         reaction_deleter,
         resolver,
+        exclusions,
         labeler,
     )
     return tuple(view for view in views if view is not None)

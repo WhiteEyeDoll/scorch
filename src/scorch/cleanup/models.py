@@ -9,6 +9,7 @@ from scorch.models import OMIT_FALSY, OMIT_NONE, Record
 from scorch.providers.models import (
     DateHints,
     File,
+    FileShare,
     Identity,
     Ineligibility,
     Limitation,
@@ -72,6 +73,9 @@ class TimeBounds(Record):
 
 # One item of a subject, as refusals and failure records name it.
 type ItemNoun = Literal["message", "file", "reaction"]
+# What a failure is of: an item of a subject, or a share of a file, which a
+# file plan removes as an item of its own.
+type FailureKind = Literal["message", "file", "file_share", "reaction"]
 
 
 # How a message cleanup changes each message: delete it; redact its content;
@@ -139,11 +143,11 @@ class ItemFailure(FailureCause):
     """A failed item: a ``FailureCause`` and the item's own identifiers.
 
     Construct one of the kinds below with ``of``; ``kind`` tells them apart,
-    and each kind carries only its own subject's identifiers. Each kind fixes
-    ``kind`` to its item's ``ItemNoun``.
+    and each kind carries only its own item's identifiers. Each kind fixes
+    ``kind`` to its own ``FailureKind``.
     """
 
-    kind: ItemNoun
+    kind: FailureKind
 
     @classmethod
     def of(cls, cause: FailureCause, **identifiers: str) -> Self:
@@ -174,6 +178,16 @@ class FileFailure(ItemFailure):
     file_id: OpaqueId
 
 
+class FileShareFailure(ItemFailure):
+    """A share of a file that could not be removed: the file, and the channel
+    and message that hold it there."""
+
+    kind: Literal["file_share"] = "file_share"
+    file_id: OpaqueId
+    channel_id: OpaqueId
+    message_id: OpaqueId
+
+
 class ReactionFailure(ItemFailure):
     """A reaction that could not be removed: its message and emoji name.
 
@@ -187,7 +201,7 @@ class ReactionFailure(ItemFailure):
     name: Annotated[str | None, Field(exclude=True, repr=False)] = None
 
 
-type AnyFailure = MessageFailure | FileFailure | ReactionFailure
+type AnyFailure = MessageFailure | FileFailure | FileShareFailure | ReactionFailure
 
 
 type CleanupProgressStatus = Literal[
@@ -196,6 +210,8 @@ type CleanupProgressStatus = Literal[
     "deleted",
     "redacting",
     "redacted",
+    "removing",
+    "removed",
     "already_gone",
     "failed",
     "stopped",
@@ -217,10 +233,11 @@ class CleanupProgress(Record):
     processed: int = Field(ge=0)
     deleted: int = Field(ge=0)
     redacted: int = Field(ge=0)
+    removed: int = Field(ge=0)
     already_gone: int = Field(ge=0)
     failed: int = Field(ge=0)
     status: CleanupProgressStatus
-    item: Message | File | Reaction | None = None
+    item: Message | File | FileShare | Reaction | None = None
 
 
 class CleanupResult(Record):
@@ -234,6 +251,9 @@ class CleanupResult(Record):
     eligible: int = Field(ge=0)
     deleted: int = Field(default=0, ge=0)
     redacted: int = Field(default=0, ge=0)
+    # Shares of files removed from a channel, the files kept elsewhere; left
+    # out of a document while none were.
+    removed: Annotated[int, OMIT_FALSY] = Field(default=0, ge=0)
     already_gone: int = Field(default=0, ge=0)
     failed: int = Field(default=0, ge=0)
     # Each failure is exactly one of the kinds, chosen by ``kind``.
@@ -242,7 +262,13 @@ class CleanupResult(Record):
     @property
     def processed(self) -> int:
         """Items with a known outcome, failures included."""
-        return self.deleted + self.redacted + self.already_gone + self.failed
+        return (
+            self.deleted
+            + self.redacted
+            + self.removed
+            + self.already_gone
+            + self.failed
+        )
 
     @property
     def unattempted(self) -> int:

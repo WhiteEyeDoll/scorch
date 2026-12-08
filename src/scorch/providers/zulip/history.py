@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from scorch.providers.zulip.boundary import read
 from scorch.providers.zulip.errors import adapter_error
-from scorch.providers.zulip.payloads import Page, Row
+from scorch.providers.zulip.payloads import Fetched, Page, Row
 from scorch.providers.zulip.session import ZulipClient
 
 # Messages a page asks for; the server allows 5000, and recommends 1000.
@@ -73,3 +73,17 @@ async def read_narrow[Item: Row](
             raise adapter_error("invalid_pagination")
         request |= {"anchor": str(ids[-1]), "include_anchor": "false"}
     raise adapter_error("pagination_limit")
+
+
+async def by_ids(client: ZulipClient, message_ids: Sequence[int]) -> Fetched:
+    """The messages among ``message_ids`` the user can see, in their raw
+    content; Zulip leaves out the others, gone or hidden alike."""
+    return await read(
+        client,
+        "messages",
+        Fetched,
+        params={
+            "message_ids": json.dumps(list(message_ids)),
+            "apply_markdown": "false",
+        },
+    )

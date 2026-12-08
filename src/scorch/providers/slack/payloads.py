@@ -51,15 +51,6 @@ class SlackPayload(Payload):
     """A record of a Slack response: the fields Scorch reads, strictly typed."""
 
 
-def _shared(value: object) -> object:
-    # ``{"public": {"C…": [...]}, "private": {...}}``: the conversation IDs.
-    if not isinstance(value, dict) or not all(
-        isinstance(scope, dict) for scope in value.values()
-    ):
-        raise ValueError("Expected an object of share objects.")
-    return tuple(key for scope in value.values() for key in scope)
-
-
 def _form(id_shape: SlackId) -> AfterValidator:
     def check(value: str) -> str:
         if not id_shape.matches(value):
@@ -96,8 +87,6 @@ type FileId = Annotated[StrictStr, _form(FILE_ID)]
 type TeamId = Annotated[StrictStr, _form(TEAM_ID)]
 # Whole seconds since the Unix epoch, as an aware UTC instant.
 type EpochSeconds = Annotated[datetime, BeforeValidator(_epoch_seconds)]
-# The conversations a file's ``shares`` object names, in Slack's order.
-type SharedIn = Annotated[tuple[ChannelId, ...], BeforeValidator(_shared)]
 
 
 def failure_code(

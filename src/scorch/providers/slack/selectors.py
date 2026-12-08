@@ -153,3 +153,12 @@ def parse_selection(
         included=unique(parse_selector(entry) for entry in include),
         excluded=unique(parse_selector(entry) for entry in exclude),
     )
+
+
+def parse_exclusions(exclude: Sequence[str]) -> ChannelSelection:
+    """Validate an exclusion list on its own, before I/O; it may be empty."""
+    if not is_selector_list(exclude):
+        raise RefusedInputError("Invalid Slack channel exclusions.")
+    return ChannelSelection(
+        included=(), excluded=unique(parse_selector(entry) for entry in exclude)
+    )

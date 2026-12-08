@@ -1,53 +1,117 @@
-"""Provider-neutral discovery and deletion of the user's own uploaded files.
+"""Provider-neutral discovery, deletion, and share removal of the user's own
+uploaded files.
 
 Files differ from messages in one safety-relevant way: a deletion removes the
-file from every channel it is shared in. Discovery therefore keeps only files
-whose shares all lie inside the selected scope, files that have no shares left
-at all, or both, as ``FileScope`` says. Shares the service counts but does not
-place (``File.hidden_shares``) cannot be judged by scope; the file stays the
-user's to delete, and the plan carries the count for the warning.
+file from every channel it is shared in. A file whose shares all lie inside
+the selected scope, or that has none left (``FileScope``), is deleted whole.
+One also shared outside the scope is taken out of the selected channels
+instead, one of the user's share messages at a time (``FileShare``), and
+stays wherever else it is shared; with ``reach="everywhere"`` it is deleted
+whole too, unless an excluded channel holds it. Shares the service counts but
+does not place (``File.hidden_shares``) cannot be judged by scope; the file
+stays the user's to delete, and the plan carries the count for the warning.
 """
 
-from collections.abc import Callable, Hashable, Sequence
-from functools import partial
+from collections.abc import Awaitable, Callable, Hashable, Sequence
+from datetime import datetime
 from typing import Annotated, Self
 
-from pydantic import Field, model_validator
+from pydantic import AfterValidator, Field, model_validator
 
 from scorch.cleanup._engine import (
+    ALWAYS,
+    Cleanup,
     DiscoveryNotes,
-    OneChangeCleanup,
+    Scope,
     SubjectRules,
     Triage,
     Verdict,
 )
-from scorch.cleanup._execution import ChangeOperations, Operation
-from scorch.cleanup._validation import RefusingChoice, checked_arguments
-from scorch.cleanup.models import ALL_DATES, FailureCause, FileFailure, Plan, TimeBounds
+from scorch.cleanup._execution import ChangeOperations, Operation, Step, first_step
+from scorch.cleanup._validation import (
+    DiscoveryArguments,
+    RefusingChoice,
+    checked_arguments,
+    provided_all,
+)
+from scorch.cleanup.models import (
+    ALL_DATES,
+    FailureCause,
+    FileFailure,
+    FileShareFailure,
+    Plan,
+    TimeBounds,
+)
 from scorch.errors import ChatError
-from scorch.providers.capabilities import FileDeleter, FileLister
-from scorch.providers.models import Channel, File, FileScope
+from scorch.providers.capabilities import (
+    ExclusionResolver,
+    FileDeleter,
+    FileLister,
+    FileShareRemover,
+)
+from scorch.providers.conformance import declared_capabilities, implements
+from scorch.providers.models import (
+    Channel,
+    DeleteOutcome,
+    File,
+    FileReach,
+    FileScope,
+    FileShare,
+    Identity,
+    Ineligibility,
+    LimitationCondition,
+    OpaqueId,
+    ProviderName,
+    RemovalOutcome,
+    ShareMessage,
+)
 from scorch.values import unique, unique_by
 
 FILE_SCOPES = RefusingChoice[FileScope](FileScope, label="file scope")
+FILE_REACHES = RefusingChoice[FileReach](FileReach, label="file reach")
+
+type FileItem = File | FileShare
 
 
-def _key(file: File) -> Hashable:
-    return file.id
+def _key(item: FileItem) -> Hashable:
+    if isinstance(item, FileShare):
+        return ("share", item.file.id, item.message.channel_id, item.message.message_id)
+    return ("file", item.id)
+
+
+def _order(item: FileItem) -> tuple[datetime | str, ...]:
+    if isinstance(item, FileShare):
+        message = item.message
+        return (item.created_at, item.file.id, message.channel_id, message.message_id)
+    return (item.created_at, item.id, "", "")
 
 
 class FilePlan(Plan):
-    """A provider-bound snapshot of deletable files; not proof of completeness."""
+    """A provider-bound snapshot of files to delete and shares to remove; not
+    proof of completeness."""
 
     channels: tuple[Channel, ...] = ()
     files_scope: FileScope = "channels"
+    file_reach: FileReach = "selected"
+    # The excluded channels, which a plan reaching everywhere never deletes a
+    # file from; resolved only for such a plan.
+    protected: Annotated[tuple[OpaqueId, ...], AfterValidator(unique)] = ()
+    # Whether the provider can remove a share, so a file also shared outside
+    # the scope is taken out of the selected channels instead of skipped.
+    removes_shares: bool = False
     files: Annotated[
         tuple[File, ...],
         unique_by(_key, "A file cleanup plan holds each file once."),
     ]
-    # Discovery note: own files in scope that are also shared outside it and
-    # were therefore skipped.
+    shares: Annotated[
+        tuple[FileShare, ...],
+        unique_by(_key, "A file cleanup plan holds each share once."),
+    ] = ()
+    # Discovery notes: own files in scope that are also shared outside it and
+    # were skipped, and files that stay in a selected channel because someone
+    # else's message holds them there.
     shared_elsewhere: int = Field(default=0, ge=0)
+    held_by_others: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def validate_scope(self) -> Self:
@@ -58,42 +122,55 @@ class FilePlan(Plan):
         return self
 
 
-def _reconcile(versions: Sequence[File]) -> File | None:
+def _share_messages(versions: Sequence[File]) -> tuple[ShareMessage, ...]:
+    """The share messages of every version, or none when a shared version
+    did not list its own: a part could not take the file out of a channel."""
+    if any(version.channel_ids and not version.share_messages for version in versions):
+        return ()
+    return unique(message for version in versions for message in version.share_messages)
+
+
+def _reconcile(versions: Sequence[FileItem]) -> FileItem | None:
     """One view of a file listed several times; disagreements never favour deletion.
 
     Listings through different channels can describe the same file at different
-    moments. Shares are the union of everything observed, hidden shares the
-    largest count, deletability needs every version to agree, and a file
-    whose identity-level facts differ is unverifiable (None).
+    moments. Shares and their messages are the union of everything observed,
+    hidden shares the largest count, deletability needs every version to
+    agree, and a file whose identity-level facts differ is unverifiable
+    (None). Listings return files only.
     """
-    first = versions[0]
+    files = [version for version in versions if isinstance(version, File)]
+    if len(files) != len(versions):
+        return None
+    first = files[0]
     if any(
         (version.owner_id, version.created_at) != (first.owner_id, first.created_at)
-        for version in versions[1:]
+        for version in files[1:]
     ):
         return None
-    if len(versions) == 1:
+    if len(files) == 1:
         return first
     return first.model_copy(
         update={
             "channel_ids": unique(
-                channel_id for version in versions for channel_id in version.channel_ids
+                channel_id for version in files for channel_id in version.channel_ids
             ),
+            "share_messages": _share_messages(files),
             # The most any version counted, unknown only when none could tell.
             "hidden_shares": max(
                 (
                     version.hidden_shares
-                    for version in versions
+                    for version in files
                     if version.hidden_shares is not None
                 ),
                 default=None,
             ),
-            "deletable": all(version.deletable for version in versions),
+            "deletable": all(version.deletable for version in files),
             # A version that is not deletable says why, if any does.
             "ineligible_reason": next(
                 (
                     version.ineligible_reason
-                    for version in versions
+                    for version in files
                     if version.ineligible_reason is not None
                 ),
                 None,
@@ -102,75 +179,235 @@ def _reconcile(versions: Sequence[File]) -> File | None:
     )
 
 
-def _subject_verdict(plan: FilePlan) -> Callable[[File], Verdict]:
-    selected = frozenset(channel.id for channel in plan.channels)
+class _Rules:
+    """What one plan makes of a file and of a share of one."""
 
-    def verdict(file: File) -> Verdict:
+    def __init__(self, plan: FilePlan) -> None:
+        self.plan = plan
+        self.selected = frozenset(channel.id for channel in plan.channels)
+        self.user_id = plan.identity.user_id
+
+    def held(self, file: File) -> list[ShareMessage]:
+        """The messages that hold ``file`` in the selected channels."""
+        return [
+            message
+            for message in file.share_messages
+            if message.channel_id in self.selected
+        ]
+
+    def own(self, file: File) -> list[ShareMessage]:
+        """The user's own messages that hold ``file`` in the selected channels."""
+        return [
+            message for message in self.held(file) if message.author_id == self.user_id
+        ]
+
+    def file(self, file: File) -> Verdict:
         # Scope first, as for messages: a file outside it is never counted as
         # ineligible.
+        plan = self.plan
         if not file.channel_ids:
             if plan.files_scope == "channels":
                 return "outside"
         elif plan.files_scope == "orphaned":
             return "outside"
-        elif not selected.issuperset(file.channel_ids):
-            # Deleting would also remove it from channels outside the scope.
-            return "shared_elsewhere"
+        elif not self.selected.issuperset(file.channel_ids):
+            return self._shared_elsewhere(file)
         return "planned" if file.deletable else "ineligible"
+
+    def _shared_elsewhere(self, file: File) -> Verdict:
+        """A file also shared outside the selected channels: deleted whole when
+        the plan reaches everywhere and no excluded channel holds it, taken
+        out of the selected channels when the provider can, else skipped."""
+        plan = self.plan
+        if plan.file_reach == "everywhere" and not set(plan.protected) & set(
+            file.channel_ids
+        ):
+            return "planned" if file.deletable else "ineligible"
+        if plan.removes_shares and self.held(file):
+            return "partly_planned" if file.deletable else "ineligible"
+        return "shared_elsewhere"
+
+    def share(self, share: FileShare) -> Verdict:
+        # A share is planned only as discovery would plan it: the user's own
+        # message, in a selected channel, of a file taken out of them.
+        if self.file(share.file) != "partly_planned":
+            return "outside"
+        return "planned" if share.message in self.own(share.file) else "outside"
+
+
+def _subject_verdict(plan: FilePlan) -> Callable[[FileItem], Verdict]:
+    rules = _Rules(plan)
+
+    def verdict(item: FileItem) -> Verdict:
+        if isinstance(item, FileShare):
+            return rules.share(item)
+        return rules.file(item)
 
     return verdict
 
 
-_CHANGE = ChangeOperations(
-    first=Operation[File](
+def _deleter(provider: object) -> Callable[[FileItem], Awaitable[DeleteOutcome]] | None:
+    """The provider's file deletion, taking only the plan's files."""
+    if not isinstance(provider, FileDeleter):
+        return None
+    delete = provider.delete_file
+
+    async def call(item: FileItem) -> DeleteOutcome:
+        if not isinstance(item, File):
+            raise ChatError("Invalid file cleanup plan.")
+        return await delete(item)
+
+    return call
+
+
+def _remover(
+    provider: object,
+) -> Callable[[FileItem], Awaitable[RemovalOutcome]] | None:
+    """The provider's share removal, taking only the plan's shares."""
+    if not isinstance(provider, FileShareRemover):
+        return None
+    remove = provider.remove_file_share
+
+    async def call(item: FileItem) -> RemovalOutcome:
+        if not isinstance(item, FileShare):
+            raise ChatError("Invalid file cleanup plan.")
+        return await remove(item)
+
+    return call
+
+
+_DELETE = ChangeOperations(
+    first=Operation[FileItem](
         capability="file_delete",
-        find=lambda provider: (
-            provider.delete_file if isinstance(provider, FileDeleter) else None
-        ),
+        find=_deleter,
         refusal="This provider does not support file deletion.",
         kind="delete",
+    )
+)
+_REMOVE = ChangeOperations(
+    first=Operation[FileItem](
+        capability="file_share_remove",
+        find=_remover,
+        refusal="This provider does not support removing a file from a channel.",
+        kind="remove",
     )
 )
 
 
 def _discovered(
-    plan: FilePlan, triage: Triage[File], notes: DiscoveryNotes
+    plan: FilePlan, triage: Triage[FileItem], notes: DiscoveryNotes
 ) -> FilePlan:
     # File listings send no discovery notes.
     del notes
+    rules = _Rules(plan)
+    partly = [file for file in triage.partly if isinstance(file, File)]
+    shares = tuple(
+        FileShare(file=file, message=message)
+        for file in partly
+        for message in rules.own(file)
+    )
     return plan.model_copy(
         update={
-            "files": triage.planned,
+            "files": tuple(file for file in triage.planned if isinstance(file, File)),
+            "shares": tuple(sorted(shares, key=_order)),
             "shared_elsewhere": triage.shared_elsewhere,
+            "held_by_others": sum(
+                1 for file in partly if len(rules.own(file)) < len(rules.held(file))
+            ),
         }
     )
 
 
-def _failure(file: File, cause: FailureCause) -> FileFailure:
-    return FileFailure.of(cause, file_id=file.id)
+def _failure(item: FileItem, cause: FailureCause) -> FileFailure | FileShareFailure:
+    if isinstance(item, FileShare):
+        return FileShareFailure.of(
+            cause,
+            file_id=item.file.id,
+            channel_id=item.message.channel_id,
+            message_id=item.message.message_id,
+        )
+    return FileFailure.of(cause, file_id=item.id)
 
 
-_FILES = SubjectRules[File, FilePlan](
+def _items(plan: FilePlan) -> tuple[FileItem, ...]:
+    """The files to delete and the shares to remove, in one order."""
+    return tuple(sorted((*plan.files, *plan.shares), key=_order))
+
+
+def _reason(item: FileItem) -> Ineligibility | None:
+    return item.ineligible_reason if isinstance(item, File) else None
+
+
+_TAKES_OUT: frozenset[LimitationCondition] = frozenset({"always", "taken_out"})
+
+_FILES = SubjectRules[FileItem, FilePlan](
     noun="file",
     name="files",
     item=File,
     plan=FilePlan,
-    items=lambda plan: plan.files,
+    items=_items,
     key=_key,
-    owner=lambda file: file.owner_id,
+    owner=lambda item: (item.file if isinstance(item, FileShare) else item).owner_id,
     reconcile=_reconcile,
     subject_verdict=_subject_verdict,
-    order=lambda file: (file.created_at, file.id),
+    order=_order,
     discovered=_discovered,
     collects_notes=False,
     failure=_failure,
-    reason=lambda item: item.ineligible_reason,
+    reason=_reason,
+    conditions=lambda plan: _TAKES_OUT if plan.shares else ALWAYS,
 )
 
 
-class FileCleanup(OneChangeCleanup[File, FilePlan]):
+class FileCleanup(Cleanup[FileItem, FilePlan]):
     _rules = _FILES
-    _change = _CHANGE
+
+    def _steps(self, plan: FilePlan) -> Callable[[FileItem], Step[FileItem]]:
+        # Deletion is the subject's change, refused when missing even for an
+        # empty plan; taking a share out is needed only by a plan with some.
+        delete = first_step(self.provider, _DELETE)
+        remove = first_step(self.provider, _REMOVE) if plan.shares else None
+
+        def step(item: FileItem) -> Step[FileItem]:
+            chosen = remove if isinstance(item, FileShare) else delete
+            if chosen is None:
+                # Unreachable for the plan's own items, whose steps are bound
+                # above; refused rather than guessed.
+                raise ChatError("Invalid file cleanup plan.")
+            return chosen
+
+        return step
+
+    def check_changes(self) -> None:
+        """Refuse, with ``ChatError``, a provider that cannot delete files,
+        before anything is discovered; ``apply()`` checks again. Removing a
+        share is optional: without it, a file also shared outside the scope
+        is skipped."""
+        first_step(self.provider, _DELETE)
+
+    def _removes_shares(self) -> bool:
+        capabilities = declared_capabilities(self.provider) or frozenset()
+        return "file_share_remove" in capabilities and implements(
+            self.provider, "file_share_remove"
+        )
+
+    async def _protected(
+        self, arguments: DiscoveryArguments, reach: FileReach
+    ) -> tuple[OpaqueId, ...]:
+        """The excluded channels' IDs, for a plan that reaches everywhere."""
+        if reach != "everywhere" or not arguments.exclude:
+            return ()
+        if not isinstance(self.provider, ExclusionResolver):
+            raise ChatError(
+                "This provider cannot resolve exclusions, which a file cleanup "
+                "that reaches beyond the selected channels needs."
+            )
+        excluded = provided_all(
+            await self.provider.resolve_exclusions(list(arguments.exclude)),
+            Channel,
+            noun="channel",
+        )
+        return unique(channel.id for channel in excluded)
 
     async def discover(
         self,
@@ -179,15 +416,20 @@ class FileCleanup(OneChangeCleanup[File, FilePlan]):
         files_scope: FileScope = "channels",
         bounds: TimeBounds = ALL_DATES,
         exclude: Sequence[str] = (),
+        reach: FileReach = "selected",
     ) -> FilePlan:
         """Discover own files in the final channel scope, own orphaned files, or
-        both, as ``files_scope`` says.
+        both, as ``files_scope`` says, and how far ``reach`` takes a file
+        also shared outside the scope.
 
         Orphaned files come from the whole workspace: they have no channel to
         scope them. File listings send no discovery notes, so there is no
-        ``on_note``.
+        ``on_note``. A plan reaching everywhere resolves the exclusions too,
+        before listing, so a file shared in an excluded channel is never
+        deleted whole.
         """
         files_scope = FILE_SCOPES.checked(files_scope)
+        reach = FILE_REACHES.checked(reach)
         orphaned_only = files_scope == "orphaned"
         arguments = checked_arguments(
             include, exclude, bounds, noun=None if orphaned_only else "file"
@@ -195,13 +437,37 @@ class FileCleanup(OneChangeCleanup[File, FilePlan]):
         if orphaned_only and arguments.include:
             raise ChatError("Orphaned-file discovery takes no channel scope.")
         lister = self._reader(FileLister)
-        return await self._discover(
-            arguments,
-            lambda scope: lister.list_files(
+        # Resolved once the provider has passed the engine's checks, as every
+        # request is: right before the listing.
+        protected: tuple[OpaqueId, ...] = ()
+
+        async def listing(scope: Scope) -> list[File]:
+            nonlocal protected
+            protected = await self._protected(arguments, reach)
+            return await lister.list_files(
                 scope.identity,
                 scope.channels,
                 files_scope=files_scope,
                 hints=arguments.bounds.hints,
-            ),
-            draft=partial(FilePlan, files=(), files_scope=files_scope),
-        )
+            )
+
+        def draft(
+            *,
+            provider: ProviderName,
+            identity: Identity,
+            channels: tuple[Channel, ...],
+            bounds: TimeBounds,
+        ) -> FilePlan:
+            return FilePlan(
+                provider=provider,
+                identity=identity,
+                channels=channels,
+                bounds=bounds,
+                files=(),
+                files_scope=files_scope,
+                file_reach=reach,
+                protected=protected,
+                removes_shares=self._removes_shares(),
+            )
+
+        return await self._discover(arguments, listing, draft=draft)

@@ -249,14 +249,21 @@ def attachment(
     name: str = "private-name.pdf",
     create_time: int = SENT,
 ) -> dict[str, object]:
-    """One upload of ``GET /attachments``, linked from ``message_ids``."""
+    """One upload of ``GET /attachments``, linked from ``message_ids``; its
+    address is ``upload_path``'s."""
     return {
         "id": attachment_id,
         "name": name,
         "size": 35,
         "create_time": create_time,
         "message_ids": list(message_ids),
+        "path_id": upload_path(attachment_id, name),
     }
+
+
+def upload_path(attachment_id: int, name: str = "private-name.pdf") -> str:
+    """Where upload ``attachment_id`` is stored, after ``/user_uploads/``."""
+    return f"2/ab/{attachment_id}/{name}"
 
 
 def attachments(*listed: dict[str, object]) -> dict[str, object]:

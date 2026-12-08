@@ -239,10 +239,12 @@ async def test_file_discovery_across_channels_keeps_the_scope_rule():
         ]
     )
     plan = await FileCleanup(SlackProvider(client)).discover(["C123", "C456"])
-    # Shared only inside the scope: planned. Also shared outside it: skipped,
-    # because deleting it would remove it there too. Elsewhere only: not counted.
+    # Shared only inside the scope: deleted. Also shared outside it: only
+    # taken out of the selected channel, because deleting it would remove it
+    # there too. Elsewhere only: not counted.
     assert [file.id for file in plan.files] == ["F1", "F3"]
-    assert plan.shared_elsewhere == 1
+    assert [(s.file.id, s.message.channel_id) for s in plan.shares] == [("F2", "C456")]
+    assert plan.shared_elsewhere == 0
     (call,) = client.files_list.await_args_list
     assert call.kwargs["channel"] is None
 

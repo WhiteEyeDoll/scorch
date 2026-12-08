@@ -23,9 +23,11 @@ from scorch.providers.models import (
     Channel,
     DateHints,
     File,
+    FileShare,
     Identity,
     Message,
     Reaction,
+    ShareMessage,
 )
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.channel_resolution import resolve_channels
@@ -249,7 +251,8 @@ def history_response(rows, **fields):
 def file_row(
     identifier: str = "F1", shared_in: Sequence[str] = ("C123",), /, **fields: object
 ) -> dict[str, object]:
-    """One ``files.list`` or ``files.info`` row, shared publicly in ``shared_in``.
+    """One ``files.list`` or ``files.info`` row, shared publicly in ``shared_in``
+    by its owner, with one message in each.
 
     Both are positional-only, so ``fields`` may name any other row field.
     """
@@ -265,7 +268,12 @@ def file_row(
         "channels": list(shared_in),
         "groups": [],
         "ims": [],
-        "shares": {"public": {channel: [{"ts": "1.0"}] for channel in shared_in}},
+        "shares": {
+            "public": {
+                channel: [{"ts": "1.0", "share_user_id": "U123"}]
+                for channel in shared_in
+            }
+        },
         **fields,
     }
 
@@ -560,10 +568,12 @@ def _case(
     capability: ProviderCapability,
     change: Callable[[SlackProvider], Awaitable[object]],
     changed: str,
+    *,
+    answers: Mapping[str, Mapping[str, object]] = _ANSWERS,
 ) -> ChangeCase:
     return ChangeCase(
         capability=capability,
-        respond=_respond(_ANSWERS),
+        respond=_respond(answers),
         is_write=lambda request: _path(request) in _WRITES,
         rate_limited=_json(
             {"ok": False, "error": "ratelimited"}, 429, **{"Retry-After": "0"}
@@ -580,6 +590,32 @@ _FILE = File(
     channel_ids=(),
     deletable=True,
 )
+# A file shared in C123 and beyond it, and the message that shares it in
+# C123, which keeps its text when the file is taken out.
+_SHARED = file_row("F1", ("C123", "C999"))
+_HOLDER = ShareMessage(channel_id="C123", message_id="1.0", author_id="U123")
+_SHARE = FileShare(
+    file=_FILE.model_copy(
+        update={
+            "channel_ids": ("C123", "C999"),
+            "share_messages": (
+                _HOLDER,
+                ShareMessage(channel_id="C999", message_id="1.0", author_id="U123"),
+            ),
+        }
+    ),
+    message=_HOLDER,
+)
+_SHARE_ANSWERS: Mapping[str, Mapping[str, object]] = {
+    **_ANSWERS,
+    "/api/files.info": {"ok": True, "file": _SHARED},
+    "/api/conversations.history": {
+        "ok": True,
+        "messages": [history_row("1.0", text="see this", files=[{"id": "F1"}])],
+        "has_more": False,
+    },
+    "/api/chat.update": {"ok": True, "channel": "C123", "ts": "1.0"},
+}
 _REACTION = Reaction(
     channel_id="C123",
     message_id=FIRST,
@@ -602,6 +638,12 @@ PROFILE = ProviderProfile(
             "redacted",
         ),
         _case("file_delete", lambda p: p.delete_file(_FILE), "deleted"),
+        _case(
+            "file_share_remove",
+            lambda p: p.remove_file_share(_SHARE),
+            "removed",
+            answers=_SHARE_ANSWERS,
+        ),
         _case("reaction_delete", lambda p: p.delete_reaction(_REACTION), "deleted"),
     ),
     unreadable_shares=ShareCase(

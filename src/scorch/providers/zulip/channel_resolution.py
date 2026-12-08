@@ -117,6 +117,21 @@ async def resolve_channels(
     return sorted(selected, key=lambda item: (item.name.casefold(), item.id))
 
 
+async def resolve_exclusions(
+    client: ZulipClient, selection: ChannelSelection, *, user_id: int
+) -> list[Conversation]:
+    """Every conversation the selection's exclusions match, matched as
+    ``resolve_channels`` subtracts them; it may be none."""
+    catalog = await _catalog(client, selection, user_id)
+    excluded: set[str] = set()
+    for selector in selection.excluded:
+        excluded |= _matches(selector, catalog)
+    return sorted(
+        (catalog.conversations[key] for key in excluded),
+        key=lambda item: (item.name.casefold(), item.id),
+    )
+
+
 async def resolve_literals(
     client: ZulipClient, references: Sequence[str], *, user_id: int
 ) -> list[Channel | None]:

@@ -16,6 +16,7 @@ from scorch.providers.models import (
     Ineligibility,
     Message,
     Reaction,
+    ShareMessage,
 )
 
 ME = Identity(user_id="me", workspace_id="ws")
@@ -69,14 +70,24 @@ def file(
     name: str | None = None,
     reason: Ineligibility | None = None,
     hidden_shares: int | None = None,
+    held: bool = False,
+    others: tuple[str, ...] = (),
 ) -> File:
     """A file shared in ``channels``, with none an orphaned one; ``reason``
-    makes it not deletable, for that reason."""
+    makes it not deletable, for that reason. With ``held``, its share
+    messages are listed: the owner's in each channel, someone else's in
+    ``others``."""
     return File(
         id=identifier,
         owner_id=owner,
         created_at=created_at or noon(day),
         channel_ids=channels,
+        share_messages=tuple(
+            share_message(channel, "someone" if channel in others else owner)
+            for channel in channels
+        )
+        if held
+        else (),
         hidden_shares=hidden_shares,
         deletable=deletable and reason is None,
         ineligible_reason=reason,
@@ -84,6 +95,11 @@ def file(
         size=size,
         name=name,
     )
+
+
+def share_message(channel: str, author: str = "me") -> ShareMessage:
+    """The message that shares a file in ``channel``, by ``author``."""
+    return ShareMessage(channel_id=channel, message_id=f"{channel}-1", author_id=author)
 
 
 def reaction(

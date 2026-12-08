@@ -49,6 +49,7 @@ _STATUSES: Mapping[CleanupProgressStatus, str] = MappingProxyType(
     {
         "starting": "Starting",
         "redacting": "Redacting",
+        "removing": "Taking out of a channel",
         "stopped": "Stopped",
         "cancelled": "Cancelled",
         "complete": "Complete",
@@ -60,7 +61,7 @@ def _status_style(status: CleanupProgressStatus) -> str:
     """The accent of a status: its outcome's, or the run's end, or work."""
     colours = palette()
     match status:
-        case "deleted" | "redacted" | "already_gone" | "failed":
+        case "deleted" | "redacted" | "removed" | "already_gone" | "failed":
             return outcome_accent(status)
         case "stopped" | "cancelled":
             return colours.error
@@ -98,6 +99,7 @@ def _no_counts(eligible: int) -> CleanupProgress:
         processed=0,
         deleted=0,
         redacted=0,
+        removed=0,
         already_gone=0,
         failed=0,
         status="starting",
@@ -285,7 +287,7 @@ class ChangeDisplay:
                 return self._subject.done_label
             case "deleting":
                 return self._subject.doing_label
-            case "redacted" | "already_gone" | "failed":
+            case "redacted" | "removed" | "already_gone" | "failed":
                 return OUTCOME_LABELS[status]
         return _STATUSES[status]
 

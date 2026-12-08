@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from scorch.errors import ProviderError
-from scorch.providers.models import DateHints, File
+from scorch.providers.models import DateHints, File, ShareMessage
 from scorch.providers.slack.files import (
     NOT_AN_UPLOAD,
     SHARES_INCOMPLETE,
@@ -36,16 +36,24 @@ def unchanged(client):
     return client
 
 
+# The message that shares a file_row file in C123, its owner's.
+OWN_SHARE = ShareMessage(channel_id="C123", message_id="1.0", author_id="U123")
+
+
 async def test_files_are_converted_with_every_share_and_only_for_the_owner():
     client = mock_client()
+    shared = file_row(
+        "F1",
+        groups=["G456"],
+        ims=["D789"],
+        shares={"public": {"C123": []}, "private": {"G456": [], "G999": []}},
+    )
+    # Shared beyond the selection without its share messages, so it is read
+    # again for them; the re-read names none either.
+    client.files_info.return_value = file_info(shared)
     client.files_list.return_value = file_page(
         [
-            file_row(
-                "F1",
-                groups=["G456"],
-                ims=["D789"],
-                shares={"public": {"C123": []}, "private": {"G456": [], "G999": []}},
-            ),
+            shared,
             file_row("F2", user="U999"),
             file_row("F3", mode="tombstone", title="", name="gone.txt"),
             file_row("F4", mode="external", filetype=""),
@@ -68,6 +76,7 @@ async def test_files_are_converted_with_every_share_and_only_for_the_owner():
             owner_id="U123",
             created_at=datetime(2024, 1, 1, 12, tzinfo=UTC),
             channel_ids=("C123",),
+            share_messages=(OWN_SHARE,),
             deletable=False,
             ineligible_reason=NOT_AN_UPLOAD,
             file_type="text",
@@ -79,6 +88,7 @@ async def test_files_are_converted_with_every_share_and_only_for_the_owner():
             owner_id="U123",
             created_at=datetime(2024, 1, 1, 12, tzinfo=UTC),
             channel_ids=("C123",),
+            share_messages=(OWN_SHARE,),
             deletable=False,
             ineligible_reason=NOT_AN_UPLOAD,
             file_type="external",

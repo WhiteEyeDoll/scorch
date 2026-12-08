@@ -232,8 +232,14 @@ def renamed_note(entry: RenamedEntry) -> str:
 
 
 # A run's outcome counts, in the order every view shows them.
-type Outcome = Literal["deleted", "redacted", "already_gone", "failed"]
-OUTCOMES: tuple[Outcome, ...] = ("deleted", "redacted", "already_gone", "failed")
+type Outcome = Literal["deleted", "redacted", "removed", "already_gone", "failed"]
+OUTCOMES: tuple[Outcome, ...] = (
+    "deleted",
+    "redacted",
+    "removed",
+    "already_gone",
+    "failed",
+)
 
 
 def outcome_accent(outcome: Outcome) -> str:
@@ -241,7 +247,7 @@ def outcome_accent(outcome: Outcome) -> str:
     status that reports one item's outcome."""
     colours = palette()
     match outcome:
-        case "deleted" | "redacted":
+        case "deleted" | "redacted" | "removed":
             return colours.success
         case "already_gone":
             return colours.preview
@@ -254,13 +260,16 @@ def outcome_accent(outcome: Outcome) -> str:
 OUTCOME_LABELS: Mapping[Outcome, str] = MappingProxyType(
     {
         "redacted": "Redacted",
+        "removed": "Taken out of channels",
         "already_gone": "Already gone",
         "failed": "Failed",
     }
 )
 # The progress line's counts, redrawn as they change, name each outcome in
 # lowercase, and this one shorter.
-_SHORT_LABELS: Mapping[Outcome, str] = MappingProxyType({"already_gone": "gone"})
+_SHORT_LABELS: Mapping[Outcome, str] = MappingProxyType(
+    {"removed": "taken out", "already_gone": "gone"}
+)
 
 
 def _label(outcome: Outcome, deleted_label: str, *, final: bool) -> str:
@@ -284,6 +293,7 @@ def outcome_text(
     counts: Mapping[Outcome, int] = {
         "deleted": tally.deleted,
         "redacted": tally.redacted,
+        "removed": tally.removed,
         "already_gone": tally.already_gone,
         "failed": tally.failed,
     }
@@ -292,7 +302,8 @@ def outcome_text(
     for outcome in OUTCOMES:
         count = counts[outcome]
         possible = (
-            outcome not in ("deleted", "redacted") or outcome in words.counted_outcomes
+            outcome not in ("deleted", "redacted", "removed")
+            or outcome in words.counted_outcomes
         )
         if not possible and not count:
             continue

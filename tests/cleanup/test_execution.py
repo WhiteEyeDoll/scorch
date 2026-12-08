@@ -30,7 +30,7 @@ async def test_an_interrupt_outside_provider_and_observer_calls_keeps_known_outc
     with pytest.raises(CleanupCancelledError) as caught:
         await execute(
             [message("1"), message("2"), message("3")],
-            Step(call=delete, kind="delete"),
+            lambda _item: Step(call=delete, kind="delete"),
             failure=interrupted,
             on_progress=None,
         )

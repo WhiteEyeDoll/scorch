@@ -59,6 +59,7 @@ def progress(**fields: object) -> dict[str, object]:
         "processed": 0,
         "deleted": 0,
         "redacted": 0,
+        "removed": 0,
         "already_gone": 0,
         "failed": 0,
         "status": "starting",
@@ -67,13 +68,11 @@ def progress(**fields: object) -> dict[str, object]:
 
 def test_progress_is_a_frozen_strict_snapshot_of_every_count():
     event = CleanupProgress.model_validate(progress())
+    counts = "deleted redacted removed already_gone failed"
     assert list(CleanupProgress.model_fields) == [
         "eligible",
         "processed",
-        "deleted",
-        "redacted",
-        "already_gone",
-        "failed",
+        *counts.split(),
         "status",
         "item",
     ]
@@ -426,7 +425,9 @@ SCENARIOS = [
         for action in ("redact", "delete_or_redact", "redact_or_delete")
     ),
 ]
-_STEPS = frozenset({"deleting", "deleted", "redacting", "redacted"})
+_STEPS = frozenset(
+    {"deleting", "deleted", "redacting", "redacted", "removing", "removed"}
+)
 ABORT_POINTS = [
     pytest.param(scenario, status, id=f"{scenario.name}-{status}")
     for scenario in SCENARIOS

@@ -162,13 +162,32 @@ class Message(Record):
         return self
 
 
+# How far a file plan reaches for a file also shared in channels outside
+# the selection: only the user's shares in the selected channels, or the
+# whole file, except where an excluded channel protects it.
+type FileReach = Literal["selected", "everywhere"]
+
+
+class ShareMessage(Record):
+    """A message that holds a file in one of its conversations, and its author.
+
+    Removing it there takes the file out of that conversation only.
+    """
+
+    channel_id: OpaqueId
+    message_id: OpaqueId
+    author_id: OpaqueId
+
+
 class File(Record):
     """An upload of the user's; ``channel_ids`` are its shares (empty = orphaned).
 
     The shares have no default: whether a file may be deleted depends on all
     of them, so a provider states them, even when there are none. A file with
     ``hidden_shares`` has others the service counts but does not place; it
-    may still be deleted, and plans warn about them.
+    may still be deleted, and plans warn about them. ``share_messages`` are
+    the messages that hold its shares, when the provider can say: every one
+    in every conversation of ``channel_ids``, or none at all.
     """
 
     id: OpaqueId
@@ -179,6 +198,7 @@ class File(Record):
     # messages the user cannot see: deleting the file removes it from them
     # too. None when the provider cannot tell.
     hidden_shares: int | None = Field(default=None, ge=0)
+    share_messages: Annotated[tuple[ShareMessage, ...], AfterValidator(unique)] = ()
     # Adapters must distinguish deletable uploads from placeholders or external refs.
     deletable: bool
     # Why it is not deletable, when the provider can say; None otherwise.
@@ -193,6 +213,38 @@ class File(Record):
     @model_validator(mode="after")
     def _reason_matches(self) -> Self:
         _reason_only_when_not_deletable(self.deletable, self.ineligible_reason)
+        return self
+
+    @model_validator(mode="after")
+    def _messages_match_shares(self) -> Self:
+        held = {message.channel_id for message in self.share_messages}
+        if self.share_messages and held != set(self.channel_ids):
+            raise ValueError(
+                "A file's share messages are in exactly its shared channels."
+            )
+        return self
+
+
+class FileShare(Record):
+    """One of the user's shares of their file, to remove: the message that
+    holds ``file`` in one selected channel.
+
+    It carries the whole file as listed, so the plan's rules can judge the
+    share again before it is removed.
+    """
+
+    file: File
+    message: ShareMessage
+
+    @property
+    def created_at(self) -> datetime:
+        """The file's upload time, which date limits apply to."""
+        return self.file.created_at
+
+    @model_validator(mode="after")
+    def _a_share_of_the_file(self) -> Self:
+        if self.message not in self.file.share_messages:
+            raise ValueError("A file share is one of its file's share messages.")
         return self
 
 
@@ -230,15 +282,18 @@ class Reaction(Record):
 # gone. A provider returns one; the engine reads anything else as uncertain.
 type DeleteOutcome = Literal["deleted", "already_gone"]
 type RedactionOutcome = Literal["redacted", "already_gone"]
+# What removing a file's share found: removed, or already gone from there.
+type RemovalOutcome = Literal["removed", "already_gone"]
 
 
 # What a cleanup cleans: its subject, which a limitation names.
 type SubjectName = Literal["messages", "files", "reactions"]
 
-# Which plans of its subjects a limitation applies to: all of them, or only
+# Which plans of its subjects a limitation applies to: all of them; only
 # those whose items were found by scanning history instead of the platform's
-# index, which only reaction plans record (``scanned``).
-type LimitationCondition = Literal["always", "scanned"]
+# index, which only reaction plans record (``scanned``); or only file plans
+# that take files out of channels instead of deleting them (``taken_out``).
+type LimitationCondition = Literal["always", "scanned", "taken_out"]
 
 
 class Limitation(Record):
@@ -257,9 +312,11 @@ class Limitation(Record):
     condition: LimitationCondition = "always"
 
     @model_validator(mode="after")
-    def _scanned_plans_are_reaction_plans(self) -> Self:
+    def _conditions_their_subjects_meet(self) -> Self:
         # Another subject's plan never records a scan, so the warning would
         # silently never show.
         if self.condition == "scanned" and self.subjects != {"reactions"}:
             raise ValueError("Only reaction plans record a scan.")
+        if self.condition == "taken_out" and self.subjects != {"files"}:
+            raise ValueError("Only file plans take files out of channels.")
         return self

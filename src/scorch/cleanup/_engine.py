@@ -30,6 +30,7 @@ from pydantic import Field
 from scorch.cleanup._execution import (
     ChangeOperations,
     FailureBuilder,
+    Step,
     execute,
     first_step,
 )
@@ -65,6 +66,7 @@ from scorch.providers.events import (
 from scorch.providers.models import (
     Channel,
     File,
+    FileShare,
     Identity,
     Ineligibility,
     Limitation,
@@ -75,6 +77,15 @@ from scorch.providers.models import (
     SubjectName,
 )
 from scorch.values import Choice
+
+
+def every_item[Item](
+    provider: ChatProvider, change: ChangeOperations[Item]
+) -> Callable[[Item], Step[Item]]:
+    """``change``'s first step for every item, bound to ``provider`` now, so
+    a change it cannot make is refused before the first one."""
+    first = first_step(provider, change)
+    return lambda _item: first
 
 
 class PlanIdentityError(ChatError):
@@ -106,16 +117,24 @@ class DiscoveryNotes:
 
 # What a plan's rules make of one item of the user's inside its bounds.
 # ``outside`` is not counted anywhere; the other skips are discovery notes.
+# ``partly_planned`` admits a listed item for a part of it, such as a file's
+# shares in the selected channels, which the plan holds as items of their own.
 type Verdict = Literal[
-    "planned", "outside", "ineligible", "not_editable", "shared_elsewhere"
+    "planned",
+    "partly_planned",
+    "outside",
+    "ineligible",
+    "not_editable",
+    "shared_elsewhere",
 ]
 
 
-class Triage[Item: (Message, File, Reaction)](Record):
+class Triage[Item: (Message, File | FileShare, Reaction)](Record):
     """Listed items sorted for a plan: those it admits, in the plan's order,
-    and the counted skips."""
+    those it admits a part of, and the counted skips."""
 
     planned: tuple[Item, ...]
+    partly: tuple[Item, ...] = ()
     ineligible: int = Field(ge=0)
     # The ineligible items the provider said why for, by reason.
     reasons: tuple[IneligibleCount, ...] = ()
@@ -143,7 +162,7 @@ ALWAYS: frozenset[LimitationCondition] = frozenset({"always"})
 _CONDITIONS = Choice[LimitationCondition](LimitationCondition)
 
 
-class SubjectRules[Item: (Message, File, Reaction), PlanT: Plan](Record):
+class SubjectRules[Item: (Message, File | FileShare, Reaction), PlanT: Plan](Record):
     """What one kind of item supplies to the shared discovery and apply."""
 
     noun: ItemNoun
@@ -212,7 +231,7 @@ class Scope(Record):
     limitations: tuple[Limitation, ...] = ()
 
 
-def triage[Item: (Message, File, Reaction), PlanT: Plan](
+def triage[Item: (Message, File | FileShare, Reaction), PlanT: Plan](
     rules: SubjectRules[Item, PlanT], plan: PlanT, listed: Iterable[Item]
 ) -> Triage[Item]:
     """Judge every listed version of each item together, against ``plan``.
@@ -227,6 +246,7 @@ def triage[Item: (Message, File, Reaction), PlanT: Plan](
         versions.setdefault(rules.key(item), []).append(item)
     verdict = rules.verdict(plan)
     planned: list[Item] = []
+    partly: list[Item] = []
     skipped: Counter[Verdict] = Counter()
     reasons: Counter[Ineligibility] = Counter()
     for item_versions in versions.values():
@@ -239,12 +259,16 @@ def triage[Item: (Message, File, Reaction), PlanT: Plan](
         if judged == "planned":
             planned.append(item)
             continue
+        if judged == "partly_planned":
+            partly.append(item)
+            continue
         skipped[judged] += 1
         reason = rules.reason(item) if judged == "ineligible" else None
         if reason is not None:
             reasons[reason] += 1
     return Triage(
         planned=tuple(sorted(planned, key=rules.order)),
+        partly=tuple(sorted(partly, key=rules.order)),
         ineligible=skipped["ineligible"],
         reasons=tuple(
             IneligibleCount(reason=reason, count=count)
@@ -255,12 +279,12 @@ def triage[Item: (Message, File, Reaction), PlanT: Plan](
     )
 
 
-class Cleanup[Item: (Message, File, Reaction), PlanT: Plan](ABC):
+class Cleanup[Item: (Message, File | FileShare, Reaction), PlanT: Plan](ABC):
     """Discovery and apply of one subject through ``provider``.
 
     The provider's resources belong to the caller; an engine keeps nothing
     between calls. Each subject says how a plan changes its items
-    (``_changes``).
+    (``_steps``).
     """
 
     _rules: SubjectRules[Item, PlanT]
@@ -269,8 +293,10 @@ class Cleanup[Item: (Message, File, Reaction), PlanT: Plan](ABC):
         self.provider = provider
 
     @abstractmethod
-    def _changes(self, plan: PlanT) -> ChangeOperations[Item]:
-        """How ``plan`` changes each of its items."""
+    def _steps(self, plan: PlanT) -> Callable[[Item], Step[Item]]:
+        """How ``plan`` changes each of its items: the first step for each,
+        bound to the provider, or ``ChatError`` before any change when the
+        provider cannot make one the plan needs."""
 
     def _provider_name(self) -> ProviderName:
         """The provider's name, or ``ChatError``: a plan is bound to it."""
@@ -402,7 +428,7 @@ class Cleanup[Item: (Message, File, Reaction), PlanT: Plan](ABC):
             raise ChatError(
                 f"{rules.label.capitalize()} contains ineligible {rules.noun}s."
             )
-        first = first_step(self.provider, self._changes(snapshot))
+        first = self._steps(snapshot)
         identity = provided(
             await self.provider.get_identity(), Identity, noun="identity"
         )
@@ -434,16 +460,16 @@ class Cleanup[Item: (Message, File, Reaction), PlanT: Plan](ABC):
         return snapshot
 
 
-class OneChangeCleanup[Item: (Message, File, Reaction), PlanT: Plan](
+class OneChangeCleanup[Item: (Message, File | FileShare, Reaction), PlanT: Plan](
     Cleanup[Item, PlanT]
 ):
     """A subject whose every plan makes the same change, ``_change``."""
 
     _change: ChangeOperations[Item]
 
-    def _changes(self, plan: PlanT) -> ChangeOperations[Item]:
+    def _steps(self, plan: PlanT) -> Callable[[Item], Step[Item]]:
         del plan
-        return self._change
+        return every_item(self.provider, self._change)
 
     def check_changes(self) -> None:
         """Refuse, with ``ChatError``, a provider that cannot make this

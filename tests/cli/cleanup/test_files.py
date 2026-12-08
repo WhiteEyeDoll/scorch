@@ -307,3 +307,96 @@ def test_with_orphaned_still_needs_a_channel_scope(workspace_cli, with_files):
     assert result.exit_code == 2
     assert "select --orphaned" in result.output
     assert with_files.listings == []
+
+
+TAKEN_OUT = "only taken out of the chosen channels"
+
+
+@pytest.fixture
+def with_held_files(with_files):
+    # F2 is shared in C1 and the protected C9, by the user's own messages;
+    # F5 in C1 and C7, a channel neither chosen nor excluded.
+    with_files.files[1] = file("F2", "C1", "C9", held=True)
+    with_files.files.append(file("F5", "C1", "C7", held=True))
+    return with_files
+
+
+def test_a_file_shared_beyond_the_chosen_channels_is_only_taken_out(
+    workspace_cli, with_held_files
+):
+    data = json_output(workspace_cli.run("files", "--verbose", output_format="json"))
+    assert (data["eligible"], data["shares_to_remove"], data["file_reach"]) == (
+        3,
+        2,
+        "selected",
+    )
+    assert "shared_elsewhere" not in data
+    assert {item["id"]: item.get("remove_from") for item in data["files"]} == {
+        "F1": None,
+        "F2": ["C1"],
+        "F5": ["C1"],
+    }
+    shown = unwrapped(
+        workspace_cli.run("files", "--verbose", terminal_width=160).stdout
+    )
+    assert "1 eligible file to delete · 2 shares to take out" in shown
+    assert "is only taken out of the chosen ones (--everywhere deletes it)" in shown
+    assert f"2 shares are {TAKEN_OUT}" in shown
+    assert "general (taken out), C9" in shown
+
+
+def test_a_confirmed_run_takes_the_shares_out_and_says_so(
+    terminal, workspace_cli, with_held_files
+):
+    terminal.stdin = True
+    result = workspace_cli.run(
+        "files", "--delete", input="DELETE\n", terminal_width=160
+    )
+    assert result.exit_code == 0, result.output
+    assert _deleted(with_held_files) == ["F1"]
+    assert [
+        (share.file.id, share.message.channel_id)
+        for share in with_held_files.received("remove_file_share")
+    ] == [("F2", "C1"), ("F5", "C1")]
+    shown = unwrapped(result.stderr)
+    assert f"permanently delete these files. 2 shares are {TAKEN_OUT}" in shown
+    assert "Deleted 1 · Taken out of channels 2" in result.stdout
+
+
+def test_everywhere_deletes_whole_files_except_where_an_exclusion_protects(
+    terminal, workspace_cli, with_held_files
+):
+    data = json_output(
+        workspace_cli.run("files", "--everywhere", "--verbose", output_format="json")
+    )
+    # F5 goes everywhere; F2 is in the excluded C9, so it is only taken out.
+    assert (data["file_reach"], data["shared_beyond"], data["shares_to_remove"]) == (
+        "everywhere",
+        1,
+        1,
+    )
+    assert {item["id"]: item.get("remove_from") for item in data["files"]} == {
+        "F1": None,
+        "F5": None,
+        "F2": ["C1"],
+    }
+    terminal.stdin = True
+    result = workspace_cli.run(
+        "files", "--everywhere", "--delete", input="DELETE\n", terminal_width=160
+    )
+    assert result.exit_code == 0, result.output
+    assert _deleted(with_held_files) == ["F1", "F5"]
+    shown = unwrapped(result.stderr)
+    assert (
+        "1 file is also shared in channels you did not choose; deleting it removes "
+        "it there too"
+    ) in shown
+
+
+def test_everywhere_has_nothing_to_reach_for_orphaned_files(workspace_cli, with_files):
+    result = workspace_cli.run(
+        "files", "--orphaned", "--everywhere", output_format="json"
+    )
+    assert result.exit_code != 0
+    assert json_output(result)["error"]["code"] == "invalid_options"
+    assert with_files.listings == []

@@ -33,6 +33,7 @@ from pydantic import (
 
 from scorch.cleanup import (
     FilePlan,
+    FileReach,
     FileScope,
     IneligibleCount,
     MessagePlan,
@@ -59,13 +60,14 @@ from scorch.providers.models import (
     Channel,
     ChannelKind,
     ChannelReference,
+    File,
     Identity,
     OpaqueId,
     ProviderName,
     SubjectName,
     UtcTimestamp,
 )
-from scorch.values import DisplayText, readable
+from scorch.values import DisplayText, readable, unique
 
 type PinResult = Literal["pinned", "unchanged", "dynamic", "dropped"]
 type PinStatus = Literal["pinned", "previewed", "unchanged"]
@@ -203,6 +205,8 @@ class FileEntry(Record):
     file_type: Annotated[str | None, OMIT_NONE] = None
     size: Annotated[int | None, OMIT_NONE] = None
     channel_ids: tuple[OpaqueId, ...]
+    # The chosen channels it is only taken out of, when it is not deleted.
+    remove_from: Annotated[tuple[OpaqueId, ...], OMIT_FALSY] = ()
     # Shares the service counts but does not place; left out when none or
     # not known.
     hidden_shares: Annotated[int | None, OMIT_FALSY] = None
@@ -422,6 +426,14 @@ class CleanupReport(Record):
     not_editable: Annotated[int, OMIT_FALSY] = 0
     stale_candidates: Annotated[int, OMIT_FALSY] = 0
     shared_elsewhere: Annotated[int, OMIT_FALSY] = 0
+    # Files only: how far a file shared beyond the chosen channels is
+    # changed; of the eligible items, the shares only taken out of a chosen
+    # channel; the files to delete that are also shared beyond the chosen
+    # channels; and the files someone else's message keeps in one.
+    file_reach: Annotated[FileReach | None, OMIT_NONE] = None
+    shares_to_remove: Annotated[int, OMIT_FALSY] = 0
+    shared_beyond: Annotated[int, OMIT_FALSY] = 0
+    held_by_others: Annotated[int, OMIT_FALSY] = 0
     # Eligible files also shared where the service does not say, which a
     # deletion removes from there too.
     hidden_shares: Annotated[int, OMIT_FALSY] = 0
@@ -466,6 +478,10 @@ class Findings(Record):
     not_editable: int = 0
     stale_candidates: int = 0
     shared_elsewhere: int = 0
+    file_reach: FileReach | None = None
+    shares_to_remove: int = 0
+    shared_beyond: int = 0
+    held_by_others: int = 0
     hidden_shares: int = 0
     scanned: bool = False
     history_limited: bool = False
@@ -529,34 +545,60 @@ def message_findings(plan: MessagePlan, *, verbose: bool) -> Findings:
     )
 
 
+def _file_entries(plan: FilePlan) -> tuple[FileEntry, ...]:
+    """Each file the plan changes, once: deleted, or taken out of the chosen
+    channels its shares are in."""
+    remove_from: dict[OpaqueId, list[OpaqueId]] = {}
+    partly: dict[OpaqueId, File] = {}
+    for share in plan.shares:
+        partly.setdefault(share.file.id, share.file)
+        remove_from.setdefault(share.file.id, []).append(share.message.channel_id)
+    return tuple(
+        FileEntry(
+            id=file.id,
+            created_at=file.created_at,
+            file_type=file.file_type,
+            size=file.size,
+            channel_ids=file.channel_ids,
+            remove_from=unique(remove_from.get(file.id, ())),
+            hidden_shares=file.hidden_shares,
+            name=file.name,
+        )
+        for file in (*plan.files, *partly.values())
+    )
+
+
 def file_findings(plan: FilePlan, *, verbose: bool) -> Findings:
-    """Files are listed, with their names, only in verbose reports."""
+    """Files are listed, with their names, only in verbose reports. Each file
+    to delete is an item, and so is each share only taken out of a chosen
+    channel."""
     sizes = [file.size for file in plan.files if file.size is not None]
+    chosen = {channel.id for channel in plan.channels}
     return Findings(
-        item_channel_ids=tuple(
-            channel_id for file in plan.files for channel_id in file.channel_ids
+        item_channel_ids=(
+            *(channel_id for file in plan.files for channel_id in file.channel_ids),
+            *(share.message.channel_id for share in plan.shares),
         ),
-        created_times=tuple(file.created_at for file in plan.files),
+        created_times=(
+            *(file.created_at for file in plan.files),
+            *(share.created_at for share in plan.shares),
+        ),
         files_scope=plan.files_scope,
         shared_elsewhere=plan.shared_elsewhere,
+        # Orphaned files are shared nowhere, so nothing reaches beyond.
+        file_reach=None if plan.files_scope == "orphaned" else plan.file_reach,
+        shares_to_remove=len(plan.shares),
+        shared_beyond=sum(
+            1
+            for file in plan.files
+            if file.channel_ids and not chosen.issuperset(file.channel_ids)
+        ),
+        held_by_others=plan.held_by_others,
         hidden_shares=sum(1 for file in plan.files if file.hidden_shares),
         total_size=sum(sizes),
         unknown_sizes=len(plan.files) - len(sizes),
         orphaned=sum(1 for file in plan.files if not file.channel_ids),
-        files=tuple(
-            FileEntry(
-                id=file.id,
-                created_at=file.created_at,
-                file_type=file.file_type,
-                size=file.size,
-                channel_ids=file.channel_ids,
-                hidden_shares=file.hidden_shares,
-                name=file.name,
-            )
-            for file in plan.files
-        )
-        if verbose
-        else None,
+        files=_file_entries(plan) if verbose else None,
     )
 
 
@@ -696,6 +738,10 @@ def plan_report(
         not_editable=findings.not_editable,
         stale_candidates=findings.stale_candidates,
         shared_elsewhere=findings.shared_elsewhere,
+        file_reach=findings.file_reach,
+        shares_to_remove=findings.shares_to_remove,
+        shared_beyond=findings.shared_beyond,
+        held_by_others=findings.held_by_others,
         hidden_shares=findings.hidden_shares,
         scanned=findings.scanned,
         history_limited=findings.history_limited,

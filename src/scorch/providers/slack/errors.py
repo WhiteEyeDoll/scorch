@@ -36,6 +36,7 @@ from scorch.providers.slack.scopes import (
     MESSAGE_DELETION,
     MESSAGE_REDACTION,
     REACTION_REMOVAL,
+    SHARE_REMOVAL,
     Scope,
 )
 
@@ -69,7 +70,9 @@ REFUSED_BEFORE_CHANGE = _AUTHENTICATION | frozenset(
 )
 
 # One of the changes Scorch makes.
-type Mutation = Literal["delete", "edit", "file_delete", "reaction_remove"]
+type Mutation = Literal[
+    "delete", "edit", "file_delete", "share_remove", "reaction_remove"
+]
 
 
 class MutationRules(Record):
@@ -144,6 +147,12 @@ MUTATIONS: Mapping[Mutation, MutationRules] = MappingProxyType(
             denials=frozenset({"cant_delete_file"}),
             gone=FILE_GONE,
             scope=FILE_DELETION,
+        ),
+        "share_remove": MutationRules(
+            # The message keeps the file; the run continues.
+            denials=_EDIT_DENIALS,
+            gone=frozenset({"message_not_found"}),
+            scope=SHARE_REMOVAL,
         ),
         "reaction_remove": MutationRules(
             denials=frozenset(),
@@ -335,6 +344,11 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "search_result_limit": (
             "Slack's search result is larger than Slack returns; narrow the dates or "
             "channels"
+        ),
+        "share_not_removable": (
+            "The message that shares this file there is one Scorch does not edit, "
+            "such as a thread reply or one with other files and no text; the file "
+            "was kept there"
         ),
         "selector_no_matches": (
             "A set or pattern in the channel list matched no channel"

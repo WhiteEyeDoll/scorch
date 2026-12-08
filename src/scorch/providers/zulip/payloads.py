@@ -150,6 +150,9 @@ class Attachment(ZulipPayload):
     # says milliseconds, which a value this large would be.
     create_time: int
     message_ids: Array[int]
+    # Where it is stored: the part of its address after ``/user_uploads/``,
+    # which every link to it holds.
+    path_id: str
 
 
 class Attachments(ZulipPayload):

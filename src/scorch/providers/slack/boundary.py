@@ -20,7 +20,7 @@ from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
 from scorch.errors import FailureOutcome, ProviderError, safe_code
 from scorch.models import Record
-from scorch.providers.models import DeleteOutcome, RedactionOutcome
+from scorch.providers.models import DeleteOutcome, RedactionOutcome, RemovalOutcome
 from scorch.providers.slack.errors import (
     MUTATIONS,
     AdapterCode,
@@ -35,7 +35,8 @@ from scorch.providers.slack.scopes import Scope
 
 # How a change ended: Slack confirmed it, or the item was already gone.
 type Applied = Literal["changed", "gone"]
-# The outcome each ending reports, for a deletion and for a redaction.
+# The outcome each ending reports, for a deletion, a redaction, and the
+# removal of a file's share.
 DELETED: Mapping[Applied, DeleteOutcome] = MappingProxyType(
     {
         "changed": "deleted",
@@ -45,6 +46,12 @@ DELETED: Mapping[Applied, DeleteOutcome] = MappingProxyType(
 REDACTED: Mapping[Applied, RedactionOutcome] = MappingProxyType(
     {
         "changed": "redacted",
+        "gone": "already_gone",
+    }
+)
+REMOVED: Mapping[Applied, RemovalOutcome] = MappingProxyType(
+    {
+        "changed": "removed",
         "gone": "already_gone",
     }
 )

@@ -127,11 +127,13 @@ type CommonCode = Literal[
     "selector_no_matches",
     "channel_identity_mismatch",
     # Checks right before a change: a file shared somewhere new, an item that
-    # is no longer one Scorch may change, or one another user owns.
+    # is no longer one Scorch may change, one another user owns, or a share
+    # held by a message Scorch does not edit.
     "file_changed",
     "file_not_deletable",
     "message_not_changeable",
     "item_owner_mismatch",
+    "share_not_removable",
 ]
 
 

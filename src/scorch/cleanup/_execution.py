@@ -19,7 +19,6 @@ from scorch.cleanup.models import (
     FailureCause,
 )
 from scorch.errors import (
-    ChangeKind,
     ChatError,
     Classification,
     CommonCode,
@@ -38,9 +37,11 @@ from scorch.providers.events import ObserverFailure
 from scorch.providers.models import (
     DeleteOutcome,
     File,
+    FileShare,
     Message,
     Reaction,
     RedactionOutcome,
+    RemovalOutcome,
 )
 from scorch.values import Choice
 
@@ -49,7 +50,10 @@ from scorch.values import Choice
 # provider returned that is neither of its operation's outcomes. Either may
 # have changed the item.
 type EngineCode = Literal[
-    "interrupted", "invalid_delete_outcome", "invalid_redaction_outcome"
+    "interrupted",
+    "invalid_delete_outcome",
+    "invalid_redaction_outcome",
+    "invalid_removal_outcome",
 ]
 _INTERRUPTED: EngineCode = "interrupted"
 # A change that failed in a way no provider classified, including a
@@ -65,7 +69,8 @@ class CleanupStoppedError(ChatError):
         super().__init__(
             "Cleanup stopped; "
             f"{result.deleted} deleted, {result.redacted} redacted, "
-            f"{result.already_gone} already gone, "
+            + (f"{result.removed} removed, " if result.removed else "")
+            + f"{result.already_gone} already gone, "
             f"{result.failed} failed. Some items may not have been attempted."
         )
 
@@ -78,7 +83,10 @@ class CleanupCancelledError(asyncio.CancelledError):
         super().__init__("Cleanup cancelled; reporting known partial results.")
 
 
-type ChangeOutcome = DeleteOutcome | RedactionOutcome
+type ChangeOutcome = DeleteOutcome | RedactionOutcome | RemovalOutcome
+# What a step does to an item: delete it, redact it, or remove one share of
+# a file from its channel. Only a deletion or a redaction is ever a fallback.
+type StepKind = Literal["delete", "redact", "remove"]
 # Records the failure of one item with its sanitized code, and whether the
 # request may have changed the item anyway (uncertain).
 type FailureBuilder[Item] = Callable[[Item, FailureCause], AnyFailure]
@@ -95,8 +103,8 @@ class Operation[Item](Record):
     capability: ProviderCapability
     find: Callable[[ChatProvider], Callable[[Item], Awaitable[ChangeOutcome]] | None]
     refusal: str
-    # What the operation does, in the words a refusal names its fallback in.
-    kind: ChangeKind
+    # What the operation does; a refusal names a fallback in these words.
+    kind: StepKind
 
 
 class ChangeOperations[Item](Record):
@@ -153,6 +161,7 @@ def first_step[Item](
 
 _DELETE_OUTCOMES = Choice[DeleteOutcome](DeleteOutcome)
 _REDACTION_OUTCOMES = Choice[RedactionOutcome](RedactionOutcome)
+_REMOVAL_OUTCOMES = Choice[RemovalOutcome](RemovalOutcome)
 
 
 class Step[Item](Record):
@@ -165,12 +174,18 @@ class Step[Item](Record):
     """
 
     call: Callable[[Item], Awaitable[ChangeOutcome]]
-    kind: ChangeKind
+    kind: StepKind
     fallback: Step[Item] | None = None
 
     @property
     def status(self) -> CleanupProgressStatus:
-        return "redacting" if self.kind == "redact" else "deleting"
+        match self.kind:
+            case "delete":
+                return "deleting"
+            case "redact":
+                return "redacting"
+            case "remove":
+                return "removing"
 
     def permits(self, failure: Classification) -> bool:
         """Whether ``failure`` lets this step run as a fallback: only a
@@ -182,19 +197,22 @@ class Step[Item](Record):
         answer = await self.call(item)
         # Only one of the operation's outcomes is one; anything else from a
         # broken provider may hide a change.
-        if self.kind == "redact":
-            outcome, code = (
-                _REDACTION_OUTCOMES.find(answer),
-                "invalid_redaction_outcome",
-            )
-        else:
-            outcome, code = _DELETE_OUTCOMES.find(answer), "invalid_delete_outcome"
+        outcome: ChangeOutcome | None
+        match self.kind:
+            case "delete":
+                outcome, code = _DELETE_OUTCOMES.find(answer), "invalid_delete_outcome"
+            case "redact":
+                outcome = _REDACTION_OUTCOMES.find(answer)
+                code = "invalid_redaction_outcome"
+            case "remove":
+                outcome = _REMOVAL_OUTCOMES.find(answer)
+                code = "invalid_removal_outcome"
         if outcome is None:
             raise ProviderError(code, outcome="uncertain")
         return outcome
 
 
-class _Run[Item: (Message, File, Reaction)]:
+class _Run[Item: (Message, File | FileShare, Reaction)]:
     """One apply run: the outcomes so far, and the progress it reports.
 
     Mutable on purpose: each outcome replaces the run's frozen result as it
@@ -259,6 +277,7 @@ class _Run[Item: (Message, File, Reaction)]:
             processed=known.processed,
             deleted=known.deleted,
             redacted=known.redacted,
+            removed=known.removed,
             already_gone=known.already_gone,
             failed=known.failed,
             status=status,
@@ -332,13 +351,15 @@ class _Run[Item: (Message, File, Reaction)]:
 
     async def _count(self, item: Item, outcome: ChangeOutcome) -> None:
         # Step.attempt is the one check of a provider's answer, so only its
-        # three outcomes arrive here; each names its own count and status.
+        # outcomes arrive here; each names its own count and status.
         known = self._result
         match outcome:
             case "deleted":
                 update = {"deleted": known.deleted + 1}
             case "redacted":
                 update = {"redacted": known.redacted + 1}
+            case "removed":
+                update = {"removed": known.removed + 1}
             case "already_gone":
                 update = {"already_gone": known.already_gone + 1}
             case _:
@@ -348,15 +369,16 @@ class _Run[Item: (Message, File, Reaction)]:
         await self.emit(outcome, item)
 
 
-async def execute[Item: (Message, File, Reaction)](
+async def execute[Item: (Message, File | FileShare, Reaction)](
     items: Sequence[Item],
-    first: Step[Item],
+    first: Callable[[Item], Step[Item]],
     *,
     failure: FailureBuilder[Item],
     on_progress: Callable[[CleanupProgress], None] | None,
 ) -> CleanupResult:
-    """Change each item in order and account for every outcome, with the
-    observer and cancellation behaviour ``Cleanup.apply`` describes.
+    """Change each item in order, starting with the step ``first`` gives
+    it, and account for every outcome, with the observer and cancellation
+    behaviour ``Cleanup.apply`` describes.
 
     A cancellation or an interrupt during a provider await records that item
     as ``interrupted``: its outcome is unknown, and it is never retried.
@@ -365,7 +387,7 @@ async def execute[Item: (Message, File, Reaction)](
     try:
         await run.emit("starting")
         for item in items:
-            await run.change(item, first)
+            await run.change(item, first(item))
         await run.emit("complete")
     except KeyboardInterrupt:
         # A second Ctrl-C raises in whatever frame runs; it ends the run as

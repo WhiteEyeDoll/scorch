@@ -157,7 +157,7 @@ def _authorize(subject: Subject, request: RunRequest, report: CleanupReport) -> 
         # exact token confirms; anything else, or Ctrl-C, cancels.
         console.print()
         prompt = with_limitations(
-            subject.words(options.action).prompt, confirmation_warnings(report)
+            subject.words(options.own.action).prompt, confirmation_warnings(report)
         )
         if read_confirmation(prompt) != "DELETE":
             console.print()
@@ -186,7 +186,7 @@ async def _apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
         else ChangeDisplay(
             subject.size(plan),
             subject=subject,
-            words=subject.words(options.action),
+            words=subject.words(options.own.action),
             console=consoles.error_console,
             verbose=options.verbose,
         )

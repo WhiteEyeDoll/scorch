@@ -12,19 +12,27 @@ from scorch.providers.models import (
     DeleteOutcome,
     File,
     FileScope,
+    FileShare,
     Identity,
     Limitation,
     Message,
     OpaqueId,
     ProviderName,
     RedactionOutcome,
+    RemovalOutcome,
 )
 from scorch.providers.resolution import AccountBinding
-from scorch.providers.zulip import changes, channel_resolution, files, messages
+from scorch.providers.zulip import (
+    changes,
+    channel_resolution,
+    file_shares,
+    files,
+    messages,
+)
 from scorch.providers.zulip.catalog import Conversation, participants_of, people
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.identity import get_identity
-from scorch.providers.zulip.selectors import parse_selection
+from scorch.providers.zulip.selectors import parse_exclusions, parse_selection
 from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.settings import read_permissions
 
@@ -58,6 +66,20 @@ UPLOADS_FOLLOW = Limitation(
     ),
     subjects=frozenset({"messages"}),
 )
+# Once an upload was linked in a public channel, Zulip keeps it open to every
+# member, even after the link is edited out or its message deleted
+# (docs/providers/zulip/behaviour.md); only deleting the upload ends that.
+PUBLIC_UPLOADS_STAY_OPEN = Limitation(
+    code="public_uploads_stay_open",
+    message=(
+        "Zulip keeps an upload open to every member once it was linked in a "
+        "public channel; taking it out of a channel removes the link, not that "
+        "access"
+    ),
+    subjects=frozenset({"files"}),
+    at_confirmation=True,
+    condition="taken_out",
+)
 
 
 class ZulipProvider:
@@ -81,11 +103,19 @@ class ZulipProvider:
 
     @property
     def capabilities(self) -> frozenset[ProviderCapability]:
-        return frozenset({"message_delete", "message_redact", "file_delete"})
+        return frozenset(
+            {"message_delete", "message_redact", "file_delete", "file_share_remove"}
+        )
 
     @property
     def limitations(self) -> tuple[Limitation, ...]:
-        return (LEFT_CHANNELS, RESTORABLE, EDIT_HISTORY, UPLOADS_FOLLOW)
+        return (
+            LEFT_CHANNELS,
+            RESTORABLE,
+            EDIT_HISTORY,
+            UPLOADS_FOLLOW,
+            PUBLIC_UPLOADS_STAY_OPEN,
+        )
 
     async def get_identity(self) -> Identity:
         return await get_identity(self._client)
@@ -179,6 +209,21 @@ class ZulipProvider:
         return await files.delete_file(
             self._client, file, account_user=self._account_user
         )
+
+    async def remove_file_share(self, share: FileShare) -> RemovalOutcome:
+        return await file_shares.remove_file_share(
+            self._client, share, account_user=self._account_user
+        )
+
+    async def resolve_exclusions(
+        self, exclude: Sequence[ChannelReference]
+    ) -> list[Channel]:
+        selection = parse_exclusions(exclude)
+        verified = self._binding.check(await get_identity(self._client))
+        excluded = await channel_resolution.resolve_exclusions(
+            self._client, selection, user_id=int(verified.user_id)
+        )
+        return [conversation.channel() for conversation in excluded]
 
     async def resolve_literals(
         self, references: Sequence[ChannelReference]

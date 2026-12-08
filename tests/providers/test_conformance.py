@@ -44,8 +44,10 @@ def test_the_shared_fakes_implement_the_protocols_they_stand_in_for():
         redactor=redacting,
         file_lister=redacting,
         file_deleter=redacting,
+        share_remover=redacting,
         reaction_lister=redacting,
         reaction_deleter=redacting,
+        exclusions=redacting,
     )
     assert typed_as_protocols(chat=pinning, resolver=pinning) == (pinning, pinning)
     for protocol in PROTOCOLS:

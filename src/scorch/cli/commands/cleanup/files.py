@@ -21,7 +21,7 @@ from scorch.cli.commands.options import (
 from scorch.cli.failures import report_error
 from scorch.cli.invocation import CliOptions
 from scorch.cli.parsers import Duration
-from scorch.cli.subjects import FILES
+from scorch.cli.subjects import FILES, SubjectOptions
 from scorch.providers.models import FileScope
 
 
@@ -61,6 +61,17 @@ def files(  # noqa: PLR0913 - Typer declares one parameter per option.
             help=(f"Delete the files; {CONFIRMED}."),
         ),
     ] = False,
+    everywhere: Annotated[
+        bool,
+        typer.Option(
+            "--everywhere",
+            help=(
+                "Delete a file that is also shared in channels you did not choose "
+                "everywhere it is shared, unless an excluded channel holds it. "
+                "Without it, such a file is only taken out of the chosen channels."
+            ),
+        ),
+    ] = False,
     cap: Annotated[int | None, cap_option(FILES)] = None,
     skip_confirmation: SkipConfirmation = False,
     verbose: Annotated[bool, verbose_option(FILES)] = False,
@@ -88,6 +99,13 @@ def files(  # noqa: PLR0913 - Typer declares one parameter per option.
             "--orphaned selects files that are shared nowhere, so --exclude "
             "cannot protect anything; leave it out.",
         )
+    if orphaned and everywhere:
+        report_error(
+            invocation.output_format,
+            "invalid_options",
+            "--orphaned selects files that are shared nowhere, so --everywhere "
+            "has nothing to reach; leave it out.",
+        )
     if orphaned:
         files_scope: FileScope = "orphaned"
     elif with_orphaned:
@@ -97,5 +115,12 @@ def files(  # noqa: PLR0913 - Typer declares one parameter per option.
     run_cleanup_command(
         invocation,
         FILES,
-        cleanup_options(ctx, change=delete, files_scope=files_scope),
+        cleanup_options(
+            ctx,
+            change=delete,
+            own=SubjectOptions(
+                files_scope=files_scope,
+                file_reach="everywhere" if everywhere else "selected",
+            ),
+        ),
     )

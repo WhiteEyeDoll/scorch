@@ -51,8 +51,13 @@ CANARY = "PRIVATE_FAILURE_CANARY"
                 "limitations",
                 "channels",
                 "files_scope",
+                "file_reach",
+                "protected",
+                "removes_shares",
                 "files",
+                "shares",
                 "shared_elsewhere",
+                "held_by_others",
             ],
         ),
         (

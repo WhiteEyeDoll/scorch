@@ -14,6 +14,7 @@ from scorch.cleanup import (
     CleanupResult,
     FileCleanup,
     FilePlan,
+    FileReach,
     FileScope,
     MessageAction,
     MessageCleanup,
@@ -35,8 +36,9 @@ from scorch.providers.models import ChannelReference, SubjectName
 
 type NoteHandler = Callable[[DiscoveryNote], None]
 type ProgressHandler = Callable[[CleanupProgress], None]
-# The outcomes a run counts as changes; deletion counts removals of reactions too.
-type CountedOutcome = Literal["deleted", "redacted"]
+# The outcomes a run counts as changes; deletion counts removals of reactions
+# too, and ``removed`` counts files taken out of a channel.
+type CountedOutcome = Literal["deleted", "redacted", "removed"]
 
 
 class ActionWords(Record):
@@ -73,15 +75,23 @@ def with_limitations(text: str, limitations: Sequence[str]) -> str:
     return ". ".join([text, *limitations])
 
 
+class SubjectOptions(Record):
+    """The options only one subject has: each keeps its default for the
+    others."""
+
+    action: MessageAction = "delete"
+    files_scope: FileScope = "channels"
+    file_reach: FileReach = "selected"
+    scan: bool = False
+
+
 class DiscoveryRequest(Record):
-    """What one run asks discovery for; the options a subject has not are unset."""
+    """What one run asks discovery for."""
 
     include: tuple[ChannelReference, ...]
     exclude: tuple[ChannelReference, ...]
     bounds: TimeBounds
-    action: MessageAction = "delete"
-    files_scope: FileScope = "channels"
-    scan: bool = False
+    own: SubjectOptions = SubjectOptions()
 
 
 class Subject(Record):
@@ -255,10 +265,10 @@ MESSAGES = CleanupSubject[MessagePlan](
         bounds=request.bounds,
         exclude=request.exclude,
         on_note=on_note,
-        action=request.action,
+        action=request.own.action,
     ),
     check_changes=lambda provider, request: MessageCleanup(provider).check_changes(
-        request.action
+        request.own.action
     ),
     findings=lambda plan, verbose: message_findings(plan, verbose=verbose),
     size=lambda plan: len(plan.messages),
@@ -298,8 +308,9 @@ FILES = CleanupSubject[FilePlan](
                 "is shared in"
             ),
             preview=_NOTHING_DELETED,
-            may_have_been="deleted",
-            may_have="deleted",
+            may_have_been="deleted or taken out of a channel",
+            may_have="changed",
+            # A share taken out is counted only when there is one.
             counted_outcomes=_DELETE,
         )
     },
@@ -307,13 +318,14 @@ FILES = CleanupSubject[FilePlan](
     # File listings send no discovery notes.
     discover=lambda provider, request, _on_note: FileCleanup(provider).discover(
         request.include,
-        files_scope=request.files_scope,
+        files_scope=request.own.files_scope,
         bounds=request.bounds,
         exclude=request.exclude,
+        reach=request.own.file_reach,
     ),
     check_changes=lambda provider, _request: FileCleanup(provider).check_changes(),
     findings=lambda plan, verbose: file_findings(plan, verbose=verbose),
-    size=lambda plan: len(plan.files),
+    size=lambda plan: len(plan.files) + len(plan.shares),
 )
 
 REACTIONS = CleanupSubject[ReactionPlan](
@@ -359,7 +371,7 @@ REACTIONS = CleanupSubject[ReactionPlan](
         request.include,
         bounds=request.bounds,
         exclude=request.exclude,
-        scan=request.scan,
+        scan=request.own.scan,
         on_note=on_note,
     ),
     check_changes=lambda provider, _request: ReactionCleanup(provider).check_changes(),

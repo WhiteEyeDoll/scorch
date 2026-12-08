@@ -13,11 +13,13 @@ from scorch.providers.models import (
     DeleteOutcome,
     File,
     FileScope,
+    FileShare,
     Identity,
     Message,
     OpaqueId,
     Reaction,
     RedactionOutcome,
+    RemovalOutcome,
 )
 
 # A change a provider supports: declared per provider, checked before use.
@@ -25,7 +27,11 @@ from scorch.providers.models import (
 # happens to exist never makes a change. Reads, which change nothing, need
 # only their protocol and have no capability.
 type ProviderCapability = Literal[
-    "message_delete", "message_redact", "reaction_delete", "file_delete"
+    "message_delete",
+    "message_redact",
+    "reaction_delete",
+    "file_delete",
+    "file_share_remove",
 ]
 
 
@@ -97,6 +103,22 @@ class LiteralResolver(Protocol):
 
 
 @runtime_checkable
+class ExclusionResolver(Protocol):
+    """Optional resolution of exclusions on their own: every channel any of
+    ``exclude`` matches, which may be none.
+
+    A file plan that reaches beyond the selected channels protects these:
+    a file shared in one is never deleted whole. Unlike an inclusion, an
+    exclusion that matches nothing is no mistake; invalid syntax still
+    fails. Resolution only reads; it never changes anything.
+    """
+
+    async def resolve_exclusions(
+        self, exclude: Sequence[ChannelReference]
+    ) -> list[Channel]: ...
+
+
+@runtime_checkable
 class ChannelLabeler(Protocol):
     """Optional labels for a person to read in place of channel names.
 
@@ -154,6 +176,24 @@ class FileDeleter(Protocol):
 
 
 @runtime_checkable
+class FileShareRemover(Protocol):
+    """Optional removal of one of the user's shares of their file: the file
+    leaves the share's conversation and stays wherever else it is shared.
+
+    The provider changes only the share's message, and only the user's own;
+    it never deletes the file. Right before the change, it reads the file
+    again, as a deletion does: a file now gone, or a message that no longer
+    holds it, returns ``"already_gone"``; a file whose re-read disagrees on
+    the file itself stops the run. The same sanitized error and no-replay
+    rules as deletion apply. A file listed with a share message is one the
+    provider can remove this way, so a provider that declares this capability
+    lists them (``File.share_messages``).
+    """
+
+    async def remove_file_share(self, share: FileShare) -> RemovalOutcome: ...
+
+
+@runtime_checkable
 class ReactionLister(Protocol):
     """Optional discovery of the user's own emoji reactions in the resolved channels.
 
@@ -193,6 +233,7 @@ CHANGE_PROTOCOLS: Mapping[ProviderCapability, type] = MappingProxyType(
         "message_delete": MessageDeleter,
         "message_redact": MessageRedactor,
         "file_delete": FileDeleter,
+        "file_share_remove": FileShareRemover,
         "reaction_delete": ReactionDeleter,
     }
 )
@@ -203,5 +244,6 @@ READ_PROTOCOLS: tuple[type, ...] = (
     FileLister,
     ReactionLister,
     LiteralResolver,
+    ExclusionResolver,
     ChannelLabeler,
 )

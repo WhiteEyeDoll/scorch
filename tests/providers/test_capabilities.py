@@ -5,11 +5,10 @@ from scorch.values import Choice
 
 
 def test_provider_capability_vocabulary_has_stable_string_values():
+    stable = "message_delete message_redact reaction_delete file_delete"
     assert Choice[ProviderCapability](ProviderCapability).values == (
-        "message_delete",
-        "message_redact",
-        "reaction_delete",
-        "file_delete",
+        *stable.split(),
+        "file_share_remove",
     )
 
 

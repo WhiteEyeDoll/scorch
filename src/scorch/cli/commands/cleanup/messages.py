@@ -22,7 +22,7 @@ from scorch.cli.commands.options import (
 from scorch.cli.failures import report_error
 from scorch.cli.invocation import CliOptions
 from scorch.cli.parsers import Duration
-from scorch.cli.subjects import MESSAGES
+from scorch.cli.subjects import MESSAGES, SubjectOptions
 
 
 def _action(
@@ -121,5 +121,7 @@ def messages(  # noqa: PLR0913 - Typer declares one parameter per option.
     run_cleanup_command(
         invocation,
         MESSAGES,
-        cleanup_options(ctx, change=delete or redact, action=action),
+        cleanup_options(
+            ctx, change=delete or redact, own=SubjectOptions(action=action)
+        ),
     )

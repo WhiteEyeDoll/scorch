@@ -77,6 +77,10 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "item_owner_mismatch": (
             "The item belongs to another Zulip user than the one signed in"
         ),
+        "share_not_removable": (
+            "The message that links this upload there does not link it in a way "
+            "Scorch can edit out; the upload was kept there"
+        ),
         "change_refused": "The Zulip server refused the change; nothing was changed",
         "message_changed": (
             "The message was edited after the plan was made; it was left as it is"

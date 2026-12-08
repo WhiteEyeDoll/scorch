@@ -42,7 +42,7 @@ def prepare(
     # Orphaned files have no channel to scope them, so the saved inclusions
     # do not apply; the files command refuses --include with --orphaned, and
     # the engine refuses any inclusion.
-    orphaned = options.files_scope == "orphaned"
+    orphaned = options.own.files_scope == "orphaned"
     # Pinned references go to the provider as their IDs; saved exclusions
     # are always pinned, an --include override is sent as typed.
     applied = apply_pins(
@@ -72,9 +72,7 @@ def prepare(
             include=applied.include,
             exclude=unique([*applied.exclude, *options.channels.exclude]),
             bounds=bounds,
-            action=options.action,
-            files_scope=options.files_scope,
-            scan=options.scan,
+            own=options.own,
         ),
         pinned_by=applied.pinned_by,
         pinned=applied.workspace_id is not None,

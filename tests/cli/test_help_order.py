@@ -34,6 +34,7 @@ _ORDER = {
         "--older-than",
         "--all-dates",
         "--delete",
+        "--everywhere",
         "--max-files",
         "--no-confirm",
         "--verbose",

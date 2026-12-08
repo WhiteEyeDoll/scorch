@@ -105,6 +105,7 @@ def event(
         processed=processed,
         deleted=deleted,
         redacted=redacted,
+        removed=0,
         already_gone=already_gone,
         failed=failed,
         item=item,

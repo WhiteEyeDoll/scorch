@@ -19,9 +19,11 @@ def test_the_slack_provider_implements_every_protocol():
         redactor=provider,
         file_lister=provider,
         file_deleter=provider,
+        share_remover=provider,
         reaction_lister=provider,
         reaction_deleter=provider,
         resolver=provider,
+        exclusions=provider,
         labeler=provider,
     )
     assert len(views) == len(PROTOCOLS)

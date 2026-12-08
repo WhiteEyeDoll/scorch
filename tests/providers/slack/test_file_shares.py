@@ -1,0 +1,193 @@
+"""Taking one of the user's files out of one Slack conversation: the message
+that shares it is edited to drop it and keep its text, or deleted when it
+holds nothing else, after reading the file and the message again; and
+resolving exclusions on their own."""
+
+from datetime import UTC, datetime
+
+import pytest
+
+from scorch.errors import ProviderError
+from scorch.providers.models import File, FileShare, ShareMessage
+from scorch.providers.slack.file_shares import remove_file_share
+from scorch.providers.slack.files import list_files
+from scorch.providers.slack.provider import SlackProvider
+from tests.support.slack import (
+    CONVERSATION,
+    api_error,
+    catalog_response,
+    conversation_row,
+    file_info,
+    file_page,
+    file_row,
+    history_response,
+    history_row,
+    mock_client,
+    signed_in_user,
+)
+
+HOLDER = ShareMessage(channel_id="C123", message_id="1.0", author_id="U123")
+SHARE = FileShare(
+    file=File(
+        id="F1",
+        owner_id="U123",
+        created_at=datetime(2024, 1, 1, 12, tzinfo=UTC),
+        channel_ids=("C123", "C999"),
+        share_messages=(
+            HOLDER,
+            ShareMessage(channel_id="C999", message_id="1.0", author_id="U123"),
+        ),
+        deletable=True,
+    ),
+    message=HOLDER,
+)
+
+
+def client_holding(text: str = "see this", files=("F1",), **row):
+    """A client whose file F1 is shared in C123 by a message holding ``files``."""
+    client = mock_client()
+    client.files_info.return_value = file_info(file_row("F1", ("C123", "C999"), **row))
+    client.conversations_history.return_value = history_response(
+        [history_row("1.0", text=text, files=[{"id": file} for file in files])]
+    )
+    return client
+
+
+async def remove(client):
+    return await remove_file_share(client, SHARE, account_user=signed_in_user)
+
+
+def writes(client) -> int:
+    return client.chat_update.await_count + client.chat_delete.await_count
+
+
+async def test_the_message_keeps_its_text_and_its_other_files():
+    client = client_holding(files=("F1", "F2"))
+    assert await remove(client) == "removed"
+    (call,) = client.chat_update.await_args_list
+    assert call.kwargs == {
+        "channel": "C123",
+        "ts": "1.0",
+        "text": "see this",
+        "file_ids": ["F2"],
+        "blocks": None,
+    }
+
+
+async def test_the_message_keeps_its_formatting():
+    blocks = [{"type": "rich_text", "elements": [{"type": "rich_text_section"}]}]
+    client = client_holding()
+    client.conversations_history.return_value = history_response(
+        [history_row("1.0", text="see", blocks=blocks, files=[{"id": "F1"}])]
+    )
+    assert await remove(client) == "removed"
+    (call,) = client.chat_update.await_args_list
+    assert call.kwargs["blocks"] == blocks
+    assert client.chat_delete.await_count == 0
+
+
+async def test_a_message_holding_nothing_but_the_file_is_deleted():
+    client = client_holding(text="")
+    assert await remove(client) == "removed"
+    (call,) = client.chat_delete.await_args_list
+    assert call.kwargs == {"channel": "C123", "ts": "1.0"}
+    assert client.chat_update.await_count == 0
+
+
+@pytest.mark.parametrize(
+    "client",
+    [
+        # No text and other files: the edit that would keep them is not one
+        # Scorch makes.
+        client_holding(text="", files=("F1", "F2")),
+        # A thread reply, which the conversation's history does not hold.
+        client_holding(
+            shares={"public": {"C123": [{"ts": "1.0", "thread_ts": "0.5"}]}}
+        ),
+        # Slack lists the share, but the message holds the file some other
+        # way, as a forward may.
+        client_holding(files=("F2",)),
+    ],
+    ids=["no-text-other-files", "thread-reply", "not-among-its-files"],
+)
+async def test_a_message_scorch_does_not_edit_is_refused_unsent(client):
+    with pytest.raises(ProviderError) as caught:
+        await remove(client)
+    assert (caught.value.code, caught.value.outcome) == (
+        "share_not_removable",
+        "refused",
+    )
+    assert writes(client) == 0
+
+
+def _gone_file():
+    client = client_holding()
+    client.files_info.side_effect = api_error("file_not_found")
+    return client
+
+
+@pytest.mark.parametrize(
+    "client",
+    [
+        _gone_file(),
+        # Shared in C123 by another message now.
+        client_holding(shares={"public": {"C123": [{"ts": "2.0"}]}}),
+    ],
+    ids=["file-gone", "share-gone"],
+)
+async def test_a_share_already_gone_is_not_sent(client):
+    assert await remove(client) == "already_gone"
+    assert writes(client) == 0
+
+
+async def test_someone_elses_message_is_never_changed():
+    client = client_holding()
+    client.conversations_history.return_value = history_response(
+        [history_row("1.0", user="U999", text="theirs", files=[{"id": "F1"}])]
+    )
+    with pytest.raises(ProviderError, match="item_owner_mismatch"):
+        await remove(client)
+    assert writes(client) == 0
+
+
+@pytest.mark.parametrize(
+    ("error", "outcome"),
+    [("message_not_found", "already_gone"), ("cant_update_message", None)],
+)
+async def test_slacks_refusal_of_the_edit(error, outcome):
+    client = client_holding()
+    client.chat_update.side_effect = api_error(error)
+    if outcome is not None:
+        assert await remove(client) == outcome
+        return
+    with pytest.raises(ProviderError) as caught:
+        await remove(client)
+    assert (caught.value.code, caught.value.outcome) == (error, "refused")
+
+
+async def test_exclusions_are_resolved_alone_and_may_match_nothing():
+    client = mock_client()
+    client.conversations_list.return_value = catalog_response(
+        [conversation_row("C123", "general"), conversation_row("C456", "random")]
+    )
+    provider = SlackProvider(client)
+    excluded = await provider.resolve_exclusions(["random", "C777"])
+    # By name, then ID, as resolution orders channels.
+    assert [channel.id for channel in excluded] == ["C777", "C456"]
+    assert await provider.resolve_exclusions([]) == []
+
+
+async def test_a_listing_without_share_messages_is_completed_for_partly_chosen_files():
+    client = mock_client()
+    shared = file_row("F1", ("C123", "C999"))
+    # files.list left ``shares`` out; files.info names each message.
+    client.files_list.return_value = file_page(
+        [{key: value for key, value in shared.items() if key != "shares"}]
+    )
+    client.files_info.return_value = file_info(shared)
+    [found] = await list_files(client, "U123", [CONVERSATION], files_scope="channels")
+    assert {message.channel_id for message in found.share_messages} == {
+        "C123",
+        "C999",
+    }
+    assert client.files_info.await_count == 1

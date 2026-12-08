@@ -30,11 +30,13 @@ from scorch.providers.models import (
     DeleteOutcome,
     File,
     FileScope,
+    FileShare,
     Identity,
     Limitation,
     Message,
     Reaction,
     RedactionOutcome,
+    RemovalOutcome,
 )
 from scorch.values import Choice
 from tests.support import items
@@ -42,13 +44,19 @@ from tests.support.fake import FAKE
 
 type ListOperation = Literal["list_messages", "list_files", "list_reactions"]
 type ChangeOperation = Literal[
-    "delete_message", "redact_message", "delete_file", "delete_reaction"
+    "delete_message",
+    "redact_message",
+    "delete_file",
+    "remove_file_share",
+    "delete_reaction",
 ]
 type Operation = (
-    Literal["get_identity", "resolve_channels"] | ListOperation | ChangeOperation
+    Literal["get_identity", "resolve_channels", "resolve_exclusions"]
+    | ListOperation
+    | ChangeOperation
 )
-type Item = Message | File | Reaction
-type ChangeOutcome = DeleteOutcome | RedactionOutcome
+type Item = Message | File | FileShare | Reaction
+type ChangeOutcome = DeleteOutcome | RedactionOutcome | RemovalOutcome
 # What a change answers. An exception is raised; a coroutine function runs
 # inside the provider await, so it can suspend or cancel the running task; any
 # other value, including a str or None that is no outcome, is returned as is,
@@ -61,13 +69,16 @@ type Reply = (
 class Call(Record):
     """One provider call, in call order.
 
-    ``target`` is the changed item's ID (a reaction's message ID) or the
-    channel ID of a one-channel listing; ``reaction`` is the removed emoji.
+    ``target`` is the changed item's ID (a reaction's message ID, a file
+    share's file ID) or the channel ID of a one-channel listing;
+    ``reaction`` is the removed emoji, and ``message`` the message a removed
+    file share was held by.
     """
 
     operation: Operation
     target: str | None = None
     reaction: str | None = None
+    message: str | None = None
 
 
 GET_IDENTITY = Call(operation="get_identity")
@@ -92,6 +103,10 @@ def redaction(message_id: str) -> Call:
 
 def file_deletion(file_id: str) -> Call:
     return Call(operation="delete_file", target=file_id)
+
+
+def share_removal(file_id: str, message_id: str) -> Call:
+    return Call(operation="remove_file_share", target=file_id, message=message_id)
 
 
 def reaction_removal(message_id: str, name: str = "fire") -> Call:
@@ -374,6 +389,30 @@ class FileDeleting(CoreProvider):
         return cast("DeleteOutcome", reply)
 
 
+class FileShareRemoving(CoreProvider):
+    async def remove_file_share(self, share: FileShare) -> RemovalOutcome:
+        reply = await self._change(
+            share_removal(share.file.id, share.message.message_id), share, "removed"
+        )
+        return cast("RemovalOutcome", reply)
+
+
+class ExclusionResolving(CoreProvider):
+    """Resolves exclusions by channel ID or name, as ``resolve_channels``
+    subtracts them; an exclusion may match nothing."""
+
+    async def resolve_exclusions(
+        self, exclude: Sequence[ChannelReference]
+    ) -> list[Channel]:
+        self.log.append(Call(operation="resolve_exclusions"))
+        excluded = set(exclude)
+        return [
+            channel
+            for channel in self.channels
+            if {channel.id, channel.name} & excluded
+        ]
+
+
 class ReactionListing(CoreProvider):
     async def list_reactions(
         self,
@@ -442,6 +481,11 @@ class RedactOnlyProvider(MessageRedacting):
 
 class FileProvider(FileListing, FileDeleting):
     """Lists and deletes files; it has no message operations."""
+
+
+class ShareRemovingFileProvider(FileProvider, FileShareRemoving, ExclusionResolving):
+    """Lists and deletes files, takes them out of channels, and resolves
+    exclusions; it has no message operations."""
 
 
 class ReactionProvider(ReactionListing, ReactionRemoving):

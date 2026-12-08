@@ -8,7 +8,9 @@ from scorch.cleanup.models import (
     CleanupProgressStatus,
     CleanupResult,
     FailureCause,
+    FailureKind,
     FileFailure,
+    FileShareFailure,
     IneligibleCount,
     ItemFailure,
     ItemNoun,
@@ -21,9 +23,10 @@ from scorch.cleanup.models import (
 from scorch.cleanup.reactions import ReactionCleanup, ReactionPlan
 
 # Discovery takes or reports them; the provider layer owns them, as a listing
-# interface uses the file scope and providers send the notes.
+# interface uses the file scope and reach, providers send the notes, and a
+# file plan removes file shares.
 from scorch.providers.events import DiscoveryNote
-from scorch.providers.models import FileScope
+from scorch.providers.models import FileReach, FileScope, FileShare
 
 __all__ = [
     "ALL_DATES",
@@ -34,10 +37,14 @@ __all__ = [
     "CleanupStoppedError",
     "DiscoveryNote",
     "FailureCause",
+    "FailureKind",
     "FileCleanup",
     "FileFailure",
     "FilePlan",
+    "FileReach",
     "FileScope",
+    "FileShare",
+    "FileShareFailure",
     "IneligibleCount",
     "ItemFailure",
     "ItemNoun",

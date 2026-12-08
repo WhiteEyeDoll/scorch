@@ -8,7 +8,7 @@ from pydantic import MISSING, Field, JsonValue, StrictBool, StrictInt, StrictStr
 from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
-from scorch.models import Array
+from scorch.models import Array, ReadOnlyMap, Record, empty_map
 from scorch.providers.models import (
     NO_HINTS,
     DateHints,
@@ -17,6 +17,7 @@ from scorch.providers.models import (
     FileScope,
     Ineligibility,
     Limitation,
+    ShareMessage,
 )
 from scorch.providers.slack.boundary import DELETED, change, read
 from scorch.providers.slack.catalog import Conversation
@@ -34,8 +35,8 @@ from scorch.providers.slack.payloads import (
     Count,
     EpochSeconds,
     FileId,
-    SharedIn,
     SlackPayload,
+    SlackTimestamp,
     UserId,
 )
 from scorch.providers.slack.scopes import FILE_DISCOVERY
@@ -78,7 +79,23 @@ UNREPORTED_SHARES = Limitation(
 )
 
 
-class _FileRecord(SlackPayload):
+class ShareEntry(SlackPayload):
+    """One message that shares a file in a conversation: its timestamp, who
+    shared it, and its thread when it is a reply. Each is optional: a file
+    whose entries leave one out is simply not one whose shares Scorch can
+    take out."""
+
+    ts: SlackTimestamp | MISSING = MISSING
+    share_user_id: UserId | MISSING = MISSING
+    thread_ts: SlackTimestamp | MISSING = MISSING
+
+
+# ``{"public": {"C…": [entry, ...]}, "private": {...}}``: a file's share
+# messages by conversation, under each kind of conversation Slack names.
+type _SharesByKind = ReadOnlyMap[str, ReadOnlyMap[ChannelId, Array[ShareEntry]]]
+
+
+class FileRecord(SlackPayload):
     """A file object from ``files.list`` or ``files.info``."""
 
     id: FileId
@@ -97,7 +114,7 @@ class _FileRecord(SlackPayload):
     ims: Array[ChannelId]
     # Slack leaves ``shares`` out of a file shared nowhere; the three lists
     # above already name every conversation, so it only adds evidence.
-    shares: SharedIn = ()
+    shares: _SharesByKind = Field(default_factory=empty_map)
     # Slack marks a file whose share list in this response is incomplete.
     has_more_shares: StrictBool = False
     skipped_shares: StrictBool = False
@@ -112,9 +129,44 @@ class _FileRecord(SlackPayload):
     def shares_omitted(self) -> bool:
         return self.has_more_shares or self.skipped_shares
 
+    def shared_in(self) -> tuple[ChannelId, ...]:
+        """Every conversation the file is shared in, from every list."""
+        named = [
+            channel for by_channel in self.shares.values() for channel in by_channel
+        ]
+        return unique((*self.channels, *self.groups, *self.ims, *named))
+
+    def entry(self, channel_id: str, ts: str) -> ShareEntry | None:
+        """The share message at ``ts`` in ``channel_id``, if Slack lists it."""
+        for by_channel in self.shares.values():
+            for entry in by_channel.get(channel_id, ()):
+                if entry.ts == ts:
+                    return entry
+        return None
+
+    def share_messages(self) -> tuple[ShareMessage, ...]:
+        """The messages that share the file, when Slack names each one's
+        timestamp and sharer in every conversation the file is in; else none."""
+        messages: list[ShareMessage] = []
+        for by_channel in self.shares.values():
+            for channel_id, entries in by_channel.items():
+                for entry in entries:
+                    if entry.ts is MISSING or entry.share_user_id is MISSING:
+                        return ()
+                    messages.append(
+                        ShareMessage(
+                            channel_id=channel_id,
+                            message_id=entry.ts,
+                            author_id=entry.share_user_id,
+                        )
+                    )
+        if {message.channel_id for message in messages} != set(self.shared_in()):
+            return ()
+        return tuple(messages)
+
 
 class _FileInfo(SlackPayload):
-    file: _FileRecord
+    file: FileRecord
 
 
 class _FilePaging(SlackPayload):
@@ -156,7 +208,7 @@ _PAGE_CODES: Mapping[str, AdapterCode] = MappingProxyType(
 
 
 def _ineligibility(
-    record: _FileRecord, *, shares_complete: bool
+    record: FileRecord, *, shares_complete: bool
 ) -> Ineligibility | None:
     """Why the file is not deletable, or None when it is."""
     if record.mode not in _DELETABLE_MODES:
@@ -164,7 +216,7 @@ def _ineligibility(
     return None if shares_complete else SHARES_INCOMPLETE
 
 
-def _file(record: _FileRecord, *, shares_complete: bool = True) -> File:
+def _file(record: FileRecord, *, shares_complete: bool = True) -> File:
     """Convert one file object; an incomplete share list makes it undeletable.
 
     The scope rule and orphan selection both decide on the file's shares, so a
@@ -173,13 +225,13 @@ def _file(record: _FileRecord, *, shares_complete: bool = True) -> File:
     label = record.title or record.name or None
     if label is not None and not isinstance(label, str):
         raise adapter_error("invalid_file")
-    shares = (*record.channels, *record.groups, *record.ims, *record.shares)
     reason = _ineligibility(record, shares_complete=shares_complete)
     return File(
         id=record.id,
         owner_id=record.user,
         created_at=record.created,
-        channel_ids=shares,
+        channel_ids=record.shared_in(),
+        share_messages=record.share_messages() if shares_complete else (),
         deletable=reason is None,
         ineligible_reason=reason,
         file_type=record.kind,
@@ -188,8 +240,9 @@ def _file(record: _FileRecord, *, shares_complete: bool = True) -> File:
     )
 
 
-async def _reread(client: AsyncWebClient, listed: File) -> File:
-    """``files.info`` for ``listed``, which must name the same upload."""
+async def reread(client: AsyncWebClient, listed: File) -> tuple[File, FileRecord]:
+    """``files.info`` for ``listed``, which must name the same upload: the
+    file as it is now, and the record it was read from."""
     record = (
         await read(
             client.files_info(file=listed.id),
@@ -205,7 +258,7 @@ async def _reread(client: AsyncWebClient, listed: File) -> File:
         listed.created_at,
     ):
         raise adapter_error("invalid_file")
-    return current
+    return current, record
 
 
 async def _complete_shares(client: AsyncWebClient, listed: File) -> File:
@@ -217,22 +270,39 @@ async def _complete_shares(client: AsyncWebClient, listed: File) -> File:
     so, and a re-read that disagrees on identity, owner, or upload time is
     refused rather than allowed to move the file into scope.
     """
-    complete = await _reread(client, listed)
+    complete, _record = await reread(client, listed)
+    return _merged(listed, complete)
+
+
+def _merged(listed: File, complete: File) -> File:
+    """``listed`` with what a re-read adds: its shares, and its share
+    messages only when they name every share of both."""
+    shares = unique((*listed.channel_ids, *complete.channel_ids))
+    held = {message.channel_id for message in complete.share_messages}
     # Both versions are validated File records; the merge only combines them.
     return complete.model_copy(
         update={
-            "channel_ids": unique((*listed.channel_ids, *complete.channel_ids)),
+            "channel_ids": shares,
+            "share_messages": complete.share_messages if held == set(shares) else (),
             "deletable": listed.deletable and complete.deletable,
         }
     )
 
 
+class _Wanted(Record):
+    """Whose files a listing reads, the conversations the run selected, and
+    the days it may filter by."""
+
+    user_id: UserId
+    selected: frozenset[ChannelId]
+    hints: DateHints
+
+
 async def _list(
     client: AsyncWebClient,
-    user_id: UserId,
+    wanted: _Wanted,
     *,
     channel_id: str | None,
-    hints: DateHints,
     budget: int | None = None,
 ) -> list[File]:
     """Own files listed for ``channel_id``, or for every channel when it is None.
@@ -243,9 +313,10 @@ async def _list(
     completed for the files it lists, so stopping early never drops one. A
     listing across every channel reports its pages as discovery progress.
     """
-    wide = widened(hints)
+    user_id, selected = wanted.user_id, wanted.selected
+    wide = widened(wanted.hints)
 
-    async def page(number: int) -> FilePage[_FileRecord]:
+    async def page(number: int) -> FilePage[FileRecord]:
         return await read(
             client.files_list(
                 user=user_id,
@@ -255,7 +326,7 @@ async def _list(
                 ts_from=day_start(wide.after),
                 ts_to=day_start(wide.before),
             ),
-            FilePage[_FileRecord],
+            FilePage[FileRecord],
             "invalid_file_list",
             codes=_PAGE_CODES,
             scope=FILE_DISCOVERY,
@@ -274,7 +345,7 @@ async def _list(
                 raise adapter_error("repeated_file")
             if file.owner_id != user_id:
                 continue
-            if record.shares_omitted:
+            if record.shares_omitted or _needs_messages(file, selected):
                 rereads += 1
                 if budget is not None and pages + rereads > budget:
                     raise OverBudgetError
@@ -301,7 +372,8 @@ async def list_files(
     of them is listed once per channel. Progress is reported per page or per
     channel.
     """
-    selected = {conversation.id for conversation in conversations}
+    selected = frozenset(conversation.id for conversation in conversations)
+    scope = _Wanted(user_id=user_id, selected=selected, hints=hints)
 
     def wanted(file: File) -> bool:
         if not file.channel_ids:
@@ -311,21 +383,27 @@ async def list_files(
         )
 
     if files_scope != "channels":
-        every = await _list(client, user_id, channel_id=None, hints=hints)
+        every = await _list(client, scope, channel_id=None)
         return [file for file in every if wanted(file)]
     every = await combined_listing(
         conversations,
-        lambda budget: _list(
-            client, user_id, channel_id=None, hints=hints, budget=budget
-        ),
+        lambda budget: _list(client, scope, channel_id=None, budget=budget),
     )
     if every is not None:
         return [file for file in every if wanted(file)]
     return await per_channel(
         conversations,
-        lambda conversation: _list(
-            client, user_id, channel_id=conversation.id, hints=hints
-        ),
+        lambda conversation: _list(client, scope, channel_id=conversation.id),
+    )
+
+
+def _needs_messages(file: File, selected: frozenset[str]) -> bool:
+    """Whether ``file`` is shared both in and beyond the selected
+    conversations without its share messages: only they can take it out of
+    the selected ones, and ``files.list`` sometimes leaves them out."""
+    shares = set(file.channel_ids)
+    return (
+        not file.share_messages and bool(shares & selected) and not shares <= selected
     )
 
 
@@ -339,7 +417,7 @@ async def _still_present(client: AsyncWebClient, file: File) -> bool:
     member of than the plan.
     """
     try:
-        current = await _reread(client, file)
+        current, _record = await reread(client, file)
     except ProviderError as error:
         if error.code in FILE_GONE:
             return False
@@ -349,7 +427,7 @@ async def _still_present(client: AsyncWebClient, file: File) -> bool:
     return True
 
 
-def _check_target(file: File) -> None:
+def check_file(file: File) -> None:
     """Refuse, before any request, a file Scorch did not find deletable."""
     check_target(FILE_ID, file.id, file.owner_id)
     if file.deletable is not True:
@@ -360,7 +438,7 @@ async def delete_file(
     client: AsyncWebClient, file: File, *, account_user: AccountUser
 ) -> DeleteOutcome:
     """Delete one own file; files.delete acknowledges without echoing the target."""
-    _check_target(file)
+    check_file(file)
     await check_owner(file.owner_id, account_user)
     if not await _still_present(client, file):
         return "already_gone"

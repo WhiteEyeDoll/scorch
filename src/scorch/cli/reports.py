@@ -7,7 +7,10 @@ domain records are reported without a model of their own, each through one
 serializer here: a cleanup report's account (Identity) by its IDs alone,
 never the names or email the record also holds, and the outcome tally
 (CleanupResult, with its failures, which hold nothing private) with its
-unattempted count added and each failure's kind first. Field order is the
+unattempted count added and each failure's kind first. A pin report holds
+the application's records of the saved entries pin resolved (PinEntry and
+RenamedEntry), which hold only what the configuration saves and the names
+and IDs of channels, and the account it signed in as. Field order is the
 JSON key order, and each optional field states when it is left out, so the
 documented contract in docs/cli.md is visible in one place. Reports are
 frozen records: unknown fields are rejected, and validation errors never echo
@@ -24,21 +27,26 @@ from pydantic import (
     Field,
     PlainSerializer,
     SerializerFunctionWrapHandler,
-    TypeAdapter,
-    ValidationError,
     ValidatorFunctionWrapHandler,
     WrapSerializer,
     WrapValidator,
 )
 
 from scorch.application.config import (
+    ConfigKey,
     CredentialStore,
+    ListName,
     WorkspaceAlias,
     WorkspaceConfig,
     WorkspaceSelection,
+    workspace_label,
 )
 from scorch.application.credentials import CredentialLocation
-from scorch.application.pins import ListName, needs_correction
+from scorch.application.pinning import PinEntry
+from scorch.application.pins import RenamedEntry, SentReferences
+from scorch.application.runs import RunMode
+from scorch.application.subjects import SubjectRun
+from scorch.application.workspaces import SavedWorkspace
 from scorch.cleanup import (
     FilePlan,
     FileReach,
@@ -51,7 +59,6 @@ from scorch.cleanup.models import CleanupResult, MessageAction
 from scorch.models import (
     OMIT_FALSY,
     OMIT_NONE,
-    STRICT_ADAPTER_CONFIG,
     ReadOnlyMap,
     Record,
     empty_map,
@@ -70,9 +77,8 @@ from scorch.providers.models import (
 )
 from scorch.providers.selector_help import SelectorSet
 from scorch.providers.sign_in import MethodName
-from scorch.values import DisplayText, readable, unique
+from scorch.values import DisplayText, unique
 
-type PinResult = Literal["pinned", "unchanged", "dynamic", "dropped"]
 type PinStatus = Literal["pinned", "previewed", "unchanged"]
 type SetupStatus = Literal["configured", "shown", "authenticated", "verified"]
 type NextStep = Literal["auth", "config"]
@@ -310,13 +316,6 @@ class WorkspaceList(Record):
     workspaces: tuple[WorkspaceEntry, ...]
 
 
-# A setting ``config`` names: a workspace's own lists and credential store,
-# or a setting every workspace shares (``SharedKey``): the request timeout,
-# and the workspace a command uses when none is named.
-type ConfigKey = Literal["include", "exclude", "credential-store", "timeout", "default"]
-type SharedKey = Literal["timeout", "default"]
-
-
 class SettingReport(Record):
     """The outcome of ``config get``: one setting's value.
 
@@ -333,56 +332,6 @@ class SettingReport(Record):
     default: Annotated[bool, OMIT_FALSY] = False
 
 
-class PinEntry(Record):
-    list: ListName
-    reference: ChannelReference
-    # Absent for a dynamic entry: a set or pattern.
-    id: Annotated[OpaqueId | None, OMIT_NONE] = None
-    # The current name, for entries the provider resolved.
-    name: Annotated[str | None, OMIT_NONE] = None
-    result: PinResult
-
-    @property
-    def renamed(self) -> RenamedEntry | None:
-        """This entry, when it stays pinned but its saved reference no longer
-        names its channel."""
-        if self.result not in ("pinned", "unchanged"):
-            return None
-        return RenamedEntry.of(
-            self.list, reference=self.reference, channel_id=self.id, name=self.name
-        )
-
-
-class RenamedEntry(Record):
-    """A pinned channel whose saved reference no longer names it."""
-
-    list: ListName
-    id: OpaqueId
-    # Absent only in a cleanup report read back from JSON, which keeps the IDs.
-    reference: ChannelReference | None = None
-    name: str | None = None
-
-    @classmethod
-    def of(
-        cls,
-        list_name: ListName,
-        *,
-        reference: str | None,
-        channel_id: OpaqueId | None,
-        name: str | None,
-    ) -> RenamedEntry | None:
-        """The entry of a pin whose saved reference no longer names its
-        channel; None for anything else, such as an entry that pins nothing."""
-        if (
-            reference is None
-            or channel_id is None
-            or name is None
-            or not needs_correction(reference, channel_id, name)
-        ):
-            return None
-        return cls(list=list_name, id=channel_id, reference=reference, name=name)
-
-
 class PinReport(Record):
     version: DocumentVersion = 1
     provider: ProviderName
@@ -391,10 +340,6 @@ class PinReport(Record):
     identity: Identity
     pins: tuple[PinEntry, ...]
     renamed: Annotated[tuple[RenamedEntry, ...], OMIT_FALSY] = ()
-
-
-# Whether a cleanup run only previews its plan or applies it.
-type RunMode = Literal["preview", "apply"]
 
 
 class CleanupReport(Record):
@@ -497,49 +442,14 @@ class CleanupReport(Record):
         provider alone when the alias is not known."""
         if self.workspace is None:
             return self.provider
-        return f"{self.provider}/{self.workspace}"
-
-
-class Findings(Record):
-    """One subject's own part of a plan report.
-
-    ``plan_report`` adds what every subject shares. ``item_channel_ids``
-    holds the channel each eligible item counts in, once per item and channel
-    (a file counts in every channel it is shared in); ``created_times`` their
-    creation times.
-    The other fields are the plan report fields of the same names.
-    """
-
-    item_channel_ids: tuple[OpaqueId, ...]
-    created_times: tuple[UtcTimestamp, ...]
-    action: MessageAction | None = None
-    files_scope: FileScope | None = None
-    not_editable: int = 0
-    stale_candidates: int = 0
-    shared_elsewhere: int = 0
-    file_reach: FileReach | None = None
-    shares_to_remove: int = 0
-    shared_beyond: int = 0
-    kept_in_channels: int = 0
-    hidden_shares: int = 0
-    may_delete_others: bool = False
-    scanned: bool = False
-    history_limited: bool = False
-    total_size: int = 0
-    unknown_sizes: int = 0
-    orphaned: int = 0
-    reacted_messages: int = 0
-    messages: tuple[MessageEntry, ...] | None = None
-    files: tuple[FileEntry, ...] | None = None
-    reactions: tuple[ReactionEntry, ...] | None = None
+        return workspace_label(self.provider, self.workspace)
 
 
 class PlanContext(Record):
     """What a run adds to its discovered plan: the request and the saved pins.
 
     ``include`` and ``exclude`` are the user's lists as sent, None when the run
-    is not scoped by them. ``pinned_by`` maps each pinned channel ID to the saved
-    reference that pinned it.
+    is not scoped by them; ``sent`` says which of them pins sent as IDs.
     """
 
     subject: SubjectName
@@ -547,13 +457,7 @@ class PlanContext(Record):
     workspace: WorkspaceAlias
     include: tuple[ChannelReference, ...] | None
     exclude: tuple[ChannelReference, ...] | None
-    pinned_by: ReadOnlyMap[OpaqueId, ChannelReference]
-    # Whether pins.yaml has a record for this workspace, even an empty one.
-    pinned: bool
-    # With a record: saved names sent as written, saved after ``pin`` ran, and
-    # the --include override, never pinned.
-    unpinned: tuple[ChannelReference, ...] = ()
-    typed: tuple[ChannelReference, ...] = ()
+    sent: SentReferences
     # Whether the provider can pin, so a missing record is worth a note.
     can_pin: bool
     older_than: str | None
@@ -562,27 +466,30 @@ class PlanContext(Record):
     labels: ReadOnlyMap[OpaqueId, DisplayText] = Field(default_factory=empty_map)
 
 
-def message_findings(plan: MessagePlan, *, verbose: bool) -> Findings:
-    """Messages are listed, with their text, only in verbose reports."""
-    return Findings(
-        item_channel_ids=tuple(message.channel_id for message in plan.messages),
-        created_times=tuple(message.created_at for message in plan.messages),
-        action=plan.action,
-        may_delete_others=plan.identity.may_delete_others is True,
-        not_editable=plan.not_editable,
-        stale_candidates=plan.stale_candidates,
-        history_limited=plan.history_limited,
-        messages=tuple(
-            MessageEntry(
-                channel_id=message.channel_id,
-                message_id=message.id,
-                created_at=message.created_at,
-                text=message.text,
+def message_findings(
+    report: CleanupReport, plan: MessagePlan, *, verbose: bool
+) -> CleanupReport:
+    """``report`` with a message plan's own fields; messages are listed,
+    with their text, only in verbose reports."""
+    return report.model_copy(
+        update={
+            "action": plan.action,
+            "may_delete_others": plan.identity.may_delete_others is True,
+            "not_editable": plan.not_editable,
+            "stale_candidates": plan.stale_candidates,
+            "history_limited": plan.history_limited,
+            "messages": tuple(
+                MessageEntry(
+                    channel_id=message.channel_id,
+                    message_id=message.id,
+                    created_at=message.created_at,
+                    text=message.text,
+                )
+                for message in plan.messages
             )
-            for message in plan.messages
-        )
-        if verbose
-        else None,
+            if verbose
+            else None,
+        }
     )
 
 
@@ -609,67 +516,68 @@ def _file_entries(plan: FilePlan) -> tuple[FileEntry, ...]:
     )
 
 
-def file_findings(plan: FilePlan, *, verbose: bool) -> Findings:
-    """Files are listed, with their names, only in verbose reports. Each file
-    to delete is an item, and so is each share only taken out of a chosen
-    channel."""
+def file_findings(
+    report: CleanupReport, plan: FilePlan, *, verbose: bool
+) -> CleanupReport:
+    """``report`` with a file plan's own fields; files are listed, with their
+    names, only in verbose reports."""
     sizes = [file.size for file in plan.files if file.size is not None]
     chosen = {channel.id for channel in plan.channels}
-    return Findings(
-        item_channel_ids=(
-            *(channel_id for file in plan.files for channel_id in file.channel_ids),
-            *(share.message.channel_id for share in plan.shares),
-        ),
-        created_times=(
-            *(file.created_at for file in plan.files),
-            *(share.created_at for share in plan.shares),
-        ),
-        files_scope=plan.files_scope,
-        may_delete_others=plan.identity.may_delete_others is True,
-        shared_elsewhere=plan.shared_elsewhere,
-        # Orphaned files are shared nowhere, so nothing reaches beyond.
-        file_reach=None if plan.files_scope == "orphaned" else plan.file_reach,
-        shares_to_remove=len(plan.shares),
-        shared_beyond=sum(
-            1
-            for file in plan.files
-            if file.channel_ids and not chosen.issuperset(file.channel_ids)
-        ),
-        kept_in_channels=plan.kept_in_channels,
-        hidden_shares=sum(1 for file in plan.files if file.hidden_shares),
-        total_size=sum(sizes),
-        unknown_sizes=len(plan.files) - len(sizes),
-        orphaned=sum(1 for file in plan.files if not file.channel_ids),
-        files=_file_entries(plan) if verbose else None,
+    return report.model_copy(
+        update={
+            "files_scope": plan.files_scope,
+            "may_delete_others": plan.identity.may_delete_others is True,
+            "shared_elsewhere": plan.shared_elsewhere,
+            # Orphaned files are shared nowhere, so nothing reaches beyond.
+            "file_reach": None if plan.files_scope == "orphaned" else plan.file_reach,
+            "shares_to_remove": len(plan.shares),
+            "shared_beyond": sum(
+                1
+                for file in plan.files
+                if file.channel_ids and not chosen.issuperset(file.channel_ids)
+            ),
+            "kept_in_channels": plan.kept_in_channels,
+            "hidden_shares": sum(1 for file in plan.files if file.hidden_shares),
+            "total_size": sum(sizes),
+            "unknown_sizes": len(plan.files) - len(sizes),
+            "orphaned": sum(1 for file in plan.files if not file.channel_ids),
+            "files": _file_entries(plan) if verbose else None,
+        }
     )
 
 
-def reaction_findings(plan: ReactionPlan, *, verbose: bool) -> Findings:
-    """Reactions are listed, with the reacted text, only in verbose reports.
+def reaction_findings(
+    report: CleanupReport, plan: ReactionPlan, *, verbose: bool
+) -> CleanupReport:
+    """``report`` with a reaction plan's own fields; reactions are listed,
+    with the reacted text, only in verbose reports.
 
     A reaction plan never warns that the account may delete others' items:
     removing a reaction takes only the account's own, whatever its rights.
     """
-    return Findings(
-        item_channel_ids=tuple(reaction.channel_id for reaction in plan.reactions),
-        created_times=tuple(reaction.created_at for reaction in plan.reactions),
-        scanned=plan.scanned,
-        history_limited=plan.history_limited,
-        reacted_messages=len(
-            {(reaction.channel_id, reaction.message_id) for reaction in plan.reactions}
-        ),
-        reactions=tuple(
-            ReactionEntry(
-                channel_id=reaction.channel_id,
-                message_id=reaction.message_id,
-                message_created_at=reaction.created_at,
-                name=reaction.name,
-                text=reaction.text,
+    return report.model_copy(
+        update={
+            "scanned": plan.scanned,
+            "history_limited": plan.history_limited,
+            "reacted_messages": len(
+                {
+                    (reaction.channel_id, reaction.message_id)
+                    for reaction in plan.reactions
+                }
+            ),
+            "reactions": tuple(
+                ReactionEntry(
+                    channel_id=reaction.channel_id,
+                    message_id=reaction.message_id,
+                    message_created_at=reaction.created_at,
+                    name=reaction.name,
+                    text=reaction.text,
+                )
+                for reaction in plan.reactions
             )
-            for reaction in plan.reactions
-        )
-        if verbose
-        else None,
+            if verbose
+            else None,
+        }
     )
 
 
@@ -694,30 +602,6 @@ def _channel_entries(
     )
 
 
-_CHANNEL_ID = TypeAdapter[str](OpaqueId, config=STRICT_ADAPTER_CONFIG)
-
-
-def readable_labels(labels: object) -> dict[OpaqueId, str]:
-    """The labels a provider gave that are text a person can read, by
-    channel ID.
-
-    Labels are display only, so anything else, such as a result that is not
-    a mapping, a key that is no channel ID, or a label that is blank or holds
-    control characters, is left out instead of failing the report.
-    """
-    if not isinstance(labels, Mapping):
-        return {}
-    labels_by_id: dict[OpaqueId, str] = {}
-    for channel_id, label in labels.items():
-        text = readable(label)
-        try:
-            if text is not None:
-                labels_by_id[_CHANNEL_ID.validate_python(channel_id)] = text
-        except ValidationError:
-            continue
-    return labels_by_id
-
-
 def _renamed(
     entries: Iterable[ChannelEntry | PinEntry],
 ) -> tuple[RenamedEntry, ...]:
@@ -728,25 +612,25 @@ def _renamed(
     return tuple(renamed for entry in entries if (renamed := entry.renamed) is not None)
 
 
-def plan_report(
-    plan: MessagePlan | FilePlan | ReactionPlan,
-    findings: Findings,
-    context: PlanContext,
+def plan_report[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
+    plan: PlanT, run: SubjectRun[PlanT], context: PlanContext
 ) -> CleanupReport:
-    """The report of a discovered plan, before anything is applied.
+    """The report of a discovered plan, before anything is applied, with
+    what every subject shares; each subject's findings add their own fields.
 
     A run whose provider can pin is marked ``unpinned`` when names were looked
     up as written: it has no pins saved, or names saved after ``pin`` ran, or
     an --include override.
     """
+    sent = context.sent
     channels = _channel_entries(
         plan.channels,
-        findings.item_channel_ids,
-        pinned_by=context.pinned_by,
+        run.item_channel_ids(plan),
+        pinned_by=sent.pinned_by,
         labels=context.labels,
     )
     referenced = {*(context.include or ()), *(context.exclude or ())}
-    created_times = findings.created_times
+    created_times = run.created_times(plan)
     # The provider's limitations matter where something could change, in both
     # output formats; safety contract 8 depends on the file one.
     declared = plan.limitations if created_times else ()
@@ -756,42 +640,29 @@ def plan_report(
         provider=plan.provider,
         workspace=context.workspace,
         identity=plan.identity,
-        may_delete_others=findings.may_delete_others,
         include=context.include,
-        exclude=context.exclude or None,
-        files_scope=findings.files_scope,
+        exclude=context.exclude,
         start=plan.bounds.start,
         end=plan.bounds.end,
         older_than=context.older_than,
-        action=findings.action,
         cap=context.cap,
         channels=channels,
         pinned_by={
             channel_id: reference
-            for channel_id, reference in context.pinned_by.items()
+            for channel_id, reference in sent.pinned_by.items()
             if channel_id in referenced
         },
         renamed=_renamed(channels),
         unpinned=context.can_pin
         and bool(referenced)
-        and (not context.pinned or bool(context.unpinned or context.typed)),
-        unpinned_references=context.unpinned if context.can_pin else (),
-        typed_references=context.typed if context.can_pin else (),
+        and (not sent.pinned or bool(sent.unpinned or sent.typed)),
+        unpinned_references=sent.unpinned if context.can_pin else (),
+        typed_references=sent.typed if context.can_pin else (),
         eligible=len(created_times),
         oldest=min(created_times, default=None),
         newest=max(created_times, default=None),
         ineligible=plan.ineligible,
         ineligible_reasons=plan.ineligible_reasons,
-        not_editable=findings.not_editable,
-        stale_candidates=findings.stale_candidates,
-        shared_elsewhere=findings.shared_elsewhere,
-        file_reach=findings.file_reach,
-        shares_to_remove=findings.shares_to_remove,
-        shared_beyond=findings.shared_beyond,
-        kept_in_channels=findings.kept_in_channels,
-        hidden_shares=findings.hidden_shares,
-        scanned=findings.scanned,
-        history_limited=findings.history_limited,
         limitations=tuple(
             CodedMessage(code=limitation.code, message=limitation.message)
             for limitation in declared
@@ -799,31 +670,37 @@ def plan_report(
         at_confirmation=tuple(
             limitation.message for limitation in declared if limitation.at_confirmation
         ),
-        total_size=findings.total_size,
-        unknown_sizes=findings.unknown_sizes,
-        orphaned=findings.orphaned,
-        reacted_messages=findings.reacted_messages,
-        messages=findings.messages,
-        files=findings.files,
-        reactions=findings.reactions,
+    )
+
+
+def with_result(
+    report: CleanupReport, result: CleanupResult, *, interrupted: bool = False
+) -> CleanupReport:
+    """``report`` with the outcomes apply recorded, and whether it was
+    interrupted. The run stopped early exactly when it left items
+    unattempted."""
+    return report.model_copy(
+        update={
+            "result": result,
+            "stopped": result.unattempted > 0,
+            "interrupted": interrupted,
+        }
     )
 
 
 class SetupOutcome(Record):
-    """What one setup command did to a workspace, from which its report is built.
+    """What one setup command did, from which its report is built: its
+    status, the workspace as the command leaves it, and the account it
+    verified, if it signed in or checked the sign-in.
 
     Unlike ``SetupReport`` it holds the workspace itself, and nothing the
     report derives from it or from the files: the shown settings, the next
     step, the directory, and where the credentials are.
     """
 
-    selection: WorkspaceSelection
     status: SetupStatus
-    credential_store: CredentialStore
+    workspace: SavedWorkspace
     identity: Identity | None = None
-    warning: CodedMessage | None = None
-    dropped_pins: int = 0
-    removed_exclusions: tuple[ChannelReference, ...] = ()
 
 
 _SHOWS_SETTINGS: frozenset[SetupStatus] = frozenset({"configured", "shown"})
@@ -838,7 +715,9 @@ def setup_report(
 ) -> SetupReport:
     """The report of a setup command's ``outcome``, with the next step for a
     workspace that is ``signed_in`` or not."""
-    selection = outcome.selection
+    workspace = outcome.workspace
+    selection = workspace.selection
+    notice = workspace.notice
     # config shows the saved settings; auth reports the account instead.
     settings = selection.settings if outcome.status in _SHOWS_SETTINGS else None
     return SetupReport(
@@ -846,14 +725,16 @@ def setup_report(
         workspace=selection.workspace,
         status=outcome.status,
         include=None if settings is None else settings.include,
-        credential_store=outcome.credential_store,
+        credential_store=workspace.credential_store,
         exclude=() if settings is None else settings.exclude,
         directory=config_dir.absolute(),
         credentials=credentials,
         identity=outcome.identity,
-        warning=outcome.warning,
-        dropped_pins=outcome.dropped_pins,
-        removed_exclusions=outcome.removed_exclusions,
+        warning=None
+        if notice is None
+        else CodedMessage(code=notice.code, message=notice.message),
+        dropped_pins=workspace.dropped_pins,
+        removed_exclusions=workspace.removed_exclusions,
         next_step=next_step(selection.settings, signed_in=signed_in),
     )
 

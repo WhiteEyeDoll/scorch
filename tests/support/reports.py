@@ -1,9 +1,9 @@
 """Cleanup reports the CLI could produce, and their table view as text.
 
-Each report is built the way a cleanup command builds it: an engine plan, the
-subject's findings, and a run's ``PlanContext`` go through ``plan_report``;
-``finished`` records outcomes, such as a ``failure`` of a planned item, through
-the run state, and ``timed`` adds the duration the command measures. The items
+Each report is built the way a cleanup command builds it: an engine plan and
+a run's ``PlanContext`` go through the subject's ``report``; ``finished``
+records outcomes, such as a ``failure`` of a planned item, as the command
+adds them, and ``timed`` adds the duration the command measures. The items
 carry planted private content, so a test can check where it appears.
 """
 
@@ -18,6 +18,7 @@ from rich.console import Console
 from rich.style import Style
 from rich.text import Text
 
+from scorch.application.pins import SentReferences
 from scorch.cleanup import (
     ALL_DATES,
     CleanupResult,
@@ -32,17 +33,9 @@ from scorch.cleanup import (
     TimeBounds,
 )
 from scorch.cleanup.models import AnyFailure
-from scorch.cli.commands.cleanup.execution import RunState
 from scorch.cli.render.cleanup import render_cleanup
-from scorch.cli.reports import (
-    CleanupReport,
-    Findings,
-    PlanContext,
-    file_findings,
-    message_findings,
-    plan_report,
-    reaction_findings,
-)
+from scorch.cli.reports import CleanupReport, PlanContext, with_result
+from scorch.cli.subjects import FILES, MESSAGES, REACTIONS
 from scorch.providers.models import (
     Channel,
     File,
@@ -120,16 +113,6 @@ def reacted(message_id: str, name: str = "fire", *, on: int = 1) -> Reaction:
     )
 
 
-def _findings(plan: AnyPlan, *, verbose: bool) -> tuple[SubjectName, Findings]:
-    match plan:
-        case MessagePlan():
-            return "messages", message_findings(plan, verbose=verbose)
-        case FilePlan():
-            return "files", file_findings(plan, verbose=verbose)
-        case ReactionPlan():
-            return "reactions", reaction_findings(plan, verbose=verbose)
-
-
 def report_of(
     plan: AnyPlan,
     *,
@@ -145,25 +128,35 @@ def report_of(
     As in the CLI, an orphaned file run is not scoped by selectors, and an
     empty exclusion list is left out.
     """
-    subject, findings = _findings(plan, verbose=verbose)
     orphaned = isinstance(plan, FilePlan) and plan.files_scope == "orphaned"
-    return plan_report(
-        plan,
-        findings,
-        PlanContext(
+    included = () if orphaned else tuple(include)
+
+    def context(subject: SubjectName) -> PlanContext:
+        return PlanContext(
             subject=subject,
             mode="apply" if apply else "preview",
             workspace="work",
-            include=None if orphaned else tuple(include),
+            include=included or None,
             exclude=None if orphaned or not exclude else tuple(exclude),
-            pinned_by={},
-            pinned=True,
+            sent=SentReferences(
+                include=included,
+                exclude=tuple(exclude),
+                pinned_by={},
+                workspace_id=ME.workspace_id,
+            ),
             can_pin=False,
             older_than=older_than,
             cap=None,
             labels=labels or {},
-        ),
-    )
+        )
+
+    match plan:
+        case MessagePlan():
+            return MESSAGES.report(plan, context("messages"), verbose=verbose)
+        case FilePlan():
+            return FILES.report(plan, context("files"), verbose=verbose)
+        case ReactionPlan():
+            return REACTIONS.report(plan, context("reactions"), verbose=verbose)
 
 
 def message_report(
@@ -295,12 +288,9 @@ def failure(
 def finished(
     report: CleanupReport, result: CleanupResult, *, interrupted: bool = False
 ) -> CleanupReport:
-    """The report once a run recorded ``result``, as the run state records it:
+    """The report once a run recorded ``result``, as the command adds it:
     stopped early when the result leaves items unattempted."""
-    state = RunState()
-    state.report = report
-    state.record(result, interrupted=interrupted)
-    return state.report_of_run()
+    return with_result(report, result, interrupted=interrupted)
 
 
 def timed(report: CleanupReport, seconds: float) -> CleanupReport:

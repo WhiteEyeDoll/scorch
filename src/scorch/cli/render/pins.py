@@ -6,7 +6,8 @@ from types import MappingProxyType
 from rich.console import Console
 from rich.text import Text
 
-from scorch.application.pins import ListName
+from scorch.application.config import ListName, workspace_label
+from scorch.application.pinning import PinResult
 from scorch.cli.console import escape_controls
 from scorch.cli.render.widgets import (
     account_grid,
@@ -15,7 +16,7 @@ from scorch.cli.render.widgets import (
     print_table,
     renamed_note,
 )
-from scorch.cli.reports import PinReport, PinResult
+from scorch.cli.reports import PinReport
 from scorch.cli.theme import palette
 from scorch.models import Record
 
@@ -41,7 +42,9 @@ class PinRow(Record):
 
 def render_pin_preview(report: PinReport, console: Console) -> None:
     """The account and every entry with its result, before anything is written."""
-    details = account_grid(f"{report.provider}/{report.workspace}", report.identity)
+    details = account_grid(
+        workspace_label(report.provider, report.workspace), report.identity
+    )
     print_panel(
         console,
         details,
@@ -78,7 +81,8 @@ def render_pins(report: PinReport, console: Console) -> None:
     if report.status == "pinned":
         console.print(
             escape_controls(
-                f"Workspace {report.provider}/{report.workspace} pinned: {summary}."
+                f"Workspace {workspace_label(report.provider, report.workspace)} "
+                f"pinned: {summary}."
             )
         )
     else:

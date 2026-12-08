@@ -5,12 +5,6 @@ the application's (``scorch.application.errors``); ``sentence`` makes one of
 its clauses stand alone.
 """
 
-# Both a sign-in and the sign-in help say it.
-NO_SIGN_IN = (
-    "This provider has no interactive sign-in. Write its credentials into "
-    "credentials.yaml, then use auth check."
-)
-
 
 def sentence(clause: str) -> str:
     """``clause`` as a sentence of its own."""

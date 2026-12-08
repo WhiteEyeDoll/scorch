@@ -8,8 +8,9 @@ import pytest
 from pydantic import ValidationError
 
 from scorch.application.config import WorkspaceConfig, WorkspaceSelection
+from scorch.application.pinning import PinEntry
+from scorch.application.pins import RenamedEntry
 from scorch.cleanup import CleanupResult, MessageFailure
-from scorch.cli.commands.cleanup.execution import RunState
 from scorch.cli.reports import (
     ChannelEntry,
     CleanupReport,
@@ -17,11 +18,10 @@ from scorch.cli.reports import (
     CredentialsEntry,
     ErrorDocument,
     MessageEntry,
-    PinEntry,
     PinReport,
-    RenamedEntry,
     SetupReport,
     pin_report,
+    with_result,
 )
 from tests.support.fake import FAKE
 from tests.support.items import ME
@@ -223,21 +223,10 @@ def test_a_pin_document_without_renamed_entries_omits_the_list():
     ]
 
 
-def test_outcomes_reach_the_report_only_once_a_run_records_them():
-    state = RunState()
-    state.report = minimal()
-    # A teardown failure before any outcome has nothing to mark.
-    state.mark_teardown_failed()
-    assert state.recorded() is None
-    assert not state.report.stopped
-    state.record(CleanupResult(eligible=0))
-    assert state.recorded() is state.report
-    state.mark_teardown_failed()
-    report = state.report_of_run()
-    # Every item was reached, so the run did not stop early.
+def test_a_result_that_reached_every_item_did_not_stop_early():
+    report = with_result(minimal(), CleanupResult(eligible=0))
     assert not report.stopped
-    assert report.error is not None
-    assert report.error.code == "connection_close_failed"
+    assert not report.interrupted
     assert report.result == CleanupResult(eligible=0)
 
 

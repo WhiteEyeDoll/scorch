@@ -1,0 +1,417 @@
+"""One cleanup run, from the saved workspace to the outcomes: the scope it
+sends, signing in, discovery, the front end's authorization, and apply.
+
+The order of steps is fixed here for every subject. What a front end decides,
+showing progress and authorizing the change, reaches the run as callbacks
+(``RunCallbacks``). The outcomes are kept in a caller-owned ``RunState``, so
+that provider teardown and the event loop's shutdown cannot discard what
+apply already produced; the front end builds its report from it.
+"""
+
+import asyncio
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, AbstractContextManager
+from pathlib import Path
+from typing import Literal, Protocol
+
+from pydantic import Field, TypeAdapter, ValidationError
+
+from scorch.application.authentication import signed_in_provider
+from scorch.application.config import ConfigError, WorkspaceSelection, saved_workspace
+from scorch.application.errors import Declined
+from scorch.application.pins import SentReferences, apply_pins, load_pins
+from scorch.application.subjects import (
+    DiscoveryRequest,
+    NoteHandler,
+    SubjectOptions,
+    SubjectRun,
+)
+from scorch.cleanup import (
+    CleanupCancelledError,
+    CleanupInterruptedError,
+    CleanupProgress,
+    CleanupResult,
+    CleanupStoppedError,
+    FilePlan,
+    MessagePlan,
+    ReactionPlan,
+    TimeBounds,
+)
+from scorch.errors import ChatError
+from scorch.models import STRICT_ADAPTER_CONFIG, ReadOnlyMap, Record, empty_map
+from scorch.providers.base import ChatProvider
+from scorch.providers.capabilities import ChannelLabeler, LiteralResolver
+from scorch.providers.conformance import conforms
+from scorch.providers.events import RateLimitWait, observe_rate_limits
+from scorch.providers.models import Channel, ChannelReference, OpaqueId
+from scorch.providers.values import channel_references
+from scorch.values import DisplayText, readable, unique
+
+# Whether a run only previews its plan or applies it.
+type RunMode = Literal["preview", "apply"]
+
+# What apply raises once it has recorded the known outcomes on the error.
+_STOPS = (CleanupStoppedError, CleanupCancelledError, CleanupInterruptedError)
+# What cancels a run before its first change: a cancelled task, an
+# interrupt, or a person who declined the change.
+_CANCELLATIONS = (asyncio.CancelledError, KeyboardInterrupt, Declined)
+
+
+class RunChannels(Record):
+    """The channels one run names itself: an inclusion list that replaces the
+    saved one, and exclusions added to the saved ones, which no run removes.
+    Each as checked: stripped, nonblank, without repeats."""
+
+    include: tuple[ChannelReference, ...] | None = None
+    exclude: tuple[ChannelReference, ...] = ()
+
+
+class RunRequest(Record):
+    """What a front end asks one cleanup run for, before the workspace's
+    saved lists and pins apply. ``labels`` looks up what a person reads in
+    place of channel names, for a view that shows them."""
+
+    mode: RunMode = "preview"
+    channels: RunChannels = RunChannels()
+    bounds: TimeBounds
+    own: SubjectOptions = SubjectOptions()
+    labels: bool = False
+
+
+class PreparedRun:
+    """A run's request, its workspace and the references it sends there, and
+    its provider, signed in but not yet opened."""
+
+    def __init__(
+        self,
+        request: RunRequest,
+        *,
+        selection: WorkspaceSelection,
+        sent: SentReferences,
+        provider_context: AbstractAsyncContextManager[ChatProvider],
+    ) -> None:
+        self.request = request
+        self.selection = selection
+        self.sent = sent
+        self.provider_context = provider_context
+
+    @property
+    def discovery(self) -> DiscoveryRequest:
+        """What discovery is asked for: the inclusions as sent, the saved
+        exclusions as sent with the run's own added, and the run's dates and
+        options."""
+        request = self.request
+        return DiscoveryRequest(
+            include=self.sent.include,
+            exclude=unique([*self.sent.exclude, *request.channels.exclude]),
+            bounds=request.bounds,
+            own=request.own,
+        )
+
+
+# What a run scoped by channels refuses when it has no inclusions, before any
+# credential work; a front end may add how to name some for one run.
+INCLUSIONS_REQUIRED = (
+    "Explicit inclusions are required; run 'scorch config' for this workspace"
+)
+
+
+class InclusionsRequiredError(ConfigError):
+    """A run scoped by channels names no inclusions, and its workspace saves
+    none."""
+
+    def __init__(self) -> None:
+        super().__init__(f"{INCLUSIONS_REQUIRED}.")
+
+
+async def prepare_run(
+    config_dir: Path, workspace: str | None, request: RunRequest, *, timeout: float
+) -> PreparedRun:
+    """Select the workspace, assemble the scope with its pins, and sign in.
+
+    When this returns, nothing has touched the service beyond a credential
+    refresh.
+    """
+    selection = saved_workspace(config_dir, workspace)
+    # Orphaned files have no channel to scope them, so the saved inclusions
+    # do not apply; the engine refuses any inclusion.
+    orphaned = request.own.files_scope == "orphaned"
+    # Pinned references go to the provider as their IDs; saved exclusions
+    # are always pinned, an inclusion list the run names is sent as given.
+    sent = apply_pins(
+        load_pins(config_dir, selection),
+        selection.settings,
+        include=() if orphaned else request.channels.include,
+    )
+    # The engine checks the inclusions and exclusions again and stays
+    # authoritative; this earlier check refuses them as configuration, with
+    # its advice, before any credential work.
+    if not orphaned and (not sent.include or channel_references(sent.include) is None):
+        raise InclusionsRequiredError
+    provider_context = await signed_in_provider(
+        selection, config_dir, timeout, pinned_workspace=sent.workspace_id
+    )
+    return PreparedRun(
+        request, selection=selection, sent=sent, provider_context=provider_context
+    )
+
+
+class Discovery[PlanT: (MessagePlan, FilePlan, ReactionPlan)](Record):
+    """A discovered plan, with what a front end shows beside it: the labels
+    of the channels its items are in, and whether the provider can pin."""
+
+    plan: PlanT
+    labels: ReadOnlyMap[OpaqueId, DisplayText] = Field(default_factory=empty_map)
+    can_pin: bool
+
+
+class ChangeObserver(Protocol):
+    """What watches apply: each progress snapshot and each rate-limit wait."""
+
+    def update(self, event: CleanupProgress) -> None: ...
+
+    def rate_limited(self, wait: RateLimitWait) -> None: ...
+
+
+class RunCallbacks[PlanT: (MessagePlan, FilePlan, ReactionPlan)](Record):
+    """What a front end decides during a run.
+
+    ``showing_discovery`` is the scope in which discovery runs, which shows
+    its progress and rate-limit waits, and ``on_note`` receives discovery's
+    notes as they happen. ``authorize`` sees the plan of a change before
+    anything is changed: it returns whether the person confirmed it, and
+    raises to refuse it. ``showing_changes`` is the scope in which the changes
+    run, given how many there are; the observer it gives, if any, sees each
+    one. ``on_teardown_failure`` is told of a failure the run records instead
+    of raising: closing the provider after the outcomes were recorded.
+    """
+
+    showing_discovery: Callable[[], AbstractContextManager[object]]
+    on_note: NoteHandler | None = None
+    authorize: Callable[[Discovery[PlanT]], bool]
+    showing_changes: Callable[[int], AbstractContextManager[ChangeObserver | None]]
+    on_teardown_failure: Callable[[BaseException], None]
+
+
+class RunState[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
+    """The caller-owned record of one cleanup run, filled in as it goes.
+
+    The front end creates it before entering the event loop and reads it
+    afterwards, so the plan, and any outcomes already recorded, survive
+    provider-context teardown and the loop's shutdown. ``applying`` is set
+    once the engine starts its first change: a failure that escapes after
+    that without recorded outcomes cannot say that nothing changed.
+    ``teardown_failed`` says that closing the provider failed or was
+    interrupted after the outcomes were recorded; the outcomes stay as they
+    are.
+    """
+
+    def __init__(self) -> None:
+        self.discovery: Discovery[PlanT] | None = None
+        self.result: CleanupResult | None = None
+        self.interrupted = False
+        self.applying = False
+        self.teardown_failed = False
+
+    def discovered(self) -> Discovery[PlanT]:
+        """The plan of a run that returned; a run returns only after discovery."""
+        if self.discovery is None:
+            raise RuntimeError("The run returned without a plan.")
+        return self.discovery
+
+    def record(self, result: CleanupResult, *, interrupted: bool = False) -> None:
+        """Record apply's outcomes, and whether it was interrupted."""
+        self.result = result
+        self.interrupted = interrupted
+
+    def mark_teardown_failed(self) -> None:
+        """Mark recorded outcomes as followed by a failed or interrupted
+        teardown; before any outcome there is nothing to mark."""
+        if self.result is not None:
+            self.teardown_failed = True
+
+
+async def _apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
+    subject: SubjectRun[PlanT],
+    provider: ChatProvider,
+    plan: PlanT,
+    *,
+    state: RunState[PlanT],
+    front: RunCallbacks[PlanT],
+) -> None:
+    """Apply the plan with the front end's observer, if any, watching it.
+
+    The outcomes are recorded in ``state`` before the observer's scope
+    closes, so a failure to close it cannot lose them.
+    """
+    with (
+        front.showing_changes(subject.size(plan)) as progress,
+        observe_rate_limits(None if progress is None else progress.rate_limited),
+    ):
+
+        def observe(event: CleanupProgress) -> None:
+            # The engine reports "starting" after its checks, right before its
+            # first change.
+            state.applying = True
+            if progress is not None:
+                progress.update(event)
+
+        try:
+            result = await subject.apply(provider, plan, observe)
+        except _STOPS as error:
+            state.record(
+                error.result,
+                interrupted=isinstance(
+                    error, (CleanupCancelledError, CleanupInterruptedError)
+                ),
+            )
+            raise
+        state.record(result)
+
+
+async def _discover_and_apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
+    subject: SubjectRun[PlanT],
+    prepared: PreparedRun,
+    state: RunState[PlanT],
+    *,
+    front: RunCallbacks[PlanT],
+) -> None:
+    """Fill ``state`` with the plan, then, when asked, the outcomes."""
+    request = prepared.request
+    discovery = prepared.discovery
+    async with prepared.provider_context as provider:
+        if request.mode == "apply":
+            # A provider that cannot make this change is refused before
+            # discovery and the front end's authorization; apply() checks
+            # again.
+            subject.check_changes(provider, discovery)
+        with front.showing_discovery():
+            plan = await subject.discover(provider, discovery, front.on_note)
+            # Labels are for people to read, and only the channels with an
+            # item to change are labelled.
+            item_channel_ids = set(subject.item_channel_ids(plan))
+            labels = (
+                await _labels(
+                    provider,
+                    [
+                        channel
+                        for channel in plan.channels
+                        if channel.id in item_channel_ids
+                    ],
+                )
+                if request.labels
+                else {}
+            )
+        state.discovery = Discovery[PlanT](
+            plan=plan, labels=labels, can_pin=conforms(provider, LiteralResolver)
+        )
+        # With nothing to change there is nothing to authorize or apply: the
+        # plan is the whole outcome.
+        if request.mode == "preview" or not subject.size(plan):
+            return
+        if not front.authorize(state.discovery):
+            raise Declined
+        # Outcomes are captured in the caller's state before any teardown.
+        await _apply(subject, provider, plan, state=state, front=front)
+
+
+_CHANNEL_ID = TypeAdapter[str](OpaqueId, config=STRICT_ADAPTER_CONFIG)
+
+
+def readable_labels(labels: object) -> dict[OpaqueId, str]:
+    """The labels a provider gave that are text a person can read, by
+    channel ID.
+
+    Labels are display only, so anything else, such as a result that is not
+    a mapping, a key that is no channel ID, or a label that is blank or holds
+    control characters, is left out instead of failing the run.
+    """
+    if not isinstance(labels, Mapping):
+        return {}
+    labels_by_id: dict[OpaqueId, str] = {}
+    for channel_id, label in labels.items():
+        text = readable(label)
+        try:
+            if text is not None:
+                labels_by_id[_CHANNEL_ID.validate_python(channel_id)] = text
+        except ValidationError:
+            continue
+    return labels_by_id
+
+
+async def _labels(
+    provider: ChatProvider, channels: Sequence[Channel]
+) -> dict[OpaqueId, str]:
+    """The provider's readable labels for ``channels``; none if it has none.
+
+    Labels are display only: a provider that fails to give them costs the
+    labels, never the discovery that already finished.
+    """
+    if not conforms(provider, ChannelLabeler):
+        return {}
+    try:
+        labels = await provider.label_channels(channels)
+    except ChatError:
+        return {}
+    return readable_labels(labels)
+
+
+async def _settled(state: RunState, *, teardown_failed: bool) -> None:
+    """Deliver a cancellation requested by a context exit; record teardown failures.
+
+    A context exit can request cancellation without suspending; it must arrive
+    here, before the run returns.
+    """
+    try:
+        await asyncio.sleep(0)
+    except asyncio.CancelledError, KeyboardInterrupt:
+        teardown_failed = True
+    if teardown_failed:
+        state.mark_teardown_failed()
+
+
+def _cancellation_behind(error: BaseException) -> BaseException | None:
+    """The cancellation ``error`` was raised while handling, if any."""
+    cause = error.__context__
+    while cause is not None:
+        if isinstance(cause, _CANCELLATIONS):
+            return cause
+        cause = cause.__context__
+    return None
+
+
+async def run_cleanup[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
+    subject: SubjectRun[PlanT],
+    prepared: PreparedRun,
+    state: RunState[PlanT],
+    *,
+    front: RunCallbacks[PlanT],
+) -> None:
+    """Discover, authorize, and apply; fill the caller-owned state as it goes.
+
+    Once apply has recorded outcomes, a later failure can only come from
+    provider-context teardown, which is recorded in the state instead of
+    raised: raw teardown failures can contain credentials or response data.
+    A change the person declines raises ``Declined``.
+    """
+    teardown_failed = False
+    try:
+        await _discover_and_apply(subject, prepared, state, front=front)
+    # Uncertain-outcome boundary: once outcomes are recorded, whatever arrives
+    # is a teardown failure, recorded in the state instead of raised.
+    except BaseException as error:
+        if isinstance(error, SystemExit):
+            raise
+        if state.result is None:
+            cancellation = None if state.applying else _cancellation_behind(error)
+            if cancellation is not None:
+                # A teardown failing after the run was cancelled replaces the
+                # cancellation; before any change, the cancellation is the outcome.
+                raise cancellation from None
+            raise
+        # Only apply raises a stop, and it is recorded; anything else arriving
+        # with outcomes recorded came from the context's teardown.
+        teardown_failed = not isinstance(error, _STOPS)
+        if teardown_failed:
+            front.on_teardown_failure(error)
+    await _settled(state, teardown_failed=teardown_failed)

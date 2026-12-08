@@ -2,10 +2,11 @@ import fcntl
 import os
 import tempfile
 import threading
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
+from types import MappingProxyType
 from typing import Annotated, Literal, Self
 
 import yaml
@@ -19,11 +20,11 @@ from pydantic import (
 )
 from yaml.resolver import BaseResolver
 
-from scorch.application.errors import ApplicationCode, ApplicationError
-from scorch.models import ReadOnlyMap, Record, empty_map
+from scorch.application.errors import SIGN_IN, ApplicationCode, ApplicationError
+from scorch.models import OMIT_FALSY, OMIT_NONE, ReadOnlyMap, Record, empty_map
 from scorch.providers.models import ChannelReference, ProviderName
 from scorch.providers.values import DEFAULT_TIMEOUT, Timeout
-from scorch.values import unique
+from scorch.values import Choice, unique
 
 WorkspaceAlias = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
 
@@ -86,14 +87,34 @@ class ConfigModel(BaseModel):
     )
 
 
+# The two saved channel lists of a workspace, which config edits and pins
+# cover, and what each holds, as messages name the saved entries.
+type ListName = Literal["include", "exclude"]
+LISTS = Choice[ListName](ListName).values
+LIST_ENTRIES: Mapping[ListName, str] = MappingProxyType(
+    {"include": "inclusions", "exclude": "exclusions"}
+)
+# A setting ``config`` names: a workspace's own lists and credential store,
+# or a setting every workspace shares (``SharedKey``): the request timeout,
+# and the workspace a command uses when none is named.
+type SharedKey = Literal["timeout", "default"]
+type ConfigKey = ListName | Literal["credential-store"] | SharedKey
+
+
 class WorkspaceConfig(ConfigModel):
     """One workspace's portable settings: what to clean and what to protect.
 
-    Credentials and channel pins live in their own local files beside this one.
+    Credentials and channel pins live in their own local files beside this
+    one. An empty list is left out of the file: an absent list is empty, and
+    YAML has no one-entry-per-line form for an empty one.
     """
 
-    include: SavedReferences = ()
-    exclude: SavedReferences = ()
+    include: Annotated[SavedReferences, OMIT_FALSY] = ()
+    exclude: Annotated[SavedReferences, OMIT_FALSY] = ()
+
+    def of(self, list_name: ListName) -> tuple[ChannelReference, ...]:
+        """The saved references of one list."""
+        return self.include if list_name == "include" else self.exclude
 
 
 class ProviderConfig(ConfigModel):
@@ -134,10 +155,11 @@ class ScorchConfig(ConfigModel):
     """
 
     version: FormatVersion = 1
-    default: WorkspaceAlias | None = None
-    timeout: Timeout | None = None
+    default: Annotated[WorkspaceAlias | None, OMIT_NONE] = None
+    # Only a configured timeout is written; the default stays implicit.
+    timeout: Annotated[Timeout | None, OMIT_NONE] = None
     # The colours of the table views, unless --theme or SCORCH_THEME says.
-    theme: ThemeMode | None = None
+    theme: Annotated[ThemeMode | None, OMIT_NONE] = None
     # Each alias under one provider only.
     providers: Annotated[
         ReadOnlyMap[ProviderName, ProviderConfig],
@@ -150,12 +172,21 @@ class ScorchConfig(ConfigModel):
         return DEFAULT_TIMEOUT if self.timeout is None else self.timeout
 
 
+def workspace_label(provider: ProviderName, workspace: WorkspaceAlias) -> str:
+    """A saved workspace as people read it, such as ``slack/work``."""
+    return f"{provider}/{workspace}"
+
+
 class WorkspaceSelection(Record):
     """The workspace a command works on, with its own saved settings."""
 
     provider: ProviderName
     workspace: WorkspaceAlias
     settings: WorkspaceConfig
+
+    @property
+    def label(self) -> str:
+        return workspace_label(self.provider, self.workspace)
 
 
 class WorkspaceFile[RecordT: ConfigModel](ConfigModel):
@@ -350,7 +381,7 @@ def load_config(path: Path, *, missing_ok: bool = False) -> ScorchConfig:
     if missing_ok:
         return ScorchConfig()
     raise ConfigError(
-        "Configuration file not found; run 'scorch auth login' to add a workspace."
+        f"Configuration file not found; run {SIGN_IN} to add a workspace."
     )
 
 
@@ -452,20 +483,6 @@ def sync_directory(path: Path) -> None:
         os.close(descriptor)
 
 
-def _workspace_payload(workspace: WorkspaceConfig) -> dict[str, object]:
-    # Empty lists are left out: an absent list is empty, and YAML has no
-    # one-entry-per-line form for an empty one.
-    payload: dict[str, object] = {
-        key: list(values)
-        for key, values in (
-            ("include", workspace.include),
-            ("exclude", workspace.exclude),
-        )
-        if values
-    }
-    return payload
-
-
 def save_config(path: Path, config: ScorchConfig) -> None:
     """Atomically replace the private configuration file.
 
@@ -479,27 +496,8 @@ def save_config(path: Path, config: ScorchConfig) -> None:
         config = ScorchConfig.model_validate(config)
     except ValidationError:
         raise ConfigError("Cannot safely write the YAML configuration.") from None
-    payload: dict[str, object] = {"version": config.version}
-    if config.default is not None:
-        payload["default"] = config.default
-    # Only an explicitly configured timeout is written; the default stays implicit.
-    if config.timeout is not None:
-        payload["timeout"] = config.timeout
-    if config.theme is not None:
-        payload["theme"] = config.theme
-    payload |= {
-        "providers": {
-            provider: {
-                "workspaces": {
-                    name: _workspace_payload(workspace)
-                    for name, workspace in settings.workspaces.items()
-                }
-            }
-            for provider, settings in config.providers.items()
-        },
-    }
     target = path.resolve() if path.is_symlink() else path
-    write_private_yaml(target, payload, label="configuration")
+    write_private_yaml(target, config.model_dump(mode="json"), label="configuration")
 
 
 def write_private_yaml(path: Path, payload: dict, *, label: str) -> None:
@@ -563,8 +561,8 @@ def matching_workspaces(
 
 # The refusal of a workspace that is not saved.
 NO_SUCH_WORKSPACE = (
-    "No matching workspace; run 'scorch auth login' to add one, or check "
-    "--workspace against 'scorch config list'."
+    f"No matching workspace; run {SIGN_IN} to add one, or check --workspace "
+    "against 'scorch config list'."
 )
 
 
@@ -576,16 +574,31 @@ DEFAULT_NOT_SAVED = (
 )
 
 
+def named_workspace(config: ScorchConfig, workspace: str | None) -> str | None:
+    """The alias --workspace names, else the saved default, which must be
+    saved; None when neither names one."""
+    if workspace is not None or config.default is None:
+        return workspace
+    if not matching_workspaces(config, config.default):
+        raise ConfigError(DEFAULT_NOT_SAVED)
+    return config.default
+
+
 def select_workspace(config: ScorchConfig, workspace: str | None) -> WorkspaceSelection:
     """The saved workspace --workspace names, else the saved default, else
     the only one saved."""
-    default = workspace is None and config.default is not None
-    matches = matching_workspaces(config, config.default if default else workspace)
+    matches = matching_workspaces(config, named_workspace(config, workspace))
     if not matches:
-        raise ConfigError(DEFAULT_NOT_SAVED if default else NO_SUCH_WORKSPACE)
+        raise ConfigError(NO_SUCH_WORKSPACE)
     if len(matches) != 1:
         raise ConfigError(SEVERAL_WORKSPACES)
     return matches[0]
+
+
+def saved_workspace(config_dir: Path, workspace: str | None) -> WorkspaceSelection:
+    """The workspace ``config.yaml`` in ``config_dir`` saves for ``workspace``,
+    as ``select_workspace`` chooses it."""
+    return select_workspace(load_config(config_file(config_dir)), workspace)
 
 
 def workspace_settings(

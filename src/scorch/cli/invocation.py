@@ -12,7 +12,7 @@ from scorch.application.config import (
     WorkspaceSelection,
     config_file,
     load_config,
-    select_workspace,
+    saved_workspace,
 )
 from scorch.cli._click import Command, Context, Parameter, UsageError
 from scorch.cli.theme import Palette, drawing_in, palette, palette_for
@@ -71,9 +71,7 @@ class CliOptions(Record):
 
     def saved_workspace(self) -> WorkspaceSelection:
         """The workspace config.yaml saves for this run's --workspace."""
-        return select_workspace(
-            load_config(config_file(self.config_dir)), self.workspace
-        )
+        return saved_workspace(self.config_dir, self.workspace)
 
 
 class UnknownCommandError(UsageError):

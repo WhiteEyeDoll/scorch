@@ -1,27 +1,89 @@
 """Everything a cleanup command does after checking its own options."""
 
+import asyncio
 import sys
 from contextlib import suppress
 from time import perf_counter
 
 import typer
+from rich.text import Text
 
-from scorch.cleanup import FilePlan, MessagePlan, ReactionPlan
+from scorch.application.config import ConfigError
+from scorch.application.runs import (
+    INCLUSIONS_REQUIRED,
+    InclusionsRequiredError,
+    PreparedRun,
+    RunRequest,
+    RunState,
+    prepare_run,
+    run_cleanup,
+)
+from scorch.cleanup import FilePlan, MessagePlan, ReactionPlan, TimeBounds
 from scorch.cli import console as consoles
 from scorch.cli.codes import EXIT_STATUS
-from scorch.cli.commands.cleanup.execution import RunState, run_captured, run_cleanup
-from scorch.cli.commands.cleanup.prepare import prepare
+from scorch.cli.commands.cleanup.execution import CommandRun, run_captured
 from scorch.cli.commands.cleanup.request import (
     CleanupOptions,
     require_confirmable,
     time_bounds,
 )
-from scorch.cli.failures import Activity, guarded
+from scorch.cli.failures import CONNECTION_CLOSE_FAILED, Activity, guarded
 from scorch.cli.invocation import CliOptions
 from scorch.cli.output import emit
 from scorch.cli.render.cleanup import render_change_command, unprinted
-from scorch.cli.reports import CleanupReport
-from scorch.cli.subjects import CleanupSubject
+from scorch.cli.reports import CleanupReport, with_result
+from scorch.cli.subjects import CleanupSubject, Subject
+from scorch.cli.theme import palette
+
+
+def _prepared(
+    invocation: CliOptions,
+    subject: Subject,
+    options: CleanupOptions,
+    *,
+    bounds: TimeBounds,
+) -> PreparedRun:
+    """Select the workspace, assemble the scope, and sign in, in an event
+    loop of its own; a run without inclusions is told how to name some."""
+    request = RunRequest(
+        mode=options.mode,
+        channels=options.channels,
+        bounds=bounds,
+        own=options.own,
+        labels=invocation.output_format != "json",
+    )
+    try:
+        return asyncio.run(
+            prepare_run(
+                invocation.config_dir,
+                invocation.workspace,
+                request,
+                timeout=invocation.request_timeout(),
+            )
+        )
+    except InclusionsRequiredError:
+        raise ConfigError(f"{INCLUSIONS_REQUIRED}{subject.scope_hint}.") from None
+
+
+def _run[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
+    run: CommandRun[PlanT], state: RunState[PlanT], invocation: CliOptions
+) -> CleanupReport:
+    """Run the cleanup and return its report: the plan, any outcomes, and a
+    teardown failure after them."""
+    if invocation.output_format != "json":
+        consoles.error_console.print(
+            Text(run.subject.discovering, style=palette().muted)
+        )
+    run_captured(
+        run_cleanup(run.subject.run, run.prepared, state, front=run.callbacks()),
+        state,
+    )
+    report = run.report(state.discovered())
+    if state.result is not None:
+        report = with_result(report, state.result, interrupted=state.interrupted)
+    if state.teardown_failed:
+        report = report.model_copy(update={"error": CONNECTION_CLOSE_FAILED})
+    return report
 
 
 def _print(
@@ -63,11 +125,14 @@ def run_cleanup_command[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
     prepared = guarded(
         invocation,
         activity,
-        lambda: prepare(invocation, subject, options, bounds=bounds),
+        lambda: _prepared(invocation, subject, options, bounds=bounds),
+    )
+    run = CommandRun(
+        subject, prepared, options=options, output_format=invocation.output_format
     )
     # Created before the event loop, so outcomes recorded before a teardown
     # failure still reach the report.
-    state = RunState()
+    state = RunState[PlanT]()
 
     def changed_noun() -> str | None:
         return words.changed_noun if state.applying else None
@@ -75,7 +140,7 @@ def run_cleanup_command[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
     report = guarded(
         invocation,
         activity,
-        lambda: run_captured(run_cleanup(subject, prepared, state), state),
+        lambda: _run(run, state, invocation),
         changed_noun=changed_noun,
     )
     report = report.model_copy(

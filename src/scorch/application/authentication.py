@@ -1,6 +1,5 @@
 """Credential preparation and the binding between a sign-in and an account."""
 
-import asyncio
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
@@ -14,7 +13,9 @@ from scorch.application.credentials import (
 )
 from scorch.application.errors import (
     RESET_ACCOUNT,
+    SIGN_IN,
     SIGN_IN_AGAIN,
+    ApplicationCode,
     ApplicationError,
 )
 from scorch.providers.base import ChatProvider
@@ -29,18 +30,23 @@ class SupersededError(ConfigError):
 
 _OTHER_ACCOUNT = (
     "The signed-in account is not the one recorded for this workspace; sign in "
-    f"to the recorded account with 'scorch auth login', or {RESET_ACCOUNT} to switch "
-    "this workspace to the new one."
+    f"to the recorded account with {SIGN_IN}, or {RESET_ACCOUNT} to switch this "
+    "workspace to the new one."
 )
 _MOVED = "Refreshed credentials belong to a different user or workspace."
 
 
 def check_identity(
-    account: RecordedAccount, identity: Identity, *, refusal: str = _OTHER_ACCOUNT
+    account: RecordedAccount,
+    identity: Identity,
+    *,
+    refusal: str = _OTHER_ACCOUNT,
+    code: ApplicationCode = "identity_mismatch",
 ) -> None:
-    """Refuse a live account that differs from any recorded ID, with ``refusal``."""
+    """Refuse a live account that differs from any recorded ID, with
+    ``refusal`` under ``code``."""
     if account.conflicts_with(RecordedAccount.of(identity)):
-        raise ApplicationError(refusal, code="identity_mismatch")
+        raise ApplicationError(refusal, code=code)
 
 
 async def live_identity(
@@ -58,9 +64,7 @@ def checked_grant(value: object, refusal: str) -> Grant:
     return value
 
 
-NOT_SIGNED_IN = (
-    "No saved credentials for this workspace; run 'scorch auth login' to sign in."
-)
+NOT_SIGNED_IN = f"No saved credentials for this workspace; run {SIGN_IN} to sign in."
 
 
 @asynccontextmanager
@@ -90,7 +94,7 @@ async def bound_provider(
         yield provider
 
 
-def signed_in_provider_context(
+async def signed_in_provider(
     selection: WorkspaceSelection,
     config_dir: Path,
     timeout: float,
@@ -103,7 +107,7 @@ def signed_in_provider_context(
     returns, so that much reaches the service at once; everything else waits
     until the returned context is entered.
     """
-    sign_in = asyncio.run(prepare_sign_in(selection, config_dir, timeout))
+    sign_in = await prepare_sign_in(selection, config_dir, timeout)
     return bound_provider(
         create_provider(selection.provider, sign_in.credentials, timeout=timeout),
         sign_in.account,

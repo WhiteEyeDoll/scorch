@@ -10,7 +10,7 @@ from scorch.application.config import (
 )
 from scorch.cli import main as cli_main
 from scorch.cli.codes import EXIT_STATUS
-from scorch.cli.failures import report_error
+from scorch.cli.failures import Failure, report_failure
 from tests.support.cli_harness import ConfigDirCli, Terminal, json_output
 from tests.support.fake import FAKE, register_fake
 from tests.support.providers import FakeProvider
@@ -190,10 +190,15 @@ def test_json_setup_validation_errors_never_echo_raw_values(unformatted_cli, com
 
 
 @pytest.mark.parametrize("mode", ["table", "json"])
-def test_report_error_streams_exit_code_and_terminal_sanitization(capsys, mode):
+def test_report_failure_streams_exit_code_and_terminal_sanitization(capsys, mode):
     message = "[bold]Failure[/bold]\x1b[2J\r\u202e"
     with pytest.raises(typer.Exit) as caught:
-        report_error(mode, "service_failed", message, provider_code="request_failed")
+        report_failure(
+            mode,
+            Failure(
+                code="service_failed", message=message, provider_code="request_failed"
+            ),
+        )
     assert caught.value.exit_code == EXIT_STATUS["service_failed"]
     captured = capsys.readouterr()
     if mode == "json":

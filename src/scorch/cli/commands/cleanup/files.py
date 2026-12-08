@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 import typer
 
+from scorch.application.subjects import SubjectOptions
 from scorch.cli.commands.cleanup.flow import run_cleanup_command
 from scorch.cli.commands.cleanup.request import cleanup_options
 from scorch.cli.commands.options import (
@@ -26,7 +27,7 @@ from scorch.cli.failures import report_error
 from scorch.cli.invocation import CliOptions
 from scorch.cli.parsers import Duration, OptionChoice
 from scorch.cli.provider_help import SelectorHelpCommand
-from scorch.cli.subjects import FILES, SubjectOptions
+from scorch.cli.subjects import FILES
 from scorch.providers.models import FileScope
 
 # --orphaned: your files shared nowhere you can see, only or also.
@@ -39,7 +40,7 @@ _FILES_SCOPES: Mapping[OrphanedFiles | None, FileScope] = MappingProxyType(
 files_app = cleanup_group("Delete your own uploaded files.")
 
 
-@files_app.command("delete", cls=SelectorHelpCommand)
+@files_app.command(FILES.change, cls=SelectorHelpCommand)
 def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
     ctx: typer.Context,
     *,
@@ -78,28 +79,21 @@ def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
 ) -> None:
     """Delete your files permanently, after you confirm the plan."""
     invocation: CliOptions = ctx.obj
-    only = orphaned == "only"
-    if only and include is not None:
-        report_error(
-            invocation.output_format,
-            "invalid_options",
-            "--orphaned only selects share-less files and cannot be combined with "
-            "--include.",
-        )
-    if only and exclude is not None:
-        report_error(
-            invocation.output_format,
-            "invalid_options",
-            "--orphaned only selects files with no share you can see, so "
-            "--exclude cannot protect anything; leave it out.",
-        )
-    if only and everywhere:
-        report_error(
-            invocation.output_format,
-            "invalid_options",
-            "--orphaned only selects files with no share you can see, so "
-            "--everywhere has nothing to reach; leave it out.",
-        )
+    # --orphaned only selects files no channel holds, which leaves the
+    # channel options nothing to do; the first of them given is refused.
+    unseen, leave = "files with no share you can see", "; leave it out"
+    conflicts = (
+        (include is not None, "share-less files and cannot be combined with --include"),
+        (exclude is not None, f"{unseen}, so --exclude cannot protect anything{leave}"),
+        (everywhere, f"{unseen}, so --everywhere has nothing to reach{leave}"),
+    )
+    for given, conflict in conflicts:
+        if orphaned == "only" and given:
+            report_error(
+                invocation.output_format,
+                "invalid_options",
+                f"--orphaned only selects {conflict}.",
+            )
     own = SubjectOptions(
         files_scope=_FILES_SCOPES[orphaned],
         file_reach="everywhere" if everywhere else "selected",

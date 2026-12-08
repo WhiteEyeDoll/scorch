@@ -27,6 +27,7 @@ from scorch.cli.console import escape_controls
 from scorch.cli.render.items import item_text
 from scorch.cli.render.widgets import (
     OUTCOME_LABELS,
+    OUTCOMES,
     outcome_accent,
     outcome_text,
 )
@@ -60,9 +61,10 @@ _STATUSES: Mapping[CleanupProgressStatus, str] = MappingProxyType(
 def _status_style(status: CleanupProgressStatus) -> str:
     """The accent of a status: its outcome's, or the run's end, or work."""
     colours = palette()
+    outcome = OUTCOMES.find(status)
+    if outcome is not None:
+        return outcome_accent(outcome)
     match status:
-        case "deleted" | "redacted" | "removed" | "already_gone" | "failed":
-            return outcome_accent(status)
         case "stopped" | "cancelled":
             return colours.error
         case "complete":
@@ -282,13 +284,13 @@ class ChangeDisplay:
         )
 
     def _status(self, status: CleanupProgressStatus) -> str:
-        match status:
-            case "deleted":
-                return self._subject.done_label
-            case "deleting":
-                return self._subject.doing_label
-            case "redacted" | "removed" | "already_gone" | "failed":
-                return OUTCOME_LABELS[status]
+        outcome = OUTCOMES.find(status)
+        if outcome == "deleted":
+            return self._subject.done_label
+        if outcome is not None:
+            return OUTCOME_LABELS[outcome]
+        if status == "deleting":
+            return self._subject.doing_label
         return _STATUSES[status]
 
     def __enter__(self) -> Self:

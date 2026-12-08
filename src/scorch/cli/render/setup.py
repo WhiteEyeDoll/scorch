@@ -8,6 +8,8 @@ from types import MappingProxyType
 from rich.console import Console
 from rich.text import Text
 
+from scorch.application.config import workspace_label
+from scorch.application.errors import SIGN_IN
 from scorch.cli.console import escape_controls
 from scorch.cli.render.widgets import (
     account_grid,
@@ -49,7 +51,7 @@ _SUBTITLES: Mapping[SetupStatus, str] = MappingProxyType(
 )
 _NEXT_STEPS: Mapping[NextStep, str] = MappingProxyType(
     {
-        "auth": "Sign in with 'scorch auth login'",
+        "auth": f"Sign in with {SIGN_IN}",
         "config": "Choose the channels to clean with 'scorch config'",
     }
 )
@@ -92,7 +94,9 @@ def _list_cell(references: Sequence[str]) -> Text:
 
 def render_setup(report: SetupReport, console: Console) -> None:
     """Which workspace and account, and what is saved for it."""
-    details = account_grid(f"{report.provider}/{report.workspace}", report.identity)
+    details = account_grid(
+        workspace_label(report.provider, report.workspace), report.identity
+    )
     details.add_row("", "")
     if report.include is not None:
         details.add_row("Include", _list_cell(report.include))
@@ -153,7 +157,7 @@ def render_workspaces(report: WorkspaceList, console: Console) -> None:
             console,
             [
                 WorkspaceRow(
-                    configuration=f"{entry.provider}/{entry.workspace}"
+                    configuration=workspace_label(entry.provider, entry.workspace)
                     + (" (default)" if entry.default else ""),
                     credentials=_credentials_words(entry.credentials),
                     include=", ".join(entry.include) or "none",
@@ -165,7 +169,7 @@ def render_workspaces(report: WorkspaceList, console: Console) -> None:
     else:
         console.print(
             Text(
-                "No saved workspaces match; add one with 'scorch auth login'.",
+                f"No saved workspaces match; add one with {SIGN_IN}.",
                 style=palette().muted,
             )
         )

@@ -17,7 +17,14 @@ from typing import NoReturn
 import typer
 from rich.text import Text
 
-from scorch.application.errors import SIGN_IN_AGAIN, ApplicationError
+from scorch.application.errors import (
+    SIGN_IN,
+    SIGN_IN_AGAIN,
+    ApplicationError,
+    Declined,
+    command,
+    provider_code,
+)
 from scorch.cleanup import PlanIdentityError
 from scorch.cli import console as consoles
 from scorch.cli.codes import EXIT_STATUS, CliError, ErrorCode
@@ -48,7 +55,7 @@ class Failure(CodedMessage):
 
 
 # What ends a command without being an error of its own.
-CANCELLATIONS = (typer.Abort, KeyboardInterrupt, asyncio.CancelledError)
+CANCELLATIONS = (typer.Abort, KeyboardInterrupt, asyncio.CancelledError, Declined)
 
 # The report's error when closing the provider fails after the outcomes were
 # recorded; the outcomes stay correct.
@@ -93,15 +100,15 @@ _ADVICE: Mapping[FailureMeaning, _Advice] = MappingProxyType(
             code="invalid_configuration",
             hint=(
                 "Free the port, or register another localhost redirect URI in the "
-                "app, then run 'scorch auth login' again."
+                f"app, then run {SIGN_IN} again."
             ),
         ),
         "callback_not_received": _Advice(
             code="authentication_failed",
             hint=(
-                "Run 'scorch auth login' again. If the browser showed an error after "
-                "you approved, run 'scorch auth login --no-browser' and paste the "
-                "address instead."
+                f"Run {SIGN_IN} again. If the browser showed an error after you "
+                f"approved, run {command('auth', 'login', '--no-browser')} and paste "
+                "the address instead."
             ),
         ),
         "dates_required": _Advice(
@@ -111,7 +118,8 @@ _ADVICE: Mapping[FailureMeaning, _Advice] = MappingProxyType(
         "other_sign_in_required": _Advice(
             code="invalid_configuration",
             hint=(
-                "Sign in another way with 'scorch auth login --method METHOD'; "
+                "Sign in another way with "
+                f"{command('auth', 'login', '--method', 'METHOD')}; "
                 "'scorch providers NAME' lists the methods."
             ),
         ),
@@ -145,27 +153,21 @@ def _unexpected(error: BaseException, activity: Activity) -> str:
     )
 
 
-def provider_code(error: ProviderError) -> str | None:
-    """The provider's own code for ``error``, None when it cannot be read."""
-    classified = classification(error)
-    return None if classified is None else classified.code
-
-
 def _provider_code(error: BaseException) -> str | None:
     if isinstance(error, ProviderError):
         return provider_code(error)
-    return error.provider_code if isinstance(error, CliError) else None
+    return error.provider_code if isinstance(error, ApplicationError) else None
 
 
 def coded_failure(error: CliError | ApplicationError | RefusedInputError) -> Failure:
     """The report of an error that names its code, or of refused inputs."""
     match error:
         case CliError():
+            return Failure(code=error.code, message=str(error))
+        case ApplicationError():
             return Failure(
                 code=error.code, message=str(error), provider_code=error.provider_code
             )
-        case ApplicationError():
-            return Failure(code=error.code, message=str(error))
         case _:
             return Failure(code="invalid_configuration", message=str(error))
 
@@ -234,20 +236,10 @@ def trace_if_unexpected(error: BaseException) -> None:
 
 
 def report_error(
-    output_format: OutputFormat,
-    code: ErrorCode,
-    message: str,
-    *,
-    provider_code: str | None = None,
+    output_format: OutputFormat, code: ErrorCode, message: str
 ) -> NoReturn:
-    """Report a safe message under ``code`` and exit with the code's status.
-
-    ``provider_code`` is the provider's own error code, for JSON readers.
-    """
-    report_failure(
-        output_format,
-        Failure(code=code, message=message, provider_code=provider_code),
-    )
+    """Report a safe message under ``code`` and exit with the code's status."""
+    report_failure(output_format, Failure(code=code, message=message))
 
 
 def report_failure(output_format: OutputFormat, failure: Failure) -> NoReturn:

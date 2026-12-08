@@ -6,6 +6,7 @@ from keyring.errors import KeyringLocked
 from pydantic import BaseModel, ValidationError
 from typer.testing import CliRunner
 
+from scorch.application import workspaces
 from scorch.application.config import (
     WorkspaceConfig,
     load_config,
@@ -15,7 +16,6 @@ from scorch.application.config import (
 )
 from scorch.application.credentials import RecordedAccount, SignIn, credentials_path
 from scorch.application.errors import RESET_ACCOUNT
-from scorch.cli.commands import auth as auth_command
 from scorch.cli.console import read_answer
 from scorch.errors import ProviderError, RefusedInputError
 from scorch.providers import registry
@@ -373,7 +373,7 @@ def test_a_failure_after_saving_never_claims_nothing_was_saved(
 
         # No seam lets an interrupt land between saving the credentials and
         # adding the workspace, so the one write in between is replaced.
-        monkeypatch.setattr(auth_command, "save_config", interrupt)
+        monkeypatch.setattr(workspaces, "save_config", interrupt)
     else:
 
         def unreadable_config() -> None:

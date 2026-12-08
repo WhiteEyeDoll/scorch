@@ -6,6 +6,7 @@ from typing import Annotated
 
 import typer
 
+from scorch.application.subjects import SubjectOptions
 from scorch.cleanup import MessageAction
 from scorch.cli.commands.cleanup.flow import run_cleanup_command
 from scorch.cli.commands.cleanup.request import cleanup_options
@@ -23,7 +24,7 @@ from scorch.cli.commands.options import (
 )
 from scorch.cli.parsers import Duration
 from scorch.cli.provider_help import SelectorHelpCommand
-from scorch.cli.subjects import MESSAGES, SubjectOptions
+from scorch.cli.subjects import MESSAGES
 
 messages_app = cleanup_group("Delete or redact your own messages.")
 
@@ -33,7 +34,7 @@ def _run(ctx: typer.Context, action: MessageAction) -> None:
     run_cleanup_command(ctx.obj, MESSAGES, options)
 
 
-@messages_app.command("delete", cls=SelectorHelpCommand)
+@messages_app.command(MESSAGES.words("delete").subcommand, cls=SelectorHelpCommand)
 def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
     ctx: typer.Context,
     *,
@@ -61,7 +62,7 @@ def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
     _run(ctx, "delete_or_redact" if redact_on_failure else "delete")
 
 
-@messages_app.command("redact", cls=SelectorHelpCommand)
+@messages_app.command(MESSAGES.words("redact").subcommand, cls=SelectorHelpCommand)
 def redact(  # noqa: PLR0913 - Typer declares one parameter per option.
     ctx: typer.Context,
     *,

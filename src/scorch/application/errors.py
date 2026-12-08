@@ -6,35 +6,66 @@ gives each code its exit status.
 
 from typing import Literal
 
-from scorch.errors import ChatError
+from scorch.errors import ChatError, ProviderError, classification
 
 # What the application refuses: the local configuration, the account a
 # workspace is recorded for, the channel pins, and what a provider's sign-in
-# handed back that Scorch could not use.
+# or lookup handed back that Scorch could not use; a sign-in asked for in a
+# way the provider does not offer, or that the service refused; and what the
+# provider cannot do, refused before any request could change anything.
 type ApplicationCode = Literal[
     "invalid_configuration",
     "identity_mismatch",
     "stale_pins",
     "invalid_provider_data",
+    "invalid_options",
+    "authentication_failed",
+    "refused_before_change",
 ]
 
+
+def command(*arguments: str) -> str:
+    """A Scorch command as advice quotes it, such as ``'scorch auth login'``."""
+    return f"'{' '.join(('scorch', *arguments))}'"
+
+
 # The advice the refusals give. They name the CLI's commands, the one front
-# end so far; every refusal that advises signing in again uses these clauses,
-# so the advice names the command the same way wherever it appears. A clause
-# starts in lowercase to follow a semicolon.
-SIGN_IN_AGAIN = "run 'scorch auth login' to sign in again"
+# end so far; every refusal that advises signing in uses these, so the advice
+# names the command the same way wherever it appears. A clause starts in
+# lowercase to follow a semicolon.
+SIGN_IN = command("auth", "login")
+SIGN_IN_AGAIN = f"run {SIGN_IN} to sign in again"
 # Switching a workspace's recorded account is a deliberate step of its own.
-RESET_ACCOUNT = "run 'scorch auth reset'"
+RESET_ACCOUNT = f"run {command('auth', 'reset')}"
 
 
 class ApplicationError(ChatError):
     """A refusal of the application's own, with a message safe for output.
 
-    Every error names its code. A family a caller handles alike, such as
+    Every error names its code, and ``provider_code`` the provider's code
+    behind it, when there is one. A family a caller handles alike, such as
     ``ConfigError``, is a subclass that supplies the family's code as its
     default.
     """
 
-    def __init__(self, message: str, *, code: ApplicationCode) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: ApplicationCode,
+        provider_code: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.code: ApplicationCode = code
+        self.provider_code = provider_code
+
+
+class Declined(Exception):  # noqa: N818 - A person's answer, not an error.
+    """The person declined what a front end asked them to confirm, such as a
+    change: a cancellation, which changed nothing, not a failure."""
+
+
+def provider_code(error: ProviderError) -> str | None:
+    """The provider's own code for ``error``, None when it cannot be read."""
+    classified = classification(error)
+    return None if classified is None else classified.code

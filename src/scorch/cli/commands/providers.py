@@ -99,10 +99,10 @@ def _reference(name: ProviderName) -> ProviderReference:
             SignInEntry(
                 name=method.name,
                 summary=method.summary,
-                default=index == 0,
+                default=method is registration.default_method,
                 no_browser=method.approves_elsewhere,
             )
-            for index, method in enumerate(registration.sign_in)
+            for method in registration.sign_in
         ),
         cleanups=cleanups,
         selectors=None

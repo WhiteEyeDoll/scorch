@@ -56,6 +56,7 @@ from scorch.cli.parsers import (
     parse_timeout,
 )
 from scorch.cli.release import describe
+from scorch.cli.subjects import FILES, MESSAGES, REACTIONS
 from scorch.cli.theme import drawing_in
 from scorch.errors import RefusedInputError
 
@@ -485,9 +486,9 @@ app.command("providers", cls=ScorchCommand)(providers)
 app.add_typer(auth_app, name="auth")
 app.add_typer(config_app, name="config")
 app.command("pin", cls=ScorchCommand)(pin)
-app.add_typer(messages_app, name="messages")
-app.add_typer(files_app, name="files")
-app.add_typer(reactions_app, name="reactions")
+app.add_typer(messages_app, name=MESSAGES.name)
+app.add_typer(files_app, name=FILES.name)
+app.add_typer(reactions_app, name=REACTIONS.name)
 
 if __name__ == "__main__":
     app()

@@ -1,17 +1,18 @@
 """SIGTERM and SIGHUP end a run as Ctrl-C does, unless someone chose otherwise.
 
 The cleanup tests show what a run reports; these show the handlers: a
-blocking prompt is interrupted, a signal set to be ignored stays ignored, and
-every handler is put back.
+blocking prompt is interrupted, also by a single Ctrl-C inside an event loop,
+a signal set to be ignored stays ignored, and every handler is put back.
 """
 
 import asyncio
 import signal
 
 import pytest
+import typer
 
 from scorch.cli import console
-from scorch.cli.console import read_confirmation, terminations_cancel
+from scorch.cli.console import read_answer, read_confirmation, terminations_cancel
 
 TERMINATING = pytest.mark.parametrize(
     "sent",
@@ -72,3 +73,23 @@ def test_a_hangup_nohup_ignores_stays_ignored(monkeypatch):
         assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
     finally:
         signal.signal(signal.SIGHUP, previous)
+
+
+def test_a_single_ctrl_c_interrupts_a_prompt_inside_an_event_loop(monkeypatch):
+    answered: list[str] = []
+
+    def interrupted(*args: object, **kwargs: object) -> str:
+        signal.raise_signal(signal.SIGINT)
+        # The event loop's own handler would only cancel the task, and the
+        # prompt would wait for its answer.
+        answered.append("answer")
+        return "answer"
+
+    async def ask() -> str:
+        return read_answer("Workspace name")
+
+    monkeypatch.setattr(typer, "prompt", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        asyncio.run(ask())
+    assert answered == []
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler

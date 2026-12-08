@@ -140,14 +140,15 @@ def read_answer(label: str, *, default: str = "", secret: bool = False) -> str:
     The label, and a default shown in it, are escaped: either can hold names
     from the service. Click echoes visible input to stdout even when the
     prompt uses stderr, so stdout is redirected for the prompt and stays
-    machine-readable.
+    machine-readable. A single Ctrl-C interrupts the prompt at once, also
+    inside an event loop, as a sign-in's prompts are.
     """
     # Never put stored secrets in defaults.
     shown = escape_controls(label)
     if default and not secret:
         # Display an escaped copy while Enter still returns the original value.
         shown = f"{shown} [{escape_controls(default)}]"
-    with redirect_stdout(error_console.file):
+    with _interruptible(terminations=False), redirect_stdout(error_console.file):
         return typer.prompt(
             shown, default=default, show_default=False, hide_input=secret, err=True
         )
@@ -197,9 +198,9 @@ def terminations_cancel() -> Generator[None]:
 
 
 @contextmanager
-def _interruptible() -> Generator[None]:
-    """Let Ctrl-C, or a termination, interrupt a blocking prompt, even inside
-    ``asyncio.run``.
+def _interruptible(*, terminations: bool) -> Generator[None]:
+    """Let Ctrl-C, and with ``terminations`` a termination too, interrupt a
+    blocking prompt, even inside ``asyncio.run``.
 
     The runner's SIGINT handler, and ``terminations_cancel``'s, only cancel
     the main task, which a thread blocked in ``input()`` never notices: the
@@ -211,7 +212,7 @@ def _interruptible() -> Generator[None]:
         return
     previous = {
         sent: signal.signal(sent, signal.default_int_handler)
-        for sent in (signal.SIGINT, *TERMINATIONS)
+        for sent in (signal.SIGINT, *(TERMINATIONS if terminations else ()))
         if sent == signal.SIGINT or signal.getsignal(sent) != signal.SIG_IGN
     }
     try:
@@ -225,7 +226,7 @@ def _interruptible() -> Generator[None]:
 def read_confirmation(label: str) -> str:
     """A confirmation answer; Ctrl-C or end of input counts as no answer."""
     try:
-        with _interruptible():
+        with _interruptible(terminations=True):
             return read_answer(label)
     # Cancellation boundary, deliberately not failures.CANCELLATIONS: the
     # prompt blocks without awaiting, so a task's cancellation cannot reach

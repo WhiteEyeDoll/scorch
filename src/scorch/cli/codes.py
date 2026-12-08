@@ -17,15 +17,9 @@ type ErrorCode = (
     Literal[
         # The command line: malformed, contradictory, or not answerable here.
         "usage_error",
-        "invalid_options",
         "invalid_dates",
         "confirmation_required",
         "interactive_auth_required",
-        # Refused before any request could change anything: the provider
-        # cannot do what was asked, or the selection names nothing.
-        "refused_before_change",
-        # Signing in failed, or the service rejected the credentials.
-        "authentication_failed",
         # The plan is larger than the cap the command was given.
         "plan_too_large",
         # The service refused or failed a request.
@@ -42,8 +36,11 @@ type ErrorCode = (
         "output_failed",
     ]
     # The application's refusals: local state (the configuration, the
-    # recorded account, the pins), and a provider that answered with
-    # something Scorch could not use.
+    # recorded account, the pins), a provider that answered with something
+    # Scorch could not use, options a sign-in does not take, a failed
+    # sign-in or rejected credentials, and what was refused before any
+    # request could change anything: the provider cannot do what was asked,
+    # or the selection names nothing.
     | ApplicationCode
 )
 
@@ -78,17 +75,9 @@ class CliError(ChatError):
 
     Every error names its code. A family a caller handles alike, such as
     ``ConfigError``, is a subclass that supplies the family's code as its
-    default. ``provider_code`` is the provider's code behind the error, when
-    there is one.
+    default.
     """
 
-    def __init__(
-        self,
-        message: str,
-        *,
-        code: ErrorCode,
-        provider_code: str | None = None,
-    ) -> None:
+    def __init__(self, message: str, *, code: ErrorCode) -> None:
         super().__init__(message)
         self.code: ErrorCode = code
-        self.provider_code = provider_code

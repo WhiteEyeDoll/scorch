@@ -1,54 +1,49 @@
-"""Messages, files, and reactions: what differs between the cleanup subjects.
+"""Messages, files, and reactions: how the CLI words each cleanup subject.
 
-Each subject is described once, in a ``Subject``: its words, its options, the
-report fields its plans fill, and its engine calls. The cleanup commands, the
-plan report, the renderer, and the progress line read the same record, so a
-subject cannot be worded one way in its prompt and another in its result.
+Each subject is described once, in a ``Subject``: its words, its options,
+and its report fields; a ``CleanupSubject`` adds its engine calls, the
+application's ``SubjectRun``. The cleanup commands, the plan report, the
+renderer, and the progress line read the same record, so a subject cannot
+be worded one way in its prompt and another in its result.
 """
 
-from collections.abc import Awaitable, Callable
-from typing import Literal, Protocol
+from collections.abc import Callable
+from typing import Literal
 
+from scorch.application import subjects as runs
+from scorch.application.subjects import SubjectRun
 from scorch.cleanup import (
-    CleanupProgress,
-    CleanupResult,
-    FileCleanup,
     FilePlan,
-    FileReach,
-    FileScope,
     MessageAction,
-    MessageCleanup,
     MessagePlan,
-    ReactionCleanup,
+    Outcome,
     ReactionPlan,
-    TimeBounds,
 )
 from scorch.cli.reports import (
-    Findings,
+    CleanupReport,
+    PlanContext,
     file_findings,
     message_findings,
+    plan_report,
     reaction_findings,
 )
 from scorch.models import ReadOnlyMap, Record
-from scorch.providers.base import ChatProvider
-from scorch.providers.events import DiscoveryNote
-from scorch.providers.models import ChannelReference, SubjectName
+from scorch.providers.models import SubjectName
 
-type NoteHandler = Callable[[DiscoveryNote], None]
-type ProgressHandler = Callable[[CleanupProgress], None]
-# The outcomes a run counts as changes; deletion counts removals of reactions
-# too, and ``removed`` counts files taken out of a channel.
-type CountedOutcome = Literal["deleted", "redacted", "removed"]
+# What a plan's Scope row adds for a subject: the files' total size, or how
+# many messages the reactions are on.
+type ScopeDetail = Literal["size", "reacted_messages"]
 
 
 class ActionWords(Record):
     """What every view of a run says about its action on each item."""
 
-    # The word to type to confirm, the subcommand's verb, such as REDACT;
-    # what the prompt asks it for, after "Type REDACT to", naming the
+    # The subcommand that makes the change, such as "redact", whose name in
+    # capitals confirms it.
+    subcommand: str
+    # What the prompt asks the word for, after "Type REDACT to", naming the
     # workspace where it says {workspace}; and what a refused prompt or an
     # early cancel says.
-    confirm: str
     prompt: str
     cancelled_message: str
     # What may already have completed when a failure follows its first change.
@@ -63,12 +58,17 @@ class ActionWords(Record):
     # already have been deleted" and "may already have deleted a file".
     may_have_been: str
     may_have: str
-    # The changes it can make; a count it cannot make is shown only if nonzero.
-    counted_outcomes: frozenset[CountedOutcome]
+    # The outcomes a run of it can count; another is shown only if nonzero.
+    outcomes: frozenset[Outcome]
+
+    @property
+    def confirm(self) -> str:
+        """The word to type to confirm, such as REDACT."""
+        return self.subcommand.upper()
 
     @property
     def redacts(self) -> bool:
-        return "redacted" in self.counted_outcomes
+        return "redacted" in self.outcomes
 
     def confirmation(self, workspace: str) -> str:
         """The prompt for ``workspace``, such as ``Type DELETE to permanently
@@ -76,36 +76,15 @@ class ActionWords(Record):
         return f"Type {self.confirm} to {self.prompt.format(workspace=workspace)}"
 
 
-class SubjectOptions(Record):
-    """The options only one subject has: each keeps its default for the
-    others."""
-
-    action: MessageAction = "delete"
-    files_scope: FileScope = "channels"
-    file_reach: FileReach = "selected"
-    scan: bool = False
-
-
-class DiscoveryRequest(Record):
-    """What one run asks discovery for."""
-
-    include: tuple[ChannelReference, ...]
-    exclude: tuple[ChannelReference, ...]
-    bounds: TimeBounds
-    own: SubjectOptions = SubjectOptions()
-
-
 class Subject(Record):
-    """What every view of one cleanup subject says about it, and its options.
+    """What every view of one cleanup subject says about it.
 
     The record each subject has is a ``CleanupSubject``, which adds its engine
-    calls; views that only word things take this part.
+    calls and report fields; views that only word things take this part.
     """
 
+    # The command, such as "messages", whose subcommands change its items.
     name: SubjectName
-    # The subcommand that changes its items, such as "delete"; with
-    # --preview it only shows the plan.
-    change: str
     # "Message cleanup": the start of its failures and refusals.
     label: str
     singular: str
@@ -113,9 +92,11 @@ class Subject(Record):
     # The deletion count's label and the progress status while deleting.
     done_label: str
     doing_label: str
-    # The verbose item table's heading, and the verb of the plan's date span.
+    # The verbose item table's heading, the verb of the plan's date span, and
+    # what the Scope row counts besides the items, their channels, and dates.
     heading: str
     span_verb: str
+    scope_detail: ScopeDetail | None = None
     # What the date options' help says the limits date, such as "files".
     dated: str
     # The status line while discovery runs, and its progress line's step that
@@ -126,9 +107,7 @@ class Subject(Record):
     ineligible_reason: str
     # How to supply inclusions when none are saved, after "run 'scorch config'".
     scope_hint: str
-    # The --max-... option, and the --verbose help.
-    cap_flag: str
-    cap_envvar: str
+    # The --verbose help.
     verbose_help: str
     wording: ReadOnlyMap[MessageAction, ActionWords]
 
@@ -136,39 +115,38 @@ class Subject(Record):
         """The words for ``action``; files and reactions only delete."""
         return self.wording[action or "delete"]
 
+    @property
+    def change(self) -> str:
+        """The subcommand that changes its items, such as "delete"; with
+        --preview it only shows the plan."""
+        return self.words(None).subcommand
 
-class Engine[PlanT](Protocol):
-    """What every subject's engine offers beyond its own discovery options."""
+    @property
+    def cap_flag(self) -> str:
+        """The cap option, such as ``--max-messages``."""
+        return f"--max-{self.name}"
 
-    async def apply(
-        self, plan: PlanT, *, on_progress: ProgressHandler | None = None
-    ) -> CleanupResult: ...
+    @property
+    def cap_envvar(self) -> str:
+        """The cap option's environment variable, such as ``SCORCH_MAX_FILES``."""
+        return f"SCORCH_MAX_{self.name.upper()}"
 
 
 class CleanupSubject[PlanT: (MessagePlan, FilePlan, ReactionPlan)](Subject):
-    """One cleanup subject: its words and options, report fields, and engine
-    calls.
+    """One cleanup subject: its words, its engine calls, and its own report
+    fields."""
 
-    ``discover`` and ``check_changes`` call the subject's engine with the
-    request's options that the subject takes; apply is the same for all.
-    """
+    run: SubjectRun[PlanT]
+    # The report with the subject's own fields filled from its plan; the
+    # flag says whether the items are listed.
+    findings: Callable[[CleanupReport, PlanT, bool], CleanupReport]
 
-    # The subject's engine around a provider, such as MessageCleanup.
-    engine: Callable[[ChatProvider], Engine[PlanT]]
-    discover: Callable[
-        [ChatProvider, DiscoveryRequest, NoteHandler | None], Awaitable[PlanT]
-    ]
-    # Refuses a provider that cannot make the requested change, before discovery.
-    check_changes: Callable[[ChatProvider, DiscoveryRequest], None]
-    findings: Callable[[PlanT, bool], Findings]
-    # How many items the plan would change.
-    size: Callable[[PlanT], int]
-
-    async def apply(
-        self, provider: ChatProvider, plan: PlanT, on_progress: ProgressHandler | None
-    ) -> CleanupResult:
-        """Apply ``plan`` through the subject's engine; it revalidates the plan."""
-        return await self.engine(provider).apply(plan, on_progress=on_progress)
+    def report(
+        self, plan: PlanT, context: PlanContext, *, verbose: bool
+    ) -> CleanupReport:
+        """The report of a discovered plan, before anything is applied;
+        ``verbose`` lists its items."""
+        return self.findings(plan_report(plan, self.run, context), plan, verbose)
 
 
 _PERMANENT = "⚠ Permanent deletion · review this scope"
@@ -178,14 +156,15 @@ _SYSTEM_OR_HIDDEN = "system or hidden content, or not fully described by the ser
 _INCLUDE_HINT = " or pass --include"
 _NOTHING_DELETED = "Read-only · nothing will be deleted"
 _NOTHING_CHANGED = "Read-only · nothing will be deleted or edited"
-_DELETE: frozenset[CountedOutcome] = frozenset({"deleted"})
-_REDACT: frozenset[CountedOutcome] = frozenset({"redacted"})
-_BOTH: frozenset[CountedOutcome] = frozenset({"deleted", "redacted"})
+# Every action can find an item already gone, or fail, besides the changes
+# it makes; a deletion counts removals of reactions too.
+_DELETE: frozenset[Outcome] = frozenset({"deleted", "already_gone", "failed"})
+_REDACT: frozenset[Outcome] = frozenset({"redacted", "already_gone", "failed"})
+_BOTH = _DELETE | _REDACT
 
 
 MESSAGES = CleanupSubject[MessagePlan](
     name="messages",
-    change="delete",
     label="Message cleanup",
     singular="message",
     plural="messages",
@@ -198,12 +177,10 @@ MESSAGES = CleanupSubject[MessagePlan](
     search_phrase="Searching for your messages",
     ineligible_reason=_SYSTEM_OR_HIDDEN,
     scope_hint=_INCLUDE_HINT,
-    cap_flag="--max-messages",
-    cap_envvar="SCORCH_MAX_MESSAGES",
     verbose_help=("List the messages with their text, and each change as it happens."),
     wording={
         "delete": ActionWords(
-            confirm="DELETE",
+            subcommand="delete",
             prompt="permanently delete these messages in {workspace}",
             cancelled_message="Cancelled; no messages were deleted.",
             changed_noun="deletions",
@@ -213,10 +190,10 @@ MESSAGES = CleanupSubject[MessagePlan](
             preview=_NOTHING_DELETED,
             may_have_been="deleted",
             may_have="deleted",
-            counted_outcomes=_DELETE,
+            outcomes=_DELETE,
         ),
         "redact": ActionWords(
-            confirm="REDACT",
+            subcommand="redact",
             prompt="redact these messages in {workspace} without deleting them",
             cancelled_message="Cancelled; no messages were deleted or redacted.",
             changed_noun="deletions or redactions",
@@ -226,10 +203,10 @@ MESSAGES = CleanupSubject[MessagePlan](
             preview=_NOTHING_CHANGED,
             may_have_been="redacted",
             may_have="redacted",
-            counted_outcomes=_REDACT,
+            outcomes=_REDACT,
         ),
         "delete_or_redact": ActionWords(
-            confirm="DELETE",
+            subcommand="delete",
             prompt=(
                 "delete these messages in {workspace}, with content redaction if "
                 "deletion is refused"
@@ -242,10 +219,10 @@ MESSAGES = CleanupSubject[MessagePlan](
             preview=_NOTHING_CHANGED,
             may_have_been="deleted or redacted",
             may_have="changed",
-            counted_outcomes=_BOTH,
+            outcomes=_BOTH,
         ),
         "redact_or_delete": ActionWords(
-            confirm="REDACT",
+            subcommand="redact",
             prompt=(
                 "redact these messages in {workspace}, and to permanently delete "
                 "any that cannot be edited"
@@ -260,27 +237,17 @@ MESSAGES = CleanupSubject[MessagePlan](
             preview=_NOTHING_CHANGED,
             may_have_been="deleted or redacted",
             may_have="changed",
-            counted_outcomes=_BOTH,
+            outcomes=_BOTH,
         ),
     },
-    engine=MessageCleanup,
-    discover=lambda provider, request, on_note: MessageCleanup(provider).discover(
-        request.include,
-        bounds=request.bounds,
-        exclude=request.exclude,
-        on_note=on_note,
-        action=request.own.action,
+    run=runs.MESSAGES,
+    findings=lambda report, plan, verbose: message_findings(
+        report, plan, verbose=verbose
     ),
-    check_changes=lambda provider, request: MessageCleanup(provider).check_changes(
-        request.own.action
-    ),
-    findings=lambda plan, verbose: message_findings(plan, verbose=verbose),
-    size=lambda plan: len(plan.messages),
 )
 
 FILES = CleanupSubject[FilePlan](
     name="files",
-    change="delete",
     label="File cleanup",
     singular="file",
     plural="files",
@@ -288,19 +255,18 @@ FILES = CleanupSubject[FilePlan](
     doing_label="Deleting",
     heading="🗎 Files",
     span_verb="uploaded",
+    scope_detail="size",
     dated="files",
     discovering="Discovering your files…",
     search_phrase="Listing your files",
     ineligible_reason="not deletable, or not fully described by the service",
     scope_hint=", pass --include, or give --orphaned only",
-    cap_flag="--max-files",
-    cap_envvar="SCORCH_MAX_FILES",
     verbose_help=("List the files with their names, and each deletion as it happens."),
     wording={
         "delete": ActionWords(
             # The Action row says a deleted file leaves every conversation;
             # with --orphaned only the files have no reported shares to name here.
-            confirm="DELETE",
+            subcommand="delete",
             prompt="permanently delete these files in {workspace}",
             cancelled_message="Cancelled; no files were deleted.",
             changed_noun="deletions",
@@ -314,26 +280,15 @@ FILES = CleanupSubject[FilePlan](
             may_have_been="deleted or taken out of a channel",
             may_have="changed",
             # A share taken out is counted only when there is one.
-            counted_outcomes=_DELETE,
+            outcomes=_DELETE,
         )
     },
-    engine=FileCleanup,
-    # File listings send no discovery notes.
-    discover=lambda provider, request, _on_note: FileCleanup(provider).discover(
-        request.include,
-        files_scope=request.own.files_scope,
-        bounds=request.bounds,
-        exclude=request.exclude,
-        reach=request.own.file_reach,
-    ),
-    check_changes=lambda provider, _request: FileCleanup(provider).check_changes(),
-    findings=lambda plan, verbose: file_findings(plan, verbose=verbose),
-    size=lambda plan: len(plan.files) + len(plan.shares),
+    run=runs.FILES,
+    findings=lambda report, plan, verbose: file_findings(report, plan, verbose=verbose),
 )
 
 REACTIONS = CleanupSubject[ReactionPlan](
     name="reactions",
-    change="remove",
     label="Reaction cleanup",
     singular="reaction",
     plural="reactions",
@@ -341,6 +296,7 @@ REACTIONS = CleanupSubject[ReactionPlan](
     doing_label="Removing",
     heading="☺ Reactions",
     span_verb="sent",
+    scope_detail="reacted_messages",
     # The limits are the reacted message's date: Slack's reaction records,
     # for one, carry no time of their own.
     dated="reactions on messages",
@@ -348,14 +304,12 @@ REACTIONS = CleanupSubject[ReactionPlan](
     search_phrase="Searching for your reactions",
     ineligible_reason="not removable, or not fully described by the service",
     scope_hint=_INCLUDE_HINT,
-    cap_flag="--max-reactions",
-    cap_envvar="SCORCH_MAX_REACTIONS",
     verbose_help=(
         "List the reactions with their messages' text, and each removal as it happens."
     ),
     wording={
         "delete": ActionWords(
-            confirm="REMOVE",
+            subcommand="remove",
             prompt="remove these reactions in {workspace}",
             cancelled_message="Cancelled; no reactions were removed.",
             changed_noun="removals",
@@ -367,20 +321,13 @@ REACTIONS = CleanupSubject[ReactionPlan](
             preview="Read-only · nothing will be removed",
             may_have_been="removed",
             may_have="removed",
-            counted_outcomes=_DELETE,
+            outcomes=_DELETE,
         )
     },
-    engine=ReactionCleanup,
-    discover=lambda provider, request, on_note: ReactionCleanup(provider).discover(
-        request.include,
-        bounds=request.bounds,
-        exclude=request.exclude,
-        scan=request.own.scan,
-        on_note=on_note,
+    run=runs.REACTIONS,
+    findings=lambda report, plan, verbose: reaction_findings(
+        report, plan, verbose=verbose
     ),
-    check_changes=lambda provider, _request: ReactionCleanup(provider).check_changes(),
-    findings=lambda plan, verbose: reaction_findings(plan, verbose=verbose),
-    size=lambda plan: len(plan.reactions),
 )
 
 

@@ -82,16 +82,15 @@ def _channels_phrase(report: CleanupReport) -> str:
 
 def _scope_suffix(report: CleanupReport, subject: Subject) -> str:
     """After the eligible count: the reacted messages, the channels, the size,
-    and the date span."""
+    and the date span, as far as the subject counts them."""
     channels = _channels_phrase(report)
     if not report.eligible:
         return channels
-    span = _span_phrase(report, subject.span_verb)
-    if report.subject == "reactions":
+    if subject.scope_detail == "reacted_messages":
         messages = counted(report.reacted_messages, "message", "messages")
-        suffix = f" on {messages}{channels}"
-        return f"{suffix} · {span}" if span else suffix
-    parts = [_size_text(report)] if report.subject == "files" else []
+        channels = f" on {messages}{channels}"
+    parts = [_size_text(report)] if subject.scope_detail == "size" else []
+    span = _span_phrase(report, subject.span_verb)
     if span:
         parts.append(span)
     return channels + "".join(f" · {part}" for part in parts)
@@ -391,7 +390,7 @@ def _render_channels(report: CleanupReport, console: Console) -> None:
     the JSON report lists every channel in scope.
     """
     listed = [channel for channel in report.channels if channel.count]
-    if report.files_scope == "orphaned" or not listed:
+    if not listed:
         return
     console.print()
     console.print(Text("# Channels", style=palette().header))

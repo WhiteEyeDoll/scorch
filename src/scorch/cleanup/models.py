@@ -204,20 +204,25 @@ class ReactionFailure(ItemFailure):
 type AnyFailure = MessageFailure | FileFailure | FileShareFailure | ReactionFailure
 
 
-type CleanupProgressStatus = Literal[
-    "starting",
-    "deleting",
-    "deleted",
-    "redacting",
-    "redacted",
-    "removing",
-    "removed",
-    "already_gone",
-    "failed",
-    "stopped",
-    "cancelled",
-    "complete",
-]
+# How a run counts one item's change: deleted (for a reaction, removed),
+# redacted, removed (a file share taken out of a channel), already gone, or
+# failed. A result and every progress snapshot have a count of each.
+type Outcome = Literal["deleted", "redacted", "removed", "already_gone", "failed"]
+
+# What a run reports at each step: that it starts, the change it is making,
+# an item's outcome, and how it ended.
+type CleanupProgressStatus = (
+    Literal[
+        "starting",
+        "deleting",
+        "redacting",
+        "removing",
+        "stopped",
+        "cancelled",
+        "complete",
+    ]
+    | Outcome
+)
 
 
 class CleanupProgress(Record):

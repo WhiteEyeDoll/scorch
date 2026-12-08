@@ -6,11 +6,8 @@ through the registry as it reaches a real one. The browser sign-in and
 renewal hooks are registered with it and record what the CLI asked of them.
 """
 
-import asyncio
 from collections.abc import Callable, Mapping
 from datetime import datetime
-
-import pytest
 
 from scorch.models import Record
 from scorch.providers.models import Identity, ProviderName
@@ -149,9 +146,6 @@ class PastedAttempt:
         self._settings = settings
 
     def check(self, pasted: str) -> str | None:
-        # The prompt runs outside the event loop, so one Ctrl-C cancels it.
-        with pytest.raises(RuntimeError):
-            asyncio.get_running_loop()
         self._sign_in.pasted.append(pasted)
         if len(self._sign_in.pasted) < self._sign_in.paste_attempts:
             return "That is not the address the service sent you to"

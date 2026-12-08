@@ -4,8 +4,8 @@ from datetime import UTC, datetime
 
 import pytest
 
+from scorch.application.runs import readable_labels
 from scorch.cleanup import FilePlan, MessagePlan
-from scorch.cli.reports import readable_labels
 from scorch.providers.models import Channel, File
 from tests.support.fake import FAKE
 from tests.support.items import GENERAL, ME, RANDOM

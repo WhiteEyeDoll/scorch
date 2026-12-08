@@ -53,6 +53,12 @@ class Registration(Record):
     selector_help: InstanceOf[SelectorHelp] | None = None
     platform_limits: tuple[DisplayText, ...] = ()
 
+    @property
+    def default_method(self) -> SignInMethod | None:
+        """The method a sign-in uses unless one is named: the first; None
+        for a provider without sign-in methods."""
+        return self.sign_in[0] if self.sign_in else None
+
     def method(self, name: str) -> SignInMethod | None:
         """The sign-in method named ``name``, if the provider has one."""
         return next((method for method in self.sign_in if method.name == name), None)

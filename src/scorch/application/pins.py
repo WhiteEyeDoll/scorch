@@ -21,14 +21,16 @@ for another workspace, are stale and stop the run until ``pin`` is run again.
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from types import MappingProxyType
-from typing import Annotated, Literal
+from typing import Annotated, Self
 
 from pydantic import Field
 
 from scorch.application.config import (
+    LIST_ENTRIES,
+    LISTS,
     ConfigError,
     ConfigModel,
+    ListName,
     WorkspaceConfig,
     WorkspaceFile,
     WorkspaceSelection,
@@ -41,12 +43,6 @@ from scorch.providers.models import ChannelReference, OpaqueId
 from scorch.values import unique
 
 PINS_FILENAME = "pins.yaml"
-type ListName = Literal["include", "exclude"]
-LISTS: tuple[ListName, ...] = ("include", "exclude")
-# What each list holds, as its messages name the saved entries.
-LIST_ENTRIES: Mapping[ListName, str] = MappingProxyType(
-    {"include": "inclusions", "exclude": "exclusions"}
-)
 _INVALID_FILE = (
     "Invalid YAML pins file; delete pins.yaml, then run 'scorch pin' for each "
     "workspace that used pins."
@@ -136,7 +132,7 @@ def drop_unconfigured(
             list_name: {
                 reference: channel_id
                 for reference, channel_id in pins.of(list_name).items()
-                if reference in configured(settings, list_name)
+                if reference in settings.of(list_name)
             }
             for list_name in LISTS
         }
@@ -145,7 +141,7 @@ def drop_unconfigured(
             recorded = dynamic
 
             def still(list_name: ListName) -> tuple[ChannelReference, ...]:
-                saved = configured(settings, list_name)
+                saved = settings.of(list_name)
                 return tuple(ref for ref in recorded.of(list_name) if ref in saved)
 
             dynamic = DynamicReferences(
@@ -176,6 +172,36 @@ def needs_correction(
     return reference not in (channel_id, name)
 
 
+class RenamedEntry(Record):
+    """A pinned channel whose saved reference no longer names it."""
+
+    list: ListName
+    id: OpaqueId
+    # Absent only in a cleanup report read back from JSON, which keeps the IDs.
+    reference: ChannelReference | None = None
+    name: str | None = None
+
+    @classmethod
+    def of(
+        cls,
+        list_name: ListName,
+        *,
+        reference: str | None,
+        channel_id: OpaqueId | None,
+        name: str | None,
+    ) -> Self | None:
+        """The entry of a pin whose saved reference no longer names its
+        channel; None for anything else, such as an entry that pins nothing."""
+        if (
+            reference is None
+            or channel_id is None
+            or name is None
+            or not needs_correction(reference, channel_id, name)
+        ):
+            return None
+        return cls(list=list_name, id=channel_id, reference=reference, name=name)
+
+
 class SentReferences(Record):
     """What a run sends to the provider, and which saved reference pinned each ID."""
 
@@ -189,18 +215,16 @@ class SentReferences(Record):
     unpinned: tuple[ChannelReference, ...] = ()
     typed: tuple[ChannelReference, ...] = ()
 
-
-def configured(
-    settings: WorkspaceConfig, list_name: ListName
-) -> tuple[ChannelReference, ...]:
-    """The saved references of one of the lists pins cover."""
-    return settings.include if list_name == "include" else settings.exclude
+    @property
+    def pinned(self) -> bool:
+        """Whether ``pins.yaml`` has a record for the workspace, even an empty one."""
+        return self.workspace_id is not None
 
 
 def check_current(pins: WorkspacePins, settings: WorkspaceConfig) -> None:
     """Refuse pins for references that are no longer configured."""
     for list_name in LISTS:
-        saved = configured(settings, list_name)
+        saved = settings.of(list_name)
         if any(reference not in saved for reference in pins.of(list_name)):
             raise ConfigError(
                 "pins.yaml pins a channel reference that is no longer in the "

@@ -4,7 +4,6 @@ import shlex
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from types import MappingProxyType
-from typing import Literal
 
 from rich import box
 from rich.console import Console, Group, RenderableType
@@ -12,13 +11,15 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from scorch.cleanup import CleanupProgress, CleanupResult
+from scorch.application.pins import RenamedEntry
+from scorch.cleanup import CleanupProgress, CleanupResult, Outcome
 from scorch.cli.console import escape_controls
-from scorch.cli.reports import RenamedEntry, UsageExample
+from scorch.cli.reports import UsageExample
 from scorch.cli.subjects import ActionWords
 from scorch.cli.theme import WORDMARK, palette
 from scorch.models import Record
 from scorch.providers.models import Identity
+from scorch.values import Choice
 
 # Bytes in a KiB, and each binary unit in the next one.
 _UNIT = 1024
@@ -289,14 +290,7 @@ def renamed_note(entry: RenamedEntry) -> str:
 
 
 # A run's outcome counts, in the order every view shows them.
-type Outcome = Literal["deleted", "redacted", "removed", "already_gone", "failed"]
-OUTCOMES: tuple[Outcome, ...] = (
-    "deleted",
-    "redacted",
-    "removed",
-    "already_gone",
-    "failed",
-)
+OUTCOMES = Choice[Outcome](Outcome)
 
 
 def outcome_accent(outcome: Outcome) -> str:
@@ -356,13 +350,9 @@ def outcome_text(
     }
     colours = palette()
     text = Text(style=colours.body)
-    for outcome in OUTCOMES:
+    for outcome in OUTCOMES.values:
         count = counts[outcome]
-        possible = (
-            outcome not in ("deleted", "redacted", "removed")
-            or outcome in words.counted_outcomes
-        )
-        if not possible and not count:
+        if outcome not in words.outcomes and not count:
             continue
         if text:
             text.append(" · ", style=colours.muted)

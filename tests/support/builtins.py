@@ -20,7 +20,7 @@ from tests.support.wire import Answer, Request
 
 
 class ChangeCase(Record):
-    """One change a built-in provider declares, scripted for the local server
+    """One change a built-in provider implements, scripted for the local server
     in tests/support/wire.py: the rules every provider keeps are checked with
     it (tests/providers/test_provider_rules.py)."""
 
@@ -87,7 +87,7 @@ class ProviderProfile(Record):
     parse_selection: Callable[[tuple[str, ...], tuple[str, ...]], Any]
     # Opens the provider against the local server at an address.
     open_at: Callable[[str], AbstractAsyncContextManager[Any]]
-    # One case for each change the provider declares.
+    # One case for each change the provider implements.
     changes: tuple[ChangeCase, ...]
     # Resolution of each kind of conversation it resolves.
     resolution: ResolutionCase

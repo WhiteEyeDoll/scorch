@@ -6,6 +6,7 @@ from typing import Annotated
 
 import typer
 
+from scorch.application.subjects import SubjectOptions
 from scorch.cli.commands.cleanup.flow import run_cleanup_command
 from scorch.cli.commands.cleanup.request import cleanup_options
 from scorch.cli.commands.options import (
@@ -22,12 +23,12 @@ from scorch.cli.commands.options import (
 )
 from scorch.cli.parsers import Duration
 from scorch.cli.provider_help import SelectorHelpCommand
-from scorch.cli.subjects import REACTIONS, SubjectOptions
+from scorch.cli.subjects import REACTIONS
 
 reactions_app = cleanup_group("Remove your own emoji reactions.")
 
 
-@reactions_app.command("remove", cls=SelectorHelpCommand)
+@reactions_app.command(REACTIONS.change, cls=SelectorHelpCommand)
 def remove(  # noqa: PLR0913 - Typer declares one parameter per option.
     ctx: typer.Context,
     *,

@@ -18,6 +18,17 @@ FRONT_ENDS = ("scorch.cli",)
 LAUNCHERS = ("scorch.__main__",)
 # What only a front end draws or parses a command line with.
 TERMINAL_LIBRARIES = ("typer", "click", "rich")
+# What the application does for every front end: opening a provider, checking
+# what it implements, and running the engine's cleanups.
+APPLICATION_WORK = (
+    "scorch.providers.registry.create_provider",
+    "scorch.providers.conformance",
+    *(
+        f"scorch.cleanup{module}.{engine}"
+        for module in ("", ".messages", ".files", ".reactions")
+        for engine in ("MessageCleanup", "FileCleanup", "ReactionCleanup")
+    ),
+)
 
 
 # The package's source, and the import root its modules resolve from.
@@ -37,3 +48,12 @@ def test_no_library_package_imports_a_front_end():
 def test_the_application_imports_no_terminal_library():
     directory = Path(scorch.application.__file__).parent
     assert reaching(imports_in(directory, base=ROOT), TERMINAL_LIBRARIES) == []
+
+
+def test_front_ends_reach_providers_and_the_engine_through_the_application():
+    front_ends = [
+        entry
+        for entry in imports_in(PACKAGE, base=ROOT)
+        if within(entry.importer, FRONT_ENDS)
+    ]
+    assert reaching(front_ends, APPLICATION_WORK) == []

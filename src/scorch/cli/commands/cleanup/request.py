@@ -5,25 +5,16 @@ from datetime import UTC, datetime
 import typer
 from pydantic import ValidationError
 
-from scorch.application.config import WorkspaceAlias
+from scorch.application.runs import RunChannels, RunMode
+from scorch.application.subjects import SubjectOptions
 from scorch.cleanup import TimeBounds
 from scorch.cli.console import interactive
 from scorch.cli.failures import report_error
-from scorch.cli.invocation import CliOptions, OutputFormat
+from scorch.cli.invocation import CliOptions
 from scorch.cli.parsers import Duration, option_references
-from scorch.cli.reports import RunMode
-from scorch.cli.subjects import DiscoveryRequest, Subject, SubjectOptions
-from scorch.models import ReadOnlyMap, Record
-from scorch.providers.models import ChannelReference, OpaqueId, UtcTimestamp
-
-
-class ChannelOptions(Record):
-    """The run's ``--include`` override and its added ``--exclude`` references,
-    as ``option_references`` checked them: stripped, nonblank, without repeats.
-    """
-
-    include: tuple[ChannelReference, ...] | None = None
-    exclude: tuple[ChannelReference, ...] = ()
+from scorch.cli.subjects import Subject
+from scorch.models import Record
+from scorch.providers.models import UtcTimestamp
 
 
 class DateOptions(Record):
@@ -50,10 +41,11 @@ class DateOptions(Record):
 class CleanupOptions(Record):
     """The options of one cleanup command, as given on its command line.
 
-    ``own`` holds the options only one subject has.
+    ``channels`` holds ``--include`` and ``--exclude`` as ``option_references``
+    checked them, and ``own`` the options only one subject has.
     """
 
-    channels: ChannelOptions = ChannelOptions()
+    channels: RunChannels = RunChannels()
     dates: DateOptions = DateOptions()
     cap: int | None = None
     mode: RunMode = "preview"
@@ -79,9 +71,7 @@ _PREVIEW_AND_NO_CONFIRM = (
 )
 
 
-def cleanup_options(
-    ctx: typer.Context, own: SubjectOptions | None = None
-) -> CleanupOptions:
+def cleanup_options(ctx: typer.Context, own: SubjectOptions) -> CleanupOptions:
     """The options of one cleanup subcommand: those every one declares alike,
     read from what Click parsed, and the subject's own.
 
@@ -100,7 +90,7 @@ def cleanup_options(
     # Click holds a repeatable option that was not given as an empty tuple.
     include = given["include"] or None
     return CleanupOptions(
-        channels=ChannelOptions(
+        channels=RunChannels(
             include=None
             if include is None
             else option_references(include, flag="--include"),
@@ -116,27 +106,9 @@ def cleanup_options(
         mode="preview" if given["preview"] else "apply",
         skip_confirmation=given["skip_confirmation"],
         verbose=given["verbose"],
-        own=own or SubjectOptions(),
+        own=own,
         change_command=_change_command(ctx) if given["preview"] else None,
     )
-
-
-class RunRequest(Record):
-    """Everything one cleanup run does, decided before entering asyncio."""
-
-    options: CleanupOptions
-    output_format: OutputFormat
-    workspace: WorkspaceAlias
-    # The scope as sent to the provider: pinned references as their IDs.
-    discovery: DiscoveryRequest
-    # The saved reference that pinned each conversation ID.
-    pinned_by: ReadOnlyMap[OpaqueId, ChannelReference]
-    # Whether pins.yaml has a record for this workspace, even an empty one.
-    pinned: bool
-    # With a record: saved names sent as written, saved after ``pin`` ran, and
-    # the --include override, never pinned.
-    unpinned: tuple[ChannelReference, ...] = ()
-    typed: tuple[ChannelReference, ...] = ()
 
 
 _NO_TIME_BETWEEN = (

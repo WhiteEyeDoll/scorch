@@ -1,7 +1,8 @@
 """Run the integration suite against a disposable environment.
 
 Usage: uv run python -m scripts.integration_tests --workspace ALIAS
-                [--config-dir DIR] [--tag TAG] [--setup-workspace ALIAS] [--keep]
+                [--provider NAME] [--config-dir DIR] [--tag TAG]
+                [--setup-workspace ALIAS] [--keep]
                 [--acknowledge-disposable] [pytest args...]
        uv run python -m scripts.integration_tests --init [--config-dir DIR]
 
@@ -39,6 +40,11 @@ class Call(Protocol):
 def main(argv: Sequence[str] | None = None, *, call: Call = subprocess.call) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workspace", help="Scorch workspace alias to test.")
+    parser.add_argument(
+        "--provider",
+        default=None,
+        help="The alias's provider, needed when several have one of that name.",
+    )
     parser.add_argument(
         "--config-dir",
         type=Path,
@@ -110,6 +116,7 @@ def main(argv: Sequence[str] | None = None, *, call: Call = subprocess.call) -> 
         "-p",
         "no:cacheprovider",
         f"--integration-workspace={options.workspace}",
+        *([f"--integration-provider={options.provider}"] if options.provider else []),
         f"--integration-config-dir={directory}",
         *([f"--integration-tag={options.tag}"] if options.tag else []),
         *(

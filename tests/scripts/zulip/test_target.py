@@ -177,23 +177,31 @@ def test_sign_in_from_the_command_line_saves_the_alias(
     assert "Signed in local" in capsys.readouterr().out
 
 
-def test_the_target_needs_the_server_s_state(
-    tmp_path: Path, suite: Path, state_dir: Path
+def test_without_the_server_s_state_the_tested_member_acts_alone(
+    tmp_path: Path, suite: Path, state_dir: Path, zulip: ZulipServer
 ):
+    # Another organisation, such as one on Zulip Cloud with one account.
     server.sign_in(state_dir, suite, "local", identify=_me)
-    with pytest.raises(ConfigError, match="no state"):
-        _target(suite, tmp_path / "none")
-    # The refusal released the directory.
+    target = _target(suite, tmp_path / "none")
+    assert (target.other_id, target.members) == (None, [USER_ID])
+    target.create_channel("alone")
+    [subscribed] = [s for s in zulip.sent if s.route.endswith("/subscriptions")]
+    assert json.loads(subscribed.params["principals"]) == [USER_ID]
+    target.close()
+    [archived] = [s for s in zulip.sent if s.route == "DELETE /api/v1/streams/31"]
+    assert _who(archived) == "me"
+    # Closing released the directory.
     os.close(directory.claim(suite))
 
 
-def test_the_other_user_must_be_someone_else(
+def test_the_server_s_members_act_only_beside_someone_else(
     suite: Path, state_dir: Path, zulip: ZulipServer
 ):
     server.sign_in(state_dir, suite, "local", identify=_me)
     zulip.answers["GET /api/v1/users/me"] = own_user()
-    with pytest.raises(ConfigError, match="another member"):
-        _target(suite, state_dir)
+    target = _target(suite, state_dir)
+    assert target.other_id is None
+    target.close()
 
 
 def test_channels_are_made_for_both_members_and_archived_by_the_owner(
@@ -218,14 +226,15 @@ def test_a_kept_run_archives_nothing(suite: Path, state_dir: Path, zulip: ZulipS
     assert "DELETE /api/v1/streams/31" not in zulip.routes()
 
 
-def test_a_failed_archive_still_releases_the_directory(
-    suite: Path, state_dir: Path, zulip: ZulipServer
+def test_a_failed_archive_is_named_and_still_releases_the_directory(
+    suite: Path, state_dir: Path, zulip: ZulipServer, capsys: pytest.CaptureFixture[str]
 ):
     server.sign_in(state_dir, suite, "local", identify=_me)
     target = _target(suite, state_dir)
     target.create_channel("gone")
     zulip.answers["DELETE /api/v1/streams/31"] = error("BAD_REQUEST")
     target.close()
+    assert "archive them by hand: scorch-it-t1-gone" in capsys.readouterr().err
     os.close(directory.claim(suite))
 
 

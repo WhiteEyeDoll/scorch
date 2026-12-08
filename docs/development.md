@@ -124,7 +124,7 @@ uv run python -m scripts.integration_tests --workspace sandbox --acknowledge-dis
 uv run python -m scripts.integration_tests --workspace sandbox --acknowledge-disposable -k reactions -x
 ```
 
-Here `sandbox` is the alias of a workspace whose contents you are willing to lose. `--setup-workspace` names a second alias of the same person for the suite's own setup and seeding, when the tested sign-in lacks the permissions those need; a provider's live-test document says when it does.
+Here `sandbox` is the alias of a workspace whose contents you are willing to lose. `--provider` names its provider when two providers have an alias of that name; the suite then runs that provider's tests, and every command it runs names the provider too. `--setup-workspace` names a second alias of the same person for the suite's own setup and seeding, when the tested sign-in lacks the permissions those need; a provider's live-test document says when it does.
 
 How a run works:
 

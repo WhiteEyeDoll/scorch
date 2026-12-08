@@ -7,7 +7,8 @@ What Zulip's provider relies on about Zulip's REST API, and what each point rest
 The **Basis** column says where each point comes from:
 
 - **Zulip docs**: Zulip's [API reference](https://zulip.com/api/) or help center.
-- **Local server**: seen on the [local test server](local-server.md), Zulip Server 13.3 (feature level 517), through the official `zulip` SDK 0.9.1 with users of the default member role, and with the organisation's default settings unless the row says otherwise. Recheck it before relying on it further; the live suite will repeat these once it exists.
+- **Local server**: seen on the [local test server](local-server.md), Zulip Server 13.3 (feature level 517), through the official `zulip` SDK 0.9.1 with users of the default member role, and with the organisation's default settings unless the row says otherwise. Recheck it before relying on it further; the live suite repeats the ones its tests cover.
+- **Zulip Cloud**: seen by the live suite in a disposable Zulip Cloud organisation, with one account of the default member role and the organisation's default settings.
 
 ## Identity and settings
 
@@ -33,6 +34,7 @@ The **Basis** column says where each point comes from:
 | Channel names are unique regardless of case: subscribing to `Probe-Paging` joins the existing `probe-paging` | Names and patterns match without regard to case | Local server |
 | `GET /streams` lists archived channels only with `exclude_archived=false`, and leaves out private channels the user is not in | Resolution lists with it; a private channel the user is not in cannot be named | Local server |
 | An unknown channel in a narrow answers an error naming it | Resolution refuses it before discovery | Local server |
+| A member creates channels, posts, uploads, and reacts, and deletes, redacts, and takes uploads out of its own messages within the default limits; it may not archive a channel it created (`DELETE /streams/{id}` is refused) | Scorch never archives a channel; the live suite names the channels it could not archive | Zulip Cloud |
 
 ## Changes
 

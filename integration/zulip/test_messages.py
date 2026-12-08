@@ -8,7 +8,12 @@ from scorch.providers.values import REDACTION_TEXT
 
 def test_own_messages_are_found_and_deleted(live: ZulipTarget, channel: Channel):
     mine = [live.send("me", channel, f"scorch message {n}") for n in range(2)]
-    theirs = live.send("other", channel, "someone else's message")
+    # Someone else's message stays, where the organisation has someone else.
+    theirs = (
+        None
+        if live.other_id is None
+        else live.send("other", channel, "someone else's message")
+    )
     run = ("--all-dates", "--include", channel.name)
     preview = live.cli("messages", "delete", "--preview", *run)
     assert preview.exit_code == 0, preview
@@ -18,7 +23,8 @@ def test_own_messages_are_found_and_deleted(live: ZulipTarget, channel: Channel)
     assert deleted.exit_code == 0, deleted
     assert deleted.result().deleted == 2, deleted
     assert [live.message(message_id) for message_id in mine] == [None, None]
-    assert live.message(theirs) is not None
+    if theirs is not None:
+        assert live.message(theirs) is not None
 
 
 def test_a_redaction_replaces_the_text(live: ZulipTarget, channel: Channel):
@@ -34,13 +40,13 @@ def test_a_redaction_replaces_the_text(live: ZulipTarget, channel: Channel):
 
 
 def test_a_pattern_and_a_direct_message_select_the_user_s_messages(
-    live: ZulipTarget,
+    live: ZulipTarget, other_id: int
 ):
     after = live.now()
     first, second = live.create_channel("pat-a"), live.create_channel("pat-b")
     for channel in (first, second):
         live.send("me", channel, "scorch patterned")
-    direct = live.send_direct("me", live.other_id, "scorch direct")
+    direct = live.send_direct("me", other_id, "scorch direct")
     run = live.cli(
         "messages",
         "delete",
@@ -49,11 +55,11 @@ def test_a_pattern_and_a_direct_message_select_the_user_s_messages(
         "--include",
         f"scorch-it-{live.tag}-pat-*",
         "--include",
-        f"dm:{live.other_id}",
+        f"dm:{other_id}",
         "--no-confirm",
     )
     assert run.exit_code == 0, run
-    pair = ",".join(str(user) for user in sorted((live.user_id, live.other_id)))
+    pair = ",".join(str(user) for user in sorted((live.user_id, other_id)))
     assert {entry.id for entry in run.report().channels} == {
         first.id,
         second.id,

@@ -1,17 +1,20 @@
-"""The live suite's Zulip organisation: the local server, selected by its alias.
+"""The live suite's Zulip organisation, selected by its alias.
 
-The target signs in as the tested alias, ``me`` on the server that
-``integration.zulip.server`` runs, and acts as ``me`` or ``other`` around
-Scorch itself: creating channels both are in, posting, uploading, and
-reacting, reading what remains, and running the ``scorch`` CLI against the
-alias in the suite's own configuration directory. The owner archives the
-run's channels when it closes.
+The target signs in as the tested alias and acts as ``me`` around Scorch
+itself: creating channels, posting, uploading, and reacting, reading what
+remains, and running the ``scorch`` CLI against the alias in the suite's own
+configuration directory. On the local server that ``integration.zulip.server``
+runs, it also acts as the server's ``other`` member, and its owner archives
+the run's channels when it closes. In another organisation, such as one on
+Zulip Cloud with one member account, there is no other member: the tests
+that need one skip, and ``me`` archives the channels where Zulip lets it.
 """
 
 import asyncio
 import io
 import json
 import os
+import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime, timedelta
@@ -23,7 +26,8 @@ from integration.cli import CliRun, run_cli
 from integration.support import LiveRun
 from integration.zulip.server import credentials_of, default_state_dir, load_state
 from scorch.cli.authentication import check_identity, prepare_sign_in
-from scorch.cli.config import ConfigError, config_file, load_config, select_workspace
+from scorch.cli.config import config_file, load_config, select_workspace
+from scorch.errors import ChatError
 from scorch.models import Record
 from scorch.providers.models import Channel, Identity
 from scorch.providers.zulip.boundary import Method, call
@@ -76,7 +80,8 @@ class ZulipTarget:
         self.tag = run.tag
         self.keep = run.keep
         self.config_dir = run.config_dir
-        self.created: list[int] = []
+        # The run's channels by ID, with their names for a failed archive.
+        self.created: dict[int, str] = {}
         self._lock = directory.claim(self.config_dir)
         try:
             self._start(run, state_dir or default_state_dir())
@@ -92,24 +97,29 @@ class ZulipTarget:
         sign_in = asyncio.run(
             prepare_sign_in(selection, self.config_dir, self._timeout)
         )
-        state = load_state(state_dir)
-        if state is None:
-            raise ConfigError("The local Zulip server has no state; run 'up' first.")
-        self._credentials: dict[Person, Mapping[str, str]] = {
-            "me": sign_in.credentials,
-            "other": credentials_of(state, "other"),
-            "owner": credentials_of(state, "owner"),
-        }
+        self._credentials: dict[Person, Mapping[str, str]] = {"me": sign_in.credentials}
         me = self._identity("me")
         # Like the CLI, refuse credentials that now sign in as another account.
         check_identity(sign_in.account, me)
-        other = self._identity("other")
-        if other.workspace_id != me.workspace_id or other.user_id == me.user_id:
-            raise ConfigError(
-                "The server's other user must be another member of the tested "
-                "alias's organisation."
-            )
-        self.user_id, self.other_id = int(me.user_id), int(other.user_id)
+        self.user_id = int(me.user_id)
+        self.other_id: int | None = None
+        state = load_state(state_dir)
+        if state is None:
+            return
+        local: dict[Person, Mapping[str, str]] = {
+            "other": credentials_of(state, "other"),
+            "owner": credentials_of(state, "owner"),
+        }
+        try:
+            other = asyncio.run(self._identity_of(local["other"]))
+        except ChatError:
+            # The local server is down: the tested member acts alone.
+            return
+        # The local server's members act only in their own organisation, and
+        # only beside another person than the tested one.
+        if other.workspace_id == me.workspace_id and other.user_id != me.user_id:
+            self._credentials.update(local)
+            self.other_id = int(other.user_id)
 
     # -- plumbing -------------------------------------------------------------
 
@@ -122,6 +132,15 @@ class ZulipTarget:
 
     def _identity(self, who: Person) -> Identity:
         return self._as(who, get_identity)
+
+    async def _identity_of(self, credentials: Mapping[str, str]) -> Identity:
+        async with self._connect(credentials, self._timeout) as client:
+            return await get_identity(client)
+
+    @property
+    def members(self) -> list[int]:
+        """The people the run's channels hold: ``me``, and ``other`` if any."""
+        return [self.user_id] + ([] if self.other_id is None else [self.other_id])
 
     def request(
         self,
@@ -144,12 +163,12 @@ class ZulipTarget:
 
     def cli(self, *args: str) -> CliRun:
         """Run the CLI in JSON mode against the tested alias."""
-        return run_cli(self.config_dir, self.alias, *args)
+        return run_cli(self.config_dir, "zulip", self.alias, *args)
 
     # -- channels -------------------------------------------------------------
 
     def create_channel(self, suffix: str, *, private: bool = False) -> Channel:
-        """A new channel of the run, which ``me`` and ``other`` are in."""
+        """A new channel of the run, which ``members`` are in."""
         name = f"scorch-it-{self.tag}-{suffix}".lower()
         self.request(
             "me",
@@ -157,25 +176,34 @@ class ZulipTarget:
             method="POST",
             params={
                 "subscriptions": json.dumps([{"name": name}]),
-                "principals": json.dumps([self.user_id, self.other_id]),
+                "principals": json.dumps(self.members),
                 "invite_only": json.dumps(private),
             },
         )
         found = self.request("me", "get_stream_id", params={"stream": name})
         channel_id = int(found["stream_id"])
-        self.created.append(channel_id)
+        self.created[channel_id] = name
         return Channel(id=str(channel_id), name=name)
 
     def close(self) -> None:
+        archiver: Person = "owner" if "owner" in self._credentials else "me"
+        left: list[str] = []
         try:
             if not self.keep:
-                for channel_id in self.created:
+                for channel_id, name in self.created.items():
                     # A failed archive leaves a disposable channel; the rest
                     # are still archived before the lock is released.
                     try:
-                        self.request("owner", f"streams/{channel_id}", method="DELETE")
+                        self.request(archiver, f"streams/{channel_id}", method="DELETE")
                     except SeedError:
-                        continue
+                        left.append(name)
+            if left:
+                # A member without the right to archive, as on Zulip Cloud,
+                # leaves the run's channels for an administrator to archive.
+                print(
+                    f"Not archived, archive them by hand: {', '.join(left)}",
+                    file=sys.stderr,
+                )
         finally:
             os.close(self._lock)
 

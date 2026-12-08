@@ -253,7 +253,7 @@ class SlackTarget:
 
     def cli(self, *args: str) -> CliRun:
         """Run the CLI in JSON mode against the tested alias."""
-        return run_cli(self.config_dir, self.alias, *args)
+        return run_cli(self.config_dir, "slack", self.alias, *args)
 
     # -- channels -------------------------------------------------------------
 

@@ -222,6 +222,11 @@ NOT_USER_CONTENT = Ineligibility(
     code="not_user_content",
     message="system notices, bot posts, or records Slack hides",
 )
+# Why a message of the user's is not editable: Slack refuses edits in
+# archived channels (is_inactive).
+ARCHIVED_EDITS = Ineligibility(
+    code="archived_channel", message="in archived channels, where Slack refuses edits"
+)
 
 
 def _message(
@@ -234,6 +239,10 @@ def _message(
         hidden=row.hidden,
         bot_id=row.bot_id,
     )
+    # Slack refuses edits in archived channels. Elsewhere it lets the user
+    # edit what they may delete; an archived state not known counts as
+    # editable, and a refusal is then recorded as a failure.
+    archived = conversation.archived is True
     return Message(
         id=row.ts,
         channel_id=conversation.id,
@@ -242,10 +251,8 @@ def _message(
         text=row.text,
         deletable=deletable,
         ineligible_reason=None if deletable else NOT_USER_CONTENT,
-        # Slack refuses edits in archived channels (is_inactive). Elsewhere it
-        # lets the user edit what they may delete; an archived state not known
-        # counts as editable, and a refusal is then recorded as a failure.
-        editable=False if conversation.archived is True else None,
+        editable=False if archived else None,
+        not_editable_reason=ARCHIVED_EDITS if archived else None,
     )
 
 

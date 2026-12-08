@@ -1,4 +1,5 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from types import MappingProxyType
 from typing import Annotated
 
 import typer
@@ -17,6 +18,7 @@ from scorch.application.config import (
     select_workspace,
 )
 from scorch.application.credentials import credential_location, store_of
+from scorch.application.errors import add_inclusions
 from scorch.application.workspaces import (
     ListEdit,
     SavedWorkspace,
@@ -26,12 +28,10 @@ from scorch.application.workspaces import (
 )
 from scorch.cli import console as consoles
 from scorch.cli._click import ParameterSource
+from scorch.cli.codes import CliError
 from scorch.cli.commands.options import REFERENCE
-from scorch.cli.commands.setup import (
-    report_setup,
-    require_terminal,
-)
-from scorch.cli.console import escape_controls, read_answer
+from scorch.cli.commands.setup import report_setup
+from scorch.cli.console import escape_controls, interactive, read_answer
 from scorch.cli.failures import Activity, guarded, report_error
 from scorch.cli.invocation import CliOptions, ScorchCommand
 from scorch.cli.output import emit
@@ -57,14 +57,23 @@ from scorch.cli.reports import (
 from scorch.cli.theme import palette
 from scorch.providers.values import DEFAULT_TIMEOUT
 
+# What removes a list's saved entries: a change may not leave a workspace
+# that has inclusions without any, so they are replaced instead of cleared.
+_REMOVED_WITH: Mapping[ListName, str] = MappingProxyType(
+    {
+        "include": "'config remove include', or 'config set include' to replace them",
+        "exclude": "'config remove exclude' or 'config clear exclude'",
+    }
+)
+
 
 def _checked(values: Sequence[str], *, list_name: ListName) -> tuple[str, ...]:
     return option_references(
         values,
         flag=list_name,
         advice=(
-            f"To remove saved {LIST_ENTRIES[list_name]}, use 'config remove "
-            f"{list_name}' or 'config clear {list_name}'."
+            f"To remove saved {LIST_ENTRIES[list_name]}, use "
+            f"{_REMOVED_WITH[list_name]}."
         ),
     )
 
@@ -75,8 +84,7 @@ def _prompted(saved: Sequence[str], *, list_name: ListName) -> ListEdit:
         consoles.error_console.print(
             Text(
                 f"Saved {LIST_ENTRIES[list_name]}: {escape_controls(', '.join(saved))} "
-                f"(kept; 'config remove {list_name}' or 'config clear {list_name}' "
-                "removes them)",
+                f"(kept; to remove them, use {_REMOVED_WITH[list_name]})",
                 style=palette().muted,
             )
         )
@@ -94,23 +102,24 @@ def _save(
 ) -> SetupOutcome:
     """Apply the edits, or for a bare config what its prompts add; every
     refusal of the edits comes before the first write."""
-    if may_prompt:
-        require_terminal(
-            "Interactive configuration requires a terminal; name the change "
-            "instead, such as 'config add include REFERENCE'."
-        )
     # A workspace starts with its sign-in, which names its provider.
     selection = invocation.saved_workspace()
     if may_prompt:
+        if not interactive():
+            raise CliError(
+                "Configuration cannot ask which channels to add without a "
+                f"terminal; {add_inclusions(selection.workspace)}.",
+                code="input_required",
+            )
         render_selector_hint(selection.provider)
         edits = WorkspaceEdits(
             include=_prompted(selection.settings.include, list_name="include"),
             exclude=_prompted(selection.settings.exclude, list_name="exclude"),
         )
     # Saved under the directory's lock, after prompting.
+    saved = edit_workspace(invocation.config_dir, selection, edits)
     return SetupOutcome(
-        status="configured",
-        workspace=edit_workspace(invocation.config_dir, selection, edits),
+        status="configured" if saved.changed else "unchanged", workspace=saved
     )
 
 
@@ -128,6 +137,8 @@ _CONFIG_SAVED = Activity(
 LIST_KEYS = OptionChoice[ListName](ListName)
 CONFIG_KEYS = OptionChoice[ConfigKey](ConfigKey)
 SHARED_KEYS = OptionChoice[SharedKey](SharedKey)
+# Named in help, not in the usage line, which would wrap inside a key.
+_SETTING_HELP = f"The setting: {CONFIG_KEYS.listed}."
 
 
 def _shared(ctx: typer.Context, invocation: CliOptions, key: str) -> None:
@@ -332,10 +343,10 @@ def get(
         ConfigKey,
         typer.Argument(
             parser=CONFIG_KEYS.parse,
-            metavar=CONFIG_KEYS.metavar,
+            metavar="KEY",
             autocompletion=_complete_keys(CONFIG_KEYS.values),
             show_default=False,
-            help="The setting.",
+            help=_SETTING_HELP,
         ),
     ],
 ) -> None:
@@ -399,10 +410,10 @@ def set_value(
         ConfigKey,
         typer.Argument(
             parser=CONFIG_KEYS.parse,
-            metavar=CONFIG_KEYS.metavar,
+            metavar="KEY",
             autocompletion=_complete_keys(CONFIG_KEYS.values),
             show_default=False,
-            help="The setting.",
+            help=_SETTING_HELP,
         ),
     ],
     values: Annotated[

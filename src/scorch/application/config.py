@@ -27,6 +27,11 @@ from scorch.providers.values import DEFAULT_TIMEOUT, Timeout
 from scorch.values import Choice, unique
 
 WorkspaceAlias = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+# The rule ``WorkspaceAlias`` keeps, as a refusal of an alias states it.
+ALIAS_RULE = (
+    "An alias is 1 to 64 letters, digits, hyphens, and underscores, starting "
+    "with a letter or a digit"
+)
 
 
 def _exact_version(value: object) -> object:
@@ -566,6 +571,11 @@ NO_SUCH_WORKSPACE = (
 )
 
 
+# The refusal of a default being saved that names no saved workspace.
+DEFAULT_UNKNOWN = (
+    "No workspace is saved under that alias; only a saved one can be the "
+    "default, and 'scorch config list' lists them."
+)
 # The refusal of a saved default that names no saved workspace; never a
 # fall-through to another workspace.
 DEFAULT_NOT_SAVED = (

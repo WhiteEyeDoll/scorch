@@ -22,6 +22,7 @@ What Zulip's codes and messages mean, and what to do. The codes every provider s
 | `channel_not_found` | No channel, or no user of a direct message, matches. Private channels you are not in are not listed; check the name, or use `id:` and the channel's ID |
 | `ambiguous_channel` | Several channels match one name. Use `id:` and the channel's ID |
 | `selector_no_matches` | A set or pattern matched no conversation |
+| `repeated_channel` | The server's channel list named one channel twice, so Scorch cannot tell which is meant. Run again; if it persists, report the code |
 
 ## Failures during a change
 

@@ -4,6 +4,7 @@ import re
 
 import pytest
 
+from scorch.cli.subjects import subject_named
 from scorch.errors import ProviderError
 from tests.support.cli_cleanup import (
     UNREPORTED_SHARES,
@@ -219,7 +220,7 @@ def test_confirmed_deletion_warns_about_every_share_and_deletes_only_the_plan(
     note = UNREPORTED_SHARES.message
     assert f"permanently delete these files in fake/work. {note}" in shown
     assert shown.count(note) == 2
-    assert "Delete files; a deleted file disappears" in result.stderr
+    assert subject_named("files").words(None).summary in shown
     # Authorization shows the channel list; the file list needs --verbose.
     assert "# Channels" in result.stderr
     assert "🗎 Files" not in result.stderr

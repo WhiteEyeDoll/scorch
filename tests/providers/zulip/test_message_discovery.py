@@ -8,10 +8,15 @@ from datetime import UTC, date, datetime
 import pytest
 
 from scorch.errors import ProviderError
-from scorch.providers.events import DiscoveryProgress, observe_discovery_progress
+from scorch.providers.events import (
+    DiscoveryNote,
+    DiscoveryProgress,
+    observe_discovery_notes,
+    observe_discovery_progress,
+)
 from scorch.providers.models import DateHints, Identity
 from scorch.providers.zulip.provider import ZulipProvider
-from scorch.providers.zulip.settings import ARCHIVED
+from scorch.providers.zulip.settings import ARCHIVED, EDITING_OFF
 from tests.support.zulip import (
     REALM_UUID,
     SENT,
@@ -23,6 +28,7 @@ from tests.support.zulip import (
     registered,
     stream,
     streams,
+    success,
 )
 
 MESSAGES = "GET /api/v1/messages"
@@ -66,6 +72,17 @@ async def test_each_conversations_messages_are_found_with_their_verdicts(provide
     assert found[3].ineligible_reason == ARCHIVED
 
 
+async def test_hidden_history_is_noted_for_its_conversation(provider, zulip):
+    zulip.answers[MESSAGES] = success(
+        messages=ROWS["3"], found_newest=True, history_limited=True
+    )
+    notes: list[DiscoveryNote] = []
+    with observe_discovery_notes(notes.append):
+        found = await listed(provider, ["general"])
+    assert [message.id for message in found] == ["1", "2"]
+    assert notes == [DiscoveryNote(kind="history_limited", channel_id="id:3")]
+
+
 async def test_the_narrows_ask_for_the_users_messages_in_each_conversation(
     provider, zulip
 ):
@@ -104,6 +121,7 @@ async def test_the_organisations_settings_decide_eligibility(provider, zulip):
         "delete_time_limit"
     }
     assert not any(m.editable for m in found)
+    assert {m.not_editable_reason for m in found} == {EDITING_OFF}
 
 
 @pytest.mark.parametrize(
@@ -117,8 +135,9 @@ async def test_the_organisations_settings_decide_eligibility(provider, zulip):
 )
 async def test_a_row_outside_the_narrow_stops_discovery(provider, zulip, row):
     zulip.answers[MESSAGES] = by_narrow({"3": [row]})
-    with pytest.raises(ProviderError, match="invalid_response"):
+    with pytest.raises(ProviderError) as caught:
         await listed(provider, ["general"])
+    assert caught.value.code == "invalid_message"
 
 
 async def test_a_listing_registers_once_for_the_account_and_its_settings(

@@ -10,7 +10,6 @@ from rich.text import Text
 
 from scorch.application.config import ConfigError
 from scorch.application.runs import (
-    INCLUSIONS_REQUIRED,
     InclusionsRequiredError,
     PreparedRun,
     RunRequest,
@@ -61,8 +60,8 @@ def _prepared(
                 timeout=invocation.request_timeout(),
             )
         )
-    except InclusionsRequiredError:
-        raise ConfigError(f"{INCLUSIONS_REQUIRED}{subject.scope_hint}.") from None
+    except InclusionsRequiredError as error:
+        raise ConfigError(f"{error.refusal}{subject.scope_hint}.") from None
 
 
 def _run[PlanT: (MessagePlan, FilePlan, ReactionPlan)](

@@ -2,6 +2,7 @@
 
 import pytest
 
+from scorch.application.errors import add_inclusions
 from scorch.application.pins import DynamicReferences, WorkspacePins
 from scorch.errors import ProviderError
 from scorch.providers.events import (
@@ -355,7 +356,9 @@ def test_pin_requires_saved_references(workspace_cli, served, provider):
     merge_workspace_settings(include=[], exclude=[])
     result = run_json(workspace_cli, "pin", "--no-confirm")
     assert result.exit_code == 2, result.output
-    assert "No saved channels or exclusions to pin" in result.output
+    message = json_output(result)["error"]["message"]
+    assert "No saved channels or exclusions to pin" in message
+    assert add_inclusions("work") in message
     assert provider.pin_calls == []
 
 

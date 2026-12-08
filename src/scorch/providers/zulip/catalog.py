@@ -96,7 +96,7 @@ async def list_channels(client: ZulipClient) -> list[Conversation]:
         client, "streams", Streams, params={"exclude_archived": "false"}
     )
     if len({stream.stream_id for stream in listed.streams}) != len(listed.streams):
-        raise adapter_error("listing_changed")
+        raise adapter_error("repeated_channel")
     return [
         Conversation(
             id=channel_id(stream.stream_id),
@@ -113,14 +113,16 @@ async def list_channels(client: ZulipClient) -> list[Conversation]:
 
 async def list_direct_messages(client: ZulipClient, user_id: int) -> list[Conversation]:
     """Every direct message in the user's history."""
-    rows = await read_narrow(client, [{"operator": "is", "operand": "dm"}], Page[Row])
+    rows = await read_narrow(
+        client, [{"operator": "is", "operand": "dm"}], Page[Row], channel_id=None
+    )
     found: dict[str, Conversation] = {}
     for row in rows:
         if row.type != "private" or isinstance(row.display_recipient, str):
-            raise adapter_error("invalid_response")
+            raise adapter_error("invalid_message")
         participants = {recipient.id for recipient in row.display_recipient}
         if user_id not in participants:
-            raise adapter_error("invalid_response")
+            raise adapter_error("invalid_message")
         conversation = direct_message(participants)
         found[conversation.id] = conversation
     return list(found.values())

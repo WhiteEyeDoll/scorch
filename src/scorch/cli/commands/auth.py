@@ -18,6 +18,7 @@ from rich.text import Text
 
 from scorch.application.config import ConfigError
 from scorch.application.credentials import store_of
+from scorch.application.errors import SIGN_IN
 from scorch.application.sign_in import (
     SignInLink,
     SignInPrompts,
@@ -51,13 +52,15 @@ from scorch.providers.registration import Registration
 from scorch.providers.registry import provider_names, registration_of
 from scorch.providers.sign_in import CredentialField
 
-# What a sign-in that cannot ask says instead.
-_CANNOT_ASK = (
-    "Signing in can ask for nothing in JSON mode or without a terminal: name "
-    "the workspace with --workspace and give the sign-in values as options "
-    "('auth login --provider NAME --help' lists them), or use auth check to "
-    "verify the saved sign-in."
-)
+
+def _cannot_ask(what: str, instead: str) -> CliError:
+    """The refusal of a prompt nobody can answer: what it would ask for, and
+    what to give instead."""
+    return CliError(
+        f"Signing in cannot ask for {what} in JSON mode or without a terminal; "
+        f"{instead}.",
+        code="input_required",
+    )
 
 
 def _show_link(link: SignInLink) -> None:
@@ -93,9 +96,10 @@ class _Prompts(Record):
 
     def prompts(self) -> SignInPrompts:
         return SignInPrompts(
-            ask=self._ask,
+            alias=self._alias,
+            provider=self._provider,
             value=self._value,
-            approver=self._check_can_ask,
+            approver=self._approver,
             paste=self._paste,
             notice=self._notice,
         )
@@ -103,19 +107,31 @@ class _Prompts(Record):
     def _can_ask(self) -> bool:
         return self.invocation.output_format != "json" and interactive()
 
-    def _check_can_ask(self) -> None:
-        """Refuse before a prompt, or a browser approval, that no one can answer."""
+    def _alias(self) -> str:
         if not self._can_ask():
-            raise CliError(_CANNOT_ASK, code="interactive_auth_required")
+            raise _cannot_ask("the workspace", "name it with --workspace")
+        return read_answer("Workspace name")
 
-    def _ask(self, label: str, *, default: str = "", secret: bool = False) -> str:
-        self._check_can_ask()
-        return read_answer(label, default=default, secret=secret)
+    def _provider(self, installed: Sequence[str]) -> str:
+        if not self._can_ask():
+            raise _cannot_ask("the new workspace's provider", "name it with --provider")
+        return read_answer(f"Provider ({', '.join(installed)})")
+
+    def _approver(self, without_approval: Sequence[str]) -> None:
+        """Refuse a browser approval no one is there for, naming the
+        methods that need none."""
+        if self._can_ask():
+            return
+        instead = "run it at a terminal"
+        if without_approval:
+            instead += f", or sign in with --method {' or '.join(without_approval)}"
+        raise _cannot_ask("an approval in the browser", instead)
 
     def _value(self, field: CredentialField, kept: str) -> str:
         """A field's value: for a secret with ``--secrets-stdin``, the next
         line of standard input; else asked for, Enter keeping the saved
-        value. Where no one can be asked, a required field is refused."""
+        value. Where no one can be asked, a required field is refused,
+        naming how to give it."""
         if field.secret and self.request.secrets_stdin:
             return read_line()
         if self._can_ask():
@@ -124,13 +140,21 @@ class _Prompts(Record):
                 label += " (Enter to keep existing)"
             elif not field.required:
                 label += " (optional)"
-            answer = self._ask(
+            answer = read_answer(
                 label, secret=field.secret, default="" if field.secret else kept
             )
             return answer or kept
-        if field.required:
-            self._check_can_ask()
-        return ""
+        if not field.required:
+            return ""
+        if field.secret:
+            raise _cannot_ask(
+                "the secret values",
+                "give them on standard input with --secrets-stdin",
+            )
+        option = option_name(field.key)
+        if option in _OWN_OPTIONS:
+            raise _cannot_ask("a sign-in value", "run it at a terminal")
+        raise _cannot_ask("a sign-in value", f"give it with {option}")
 
     def _paste(self, link: SignInLink, check: Callable[[str], str | None]) -> None:
         """Show the link and prompt until the provider accepts a pasted address."""
@@ -163,7 +187,7 @@ _ADD_TO_CONFIG = Activity(
     label="The credentials were saved, but adding the workspace to config.yaml",
     cancelled_message=(
         "Cancelled after the credentials were saved; config.yaml may not list "
-        "this workspace yet. Run 'scorch config' for it next."
+        f"this workspace yet. Run {SIGN_IN} again to add it."
     ),
 )
 
@@ -338,18 +362,20 @@ def _method_options(registered: Registration | None) -> list[Parameter]:
                 ),
             )
         )
+    # Each method's secrets by label, in the order they are read; a label
+    # may hold commas, so they are joined by "then".
     secrets = [
-        f"{method.name}: {', '.join(keys)}"
+        f"{method.name}: {' then '.join(labels)}"
         for method in methods
-        if (keys := [field.key for field in method.flow.fields if field.secret])
+        if (labels := [field.label for field in method.flow.fields if field.secret])
     ]
     if secrets:
         options.append(
             _flag(
                 "secrets_stdin",
                 help_text=(
-                    "Read the secret values from standard input, one per line "
-                    f"({'; '.join(secrets)})."
+                    "Read the secret values from standard input instead of "
+                    f"asking, one per line, in this order. {'. '.join(secrets)}."
                 ),
             )
         )

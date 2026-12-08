@@ -47,7 +47,7 @@ def test_the_output_format_is_detected_only_when_not_chosen(
     terminal.stdout = stdout
     seed_fake_config(unformatted_cli.config_dir)
     flags = [] if mode is None else [f"--output-format={mode}"]
-    result = unformatted_cli.invoke([*flags, "config", "clear", "exclude"])
+    result = unformatted_cli.invoke([*flags, "config", "add", "exclude", "random"])
     assert result.exit_code == 0, result.output
     # Detection picks the table only when both streams are a terminal.
     if mode == "table" or (mode in (None, "auto") and stdin and stdout):
@@ -63,7 +63,7 @@ def test_json_config_asks_nothing(*, unformatted_cli, terminal, mode):
     if mode == "json":
         terminal.stdin = terminal.stdout = True
     seed_fake_config(unformatted_cli.config_dir)
-    command = ["--workspace", "work", "config", "add", "include", "general"]
+    command = ["--workspace", "work", "config", "add", "include", "random"]
     result = unformatted_cli.invoke([*flags, *command])
     assert result.exit_code == 0, result.output
     document = json_output(result)
@@ -72,7 +72,7 @@ def test_json_config_asks_nothing(*, unformatted_cli, terminal, mode):
         "auth",
     )
     saved = load_config(unformatted_cli.config_file).providers[FAKE].workspaces
-    assert "general" in saved["work"].include
+    assert "random" in saved["work"].include
 
 
 def test_json_config_of_an_unsaved_workspace_fails_without_prompting(unformatted_cli):
@@ -95,8 +95,8 @@ def test_json_auth_never_enters_browser_or_prompts(unformatted_cli, terminal, mo
     result = unformatted_cli.invoke([*flags, "auth", "login"])
     assert result.exit_code == 2
     payload = json_output(result)
-    assert payload["error"]["code"] == "interactive_auth_required"
-    assert "auth check" in payload["error"]["message"]
+    assert payload["error"]["code"] == "input_required"
+    assert "--workspace" in payload["error"]["message"]
     assert not unformatted_cli.config_file.exists()
 
 

@@ -1,19 +1,10 @@
-"""What the setup commands share: refusing a prompt without a terminal,
-and printing their report."""
+"""What the setup commands share: printing their report."""
 
-from scorch.application.config import ConfigError
 from scorch.application.credentials import credential_location, keychain_name
-from scorch.cli.console import interactive
 from scorch.cli.failures import Activity, guarded
 from scorch.cli.invocation import CliOptions
 from scorch.cli.output import emit
 from scorch.cli.reports import CredentialsEntry, SetupOutcome, setup_report
-
-
-def require_terminal(instruction: str) -> None:
-    """Refuse to prompt without a terminal; ``instruction`` says what to do instead."""
-    if not interactive():
-        raise ConfigError(instruction)
 
 
 def report_setup(

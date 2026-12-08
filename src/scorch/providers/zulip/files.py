@@ -123,7 +123,7 @@ async def current_upload(
             current = await _upload(client, attachment, user_id)
             if current.file.created_at != planned.created_at:
                 # Not the upload the plan found: nothing can be judged.
-                raise adapter_error("invalid_response")
+                raise adapter_error("invalid_file")
             return current
     return None
 

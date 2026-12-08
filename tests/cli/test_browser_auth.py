@@ -341,23 +341,29 @@ def test_check_is_read_only_noninteractive_and_uses_saved_credentials(
 
 
 @pytest.mark.parametrize(
-    "flags",
+    ("flags", "instead"),
     [
-        ["login"],
-        ["login", "--method", "token"],
-        ["reset"],
-        ["login", "--method", "app"],
+        (["login"], "give it with --application"),
+        (
+            ["login", "--method", "token"],
+            "give them on standard input with --secrets-stdin",
+        ),
+        (["reset"], "give it with --application"),
+        (
+            ["login", "--method", "app", "--application", "engine-app"],
+            "run it at a terminal, or sign in with --method token",
+        ),
     ],
 )
-def test_json_auth_refuses_entry_without_prompts_or_browser(browser, flags):
+def test_json_auth_refuses_entry_without_prompts_or_browser(browser, flags, instead):
     seed_browser_sign_in(browser)
     original = saved_files(browser.cli.config_dir)
     # On a terminal with no input, a prompt would cancel instead.
     result = browser.cli.invoke(["--output-format", "json", "auth", *flags])
     assert result.exit_code == 2
     payload = json_output(result)
-    assert payload["error"]["code"] == "interactive_auth_required"
-    assert "auth check" in payload["error"]["message"]
+    assert payload["error"]["code"] == "input_required"
+    assert payload["error"]["message"].endswith(f"; {instead}.")
     assert saved_files(browser.cli.config_dir) == original
     assert browser.sign_in.authorized == browser.served.calls == []
 

@@ -133,7 +133,7 @@ _REACTIONS = SubjectRules[Reaction, ReactionPlan](
     collects_notes=True,
     failure=_failure,
     conditions=lambda plan: _SCANNED if plan.scanned else ALWAYS,
-    reason=lambda reaction: reaction.ineligible_reason,
+    reason=lambda _plan, reaction: reaction.ineligible_reason,
 )
 
 

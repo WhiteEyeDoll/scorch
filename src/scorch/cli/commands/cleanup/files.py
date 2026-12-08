@@ -37,7 +37,9 @@ _FILES_SCOPES: Mapping[OrphanedFiles | None, FileScope] = MappingProxyType(
     {None: "channels", "only": "orphaned", "also": "channels_and_orphaned"}
 )
 
-files_app = cleanup_group("Delete your own uploaded files.")
+files_app = cleanup_group(
+    "Delete your own uploaded files, or take them out of the chosen channels."
+)
 
 
 @files_app.command(FILES.change, cls=SelectorHelpCommand)
@@ -77,7 +79,7 @@ def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
     skip_confirmation: Annotated[bool, no_confirm_option(FILES.words(None))] = False,
     verbose: Annotated[bool, verbose_option(FILES)] = False,
 ) -> None:
-    """Delete your files permanently, after you confirm the plan."""
+    """Delete your files or take them out of channels, after you confirm the plan."""
     invocation: CliOptions = ctx.obj
     # --orphaned only selects files no channel holds, which leaves the
     # channel options nothing to do; the first of them given is refused.

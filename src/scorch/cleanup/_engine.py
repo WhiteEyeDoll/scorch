@@ -191,8 +191,10 @@ class SubjectRules[Item: (Message, File | FileShare, Reaction), PlanT: Plan](Rec
     # record none leaves a caller's own discovery observer in place.
     collects_notes: bool
     failure: FailureBuilder[Item]
-    # Why the provider marked an item not deletable, if it said.
-    reason: Callable[[Item], Ineligibility | None]
+    # For a plan, why the provider said an item it judged ineligible cannot
+    # be changed as the plan would: not deletable, or for a redaction, not
+    # editable; None when it did not say.
+    reason: Callable[[PlanT, Item], Ineligibility | None]
     # The limitation conditions a plan meets, such as a scan it records.
     conditions: Callable[[PlanT], frozenset[LimitationCondition]] = lambda _plan: ALWAYS
 
@@ -263,7 +265,7 @@ def triage[Item: (Message, File | FileShare, Reaction), PlanT: Plan](
             partly.append(item)
             continue
         skipped[judged] += 1
-        reason = rules.reason(item) if judged == "ineligible" else None
+        reason = rules.reason(plan, item) if judged == "ineligible" else None
         if reason is not None:
             reasons[reason] += 1
     return Triage(

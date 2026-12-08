@@ -43,7 +43,7 @@ def _reactions(
 ) -> list[Reaction]:
     """The user's reactions on ``row``, a message of ``conversation``."""
     if not conversation.holds(row):
-        raise adapter_error("invalid_response")
+        raise adapter_error("invalid_message")
     sent = datetime.fromtimestamp(row.timestamp, UTC)
     refused = read_only(conversation)
     found: list[Reaction] = []
@@ -88,6 +88,7 @@ async def list_reactions(
                 conversation.where(user_id),
             ],
             Page[ReactedRow],
+            channel_id=conversation.id,
             hints=hints,
         )
         return [

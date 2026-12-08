@@ -10,6 +10,7 @@ messages and their reactions; only an upload can still be deleted
 """
 
 from datetime import datetime, timedelta
+from typing import Literal
 
 from scorch.models import Record
 from scorch.providers.models import Ineligibility
@@ -24,6 +25,10 @@ ARCHIVED = Ineligibility(
 NOT_PERMITTED = Ineligibility(
     code="deletion_not_permitted",
     message="where the organization does not let you delete your messages",
+)
+EDITING_OFF = Ineligibility(
+    code="editing_not_permitted",
+    message="where the organization does not let anyone edit messages",
 )
 
 
@@ -43,12 +48,19 @@ def _duration(seconds: int) -> str:
     return f"{seconds}-second"
 
 
-def past_limit(seconds: int) -> Ineligibility:
+# The changes the organisation limits in time.
+type Limited = Literal["delete", "edit"]
+
+
+def past_limit(seconds: int, change: Limited) -> Ineligibility:
+    """Why a message older than the organisation's limit of ``seconds`` for
+    ``change`` cannot be changed so."""
+    doing = "deleting" if change == "delete" else "editing"
     return Ineligibility(
-        code="delete_time_limit",
+        code=f"{change}_time_limit",
         message=(
             f"older than the organization's {_duration(seconds)} limit for "
-            "deleting your own messages"
+            f"{doing} your own messages"
         ),
     )
 
@@ -90,18 +102,24 @@ class Permissions(Record):
             return NOT_PERMITTED
         limit = self.delete_limit
         if limit is not None and now - sent >= timedelta(seconds=limit):
-            return past_limit(limit)
+            return past_limit(limit, "delete")
         return None
 
-    def editable(
+    def edit_refusal(
         self, conversation: Conversation, *, sent: datetime, now: datetime
-    ) -> bool:
-        """Whether the server lets the user edit their message. Edits are
+    ) -> Ineligibility | None:
+        """Why the server refuses the user an edit of their message sent at
+        ``sent`` in ``conversation``, or None when it accepts one. Edits are
         accepted a little past the limit; the plain limit is the safe side."""
-        if read_only(conversation) is not None or not self.editing:
-            return False
+        refused = read_only(conversation)
+        if refused is not None:
+            return refused
+        if not self.editing:
+            return EDITING_OFF
         limit = self.edit_limit
-        return limit is None or now - sent < timedelta(seconds=limit)
+        if limit is not None and now - sent >= timedelta(seconds=limit):
+            return past_limit(limit, "edit")
+        return None
 
 
 def permissions_in(realm: Realm, user_id: int) -> Permissions:

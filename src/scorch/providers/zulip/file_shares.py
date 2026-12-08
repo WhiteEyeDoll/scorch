@@ -78,7 +78,7 @@ def _removable(
         return False
     sent = datetime.fromtimestamp(row.timestamp, UTC)
     if content:
-        return permissions.editable(conversation, sent=sent, now=now)
+        return permissions.edit_refusal(conversation, sent=sent, now=now) is None
     return permissions.deletion(conversation, sent=sent, now=now) is None
 
 

@@ -5,16 +5,16 @@ exit code: 0
 ├─────────────────────┼──────────────────────────────┼─────────────┼───────────┤
 │ fake/work           │ credentials.yaml in this     │ old-channel │ protected │
 │                     │ directory                    │             │           │
-│ fake/personal       │ credentials.yaml in this     │ personal    │ none      │
+│ fake/personal       │ credentials.yaml in this     │ personal    │ None      │
 │                     │ directory                    │             │           │
-│ uninstalled/archive │ credentials.yaml in this     │ archive     │ none      │
+│ uninstalled/archive │ credentials.yaml in this     │ archive     │ None      │
 │                     │ directory                    │             │           │
 ╰─────────────────────┴──────────────────────────────┴─────────────┴───────────╯
 Saved in ~/nested · read-only, nothing changed.
 --- stderr ---
 --- config.yaml ---
 version: 1
-timeout: 14.0
+timeout: 14
 providers:
   fake:
     workspaces:

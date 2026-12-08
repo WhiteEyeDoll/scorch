@@ -24,7 +24,7 @@ from scorch.providers.models import ProviderName, SubjectName
 from scorch.providers.registration import Registration
 from scorch.providers.registry import provider_names, registration_of
 from scorch.providers.selector_help import SelectorExample
-from scorch.values import Choice, alternatives
+from scorch.values import Choice, prose_list
 
 _SUBJECTS = Choice[SubjectName](SubjectName)
 _CHANGES = Choice[ProviderCapability](ProviderCapability)
@@ -137,7 +137,8 @@ def providers(
         report_error(
             invocation.output_format,
             "usage_error",
-            f"Unknown provider; installed: {alternatives(provider_names())}.",
+            "Unknown provider; installed: "
+            f"{prose_list(provider_names(), conjunction='or')}.",
         )
     reference = _reference(name)
     guarded(invocation, _SHOW, lambda: emit(reference, invocation.output_format))

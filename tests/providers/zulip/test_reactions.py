@@ -124,20 +124,20 @@ async def test_a_reaction_in_an_archived_channel_is_not_deletable(provider, zuli
 
 
 @pytest.mark.parametrize(
-    "rows",
+    ("rows", "code"),
     [
         # A message of another channel than the one scanned.
-        {"3": [reacted_row(11, emoji(), stream_id=4)]},
+        ({"3": [reacted_row(11, emoji(), stream_id=4)]}, "invalid_message"),
         # An emoji of a kind Scorch does not know.
-        {"3": [reacted_row(11, emoji(kind="new_emoji"))]},
+        ({"3": [reacted_row(11, emoji(kind="new_emoji"))]}, "invalid_response"),
     ],
     ids=["other-channel", "unknown-kind"],
 )
-async def test_a_scan_scorch_cannot_trust_stops(provider, zulip, rows):
+async def test_a_scan_scorch_cannot_trust_stops(provider, zulip, rows, code):
     zulip.answers[MESSAGES] = by_narrow(rows)
     with pytest.raises(ProviderError) as caught:
         await listed(provider, ["general"])
-    assert caught.value.code == "invalid_response"
+    assert caught.value.code == code
 
 
 async def test_a_reaction_is_removed_by_name_code_and_type(provider, zulip):

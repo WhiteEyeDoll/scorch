@@ -70,6 +70,28 @@ def test_usage_failures_do_not_echo_private_arguments(
         (["messages", PRIVATE_ARGUMENT], "Unknown command."),
         ([PRIVATE_ARGUMENT], "Unknown command."),
         ([], "Missing command."),
+        # An option Scorch takes elsewhere is named with where it belongs.
+        (
+            ["messages", "--max-messages", PRIVATE_ARGUMENT],
+            (
+                "--max-messages is an option of messages delete and messages "
+                "redact, not of messages."
+            ),
+        ),
+        (
+            ["config", "add", "include", "--everywhere"],
+            "--everywhere is an option of files delete, not of config add.",
+        ),
+        (
+            ["--scan", "reactions", "remove"],
+            "--scan is an option of reactions remove, not of scorch itself.",
+        ),
+        # A missing argument or option value is named.
+        (["config", "add"], "Missing include|exclude."),
+        (["config", "add", "include"], "Missing REFERENCE."),
+        (["config", "set"], "Missing KEY. Use 'scorch config set --help'"),
+        (["messages", "delete", "--before"], "--before needs a value."),
+        (["--timeout"], "--timeout needs a value."),
     ],
 )
 def test_usage_failures_name_their_kind_but_only_scorch_defined_names(

@@ -1,13 +1,11 @@
 exit code: 2
 --- stdout ---
 --- stderr ---
-Signing in can ask for nothing in JSON mode or without a terminal: name the
-workspace with --workspace and give the sign-in values as options ('auth login
---provider NAME --help' lists them), or use auth check to verify the saved
-sign-in.
+Signing in cannot ask for the secret values in JSON mode or without a terminal;
+give them on standard input with --secrets-stdin.
 --- config.yaml ---
 version: 1
-timeout: 14.0
+timeout: 14
 providers:
   fake:
     workspaces:

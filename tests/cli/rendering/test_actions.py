@@ -3,6 +3,7 @@
 import pytest
 
 from scorch.cleanup import CleanupResult
+from scorch.cli.subjects import subject_named
 from scorch.providers.values import REDACTION_TEXT
 from tests.support.reports import (
     finished,
@@ -67,7 +68,7 @@ def test_every_plan_shows_the_selected_policy_and_only_applicable_warnings(
             "files",
             "Deletion plan",
             "⚠ Permanent deletion · review this scope",
-            "Delete files; a deleted file disappears from every conversation",
+            subject_named("files").words(None).summary,
         ),
         (
             "reactions",

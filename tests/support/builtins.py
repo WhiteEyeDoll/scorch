@@ -79,8 +79,8 @@ class ProviderProfile(Record):
     # The provider's words for every code it describes, its own and the
     # shared ones.
     messages: ReadOnlyMap[str, str]
-    # Every reason it gives an item it marks not deletable, which a plan's
-    # notes show in its words.
+    # Every reason it gives an item it marks not deletable, or a message not
+    # editable, which a plan's notes show in its words.
     ineligibilities: tuple[Ineligibility, ...]
     # The provider's parser of a channel selection: inclusions and
     # exclusions in, a selection with one selector for each out.

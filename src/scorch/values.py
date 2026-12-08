@@ -46,12 +46,12 @@ def readable(value: object) -> str | None:
         return None
 
 
-def alternatives(values: Sequence[str]) -> str:
-    """``values`` as choices in a sentence: "a or b", or "a, b, or c"."""
+def prose_list(values: Sequence[str], *, conjunction: Literal["and", "or"]) -> str:
+    """``values`` in a sentence: "a or b", or "a, b, or c", or with "and"."""
     *rest, last = values
     if len(rest) > 1:
-        return f"{', '.join(rest)}, or {last}"
-    return " or ".join(values)
+        return f"{', '.join(rest)}, {conjunction} {last}"
+    return f" {conjunction} ".join(values)
 
 
 def _members(literal: object) -> tuple[Any, ...]:
@@ -79,7 +79,7 @@ class Choice[Member: str]:
     def __init__(self, members: TypeAliasType) -> None:
         literal = members.__value__
         self.values: tuple[Member, ...] = _members(literal)
-        self.listed = alternatives(self.values)
+        self.listed = prose_list(self.values, conjunction="or")
         self._adapter = TypeAdapter[Member](literal, config=STRICT_ADAPTER_CONFIG)
 
     def find(self, value: object) -> Member | None:

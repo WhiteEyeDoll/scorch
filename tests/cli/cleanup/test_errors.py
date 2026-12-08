@@ -13,6 +13,7 @@ import typer
 from pydantic import BaseModel, ValidationError
 
 from scorch.application.config import ConfigError
+from scorch.application.errors import add_inclusions
 from scorch.cleanup import TimeBounds
 from scorch.cli.codes import EXIT_STATUS, ErrorCode
 from scorch.cli.commands.cleanup import request
@@ -190,9 +191,12 @@ def test_an_empty_channel_scope_is_refused(
     workspace_cli, served: Served, provider: CleanupProvider, command: CommandSubject
 ):
     merge_workspace_settings(include=[])
-    result = workspace_cli.run(command.name, command.change, "--no-confirm")
+    result = workspace_cli.run(
+        command.name, command.change, "--no-confirm", output_format="json"
+    )
     assert result.exit_code == 2, result.output
-    assert "scorch config" in result.output
+    # The workspace's own command to choose its channels.
+    assert add_inclusions("work") in json_output(result)["error"]["message"]
     assert served.calls == []
     assert provider.changes == []
 

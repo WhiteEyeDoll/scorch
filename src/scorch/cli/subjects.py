@@ -273,8 +273,9 @@ FILES = CleanupSubject[FilePlan](
             title="Deletion plan",
             warning=_PERMANENT,
             summary=(
-                "Delete files; a deleted file disappears from every conversation it "
-                "is shared in"
+                "Delete files, or take a file also shared elsewhere out of the "
+                "chosen channels; a deleted file disappears from every "
+                "conversation it is shared in"
             ),
             preview=_NOTHING_DELETED,
             may_have_been="deleted or taken out of a channel",

@@ -44,9 +44,11 @@ def message(
     created_at: datetime | None = None,
     text: str = "",
     reason: Ineligibility | None = None,
+    edit_reason: Ineligibility | None = None,
 ) -> Message:
-    """A message; ``reason`` makes it not deletable, for that reason. Whether
-    it may be edited follows that unless ``editable`` says otherwise."""
+    """A message; ``reason`` makes it not deletable, and ``edit_reason`` not
+    editable, for that reason. Whether it may be edited follows deletion
+    unless ``editable`` or ``edit_reason`` says otherwise."""
     return Message(
         id=identifier,
         channel_id=channel,
@@ -54,7 +56,8 @@ def message(
         created_at=created_at or noon(day),
         deletable=deletable and reason is None,
         ineligible_reason=reason,
-        editable=editable,
+        editable=False if edit_reason is not None else editable,
+        not_editable_reason=edit_reason,
         text=text,
     )
 

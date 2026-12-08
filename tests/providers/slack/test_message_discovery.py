@@ -8,7 +8,7 @@ from slack_sdk.web.async_slack_response import AsyncSlackResponse
 from scorch.errors import ProviderError
 from scorch.providers.events import observe_discovery_notes
 from scorch.providers.models import NO_HINTS, DateHints
-from scorch.providers.slack.message_discovery import discover_messages
+from scorch.providers.slack.message_discovery import ARCHIVED_EDITS, discover_messages
 from scorch.providers.slack.times import widened
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
@@ -685,16 +685,17 @@ async def test_close_hits_share_one_read_that_gives_up_early_on_a_dense_span():
 
 
 @pytest.mark.parametrize(
-    ("archived", "editable"), [(True, False), (False, None), (None, None)]
+    ("archived", "editable", "reason"),
+    [(True, False, ARCHIVED_EDITS), (False, None, None), (None, None, None)],
 )
 async def test_messages_in_archived_channels_are_marked_not_editable(
-    archived, editable
+    archived, editable, reason
 ):
     # Slack refuses edits in archived channels (is_inactive). Elsewhere, an
     # unknown state included, a message may be edited when it may be deleted.
     client = discovery_client([search_hit()])
     channel = CONVERSATION.model_copy(update={"archived": archived})
     found = await discover_messages(client, "U123", [channel], hints=NO_HINTS)
-    assert [message.editable for message in found] == [editable]
+    assert [(m.editable, m.not_editable_reason) for m in found] == [(editable, reason)]
     assert [message.can_edit for message in found] == [archived is not True]
     assert all(message.deletable for message in found)

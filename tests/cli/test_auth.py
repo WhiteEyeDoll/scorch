@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 
 from scorch.application import workspaces
 from scorch.application.config import (
+    ALIAS_RULE,
     WorkspaceConfig,
     load_config,
     matching_workspaces,
@@ -15,7 +16,7 @@ from scorch.application.config import (
     upsert_workspace,
 )
 from scorch.application.credentials import RecordedAccount, SignIn, credentials_path
-from scorch.application.errors import RESET_ACCOUNT
+from scorch.application.errors import RESET_ACCOUNT, SIGN_IN, add_inclusions
 from scorch.cli.console import read_answer
 from scorch.errors import ProviderError, RefusedInputError
 from scorch.providers import registry
@@ -131,7 +132,7 @@ def test_auth_noninteractive_entry_refuses_even_with_the_provider_given(cli, ser
     result = cli.run("auth", "login", "--provider", FAKE)
     assert result.exit_code != 0
     assert "terminal" in result.output
-    assert "auth check" in result.output
+    assert "--secrets-stdin" in result.output
     assert not cli.config_file.exists()
     assert served.calls == []
 
@@ -177,7 +178,8 @@ def test_auth_adds_a_new_workspace_once_signed_in(terminal, cli, served):
         "work": WorkspaceConfig()
     }
     panel = unwrapped(result.stdout)
-    assert "Next Choose the channels to clean with 'scorch config'" in panel
+    advice = add_inclusions("work")
+    assert f"Next {advice[:1].upper()}{advice[1:]}" in panel
     assert_private(result)
 
 
@@ -272,7 +274,7 @@ def test_login_offers_each_method_s_values_but_never_a_secret_s(cli, given):
     # Secrets never go on the command line: --secrets-stdin names them.
     assert "--token" not in text
     assert "--cookie" not in text
-    assert f"{TOKEN_METHOD}: token, cookie" in text
+    assert f"{TOKEN_METHOD}: Access token then Session cookie" in text
 
 
 @pytest.mark.parametrize("output_format", ["table", "json"])
@@ -316,8 +318,33 @@ def test_without_asking_only_the_values_given_count(cli, given):
     original = saved_files(cli.config_dir)
     result = cli.run("auth", "login", "--account", "acme", output_format="json")
     assert result.exit_code == 2, result.output
-    assert json_output(result)["error"]["code"] == "interactive_auth_required"
+    assert json_output(result)["error"]["code"] == "input_required"
     assert saved_files(cli.config_dir) == original
+    assert given.calls == []
+
+
+@pytest.mark.parametrize(
+    ("workspace", "args", "instead"),
+    [
+        (None, ["--provider", FAKE], "name it with --workspace"),
+        ("work", [], "name it with --provider"),
+        ("work", ["--provider", FAKE], "give it with --account"),
+        (
+            "work",
+            ["--provider", FAKE, "--account", "acme"],
+            "give them on standard input with --secrets-stdin",
+        ),
+    ],
+)
+def test_a_sign_in_that_cannot_ask_names_what_to_give_instead(
+    cli, given, workspace, args, instead
+):
+    result = cli.run("auth", "login", *args, workspace=workspace, output_format="json")
+    assert result.exit_code == 2, result.output
+    error = json_output(result)["error"]
+    assert error["code"] == "input_required"
+    assert error["message"].endswith(f"; {instead}.")
+    assert not cli.config_file.exists()
     assert given.calls == []
 
 
@@ -388,7 +415,22 @@ def test_a_failure_after_saving_never_claims_nothing_was_saved(
     message = " ".join(result.stderr.split())
     assert said in message
     assert "no credentials were saved" not in message
+    if interrupted:
+        # config only changes a saved workspace, so signing in again adds it.
+        assert f"Run {SIGN_IN} again" in message
     assert_private(result)
+
+
+def test_an_invalid_alias_is_refused_with_the_rule(cli, served):
+    result = cli.run(
+        "auth", "login", "--provider", FAKE, workspace="a.b", output_format="json"
+    )
+    assert result.exit_code == 2, result.output
+    error = json_output(result)["error"]
+    assert error["code"] == "invalid_configuration"
+    assert ALIAS_RULE in error["message"]
+    assert served.calls == []
+    assert not credentials_path(cli.config_dir).exists()
 
 
 def test_a_failed_sign_in_adds_no_workspace(terminal, cli, served):

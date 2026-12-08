@@ -362,7 +362,7 @@ def _items(plan: FilePlan) -> tuple[FileItem, ...]:
     return tuple(sorted((*plan.files, *plan.shares), key=_order))
 
 
-def _reason(item: FileItem) -> Ineligibility | None:
+def _reason(_plan: FilePlan, item: FileItem) -> Ineligibility | None:
     return item.ineligible_reason if isinstance(item, File) else None
 
 

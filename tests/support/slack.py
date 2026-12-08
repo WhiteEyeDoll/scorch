@@ -35,6 +35,7 @@ from scorch.providers.slack.errors import MESSAGES, SlackOnlyCode, adapter_error
 from scorch.providers.slack.files import NOT_AN_UPLOAD, SHARES_INCOMPLETE
 from scorch.providers.slack.identity import account_ids
 from scorch.providers.slack.message_discovery import (
+    ARCHIVED_EDITS,
     NOT_USER_CONTENT,
     discover_messages,
 )
@@ -669,7 +670,12 @@ PROFILE = ProviderProfile(
     shared_error=adapter_error,
     own_codes=Choice[SlackOnlyCode](SlackOnlyCode).values,
     messages=MESSAGES,
-    ineligibilities=(NOT_USER_CONTENT, NOT_AN_UPLOAD, SHARES_INCOMPLETE),
+    ineligibilities=(
+        NOT_USER_CONTENT,
+        ARCHIVED_EDITS,
+        NOT_AN_UPLOAD,
+        SHARES_INCOMPLETE,
+    ),
     parse_selection=parse_selection,
     open_at=_open_at,
     changes=(

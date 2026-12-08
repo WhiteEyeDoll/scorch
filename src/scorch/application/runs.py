@@ -18,7 +18,7 @@ from pydantic import Field, TypeAdapter, ValidationError
 
 from scorch.application.authentication import signed_in_provider
 from scorch.application.config import ConfigError, WorkspaceSelection, saved_workspace
-from scorch.application.errors import Declined
+from scorch.application.errors import Declined, add_inclusions
 from scorch.application.pins import SentReferences, apply_pins, load_pins
 from scorch.application.subjects import (
     DiscoveryRequest,
@@ -109,19 +109,17 @@ class PreparedRun:
         )
 
 
-# What a run scoped by channels refuses when it has no inclusions, before any
-# credential work; a front end may add how to name some for one run.
-INCLUSIONS_REQUIRED = (
-    "Explicit inclusions are required; run 'scorch config' for this workspace"
-)
-
-
 class InclusionsRequiredError(ConfigError):
     """A run scoped by channels names no inclusions, and its workspace saves
-    none."""
+    none; refused before any credential work.
 
-    def __init__(self) -> None:
-        super().__init__(f"{INCLUSIONS_REQUIRED}.")
+    ``refusal`` is the message without its full stop, which a front end may
+    complete with how to name some for one run.
+    """
+
+    def __init__(self, alias: str) -> None:
+        self.refusal = f"Explicit inclusions are required; {add_inclusions(alias)}"
+        super().__init__(f"{self.refusal}.")
 
 
 async def prepare_run(
@@ -147,7 +145,7 @@ async def prepare_run(
     # authoritative; this earlier check refuses them as configuration, with
     # its advice, before any credential work.
     if not orphaned and (not sent.include or channel_references(sent.include) is None):
-        raise InclusionsRequiredError
+        raise InclusionsRequiredError(selection.workspace)
     provider_context = await signed_in_provider(
         selection, config_dir, timeout, pinned_workspace=sent.workspace_id
     )

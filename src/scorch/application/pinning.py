@@ -16,7 +16,6 @@ from scorch.application.config import (
     LISTS,
     ConfigError,
     ListName,
-    WorkspaceConfig,
     WorkspaceSelection,
     config_file,
     directory_lock,
@@ -24,7 +23,7 @@ from scorch.application.config import (
     saved_workspace,
     workspace_settings,
 )
-from scorch.application.errors import ApplicationError
+from scorch.application.errors import ApplicationError, add_inclusions
 from scorch.application.pins import (
     DynamicReferences,
     RenamedEntry,
@@ -113,18 +112,22 @@ class PinResolution(Record):
         return self.pins != self.existing
 
 
-def _require_lists(settings: WorkspaceConfig, existing: WorkspacePins | None) -> None:
+def _require_lists(
+    selection: WorkspaceSelection, existing: WorkspacePins | None
+) -> None:
     """Refuse a workspace with nothing to pin and no pins to drop.
 
     With both lists emptied, pin still runs while pins remain: dropping them is
     the only way out of the stale_pins every run then reports.
     """
+    settings = selection.settings
     if settings.include or settings.exclude:
         return
     if existing is not None and (existing.include or existing.exclude):
         return
     raise ConfigError(
-        "No saved channels or exclusions to pin; run 'scorch config' first."
+        "No saved channels or exclusions to pin; "
+        f"{add_inclusions(selection.workspace)} first."
     )
 
 
@@ -144,7 +147,7 @@ async def resolve_pins(
     selection = saved_workspace(config_dir, workspace)
     settings = selection.settings
     existing = load_pins(config_dir, selection)
-    _require_lists(settings, existing)
+    _require_lists(selection, existing)
     # pin is how stale pins are repaired, so it binds only the account.
     provider_context = await signed_in_provider(selection, config_dir, timeout)
     async with provider_context as provider:

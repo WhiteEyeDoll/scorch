@@ -135,7 +135,7 @@ async def test_the_messages_are_read_back_a_hundred_at_a_time(provider, zulip):
         ),
         (
             {MESSAGES: lambda sent: success(messages=[message_row(77)])},
-            "invalid_response",
+            "invalid_message",
         ),
         ({MESSAGES: lambda sent: success(messages=[{"id": 11}])}, "invalid_response"),
         (
@@ -218,4 +218,4 @@ async def test_another_upload_under_the_same_id_stops_the_run(provider, zulip):
     zulip.answers[ATTACHMENTS] = attachments(attachment(1, 11, create_time=SENT + 5))
     with pytest.raises(ProviderError) as caught:
         await provider.delete_file(file)
-    assert (caught.value.code, caught.value.outcome) == ("invalid_response", "stopped")
+    assert (caught.value.code, caught.value.outcome) == ("invalid_file", "stopped")

@@ -5,6 +5,8 @@ interface: what to cover, when, what the plan does, the safeguards, then
 output.
 """
 
+import re
+
 import pytest
 
 from tests.support.cli_harness import command_parameters
@@ -70,3 +72,26 @@ def test_flags_show_no_type(cli, command):
     result = cli.invoke([*command, "--help"])
     assert result.exit_code == 0, result.output
     assert "<bool>" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["providers"],
+        ["config", "add"],
+        ["config", "remove"],
+        ["config", "set"],
+        ["config", "get"],
+        ["config", "unset"],
+    ],
+    ids=" ".join,
+)
+def test_arguments_show_no_type(cli, command):
+    # Typer labels an argument by its annotation, such as <list[str]>, which
+    # says less than its name.
+    result = cli.invoke([*command, "--help"], terminal_width=80)
+    assert result.exit_code == 0, result.output
+    assert not re.search(r"<[A-Za-z][^>]*>", result.stdout)
+    # The usage line keeps every name whole.
+    usage = result.stdout.split("Usage:", 1)[1].split("\n\n", 1)[0]
+    assert not re.search(r"-\s*\n", usage)

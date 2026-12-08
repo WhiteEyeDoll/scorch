@@ -77,10 +77,13 @@ from scorch.providers.models import (
 )
 from scorch.providers.selector_help import SelectorSet
 from scorch.providers.sign_in import MethodName
+from scorch.providers.values import Timeout
 from scorch.values import DisplayText, unique
 
 type PinStatus = Literal["pinned", "previewed", "unchanged"]
-type SetupStatus = Literal["configured", "shown", "authenticated", "verified"]
+type SetupStatus = Literal[
+    "configured", "unchanged", "shown", "authenticated", "verified"
+]
 type NextStep = Literal["auth", "config"]
 
 
@@ -327,7 +330,7 @@ class SettingReport(Record):
     version: DocumentVersion = 1
     key: ConfigKey
     value: (
-        tuple[ChannelReference, ...] | float | CredentialStore | WorkspaceAlias | None
+        tuple[ChannelReference, ...] | Timeout | CredentialStore | WorkspaceAlias | None
     )
     default: Annotated[bool, OMIT_FALSY] = False
 
@@ -703,7 +706,9 @@ class SetupOutcome(Record):
     identity: Identity | None = None
 
 
-_SHOWS_SETTINGS: frozenset[SetupStatus] = frozenset({"configured", "shown"})
+_SHOWS_SETTINGS: frozenset[SetupStatus] = frozenset(
+    {"configured", "unchanged", "shown"}
+)
 
 
 def setup_report(

@@ -291,8 +291,16 @@ def test_redaction_never_follows_an_unclassified_or_fatal_refusal(
 @pytest.mark.parametrize(
     ("args", "code", "fragment"),
     [
-        (["delete", "--delete-on-failure"], "usage_error", "Unknown option"),
-        (["redact", "--redact-on-failure"], "usage_error", "Unknown option"),
+        (
+            ["delete", "--delete-on-failure"],
+            "usage_error",
+            "is an option of messages redact, not of messages delete",
+        ),
+        (
+            ["redact", "--redact-on-failure"],
+            "usage_error",
+            "is an option of messages delete, not of messages redact",
+        ),
         (["delete", "--preview", "--no-confirm"], "invalid_options", "choose one"),
         (["redact", "--no-confirm", "--preview"], "invalid_options", "choose one"),
     ],

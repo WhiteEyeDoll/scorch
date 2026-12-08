@@ -10,7 +10,8 @@ exit code: 0
 │  Directory      ~/nested                                                     │
 │  Credentials    OS keychain                                                  │
 │                                                                              │
-│  Next           Choose the channels to clean with 'scorch config'            │
+│  Next           Choose the channels to clean with 'scorch --workspace work   │
+│                 config add include REFERENCE'                                │
 │                                                                              │
 ╰─ Credentials saved locally · nothing in the chat service changed ────────────╯
 --- stderr ---

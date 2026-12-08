@@ -15,11 +15,13 @@ from scorch.errors import ChatError
 # the error and the provider's code, the same in every command.
 type ErrorCode = (
     Literal[
-        # The command line: malformed, contradictory, or not answerable here.
+        # The command line: malformed or contradictory; a change not
+        # confirmed where nobody can type its word; or a value, choice, or
+        # approval only a person at a terminal could give.
         "usage_error",
         "invalid_dates",
         "confirmation_required",
-        "interactive_auth_required",
+        "input_required",
         # The plan is larger than the cap the command was given.
         "plan_too_large",
         # The service refused or failed a request.
@@ -52,7 +54,7 @@ EXIT_STATUS: Mapping[ErrorCode, int] = MappingProxyType(
         "invalid_options": 2,
         "invalid_dates": 2,
         "confirmation_required": 2,
-        "interactive_auth_required": 2,
+        "input_required": 2,
         "invalid_configuration": 2,
         "identity_mismatch": 2,
         "stale_pins": 2,

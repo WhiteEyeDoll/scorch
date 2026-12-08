@@ -32,7 +32,7 @@ from scorch.providers.capabilities import (
     MessageRedactor,
 )
 from scorch.providers.events import DiscoveryNote
-from scorch.providers.models import Channel, Message
+from scorch.providers.models import Channel, Ineligibility, Message
 from scorch.values import unique_by
 
 
@@ -118,6 +118,14 @@ def _subject_verdict(plan: MessagePlan) -> Callable[[Message], Verdict]:
     return verdict
 
 
+def _reason(plan: MessagePlan, message: Message) -> Ineligibility | None:
+    """Why the plan cannot change a message it judged ineligible: a
+    redact-only plan cannot edit it; any other, delete it."""
+    if plan.action == "redact":
+        return message.edit_reason
+    return message.ineligible_reason
+
+
 def _discovered(
     plan: MessagePlan, triage: Triage[Message], notes: DiscoveryNotes
 ) -> MessagePlan:
@@ -151,7 +159,7 @@ _MESSAGES = SubjectRules[Message, MessagePlan](
     discovered=_discovered,
     collects_notes=True,
     failure=_failure,
-    reason=lambda item: item.ineligible_reason,
+    reason=_reason,
 )
 
 

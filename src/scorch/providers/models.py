@@ -161,9 +161,9 @@ class Channel(Record):
 
 class Ineligibility(Record):
     """Why the provider marked one of the user's items, a message, a file, or
-    a reaction, not deletable: a code for reports and scripts, and the
-    provider's own words, which a plan's notes show after the number of
-    items, such as "in an archived channel"."""
+    a reaction, not deletable, or a message not editable: a code for reports
+    and scripts, and the provider's own words, which a plan's notes show
+    after the number of items, such as "in an archived channel"."""
 
     code: SafeCode
     message: DisplayText
@@ -192,6 +192,9 @@ class Message(Record):
     # share. None when the provider cannot tell: it then follows
     # ``deletable``, so content that is not the user's is never edited.
     editable: bool | None = None
+    # Why it is not editable, when ``editable`` is False and the provider
+    # can say, such as an edit time limit; None otherwise.
+    not_editable_reason: Ineligibility | None = None
     # The content itself; empty for a message without text. Content, so it
     # stays out of the record's repr.
     text: str = Field(default="", repr=False)
@@ -202,9 +205,20 @@ class Message(Record):
         when the provider could not tell."""
         return self.deletable if self.editable is None else self.editable
 
+    @property
+    def edit_reason(self) -> Ineligibility | None:
+        """Why a redaction may not edit it, when the provider said: the
+        reason it is not editable, or, when ``editable`` follows
+        ``deletable``, the reason it is not deletable."""
+        if self.editable is None:
+            return self.ineligible_reason
+        return self.not_editable_reason
+
     @model_validator(mode="after")
     def _reason_matches(self) -> Self:
         _reason_only_when_not_deletable(self.deletable, self.ineligible_reason)
+        if self.editable is not False and self.not_editable_reason is not None:
+            raise ValueError("Only a message that is not editable has a reason for it.")
         return self
 
 

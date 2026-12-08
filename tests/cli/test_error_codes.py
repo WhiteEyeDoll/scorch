@@ -134,7 +134,7 @@ CASES: dict[ErrorCode, Case] = {
         )
     ),
     "confirmation_required": Case(args=("messages", "delete")),
-    "interactive_auth_required": Case(
+    "input_required": Case(
         args=(
             "auth",
             "login",

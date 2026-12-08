@@ -8,13 +8,15 @@ from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
 import typer
-from typer.core import TyperGroup, TyperOption
+from typer.core import TyperArgument, TyperGroup, TyperOption
 
 from scorch.application.config import ThemeMode, default_config_dir, observe_lock_waits
 from scorch.application.errors import ApplicationError
 from scorch.cli._click import (
+    BadOptionUsage,
     BadParameter,
     Command,
+    MissingParameter,
     NoSuchOption,
     Parameter,
     ParameterSource,
@@ -46,7 +48,7 @@ from scorch.cli.invocation import (
     UnknownCommandError,
     help_without_arguments,
     refuse_unknown,
-    untyped_flags,
+    untyped,
 )
 from scorch.cli.parsers import (
     OUTPUT_MODES,
@@ -59,6 +61,7 @@ from scorch.cli.release import describe
 from scorch.cli.subjects import FILES, MESSAGES, REACTIONS
 from scorch.cli.theme import drawing_in
 from scorch.errors import RefusedInputError
+from scorch.values import prose_list
 
 
 class MissingCommandError(UsageError):
@@ -109,7 +112,7 @@ class RootGroup(TyperGroup):
         return sorted(super().list_commands(ctx), key=_HELP_ORDER.index)
 
     def get_params(self, ctx: ClickContext) -> list[Parameter]:
-        return untyped_flags(super().get_params(ctx))
+        return untyped(super().get_params(ctx))
 
     def _root_options(self, ctx: ClickContext) -> dict[str, tuple[TyperOption, bool]]:
         """Each root flag spelling, with its option and whether it switches it on.
@@ -280,33 +283,80 @@ def _named(error: BadParameter) -> str:
     return flag if variable is None else f"{flag} from {variable}"
 
 
+def _flags(params: Sequence[Parameter]) -> set[str]:
+    return {flag for param in params for flag in (*param.opts, *param.secondary_opts)}
+
+
+def _commands_taking(root: ClickContext, flag: str) -> list[str]:
+    """The commands, after the program's name, that take the option
+    ``flag``, such as ``messages delete``: names Scorch defines."""
+    found: list[str] = []
+
+    def visit(command: Command, path: tuple[str, ...]) -> None:
+        if path and flag in _flags(command.params):
+            found.append(" ".join(path))
+        if isinstance(command, TyperGroup):
+            for name in command.list_commands(root):
+                subcommand = command.get_command(root, name)
+                if subcommand is not None:
+                    visit(subcommand, (*path, name))
+
+    visit(root.command, ())
+    return found
+
+
+def _help_of(failed: ClickContext) -> str:
+    """The help command of the command that failed, such as ``scorch
+    messages delete --help``: names Scorch defines, never a value."""
+    return " ".join(["scorch", *failed.command_path.split()[1:], "--help"])
+
+
+def _unknown_option(root: ClickContext, failed: ClickContext, flag: str) -> str:
+    """Where an option Scorch does not take here belongs, when it is one of
+    Scorch's own; the option is repeated only then."""
+    # The command as typed after the program's name, such as
+    # "messages delete": names Scorch defines, never a value.
+    command = " ".join(failed.command_path.split()[1:])
+    if failed is not root and flag in _flags(root.command.get_params(root)):
+        return (
+            f"{flag} is an option for scorch itself; put it before the command, "
+            f"as in: scorch {flag} ... {command}"
+        )
+    owners = [owner for owner in _commands_taking(root, flag) if owner != command]
+    if owners:
+        here = command if failed is not root else "scorch itself"
+        return (
+            f"{flag} is an option of {prose_list(owners, conjunction='and')}, not "
+            f"of {here}. Use '{_help_of(failed)}' to list the options here."
+        )
+    if failed is not root and isinstance(failed.command, TyperGroup):
+        return (
+            f"Unknown option; the options of {command} go after a subcommand. "
+            f"Use 'scorch {command} --help' to list them."
+        )
+    return "Unknown option. Use --help to list the options."
+
+
 def _structural_message(ctx: ClickContext, error: UsageError) -> str:
     """Describe a parse failure by its kind, never by the text that was typed.
 
-    Only names Scorch defines (its root flags and command names) are repeated.
+    Only names Scorch defines (its flags, arguments, and command names) are
+    repeated.
     """
     failed = error.ctx or ctx
-    root = ctx.find_root()
     if isinstance(error, NoSuchOption):
-        root_flags = {
-            flag
-            for parameter in root.command.get_params(root)
-            for flag in (*parameter.opts, *parameter.secondary_opts)
-        }
-        # The command as typed after the program's name, such as
-        # "messages delete": names Scorch defines, never a value.
-        command = " ".join(failed.command_path.split()[1:])
-        if failed is not root and error.option_name in root_flags:
-            return (
-                f"{error.option_name} is an option for scorch itself; put it before "
-                f"the command, as in: scorch {error.option_name} ... {command}"
-            )
-        if failed is not root and isinstance(failed.command, TyperGroup):
-            return (
-                f"Unknown option; the options of {command} go after a subcommand. "
-                f"Use 'scorch {command} --help' to list them."
-            )
-        return "Unknown option. Use --help to list the options."
+        return _unknown_option(ctx.find_root(), failed, error.option_name)
+    if isinstance(error, MissingParameter) and isinstance(error.param, TyperArgument):
+        name = error.param.display_name_raw
+        return f"Missing {name}. Use '{_help_of(failed)}' for usage."
+    # Click names no command for an option given without its value, so the
+    # option is repeated only when it is one Scorch defines.
+    root = ctx.find_root()
+    flag = error.option_name if isinstance(error, BadOptionUsage) else None
+    if flag is not None and (
+        flag in _flags(root.command.get_params(root)) or _commands_taking(root, flag)
+    ):
+        return f"{flag} needs a value. Use --help for usage."
     if isinstance(error, MissingCommandError):
         return "Missing command. Use --help to list the commands."
     if isinstance(error, UnknownCommandError):

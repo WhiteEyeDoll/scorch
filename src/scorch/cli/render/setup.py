@@ -9,7 +9,7 @@ from rich.console import Console
 from rich.text import Text
 
 from scorch.application.config import workspace_label
-from scorch.application.errors import SIGN_IN
+from scorch.application.errors import SIGN_IN, add_inclusions
 from scorch.cli.console import escape_controls
 from scorch.cli.render.widgets import (
     account_grid,
@@ -34,6 +34,7 @@ from scorch.models import Record
 _TITLES: Mapping[SetupStatus, str] = MappingProxyType(
     {
         "configured": "Workspace configured",
+        "unchanged": "Workspace unchanged",
         "shown": "Workspace configuration",
         "authenticated": "Signed in",
         "verified": "Sign-in verified",
@@ -42,6 +43,7 @@ _TITLES: Mapping[SetupStatus, str] = MappingProxyType(
 _SUBTITLES: Mapping[SetupStatus, str] = MappingProxyType(
     {
         "configured": "Saved locally · nothing in the chat service changed",
+        "unchanged": "Nothing to change · nothing was written",
         "shown": "Read-only · nothing changed",
         "authenticated": (
             "Credentials saved locally · nothing in the chat service changed"
@@ -49,12 +51,14 @@ _SUBTITLES: Mapping[SetupStatus, str] = MappingProxyType(
         "verified": "Read-only · nothing changed",
     }
 )
-_NEXT_STEPS: Mapping[NextStep, str] = MappingProxyType(
-    {
-        "auth": f"Sign in with {SIGN_IN}",
-        "config": "Choose the channels to clean with 'scorch config'",
-    }
-)
+
+
+def _next_step(step: NextStep, alias: str) -> str:
+    """The setup step still to run for the workspace ``alias``."""
+    if step == "auth":
+        return f"Sign in with {SIGN_IN}"
+    advice = add_inclusions(alias)
+    return advice[:1].upper() + advice[1:]
 
 
 def _shown_path(path: Path) -> str:
@@ -88,8 +92,14 @@ def _credentials_cell(credentials: CredentialsEntry) -> Text:
     return Text(words, style=palette().muted if credentials.location is None else "")
 
 
+# A saved list without entries, as every view of it says.
+_NO_ENTRIES = "None"
+
+
 def _list_cell(references: Sequence[str]) -> Text:
-    return lines_text(references) if references else Text("None", style=palette().muted)
+    if not references:
+        return Text(_NO_ENTRIES, style=palette().muted)
+    return lines_text(references)
 
 
 def render_setup(report: SetupReport, console: Console) -> None:
@@ -124,7 +134,11 @@ def render_setup(report: SetupReport, console: Console) -> None:
     if report.next_step is not None:
         details.add_row("", "")
         details.add_row(
-            "Next", Text(_NEXT_STEPS[report.next_step], style=palette().emphasis)
+            "Next",
+            Text(
+                escape_controls(_next_step(report.next_step, report.workspace)),
+                style=palette().emphasis,
+            ),
         )
     if report.warning is not None:
         details.add_row("", "")
@@ -160,8 +174,8 @@ def render_workspaces(report: WorkspaceList, console: Console) -> None:
                     configuration=workspace_label(entry.provider, entry.workspace)
                     + (" (default)" if entry.default else ""),
                     credentials=_credentials_words(entry.credentials),
-                    include=", ".join(entry.include) or "none",
-                    exclude=", ".join(entry.exclude) or "none",
+                    include=", ".join(entry.include) or _NO_ENTRIES,
+                    exclude=", ".join(entry.exclude) or _NO_ENTRIES,
                 )
                 for entry in report.workspaces
             ],

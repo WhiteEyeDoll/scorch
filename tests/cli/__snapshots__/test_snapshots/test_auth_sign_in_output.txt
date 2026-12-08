@@ -16,7 +16,7 @@ Access token (Enter to keep existing):
 Session cookie (Enter to keep existing):
 --- config.yaml ---
 version: 1
-timeout: 14.0
+timeout: 14
 providers:
   fake:
     workspaces:

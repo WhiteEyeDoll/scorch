@@ -20,7 +20,7 @@ from scorch.cli.reports import UsageExample
 from scorch.cli.theme import palette
 from scorch.providers.models import ProviderName
 from scorch.providers.registry import provider_names, registration_of
-from scorch.values import alternatives
+from scorch.values import prose_list
 
 
 def render_selector_hint(provider: ProviderName) -> None:
@@ -29,15 +29,15 @@ def render_selector_hint(provider: ProviderName) -> None:
     details = registration.selector_help
     if details is None:
         return
-    forms = ["channel names and IDs"]
-    if details.patterns is not None:
-        forms.append("name patterns")
-    if details.sets:
-        forms.append("sets")
+    # The provider's own words for its literals, such as Zulip's dm: forms.
+    hint = f"{registration.display_name} selectors: {details.literals}"
+    offered = (("name patterns", details.patterns), ("sets", details.sets))
+    others = [form for form, described in offered if described]
+    if others:
+        hint += f" Also {prose_list(others, conjunction='and')}."
     consoles.error_console.print(
         Text(
-            f"{registration.display_name} selectors accept {', '.join(forms)}. "
-            f"For the syntax: scorch providers {provider}",
+            f"{hint} For the syntax: scorch providers {provider}",
             style=palette().muted,
         )
     )
@@ -61,7 +61,7 @@ def _point_to_providers(console: Console, fact: str) -> None:
     give the command that shows one's."""
     console.print(
         Text(
-            f"{fact}: {alternatives(provider_names())}. For one, run:",
+            f"{fact}: {prose_list(provider_names(), conjunction='or')}. For one, run:",
             style=palette().muted,
         )
     )

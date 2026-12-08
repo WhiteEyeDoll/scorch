@@ -42,6 +42,8 @@ type ZulipOnlyCode = Literal[
     "change_refused",
     # The message was edited since the plan, so redacting it was refused.
     "message_changed",
+    # The channel listing named one channel twice.
+    "repeated_channel",
 ]
 type AdapterCode = CommonCode | ZulipOnlyCode
 
@@ -61,10 +63,9 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "invalid_pagination": (
             "A page of a Zulip message listing did not follow the one before"
         ),
-        "incomplete_listing": (
-            "The Zulip server hides older history, so a listing would be incomplete"
-        ),
-        "listing_changed": "The Zulip channel listing named one channel twice",
+        "incomplete_listing": "The Zulip server said a listing is incomplete",
+        "listing_changed": "A Zulip listing changed while it was read; run again",
+        "repeated_channel": "The Zulip channel listing named one channel twice",
         "repeated_cursor": "A Zulip listing returned a page it had returned already",
         "repeated_message": "A Zulip message listing returned one message twice",
         "repeated_file": "The Zulip upload listing returned one upload twice",
@@ -120,6 +121,13 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "invalid_message_id": "A Zulip message ID is malformed",
         "invalid_emoji_id": (
             "A reaction's emoji ID is not a Zulip reaction type and emoji code"
+        ),
+        "invalid_message": (
+            "The Zulip server returned a message that does not fit the request, "
+            "such as one from another conversation"
+        ),
+        "invalid_file": (
+            "The Zulip server listed another upload than the one the plan found"
         ),
         "unauthorized": "The Zulip server refused the email and API key",
         "invalid_api_key": "The Zulip server refused the API key",

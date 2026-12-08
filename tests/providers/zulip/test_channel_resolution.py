@@ -113,9 +113,9 @@ async def test_two_channels_a_name_could_mean_are_ambiguous(provider, zulip):
 @pytest.mark.parametrize(
     ("answers", "code"),
     [
-        ({STREAMS: streams(stream(3, "a"), stream(3, "b"))}, "listing_changed"),
-        ({MESSAGES: only(dm_row(1, 8, 10))}, "invalid_response"),
-        ({MESSAGES: only(CHANNEL_ROW)}, "invalid_response"),
+        ({STREAMS: streams(stream(3, "a"), stream(3, "b"))}, "repeated_channel"),
+        ({MESSAGES: only(dm_row(1, 8, 10))}, "invalid_message"),
+        ({MESSAGES: only(CHANNEL_ROW)}, "invalid_message"),
     ],
     ids=["channel-twice", "dm-without-me", "channel-row"],
 )

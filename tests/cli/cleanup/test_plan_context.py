@@ -4,6 +4,7 @@ import re
 
 import pytest
 
+from scorch.cli.subjects import subject_named
 from scorch.errors import ProviderError
 from scorch.providers.models import Channel, Identity
 from scorch.providers.values import REDACTION_TEXT
@@ -30,9 +31,7 @@ MESSAGES, FILES, REACTIONS = COMMANDS
 _DELETE_POLICY = "Delete messages only; no redaction fallback"
 _REDACT_POLICY = "Redact content only; never delete"
 _FALLBACK_POLICY = "Delete; redact content if deletion is refused"
-_FILES_POLICY = (
-    "Delete files; a deleted file disappears from every conversation it is shared in"
-)
+_FILES_POLICY = subject_named("files").words(None).summary
 _REACTIONS_POLICY = (
     "Remove your reactions only; the messages themselves are not changed"
 )

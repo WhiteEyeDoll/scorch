@@ -100,20 +100,23 @@ class SignInLink(Record):
 class SignInPrompts(Record):
     """What a sign-in asks of the front end.
 
-    ``ask`` asks for a name, such as a new workspace's, by its label.
-    ``value`` gives a method's field that was not given as an option, from
-    the value saved before (``""`` for none): the answer, or ``""`` for none.
-    ``approver`` refuses when nobody can approve a sign-in in a browser.
-    ``paste`` shows the link of a sign-in approved on another device, and
-    asks for the address the browser ends on until the given check, which
-    explains why an address is unusable, returns None. ``notice`` tells the
-    person something they should know before going on. Each raises to
-    refuse, such as when nobody can answer.
+    ``alias`` asks for the workspace's alias, when none is named or saved,
+    and ``provider`` which of the installed providers a new workspace is
+    for. ``value`` gives a method's field that was not given as an option,
+    from the value saved before (``""`` for none): the answer, or ``""`` for
+    none. ``approver`` refuses when nobody can approve a sign-in in a
+    browser; it receives the provider's methods that need no approval, the
+    other ways to sign in. ``paste`` shows the link of a sign-in approved on
+    another device, and asks for the address the browser ends on until the
+    given check, which explains why an address is unusable, returns None.
+    ``notice`` tells the person something they should know before going on.
+    Each raises to refuse, such as when nobody can answer.
     """
 
-    ask: Callable[[str], str]
+    alias: Callable[[], str]
+    provider: Callable[[Sequence[str]], str]
     value: Callable[[CredentialField, str], str]
-    approver: Callable[[], None]
+    approver: Callable[[Sequence[str]], None]
     paste: Callable[[SignInLink, Callable[[str], str | None]], None]
     notice: Callable[[str], None]
 
@@ -425,7 +428,11 @@ async def sign_in(
     """
     config = load_config(config_file(config_dir), missing_ok=True)
     selection = choose_workspace(
-        config, workspace, provider=request.provider, ask=prompts.ask
+        config,
+        workspace,
+        provider=request.provider,
+        ask_alias=prompts.alias,
+        ask_provider=prompts.provider,
     )
     # Fail before prompting or verifying when the chosen store is unusable.
     check_store(store_of(config_dir, selection))
@@ -454,7 +461,13 @@ async def sign_in(
     _require_fields(flow.fields, values)
     if isinstance(flow, BrowserApproval):
         # Someone must approve, in a browser here or by pasting its address.
-        prompts.approver()
+        prompts.approver(
+            tuple(
+                other.name
+                for other in registered.sign_in
+                if isinstance(other.flow, EnteredValues)
+            )
+        )
     try:
         grant = await _grant(
             method,

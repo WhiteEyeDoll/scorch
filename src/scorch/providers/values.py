@@ -10,7 +10,7 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Annotated
 
-from pydantic import BeforeValidator, TypeAdapter, ValidationError
+from pydantic import BeforeValidator, PlainSerializer, TypeAdapter, ValidationError
 
 from scorch.errors import RefusedInputError
 from scorch.models import STRICT_ADAPTER_CONFIG
@@ -38,8 +38,18 @@ def validate_timeout(value: object, *, label: str = "Timeout") -> float:
     return float(value)
 
 
+def _seconds(timeout: float) -> float | int:
+    """A timeout as files and reports write it: whole seconds as a whole
+    number, as people give them, such as 30 rather than 30.0."""
+    return int(timeout) if timeout.is_integer() else timeout
+
+
 # Seconds to wait for one request: finite and positive, as a float.
-Timeout = Annotated[float, BeforeValidator(validate_timeout)]
+Timeout = Annotated[
+    float,
+    BeforeValidator(validate_timeout),
+    PlainSerializer(_seconds, return_type=float | int, when_used="json"),
+]
 
 REDACTION_TEXT = "Message content redacted by its author using Scorch."
 

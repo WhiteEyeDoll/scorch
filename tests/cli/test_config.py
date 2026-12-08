@@ -1,6 +1,8 @@
 import pytest
 
 from scorch.application.config import (
+    DEFAULT_UNKNOWN,
+    LIST_ENTRIES,
     WorkspaceConfig,
     load_config,
     save_config,
@@ -9,7 +11,7 @@ from scorch.application.config import (
 from scorch.application.credentials import credentials_path
 from scorch.cli.commands import config as config_command
 from tests.support.cli_cleanup import update_yaml
-from tests.support.cli_harness import json_output
+from tests.support.cli_harness import assert_error, json_output
 from tests.support.fake import FAKE
 from tests.support.reports import unwrapped
 from tests.support.secrets import (
@@ -255,7 +257,9 @@ def test_the_default_must_name_a_saved_workspace(cli, served):
         "config", "set", "default", "missing", workspace=None, output_format="json"
     )
     assert result.exit_code == 2, result.output
-    assert "No matching workspace" in json_output(result)["error"]["message"]
+    message = json_output(result)["error"]["message"]
+    # Not the refusal of --workspace, which this command did not take.
+    assert message == DEFAULT_UNKNOWN
     assert saved_files(cli.config_dir) == original
 
 
@@ -291,10 +295,17 @@ def test_config_set_timeout_saves_it_and_unset_removes_it(cli, served):
 
 
 def test_a_bare_config_requires_a_terminal(cli, served):
-    result = cli.invoke(["config"])
-    assert result.exit_code != 0
-    assert "Interactive configuration requires a terminal" in result.output
-    assert not cli.config_file.exists()
+    replace_config_with_workspace(cli.config_dir, FAKE)
+    before = saved_files(cli.config_dir)
+    result = cli.run("config", output_format="table")
+    assert result.exit_code == 2, result.output
+    assert_error(
+        result,
+        "table",
+        code="input_required",
+        naming=("cannot ask", "without a terminal", "config add include"),
+    )
+    assert saved_files(cli.config_dir) == before
 
 
 def test_config_interactively_prompts_without_credential_or_network_access(
@@ -666,3 +677,76 @@ def test_malformed_config_values_are_usage_errors_like_root_options(
     assert error["message"].startswith(message)
     assert value not in error["message"]
     assert saved_files(cli.config_dir) == before
+
+
+@pytest.mark.parametrize(
+    ("list_name", "removes", "never"),
+    [
+        ("include", ("config remove include", "config set include"), "config clear"),
+        ("exclude", ("config remove exclude", "config clear exclude"), "config set"),
+    ],
+)
+def test_advice_names_only_the_changes_a_list_takes(
+    terminal, cli, served, list_name, removes, never
+):
+    # A change may not leave a workspace that has inclusions without any, so
+    # the advice for inclusions never names clearing them.
+    seed_workspace(cli.config_dir, include=("general",), exclude=("random",))
+    blank = cli.run("config", "add", list_name, " ", output_format="json")
+    advice = json_output(blank)["error"]["message"]
+    terminal.stdin = True
+    prompted = cli.run("config", output_format="table", input="\n\n")
+    assert prompted.exit_code == 0, prompted.output
+    kept = next(
+        line
+        for line in unwrapped(prompted.stderr).split("Saved ")
+        if line.startswith(LIST_ENTRIES[list_name])
+    )
+    for said in (advice, kept):
+        assert all(remove in said for remove in removes), said
+        assert never not in said, said
+
+
+@pytest.mark.parametrize(
+    ("args", "status"),
+    [
+        (("add", "include", "general"), "unchanged"),
+        (("remove", "exclude", "random"), "configured"),
+        (("set", "credential-store", "file"), "unchanged"),
+        (("set", "credential-store", "keychain"), "configured"),
+        ((), "unchanged"),
+    ],
+    ids=["saved-entry", "removal", "same-store", "other-store", "bare"],
+)
+def test_a_change_that_changes_nothing_says_so(cli, served, args, status):
+    seed_workspace(cli.config_dir, include=("general",), exclude=("random",))
+    before = saved_files(cli.config_dir)
+    result = cli.run("config", *args, output_format="json")
+    assert result.exit_code == 0, result.output
+    assert json_output(result)["status"] == status
+    assert (saved_files(cli.config_dir) == before) == (status == "unchanged")
+
+
+def test_the_panel_of_an_unchanged_workspace_says_nothing_changed(cli, served):
+    seed_workspace(cli.config_dir, include=("general",))
+    result = cli.run("config", "add", "include", "general", output_format="table")
+    assert result.exit_code == 0, result.output
+    assert "Workspace unchanged" in result.stdout
+    assert "Workspace configured" not in result.stdout
+
+
+@pytest.mark.parametrize(("given", "shown"), [("14", "14"), ("2.5", "2.5")])
+def test_a_timeout_is_written_as_given(cli, given, shown):
+    # Whole seconds read as whole seconds everywhere, never 14.0.
+    saved = cli.run("config", "set", "timeout", given, workspace=None)
+    assert saved.exit_code == 0, saved.output
+    assert f"timeout: {shown}\n" in cli.config_file.read_text(encoding="utf-8")
+    read = cli.run("config", "get", "timeout", workspace=None, output_format="json")
+    assert f'"value": {shown}' in read.stdout
+    table = cli.run("config", "get", "timeout", workspace=None, output_format="table")
+    assert table.stdout == f"{shown}\n"
+
+
+def test_the_default_timeout_reads_as_whole_seconds(cli):
+    result = cli.run("config", "get", "timeout", workspace=None, output_format="json")
+    assert '"value": 30,' in result.stdout

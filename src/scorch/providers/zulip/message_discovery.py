@@ -39,14 +39,16 @@ async def list_messages(
                 conversation.where(user_id),
             ],
             Page[MessageRow],
+            channel_id=conversation.id,
             hints=hints,
         )
         found: list[Message] = []
         for row in rows:
             if row.sender_id != user_id or not conversation.holds(row):
-                raise adapter_error("invalid_response")
+                raise adapter_error("invalid_message")
             sent = datetime.fromtimestamp(row.timestamp, UTC)
             reason = permissions.deletion(conversation, sent=sent, now=now)
+            refused = permissions.edit_refusal(conversation, sent=sent, now=now)
             found.append(
                 Message(
                     id=str(row.id),
@@ -56,7 +58,8 @@ async def list_messages(
                     text=row.content,
                     deletable=reason is None,
                     ineligible_reason=reason,
-                    editable=permissions.editable(conversation, sent=sent, now=now),
+                    editable=refused is None,
+                    not_editable_reason=refused,
                 )
             )
         return found

@@ -12,7 +12,7 @@ from scorch.cli.invocation import CliOptions
 from scorch.cli.provider_help import SelectorHelpCommand, render_selector_hint
 from scorch.providers import registry
 from scorch.providers.selector_help import SelectorExample, SelectorHelp, SelectorSet
-from scorch.values import alternatives
+from scorch.values import prose_list
 from tests.support.ansi import colour_styles
 from tests.support.cli_cleanup import CleanupProvider
 from tests.support.cli_harness import (
@@ -182,7 +182,9 @@ def test_command_help_is_the_same_for_every_provider_and_points_to_the_reference
     assert "private-local-alias" not in result.stdout
     # The installed providers, named once, then the reference's command on a
     # line of its own.
-    assert alternatives(registry.provider_names()) in unwrapped(result.stdout)
+    assert prose_list(registry.provider_names(), conjunction="or") in unwrapped(
+        result.stdout
+    )
     assert POINTER in result.stdout.splitlines()
     assert result.stdout.index("Usage:") < result.stdout.index(POINTER)
 
@@ -395,9 +397,12 @@ def test_configuration_hint_describes_only_advertised_forms(
     use_consoles(monkeypatch, errors=Console(file=output, width=300))
     render_selector_hint("custom")
     text = output.getvalue()
-    assert "Custom selectors accept channel names and IDs" in text
+    # The provider's own words for its literals, then the other forms it has.
+    assert "Custom selectors: Names." in text
     assert ("name patterns" in text) == (patterns is not None)
     assert ("sets" in text) == bool(sets)
+    if patterns is not None and sets:
+        assert "Also name patterns and sets." in text
     assert "scorch providers custom" in text
 
 
@@ -409,9 +414,9 @@ def test_interactive_config_hint_is_provider_owned_and_stays_on_stderr(
     _add_example_help()
     result = cli.run("config", input="!room/one\n!room/two\n\n")
     assert result.exit_code == 0, result.output
-    assert f"{EXAMPLE_NAME} selectors accept" in result.stderr
+    assert f"{EXAMPLE_NAME} selectors:" in result.stderr
     assert "scorch providers fake" in result.stderr
-    assert "selectors accept" not in result.stdout
+    assert "selectors:" not in result.stdout
     assert served.calls == []
 
     settings = load_config(cli.config_file).providers[FAKE].workspaces["work"]
@@ -434,7 +439,7 @@ def test_config_omits_hint_when_no_target_entry_is_needed(
     replace_config_with_workspace(cli.config_dir, FAKE)
     result = cli.run("config", *arguments, input=input_text)
     assert result.exit_code == 0, result.output
-    assert "selectors accept" not in result.output
+    assert "selectors:" not in result.output
     assert served.calls == []
 
 

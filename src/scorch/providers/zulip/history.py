@@ -2,15 +2,18 @@
 
 Each page is anchored on the previous page's last message, which it leaves
 out, and the server says when the newest message is reached. A listing that
-does not advance, a missing flag, a row out of order, or history the server
-hides stops the read rather than return what only looks complete.
+does not advance, a missing flag, or a row out of order stops the read
+rather than return what only looks complete. History the server hides, as
+on a plan that limits it, is noted and the read goes on: the user cannot
+see, or change, what it hides, and the rest is listed in full.
 """
 
 import json
 from collections.abc import Sequence
 from typing import Any
 
-from scorch.providers.models import NO_HINTS, DateHints
+from scorch.providers.events import DiscoveryNote, notify_discovery_note
+from scorch.providers.models import NO_HINTS, DateHints, OpaqueId
 from scorch.providers.zulip.boundary import read
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.payloads import Fetched, Identified, Page, Row
@@ -32,12 +35,17 @@ async def read_narrow[Item: Row](
     narrow: Sequence[Term],
     page: type[Page[Item]],
     *,
+    channel_id: OpaqueId | None,
     hints: DateHints = NO_HINTS,
 ) -> list[Item]:
     """The messages of ``narrow`` within ``hints``, oldest first, each read
     as ``page`` reads its rows: from the hints' start, or the oldest message,
     to the newest, or no further than the first page that reaches their end.
-    Messages past the end may be read too; the engine filters."""
+    Messages past the end may be read too; the engine filters.
+
+    History the server hides is noted once as ``history_limited``, for
+    ``channel_id``, the conversation the narrow reads, or None for one that
+    reads every conversation."""
     found: list[Item] = []
     request: dict[str, Any] = {
         "narrow": json.dumps(list(narrow)),
@@ -49,10 +57,14 @@ async def read_narrow[Item: Row](
     start, stop = hints.start, hints.end
     if start is not None:
         request |= {"anchor": "date", "anchor_date": start.isoformat()}
+    limited = False
     for _ in range(PAGE_LIMIT):
         answer = await read(client, "messages", page, params=request)
-        if answer.history_limited:
-            raise adapter_error("incomplete_listing")
+        if answer.history_limited and not limited:
+            limited = True
+            notify_discovery_note(
+                DiscoveryNote(kind="history_limited", channel_id=channel_id)
+            )
         rows = answer.messages
         last = found[-1].id if found else None
         ids = [item.id for item in rows]
@@ -93,7 +105,7 @@ async def by_ids[Item: Identified](
             },
         )
         if not {message.id for message in answer.messages} <= set(batch):
-            raise adapter_error("invalid_response")
+            raise adapter_error("invalid_message")
         found.extend(answer.messages)
     return tuple(found)
 

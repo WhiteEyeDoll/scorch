@@ -11,6 +11,7 @@ from scorch.providers.zulip.groups import member_groups
 from scorch.providers.zulip.payloads import AnonymousGroup, UserGroup
 from scorch.providers.zulip.settings import (
     ARCHIVED,
+    EDITING_OFF,
     NOT_PERMITTED,
     Permissions,
     past_limit,
@@ -64,7 +65,7 @@ def test_a_user_is_in_every_group_that_includes_one_of_theirs():
     ("user_id", "changes", "conversation", "age", "reason"),
     [
         (9, {}, CHANNEL, timedelta(minutes=9), None),
-        (9, {}, CHANNEL, timedelta(minutes=10), past_limit(600)),
+        (9, {}, CHANNEL, timedelta(minutes=10), past_limit(600, "delete")),
         (9, {"delete_limit": None}, CHANNEL, timedelta(days=900), None),
         # Allowed to delete anyone's: no limit, as the server does.
         (8, {}, CHANNEL, timedelta(days=900), None),
@@ -122,29 +123,30 @@ def test_deletion_follows_the_groups_and_the_limit(
 
 
 @pytest.mark.parametrize(
-    ("changes", "conversation", "age", "editable"),
+    ("changes", "conversation", "age", "refused"),
     [
-        ({}, CHANNEL, timedelta(minutes=9), True),
-        ({}, CHANNEL, timedelta(minutes=10), False),
-        ({"edit_limit": None}, CHANNEL, timedelta(days=900), True),
-        ({"editing": False}, CHANNEL, timedelta(0), False),
-        ({}, CHANNEL.model_copy(update={"archived": True}), timedelta(0), False),
+        ({}, CHANNEL, timedelta(minutes=9), None),
+        ({}, CHANNEL, timedelta(minutes=10), past_limit(600, "edit")),
+        ({"edit_limit": None}, CHANNEL, timedelta(days=900), None),
+        ({"editing": False}, CHANNEL, timedelta(0), EDITING_OFF),
+        ({}, CHANNEL.model_copy(update={"archived": True}), timedelta(0), ARCHIVED),
     ],
 )
 def test_editing_follows_the_setting_and_the_plain_limit(
-    changes, conversation, age, editable
+    changes, conversation, age, refused
 ):
-    assert (
-        permissions(**changes).editable(conversation, sent=NOW - age, now=NOW)
-        is editable
-    )
+    verdict = permissions(**changes).edit_refusal(conversation, sent=NOW - age, now=NOW)
+    assert verdict == refused
 
 
 @pytest.mark.parametrize(
     ("seconds", "shown"),
     [(600, "10-minute"), (3600, "1-hour"), (172800, "2-day"), (90, "90-second")],
 )
-def test_a_limit_is_named_as_the_organisation_sets_it(seconds, shown):
-    reason = past_limit(seconds)
-    assert reason.code == "delete_time_limit"
-    assert f"organization's {shown} limit" in reason.message
+@pytest.mark.parametrize(
+    ("change", "doing"), [("delete", "deleting"), ("edit", "editing")]
+)
+def test_a_limit_is_named_as_the_organisation_sets_it(seconds, shown, change, doing):
+    reason = past_limit(seconds, change)
+    assert reason.code == f"{change}_time_limit"
+    assert f"organization's {shown} limit for {doing}" in reason.message

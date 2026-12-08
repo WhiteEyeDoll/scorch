@@ -100,11 +100,11 @@ What a provider offers is read from what it registered, without signing in: a cl
 | `--method NAME`               | The sign-in method, such as Slack's `browser-session`; the default is the provider's first, such as Slack's `app` or Zulip's `api-key` |
 | `--no-browser`                | For a method approved in the browser that allows it, such as Slack's `app`: Scorch prints the approval link, you approve on any device, and paste back the address the browser ends on. Offered only when one of the provider's methods allows it: the provider `--provider` names, else the saved workspace's; `auth login --help` without `--provider` does not show it, and `scorch providers NAME` says which methods take it |
 | `--FIELD VALUE`               | A value the method would ask for, such as Slack's `--client-id` or Zulip's `--site` and `--email`: one option per value that is not secret, named after the provider's key with hyphens. `auth login --provider NAME --help` lists them in a panel per method; a value the chosen method does not take is refused with `invalid_options` |
-| `--secrets-stdin`             | Read the method's secret values, such as Zulip's API key, from standard input, one per line in the order the help names them, instead of asking. Secrets have no option of their own, which would leave them in the shell's history and the process list. Offered only when one of the provider's methods has a secret |
+| `--secrets-stdin`             | Read the method's secret values, such as Zulip's API key, from standard input, one per line in the order the help names them by their labels, instead of asking. Secrets have no option of their own, which would leave them in the shell's history and the process list. Offered only when one of the provider's methods has a secret |
 
 A method is approved in the browser and then renews itself, or takes values you type, which are saved as they are and never renewed. `login` and `reset` take a saved workspace's provider from `config.yaml`; for a new workspace, `--provider NAME` after `login` or `reset` names it, and without it a terminal asks unless only one provider is installed. A saved workspace keeps its provider: another one is refused with `invalid_configuration`. A method the provider does not offer, `--no-browser` with one of its methods that cannot use it, or `--secrets-stdin` with one that has no secret, is refused with `invalid_options` before any prompt.
 
-Signing in asks only for what was not given: the workspace without `--workspace`, a new workspace's provider without `--provider`, and each value without its option or `--secrets-stdin`, Enter keeping a saved one. Where Scorch cannot ask, in JSON output mode or without a terminal (as with `--secrets-stdin`), only the values given count, never the saved ones: a missing one, or an approval in the browser, fails with `interactive_auth_required` before anything is sent. For example, to sign in to a new Zulip workspace with the API key in a file:
+Signing in asks only for what was not given: the workspace without `--workspace`, a new workspace's provider without `--provider`, and each value without its option or `--secrets-stdin`, Enter keeping a saved one. Where Scorch cannot ask, in JSON output mode or without a terminal (as with `--secrets-stdin`), only the values given count, never the saved ones: a missing one, or an approval in the browser, fails with `input_required` before anything is sent, naming what to give instead: `--workspace`, `--provider`, the value's option, `--secrets-stdin` for a secret, or, for an approval, a terminal or a method that needs none. For example, to sign in to a new Zulip workspace with the API key in a file:
 
 ```sh
 scorch --workspace work auth login --provider zulip --site https://chat.example.com --email me@example.com --secrets-stdin < api-key.txt
@@ -124,7 +124,7 @@ scorch --workspace work auth login --provider zulip --site https://chat.example.
 
 | Subcommand | Effect |
 | --- | --- |
-| `config` | Shows each saved list and asks for entries to add, as a comma-separated list; Enter adds none. Before the prompts it prints a one-line reminder of the provider's channel syntax. It needs a terminal; in JSON output mode it asks nothing |
+| `config` | Shows each saved list and asks for entries to add, as a comma-separated list; Enter adds none. Before the prompts it prints a one-line reminder of the provider's channel syntax. It needs a terminal, and fails with `input_required` without one; in JSON output mode it asks nothing |
 | `config add include\|exclude REFERENCE...` | Add entries to the saved list; repeats and surrounding spaces are dropped |
 | `config remove include\|exclude REFERENCE...` | Remove entries exactly as saved; removing one that is not saved fails and writes nothing |
 | `config clear include\|exclude` | Remove every entry. A change may not leave a workspace that has inclusions without any, so clearing `include` is refused; `set include` replaces them |
@@ -142,7 +142,7 @@ scorch --workspace work auth login --provider zulip --site https://chat.example.
 | --- | --- |
 | `config set timeout SECONDS` | Save the request timeout. Without one, requests wait 30 seconds and no timeout is written |
 | `config unset timeout` | Remove the saved timeout, so requests wait 30 seconds |
-| `config set default ALIAS` | Use this saved workspace when none is named; an alias not saved is refused |
+| `config set default ALIAS` | Use this saved workspace when none is named; an alias not saved is refused, and `config list` lists the saved ones |
 | `config unset default` | Remove the default, so a command needs `--workspace` when several are saved |
 | `config get default` | Print the default's alias, or nothing; in JSON `{"key", "value"}`, with `value: null` when none is saved |
 | `config get timeout` | Print the timeout in seconds; in JSON `{"key", "value"}`, with `default: true` when nothing is saved |
@@ -151,7 +151,7 @@ A root `--timeout` applies to one run only and is never saved.
 
 ### Changes
 
-A change that removes saved exclusions, by `remove`, `clear`, or `set`, names them: the panel's `Unprotected` row and the JSON `removed_exclusions` list. Only those three remove an exclusion; a bare `config` only adds. `config` changes only a saved workspace, which `auth login` adds; a workspace not saved is refused with `invalid_configuration`. A change that would leave a workspace that has inclusions without any is refused. A workspace without inclusions, as `auth login` adds it, may take exclusions or a credential store first, but a cleanup refuses it until one is added, such as with `scorch --workspace work config add include general`. `config` writes `config.yaml` when anything in it changes, leaving it untouched otherwise, and removes from `pins.yaml` the pins of entries it removed (its summary and the JSON `dropped_pins` count say how many); it never adds a pin. It reads `credentials.yaml` and `pins.yaml` before it saves anything, so a file it cannot use stops it before `config.yaml` changes. It checks only the shape of the lists; channel names, syntax, and access are checked when a cleanup command resolves them. [Shell completion](packaging.md#shell-completion) completes the keys, and for `remove` the entries saved in `config.yaml`.
+A change that removes saved exclusions, by `remove`, `clear`, or `set`, names them: the panel's `Unprotected` row and the JSON `removed_exclusions` list. Only those three remove an exclusion; a bare `config` only adds. `config` changes only a saved workspace, which `auth login` adds; a workspace not saved is refused with `invalid_configuration`. A change that would leave a workspace that has inclusions without any is refused. A workspace without inclusions, as `auth login` adds it, may take exclusions or a credential store first, but a cleanup refuses it until one is added, such as with `scorch --workspace work config add include general`. `config` writes `config.yaml` when anything in it changes, leaving it untouched otherwise and reporting `unchanged` when the change changed nothing at all, and removes from `pins.yaml` the pins of entries it removed (its summary and the JSON `dropped_pins` count say how many); it never adds a pin. It reads `credentials.yaml` and `pins.yaml` before it saves anything, so a file it cannot use stops it before `config.yaml` changes. It checks only the shape of the lists; channel names, syntax, and access are checked when a cleanup command resolves them. [Shell completion](packaging.md#shell-completion) completes the keys, and for `remove` the entries saved in `config.yaml`.
 
 See [configuration](configuration.md) for the file format, exclusions, and channel syntax.
 
@@ -301,7 +301,7 @@ Pipes, redirected input or output, and systemd services therefore get JSON autom
 
 In table mode, a command's result goes to standard output: a preview, the final result of a change, and what `config`, `auth`, or `pin` did. Everything said on the way goes to standard error: status lines, the plan shown before you confirm, prompts, the progress line, notes, and errors. Redirecting standard output therefore keeps the result and still shows the prompts.
 
-In JSON mode, or without a terminal on standard input, a change needs `--no-confirm`, as in `messages delete --no-confirm`. Without it the command fails with `confirmation_required` before signing in, even if the confirmation arrives on standard input. `config` asks nothing in JSON mode. `auth check` asks nothing anywhere, and `auth login` and `auth reset` work there only when they need not ask: the workspace and a new workspace's provider are named, every value is given as an option or with `--secrets-stdin`, and the method is not approved in the browser; otherwise they fail with `interactive_auth_required`.
+In JSON mode, or without a terminal on standard input, a change needs `--no-confirm`, as in `messages delete --no-confirm`. Without it the command fails with `confirmation_required` before signing in, even if the confirmation arrives on standard input. `config` asks nothing in JSON mode. `auth check` asks nothing anywhere, and `auth login` and `auth reset` work there only when they need not ask: the workspace and a new workspace's provider are named, every value is given as an option or with `--secrets-stdin`, and the method is not approved in the browser; otherwise they fail with `input_required`. A bare `config` without a terminal fails with it too.
 
 ### Debug trace
 
@@ -334,12 +334,12 @@ Reports contain metadata even without `--verbose`: plan reports hold account, ch
 
 ### Setup reports
 
-`config`, `auth`, and `auth check` print one object. In table mode they show the same facts, from the same report, in a panel titled `Workspace configured`, `Workspace configuration` (`config show`), `Signed in`, or `Sign-in verified`.
+`config`, `auth`, and `auth check` print one object. In table mode they show the same facts, from the same report, in a panel titled `Workspace configured`, `Workspace unchanged` (a `config` change that changed nothing), `Workspace configuration` (`config show`), `Signed in`, or `Sign-in verified`.
 
 | Field                   | Meaning                                                                                                                                     |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `provider`, `workspace` | The provider and the local alias                                                                                                            |
-| `status`                | `configured`, `shown` (`config show`), `authenticated`, or `verified`                                                                  |
+| `status`                | `configured`, `unchanged` (a `config` change that changed nothing, such as adding an entry already saved; nothing was written), `shown` (`config show`), `authenticated`, or `verified` |
 | `include`               | `config` only: the saved inclusions as written (not what they expand to)                                                                  |
 | `exclude`               | `config` only: the saved exclusions as written, only when there are any                                                                   |
 | `credential_store`      | The chosen store, `auto`, `keychain`, or `file`; `credentials` says where they actually are                                                  |
@@ -349,7 +349,7 @@ Reports contain metadata even without `--verbose`: plan reports hold account, ch
 | `warning`               | `code` and `message` of something you must act on; `config` reports `credentials_unavailable` when it could not read the previous store |
 | `dropped_pins`          | `config` only, when nonzero: how many pins it removed together with the entries they pinned                                               |
 | `removed_exclusions`    | `config` only, when any: the saved exclusions this change removed, exactly as they were saved |
-| `next_step`             | When setup is incomplete: `auth` after configuring a workspace that is not signed in, `config` after signing in one with no inclusions   |
+| `next_step`             | When setup is incomplete: `auth` after configuring a workspace that is not signed in, `config` after signing in one with no inclusions; the table names the command, such as `scorch --workspace work config add include REFERENCE` |
 
 ```json
 {
@@ -507,8 +507,8 @@ Every code means one thing, decided by what failed and not by the command it fai
 | `invalid_options`                             | Options that cannot be combined, a blank channel reference given to `--include`, `--exclude`, or `config add`, `remove`, or `set`, `--debug` without `--debug-file` in JSON mode, or a `--debug-file` that cannot be opened |  2   |
 | `invalid_dates`                               | No dates chosen, or date limits that cannot work together                                                         |  2   |
 | `confirmation_required`                       | A change in JSON mode or without a terminal, or `pin` without a terminal, without `--no-confirm`                  |  2   |
-| `interactive_auth_required`                   | `auth login` or `auth reset` needs to ask for something in JSON mode or without a terminal                            |  2   |
-| `invalid_configuration`                       | A missing or invalid configuration, an unknown provider, provider settings or channel references the provider refuses (Slack: an unknown set, a pattern with uppercase letters), or a channel selection left empty by its exclusions; an interactive `config` without a terminal. Also a provider failure that asks for a change of setup: an app set up wrongly or without a permission it needs, a busy local address for the browser sign-in to return to, a request that needs date limits (such as a reaction scan), or a request that needs credentials from another of the provider's sign-in methods; `provider_code` names the provider's code |  2   |
+| `input_required`                              | A value, choice, or approval only a person at a terminal could give, in JSON mode or without a terminal: `auth login` or `auth reset` needs to ask for something, or a bare `config` has no terminal |  2   |
+| `invalid_configuration`                       | A missing or invalid configuration, an unknown provider, provider settings or channel references the provider refuses (Slack: an unknown set, a pattern with uppercase letters), or a channel selection left empty by its exclusions. Also a provider failure that asks for a change of setup: an app set up wrongly or without a permission it needs, a busy local address for the browser sign-in to return to, a request that needs date limits (such as a reaction scan), or a request that needs credentials from another of the provider's sign-in methods; `provider_code` names the provider's code |  2   |
 | `identity_mismatch`                           | The credentials sign in as a different account than `auth` recorded, than the plan was made for, or than the one that resolved the channels (provider code `channel_identity_mismatch`); a sign-in or renewal that returned another account (Slack: provider code `oauth_identity_mismatch`) |  2   |
 | `stale_pins`                                  | `pins.yaml` pins an entry no longer saved, or was written for another workspace; run `pin`                        |  2   |
 | `refused_before_change`                       | Scorch refused before any change: the provider cannot do what was asked, it returned no channels, or the plan failed its checks before the first change |  2   |

@@ -149,6 +149,11 @@ type CommonCode = Literal[
     "invalid_message_id",
     "invalid_file_id",
     "invalid_emoji_id",
+    # A message or file in an answer that Scorch could not verify: one it
+    # could not read, or not the one the request asked for, such as a
+    # message from another conversation than the one listed.
+    "invalid_message",
+    "invalid_file",
 ]
 
 # What each shared code that asks something of the user means, alike from

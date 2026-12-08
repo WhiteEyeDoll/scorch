@@ -14,7 +14,8 @@ from typing import Literal
 from pydantic import ValidationError
 
 from scorch.application.config import (
-    INVALID_WORKSPACE,
+    ALIAS_RULE,
+    DEFAULT_UNKNOWN,
     LIST_ENTRIES,
     ConfigError,
     CredentialStore,
@@ -29,7 +30,6 @@ from scorch.application.config import (
     matching_workspaces,
     named_workspace,
     save_config,
-    select_workspace,
     upsert_workspace,
     workspace_settings,
 )
@@ -55,15 +55,17 @@ ANOTHER_PROVIDER = (
 )
 
 
-def _new_provider(provider: str | None, ask: Callable[[str], str]) -> str:
+def _new_provider(
+    provider: str | None, ask_provider: Callable[[Sequence[str]], str]
+) -> str:
     """A new workspace's provider: the one given, the only one installed, or
-    the one ``ask`` returns."""
+    the one ``ask_provider`` chooses among the installed ones."""
     if provider is not None:
         return provider
     registered = provider_names()
     if len(registered) == 1:
         return registered[0]
-    return ask(f"Provider ({', '.join(registered)})")
+    return ask_provider(registered)
 
 
 def choose_workspace(
@@ -71,15 +73,16 @@ def choose_workspace(
     workspace: str | None,
     *,
     provider: str | None,
-    ask: Callable[[str], str],
+    ask_alias: Callable[[], str],
+    ask_provider: Callable[[Sequence[str]], str],
 ) -> WorkspaceSelection:
     """The saved workspace a sign-in is for, or a new one to create.
 
     ``workspace`` names it, else the saved default, else the only workspace
-    saved, of ``provider`` when one is given, else the one ``ask`` returns.
-    A saved workspace keeps its provider, which ``provider`` must match; a
-    new one takes ``provider``, else the only one installed, else the one
-    ``ask`` returns.
+    saved, of ``provider`` when one is given, else the alias ``ask_alias``
+    returns. A saved workspace keeps its provider, which ``provider`` must
+    match; a new one takes ``provider``, else the only one installed, else
+    the one ``ask_provider`` chooses.
     """
     alias = named_workspace(config, workspace)
     if alias is None:
@@ -89,14 +92,14 @@ def choose_workspace(
             if provider in (None, saved.provider)
         ]
         only = len(candidates) == 1
-        alias = candidates[0].workspace if only else ask("Workspace name")
+        alias = candidates[0].workspace if only else ask_alias()
     for saved in matching_workspaces(config, alias):
         if provider not in (None, saved.provider):
             raise ConfigError(ANOTHER_PROVIDER)
         # An installed provider is required even for an existing workspace.
         registration_of(saved.provider)
         return saved
-    chosen = _new_provider(provider, ask)
+    chosen = _new_provider(provider, ask_provider)
     registration_of(chosen)
     # Validates the names before any credential entry or provider construction.
     try:
@@ -104,7 +107,9 @@ def choose_workspace(
             provider=chosen, workspace=alias, settings=WorkspaceConfig()
         )
     except ValidationError:
-        raise ConfigError(INVALID_WORKSPACE) from None
+        raise ConfigError(
+            f"The workspace alias is not valid. {ALIAS_RULE}; nothing was saved."
+        ) from None
 
 
 def add_workspace(config_dir: Path, selection: WorkspaceSelection) -> None:
@@ -187,12 +192,13 @@ class Notice(Record):
 
 class SavedWorkspace(Record):
     """A workspace as a setup step leaves it: its settings, the store its
-    credentials are in, and, after a change, a notice if any, how many pins
-    went with the entries they pinned, and the saved exclusions it removed,
-    protection taken away."""
+    credentials are in, and, after a change, whether it changed anything, a
+    notice if any, how many pins went with the entries they pinned, and the
+    saved exclusions it removed, protection taken away."""
 
     selection: WorkspaceSelection
     credential_store: CredentialStore
+    changed: bool = False
     notice: Notice | None = None
     dropped_pins: int = 0
     removed_exclusions: tuple[ChannelReference, ...] = ()
@@ -275,23 +281,30 @@ def edit_workspace(
             latest, selection.provider, selection.workspace, settings=settings
         )
         load_pins(config_dir, selection)
+        store = store_of(config_dir, selection)
+        location = credential_location(config_dir, selection)
         notice = (
             None
             if edits.credential_store is None
             else _move_credentials(config_dir, selection, edits.credential_store)
         )
-        store = store_of(config_dir, selection)
+        moved = (
+            store_of(config_dir, selection) != store
+            or credential_location(config_dir, selection) != location
+        )
         if saved != latest:
             save_config(path, saved)
+        dropped = drop_unconfigured(config_dir, selection, settings)
         return SavedWorkspace(
             selection=WorkspaceSelection(
                 provider=selection.provider,
                 workspace=selection.workspace,
                 settings=settings,
             ),
-            credential_store=store,
+            credential_store=store_of(config_dir, selection),
+            changed=saved != latest or moved or notice is not None or dropped > 0,
             notice=notice,
-            dropped_pins=drop_unconfigured(config_dir, selection, settings),
+            dropped_pins=dropped,
             removed_exclusions=tuple(
                 entry for entry in before.exclude if entry not in settings.exclude
             ),
@@ -305,9 +318,13 @@ def save_shared(config_dir: Path, key: SharedKey, value: Timeout | str | None) -
     path = config_file(config_dir)
     with directory_lock(config_dir):
         latest = load_config(path, missing_ok=True)
-        if key == "default" and value is not None:
-            # Validated by naming a saved alias.
-            value = select_workspace(latest, str(value)).workspace
+        # A default is validated by naming a saved alias.
+        if (
+            key == "default"
+            and value is not None
+            and not matching_workspaces(latest, str(value))
+        ):
+            raise ConfigError(DEFAULT_UNKNOWN)
         # A timeout is validated already, or None.
         saved = latest.model_copy(update={key: value})
         if saved != latest:

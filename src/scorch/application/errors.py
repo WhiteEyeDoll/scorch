@@ -39,6 +39,13 @@ SIGN_IN_AGAIN = f"run {SIGN_IN} to sign in again"
 RESET_ACCOUNT = f"run {command('auth', 'reset')}"
 
 
+def add_inclusions(alias: str) -> str:
+    """The advice that saves the first channels to clean for the workspace
+    ``alias``, as every step that finds none saved gives it."""
+    adding = command("--workspace", alias, "config", "add", "include", "REFERENCE")
+    return f"choose the channels to clean with {adding}"
+
+
 class ApplicationError(ChatError):
     """A refusal of the application's own, with a message safe for output.
 

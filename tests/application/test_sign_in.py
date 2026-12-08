@@ -5,7 +5,7 @@ The ``auth`` tests show the same through the CLI's own prompts; these show
 the prompts' contract itself.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import pytest
 
@@ -26,20 +26,21 @@ class _RefusedError(Exception):
     """What the fake front end raises where nobody could answer."""
 
 
-def _refuse() -> None:
-    raise _RefusedError
+def _refuse(without_approval: Sequence[str]) -> None:
+    raise _RefusedError(*without_approval)
 
 
 def _prompts(
     value: Callable[[CredentialField, str], str] = lambda field, kept: kept,
     *,
-    approver: Callable[[], None] = _refuse,
+    approver: Callable[[Sequence[str]], None] = _refuse,
 ) -> SignInPrompts:
     def paste(link: SignInLink, check: Callable[[str], str | None]) -> None:
         raise AssertionError("Nothing is approved on another device here.")
 
     return SignInPrompts(
-        ask=lambda label: pytest.fail(f"asked for {label}"),
+        alias=lambda: pytest.fail("asked for the alias"),
+        provider=lambda installed: pytest.fail("asked for the provider"),
         value=value,
         approver=approver,
         paste=paste,
@@ -76,7 +77,7 @@ async def test_nobody_to_approve_stops_before_the_browser_is_asked(
 ):
     browser = FakeBrowserSignIn(fields=(), granted={"token": TOKEN})
     serve_sign_in(approval=browser.approval())
-    with pytest.raises(_RefusedError):
+    with pytest.raises(_RefusedError) as refused:
         await sign_in(
             tmp_path,
             "work",
@@ -84,6 +85,8 @@ async def test_nobody_to_approve_stops_before_the_browser_is_asked(
             prompts=_prompts(),
             timeout=5.0,
         )
+    # The front end learns the methods that need no approval.
+    assert refused.value.args == (TOKEN_METHOD,)
     assert browser.authorized == []
     assert browser.started == []
     # Someone there to approve is all it takes.
@@ -91,7 +94,7 @@ async def test_nobody_to_approve_stops_before_the_browser_is_asked(
         tmp_path,
         "work",
         SignInRequest(provider=FAKE),
-        prompts=_prompts(approver=lambda: None),
+        prompts=_prompts(approver=lambda without_approval: None),
         timeout=5.0,
     )
     assert len(browser.authorized) == 1

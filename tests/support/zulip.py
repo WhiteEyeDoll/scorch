@@ -22,7 +22,12 @@ from scorch.providers.zulip.errors import MESSAGES, ZulipOnlyCode, adapter_error
 from scorch.providers.zulip.provider import ZulipProvider
 from scorch.providers.zulip.selectors import parse_selection
 from scorch.providers.zulip.session import ZulipClient, ZulipCredentials, open_client
-from scorch.providers.zulip.settings import ARCHIVED, NOT_PERMITTED, past_limit
+from scorch.providers.zulip.settings import (
+    ARCHIVED,
+    EDITING_OFF,
+    NOT_PERMITTED,
+    past_limit,
+)
 from scorch.values import Choice
 from tests.support.builtins import (
     ChangeCase,
@@ -441,7 +446,13 @@ PROFILE = ProviderProfile(
     messages=MESSAGES,
     # The time limit's reason names the organisation's limit, such as its
     # default ten minutes.
-    ineligibilities=(ARCHIVED, NOT_PERMITTED, past_limit(600)),
+    ineligibilities=(
+        ARCHIVED,
+        NOT_PERMITTED,
+        EDITING_OFF,
+        past_limit(600, "delete"),
+        past_limit(600, "edit"),
+    ),
     parse_selection=parse_selection,
     open_at=_open_at,
     changes=(

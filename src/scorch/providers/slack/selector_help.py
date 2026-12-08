@@ -1,6 +1,11 @@
 """Slack's static selector help; selector enforcement stays in the adapter."""
 
-from scorch.providers.selector_help import SelectorExample, SelectorHelp, SelectorSet
+from scorch.providers.selector_help import (
+    PlatformLimit,
+    SelectorExample,
+    SelectorHelp,
+    SelectorSet,
+)
 
 SELECTOR_HELP = SelectorHelp(
     display_name="Slack",
@@ -38,37 +43,31 @@ SELECTOR_HELP = SelectorHelp(
         ),
         SelectorSet(
             selector="set:archived",
-            description=(
-                "Archived public and private channels. Slack deletes your messages "
-                "there but refuses to edit them."
-            ),
+            description="Archived public and private channels.",
         ),
     ),
     platform_limits=(
-        (
-            "Sets and patterns, also in exclusions, need read permissions Slack "
-            "confirms."
+        PlatformLimit(
+            text=(
+                "A set or pattern can cover hundreds of channels, and a run then "
+                "takes longer than for a few names or IDs; narrow it, or the dates, "
+                "to keep runs short."
+            )
         ),
-        (
-            "Patterns and set:archived need the channels:read and groups:read "
-            "permissions."
+        PlatformLimit(
+            text=(
+                "With a browser session, reactions are found by reading each "
+                "channel's history in the date range, which is slow across many "
+                "channels; keep the channels few and the dates short."
+            ),
+            subjects=frozenset({"reactions"}),
         ),
-        (
-            "set:all needs channels:read, groups:read, im:read, and mpim:read, even "
-            "when one kind of conversation is excluded."
-        ),
-        (
-            "A browser session's legacy read permission counts for all of them "
-            "when Slack lists it as accepted. Scanning many channels for reactions "
-            "is slow with a browser session; add a date limit."
-        ),
-        (
-            "Archived channels stay in scope, where Slack deletes but refuses "
-            "edits; exclude set:archived to leave them out."
-        ),
-        (
-            "A set or pattern can cover hundreds of channels and takes longer than "
-            "a few names or IDs; narrow it, or the dates, to keep runs short."
+        PlatformLimit(
+            text=(
+                "Archived channels stay in scope, where Slack deletes your messages "
+                "but refuses to edit them; exclude set:archived to leave them out."
+            ),
+            subjects=frozenset({"messages"}),
         ),
     ),
     examples=(

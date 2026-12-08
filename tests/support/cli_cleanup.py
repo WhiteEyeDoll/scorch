@@ -30,6 +30,7 @@ from scorch.cli.pins import WorkspacePins, load_pins
 from scorch.models import Record
 from scorch.providers import registry
 from scorch.providers.base import ChatProvider
+from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.events import ObserverFailure
 from scorch.providers.models import (
     Channel,
@@ -455,8 +456,18 @@ def serve[P: ChatProvider](provider: P) -> Served[P]:
     """Register ``provider`` as ``fake``, behind the fake's credential checks;
     only inside ``isolated_registry``."""
     served = Served(provider, check=check_credentials)
-    register_fake(served.factory)
+    register_fake(served.factory, provider_class=type(provider))
     return served
+
+
+def undeclare(served: Served[CleanupProvider], capability: ProviderCapability) -> None:
+    """Make ``served``'s provider, and the class registered for it, one that
+    implements ``capability`` but does not declare it."""
+    base = type(served.provider)
+    served.provider.__class__ = type(
+        base.__name__, (base,), {"capabilities": base.capabilities - {capability}}
+    )
+    register_fake(served.factory, provider_class=type(served.provider))
 
 
 def serve_as[P: FakeProvider](
@@ -466,7 +477,9 @@ def serve_as[P: FakeProvider](
     no metadata and only ``check``; only inside ``isolated_registry``."""
     provider.name = name
     served = Served(provider, check=check)
-    registry.register_provider(Registration(name=name, factory=served.factory))
+    registry.register_provider(
+        Registration(name=name, provider_class=type(provider), factory=served.factory)
+    )
     return served
 
 

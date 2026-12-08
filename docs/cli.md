@@ -14,7 +14,7 @@ Root options select the configuration, workspace, and output style and go before
 
 ```sh
 scorch --workspace work --output-format json messages delete --older-than 30d --preview
-scorch --provider slack messages delete --help
+scorch providers slack messages
 ```
 
 ### Root options
@@ -22,8 +22,8 @@ scorch --provider slack messages delete --help
 | Option                              | Default                   | Purpose                                                                                                                                     |
 | ----------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--config-dir DIR`                  | `~/.config/scorch`        | Use another [configuration directory](configuration.md#the-configuration-directory); `$XDG_CONFIG_HOME/scorch` when that variable is an absolute path |
-| `--provider NAME`                   | None                      | Select the chat service; needed when several are configured, and it also selects which service's channel syntax `--help` shows             |
-| `--workspace ALIAS`                 | None                      | Select the workspace by the alias you gave it                                                                                              |
+| `--provider NAME`                   | None                      | Select the chat service; needed when workspaces of several are saved |
+| `--workspace ALIAS`                 | None                      | Select the workspace by the alias you gave it; needed when several are saved                                                               |
 | `--timeout SECONDS`                 | The saved timeout         | Wait this long for one request, for this run only; never saved (use `config set timeout` to save one)                                    |
 | `--output-format auto\|table\|json` | `auto`                    | `table` for people, `json` for programs, `auto` picks `table` only when both input and output are a terminal                                 |
 | `--theme auto\|dark\|light`         | The saved `theme`, else `auto` | Colours for a dark or a light terminal background; `auto` reads `COLORFGBG`, see [colours](#colours) |
@@ -60,30 +60,35 @@ Nothing that changes data has a variable. A change is a subcommand, such as `mes
 
 | Command        | Does                                                                              | Changes anything?                                    |
 | -------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `providers`    | Lists the installed providers, or shows what one offers: sign-in methods, channel syntax, cleanups, limits, and examples | Nothing                                              |
 | `auth login`, `auth reset` | Sign in with one of the provider's sign-in methods and save verified credentials, or start over | `credentials.yaml` and the keychain; `config.yaml` for a new workspace |
 | `auth check`   | Verifies the saved credentials                                                    | Nothing                                              |
 | `config`       | Saves a workspace's channels, exclusions, and credential store, and the timeout every workspace shares; works offline | `config.yaml`; `pins.yaml` when it removes pinned entries; `credentials.yaml` and the keychain with `set credential-store` |
 | `config get`, `config show`, `config list` | Print one setting, show one workspace's saved settings, or list the saved workspaces | Nothing                                              |
 | `pin`          | Records the channel ID behind each saved name                                     | `pins.yaml`, after confirmation                      |
 | `messages delete`, `messages redact` | Deletes your messages, or replaces their text with a marker | Messages, after `DELETE` or `REDACT`, or `--no-confirm`     |
-| `files delete` | Deletes your uploads, or takes them out of the chosen channels                    | Files, after `DELETE` or `--no-confirm`                     |
+| `files delete` | Deletes your uploads, or takes them out of the selected channels                  | Files, after `DELETE` or `--no-confirm`                     |
 | `reactions remove` | Removes your emoji reactions                                                  | Reactions, after `REMOVE` or `--no-confirm`                 |
 
 With `--preview`, each cleanup subcommand only shows its plan and changes nothing. `messages`, `files`, and `reactions` on their own show their help, as `--help` does, with exit status `0`; so does `scorch` with no arguments.
 
-### Provider-specific selector help
+### Command help
 
-The help of `messages`, `files`, `reactions`, and `config`, and of their subcommands, such as `messages delete --help` and `config add --help`, describes the options generically; a channel option takes a `REFERENCE` in the provider's syntax. Put `--provider NAME` in front to append that provider's channel syntax, its limits, how exclusions combine, and example commands; for Slack:
+The help of every command describes its options the same way for every provider; a channel option takes a `REFERENCE` in the provider's syntax. What differs by provider, its channel syntax, sign-in methods, limits, and examples, is in [`providers`](#providers), and the help of `auth`, `config`, and the cleanup commands ends with the installed providers and the command that shows one's. Help is offline: it never reads the configuration or credentials, and stays human-readable even with `--output-format json`.
+
+## providers
+
+`providers` lists the installed providers, each with its sign-in methods and the cleanups it offers. `providers NAME` shows one provider's sign-in methods, the default marked, its cleanups and the changes each can make, its channel syntax and how exclusions combine with it, and its limits, each naming the cleanups it concerns. `providers NAME SUBJECT`, where `SUBJECT` is `messages`, `files`, or `reactions`, shows the channel syntax, that cleanup's limits, such as Slack's slow reaction scan only for `reactions`, and example commands that preview its change.
 
 ```sh
-scorch --provider slack messages delete --help
+scorch providers slack reactions
 ```
 
-Help is offline. It never reads the configuration or credentials, never infers the provider from `--workspace`, and stays human-readable even with `--output-format json`. An unknown provider fails with `Unknown provider.` and exit status `2`. The examples it prints are read-only previews with the placeholder alias `work`; running one still needs a configured, signed-in workspace.
+What a provider offers is read from what it registered, without signing in: a cleanup is offered when the provider can list its items, which a preview needs, and a provider that cannot change them only previews. An unknown provider, or a cleanup the provider does not offer, is a `usage_error` naming the valid ones. The examples are read-only previews with the placeholder alias `work`; running one still needs a configured, signed-in workspace. In JSON, `providers` prints `{"providers": [{"name", "sign_in", "cleanups"}]}`, and `providers NAME [SUBJECT]` prints `name`, `display_name`, `subject`, `sign_in` (`name`, `summary`, `default`), `cleanups` (`subject` and its `changes`, as capabilities such as `message_delete`), `selectors` (`literals`, `patterns`, `sets`), `limits` (`text`, `subjects`), and `examples` (`description`, `command` after `scorch`).
 
 ## auth
 
-`auth` signs in to a workspace with one of its provider's sign-in methods, starts over, or checks the saved sign-in. Each provider offers its own methods: `scorch auth --help` lists every provider's, and `scorch --provider NAME auth login --help` one provider's, with what each is and the options they take. Each provider's sign-in guide, listed under [providers](providers/README.md), explains its methods. `auth` on its own shows its help.
+`auth` signs in to a workspace with one of its provider's sign-in methods, starts over, or checks the saved sign-in. Each provider offers its own methods: `scorch providers NAME` lists one provider's, with what each is. Each provider's sign-in guide, listed under [providers](providers/README.md), explains its methods. `auth` on its own shows its help.
 
 | Command        | Effect                                                                                                           |
 | -------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -96,7 +101,7 @@ Help is offline. It never reads the configuration or credentials, never infers t
 | `--method NAME`               | The sign-in method, such as Slack's `browser-session`; the default is the provider's first, such as Slack's `app` or Zulip's `api-key` |
 | `--no-browser`                | For a method approved in the browser that allows it, such as Slack's `app`: Scorch prints the approval link, you approve on any device, and paste back the address the browser ends on. Offered only where one of the provider's methods allows it |
 
-A method is approved in the browser and then renews itself, or takes values you type, which are saved as they are and never renewed. With `--provider`, `login` and `reset` offer that provider's methods and options; without it, those of every installed provider, and a method the workspace's provider does not offer is refused with `invalid_options` before any prompt.
+A method is approved in the browser and then renews itself, or takes values you type, which are saved as they are and never renewed. With `--provider`, `login` and `reset` offer that provider's options. A run without `--provider` uses the saved workspace's provider, and a method that provider does not offer is refused with `invalid_options` before any prompt.
 
 `auth login` comes first for a new workspace: once the credentials are verified and saved, it adds the workspace to `config.yaml` with no channels chosen, and its summary suggests `config` next. A failed sign-in adds nothing, and signing in again never changes the saved lists. For an existing workspace it changes nothing in `config.yaml`. With only one provider installed, `--provider` may be left out. Signing in needs a terminal; `auth check` does not. In JSON output mode only `auth check` is allowed, and signing in fails with `interactive_auth_required`. Because `auth check` renews nothing, an expired token from a sign-in that renews, such as a Slack app's, fails it with `authentication_failed` and the provider's own code in `provider_code` (Slack: `token_expired`); the next command renews the token, so sign in again only if that fails.
 
@@ -182,7 +187,7 @@ scorch messages delete --older-than 30d
 | `--delete-on-failure`   | Off               | `redact` only: permanently delete a message the service refuses to edit                        |
 | `--preview`             | Off               | Show the plan and change nothing; cannot be combined with `--no-confirm`                       |
 | `--max-messages COUNT`  | No cap            | Change nothing if more than `COUNT` messages qualify (`plan_too_large`); a preview only records the cap |
-| `--no-confirm`          | Off               | Skip the typed confirmation                                                                   |
+| `--no-confirm`          | Off               | Skip typing the subcommand's name, such as `DELETE`, to confirm                               |
 | `--verbose`, `-v`       | Off               | Show the messages' text in the plan and while working                                          |
 
 `--after` works with `--before` or `--older-than` but must be the earlier limit.
@@ -197,10 +202,10 @@ A message qualifies when you wrote it, it is in one of the selected channels, it
 | ------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------ |
 | `--include REFERENCE`                       | Saved `include`   | Look in these instead, for this run; saved exclusions still apply                         |
 | `--exclude REFERENCE`               | Saved exclusions | Protect these channels too, for this run                                                   |
-| `--orphaned only\|also`              | Off               | Your uploads with no share you can see: `only` those, instead of files in the channels, or `also` those, besides them |
+| `--orphaned only\|also`              | Off               | Your uploads shared in no channel you can see: `only` those, instead of the selected channels' files, or `also` those as well |
 | `--before`, `--after`, `--older-than` | No limits         | Date limits on the upload time, as for `messages`                                          |
 | `--all-dates`                         | Off               | Files of every date; a run needs this or a date limit                                      |
-| `--everywhere`                        | Off               | Delete a file also shared in channels you did not choose everywhere it is shared, unless an excluded channel holds it, instead of only taking it out of the chosen channels |
+| `--everywhere`                        | Off               | Delete a file whole even when it is also shared beyond the selected channels, unless an excluded channel holds it, instead of only taking it out of the selected channels |
 | `--preview`                           | Off               | Show the plan and change nothing; cannot be combined with `--no-confirm`                   |
 | `--max-files COUNT`                       | No cap            | Change nothing if more than `COUNT` files qualify (`plan_too_large`); a preview only records the cap |
 | `--no-confirm`                               | Off               | Skip the typed confirmation                                                               |

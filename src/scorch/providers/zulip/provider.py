@@ -2,6 +2,7 @@
 one account."""
 
 from collections.abc import Sequence
+from typing import ClassVar
 
 from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.models import (
@@ -96,6 +97,10 @@ class ZulipProvider:
     before reading, so channels resolved for one account never serve another.
     """
 
+    capabilities: ClassVar[frozenset[ProviderCapability]] = frozenset(
+        {*_MESSAGE_CHANGES, *_UPLOAD_CHANGES, "reaction_delete"}
+    )
+
     def __init__(self, client: ZulipClient) -> None:
         self._client = client
         # The latest resolution's conversations: the only ones a listing reads.
@@ -107,10 +112,6 @@ class ZulipProvider:
     @property
     def name(self) -> ProviderName:
         return "zulip"
-
-    @property
-    def capabilities(self) -> frozenset[ProviderCapability]:
-        return frozenset({*_MESSAGE_CHANGES, *_UPLOAD_CHANGES, "reaction_delete"})
 
     @property
     def limitations(self) -> tuple[Limitation, ...]:

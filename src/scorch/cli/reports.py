@@ -56,6 +56,7 @@ from scorch.models import (
     Record,
     empty_map,
 )
+from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.models import (
     Channel,
     ChannelKind,
@@ -67,6 +68,8 @@ from scorch.providers.models import (
     SubjectName,
     UtcTimestamp,
 )
+from scorch.providers.selector_help import PlatformLimit, SelectorSet
+from scorch.providers.sign_in import MethodName
 from scorch.values import DisplayText, readable, unique
 
 type PinResult = Literal["pinned", "unchanged", "dynamic", "dropped"]
@@ -881,3 +884,74 @@ def pin_report(
         pins=entries,
         renamed=_renamed(entries),
     )
+
+
+class UsageExample(Record):
+    """One example in help or a provider's reference: what it does, and the
+    command line after the program's name."""
+
+    description: str
+    command: tuple[str, ...]
+
+
+class SignInEntry(Record):
+    """A sign-in method as ``providers`` reports it: a ``SignInMethod``'s
+    name and summary without its flow, which is code, and whether it is the
+    provider's default."""
+
+    name: MethodName
+    summary: DisplayText
+    default: bool = False
+
+
+class CleanupEntry(Record):
+    """A subject a provider can preview, with the changes it can make, in
+    the order ``ProviderCapability`` lists them; none when it only previews."""
+
+    subject: SubjectName
+    changes: tuple[ProviderCapability, ...] = ()
+
+
+class SelectorSyntax(Record):
+    """The syntax part of a provider's ``SelectorHelp``: without its limits
+    and examples, which a reference filters and builds for one subject."""
+
+    literals: DisplayText
+    patterns: DisplayText | None = None
+    sets: tuple[SelectorSet, ...] = ()
+
+
+class ProviderEntry(Record):
+    """One installed provider in ``providers``: its sign-in methods, the
+    default first, and the subjects it can clean up."""
+
+    name: ProviderName
+    sign_in: tuple[MethodName, ...]
+    cleanups: tuple[SubjectName, ...]
+
+
+class ProviderList(Record):
+    """The outcome of ``providers``: every installed provider."""
+
+    providers: tuple[ProviderEntry, ...]
+
+
+class ProviderReference(Record):
+    """The outcome of ``providers NAME``, and of ``providers NAME SUBJECT``
+    for one ``subject``: what the provider registered, read without signing
+    in or reading any file.
+
+    For the provider, it holds its sign-in methods, every cleanup, and every
+    limit; for one subject, that cleanup, its limits, and examples that
+    preview its change. Both hold the channel syntax, when the provider
+    registered one.
+    """
+
+    name: ProviderName
+    display_name: DisplayText
+    subject: SubjectName | None = None
+    sign_in: tuple[SignInEntry, ...] = ()
+    cleanups: tuple[CleanupEntry, ...] = ()
+    selectors: SelectorSyntax | None = None
+    limits: tuple[PlatformLimit, ...] = ()
+    examples: tuple[UsageExample, ...] = ()

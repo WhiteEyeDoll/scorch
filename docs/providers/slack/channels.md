@@ -2,7 +2,7 @@
 
 [Slack](README.md) · [Signing in](sign-in.md) · [Configuration](../../configuration.md) · [Troubleshooting](troubleshooting.md)
 
-These forms work in `include`, `exclude`, `--include`, and `--exclude`. `scorch --provider slack messages delete --help` prints this list offline. How inclusions and exclusions combine is the same for every provider; see [channel syntax](../../configuration.md#channel-syntax).
+These forms work in `include`, `exclude`, `--include`, and `--exclude`. `scorch providers slack` prints this list offline. How inclusions and exclusions combine is the same for every provider; see [channel syntax](../../configuration.md#channel-syntax).
 
 | Form                                 | Selects                                                                                                                                                                                                        |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

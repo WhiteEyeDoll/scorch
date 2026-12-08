@@ -17,6 +17,7 @@ from tests.support.cli_cleanup import (
     Served,
     message,
     serve,
+    undeclare,
     workspace_provider,
 )
 from tests.support.cli_harness import CliHarness, Terminal, json_output
@@ -227,7 +228,7 @@ def test_redact_mode_does_not_need_deletion(
 def test_redaction_needs_the_declared_capability(
     workspace_cli, served: Served, provider, flags
 ):
-    provider.capabilities = provider.capabilities - {"message_redact"}
+    undeclare(served, "message_redact")
     result = _apply(workspace_cli, *flags, output_format="json")
     assert result.exit_code == 2, result.output
     error = json_output(result)["error"]
@@ -241,7 +242,7 @@ def test_redaction_needs_the_declared_capability(
 
 
 def test_a_preview_needs_no_change_capability(workspace_cli, served: Served, provider):
-    provider.capabilities = provider.capabilities - {"message_redact"}
+    undeclare(served, "message_redact")
     result = _run(workspace_cli, *FALLBACK, "--preview", output_format="json")
     assert result.exit_code == 0, result.output
     assert provider.listings != []

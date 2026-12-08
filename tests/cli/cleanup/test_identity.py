@@ -100,7 +100,11 @@ def test_a_renewal_for_another_account_is_an_identity_mismatch(
             identity=Identity(user_id="U9", workspace_id=ME.workspace_id),
         )
     )
-    register_fake(served.factory, approval=renewal.approval())
+    register_fake(
+        served.factory,
+        provider_class=type(served.provider),
+        approval=renewal.approval(),
+    )
     merge_workspace_settings(
         credentials=CREDENTIALS, account=ACCOUNT, method="app", include=["general"]
     )

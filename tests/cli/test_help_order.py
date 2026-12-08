@@ -45,3 +45,28 @@ def test_values_name_what_to_type(command):
     }
     assert metavars["--include"] == metavars["--exclude"] == "REFERENCE"
     assert metavars[f"--max-{command[0]}"] == "COUNT"
+
+
+def test_root_help_lists_setup_before_cleanup(cli):
+    # Typer would list pin, the one command without subcommands, first.
+    result = cli.invoke(["--help"])
+    assert result.exit_code == 0, result.output
+    listed = [
+        line.split()[1]
+        for line in result.stdout.splitlines()
+        if line.startswith("│ ") and len(line.split()) > 1
+    ]
+    names = ["auth", "config", "pin", "messages", "files", "reactions"]
+    assert [name for name in listed if name in names] == names
+
+
+@pytest.mark.parametrize(
+    "command",
+    [[], ["pin"], ["auth", "check"], ["messages", "delete"], ["files", "delete"]],
+    ids=lambda command: " ".join(command) or "root",
+)
+def test_flags_show_no_type(cli, command):
+    # Typer labels a flag <bool>, which says nothing its name does not.
+    result = cli.invoke([*command, "--help"])
+    assert result.exit_code == 0, result.output
+    assert "<bool>" not in result.stdout

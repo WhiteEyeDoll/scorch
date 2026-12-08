@@ -24,6 +24,15 @@ from scorch.providers.models import Identity
 _UNIT = 1024
 
 
+def print_command(console: Console, command: Sequence[str]) -> None:
+    """A command on a line of its own and never wrapped, so it can be copied
+    whole."""
+    console.print(
+        Text(escape_controls(shlex.join(command)), style=palette().emphasis),
+        soft_wrap=True,
+    )
+
+
 def cell_text(value: object) -> Text:
     """Any value as text, with control and formatting characters escaped."""
     return Text(escape_controls(str(value)))

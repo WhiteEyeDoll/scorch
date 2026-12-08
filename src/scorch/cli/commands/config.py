@@ -50,8 +50,8 @@ from scorch.cli.parsers import (
 )
 from scorch.cli.pins import LIST_ENTRIES, ListName, drop_unconfigured, load_pins
 from scorch.cli.provider_help import (
-    ProviderHelpCommand,
-    ProviderHelpGroup,
+    SelectorHelpCommand,
+    SelectorHelpGroup,
     render_selector_hint,
 )
 from scorch.cli.reports import (
@@ -60,6 +60,7 @@ from scorch.cli.reports import (
     SettingReport,
     SetupOutcome,
     SharedKey,
+    UsageExample,
     WorkspaceList,
     workspace_entry,
 )
@@ -434,22 +435,44 @@ _ListKey = Annotated[
         metavar=LIST_KEYS.metavar,
         autocompletion=_complete_keys(LIST_KEYS.values),
         show_default=False,
+        help="The saved list.",
     ),
 ]
 _References = Annotated[
     list[str],
-    typer.Argument(metavar=REFERENCE, help="Channel references, one or more."),
+    typer.Argument(metavar=REFERENCE, help="What to add."),
 ]
 
+
+class _ConfigHelp(SelectorHelpGroup):
+    """``config``, whose help shows how its commands are used."""
+
+    usage = (
+        UsageExample(
+            description="Choose the channels to clean up.",
+            command=("config", "add", "include", "general", "random"),
+        ),
+        UsageExample(
+            description="Keep a channel out of every cleanup.",
+            command=("config", "add", "exclude", "announcements"),
+        ),
+        UsageExample(description="Show what is saved.", command=("config", "show")),
+        UsageExample(
+            description="Wait up to a minute for each request.",
+            command=("config", "set", "timeout", "60"),
+        ),
+    )
+
+
 config_app = typer.Typer(
-    cls=ProviderHelpGroup,
+    cls=_ConfigHelp,
     invoke_without_command=True,
     no_args_is_help=False,
     add_completion=False,
+    short_help="Show and change the saved settings.",
     help=(
-        "Save a workspace's channels and credential store, or a setting every "
-        "workspace shares, such as the request timeout. Without a subcommand, "
-        "asks which channels to add to the workspace."
+        "Show and change the saved settings. Without a subcommand, asks which "
+        "channels to add."
     ),
 )
 
@@ -469,7 +492,7 @@ def config(ctx: typer.Context) -> None:
 
 @config_app.command("list", cls=ScorchCommand)
 def list_workspaces(ctx: typer.Context) -> None:
-    """List the saved workspaces, or those --provider and --workspace name."""
+    """List the saved workspaces."""
     invocation: CliOptions = ctx.obj
     guarded(
         invocation,
@@ -480,7 +503,7 @@ def list_workspaces(ctx: typer.Context) -> None:
 
 @config_app.command("show", cls=ScorchCommand)
 def show(ctx: typer.Context) -> None:
-    """Show the workspace's saved settings."""
+    """Show a workspace's settings."""
     invocation: CliOptions = ctx.obj
     shown = guarded(invocation, _CONFIG_RUN, lambda: _shown(invocation))
     report_setup(invocation, shown, activity=_CONFIG_RUN)
@@ -496,10 +519,11 @@ def get(
             metavar=CONFIG_KEYS.metavar,
             autocompletion=_complete_keys(CONFIG_KEYS.values),
             show_default=False,
+            help="The setting.",
         ),
     ],
 ) -> None:
-    """Print one setting's value, a list one entry per line."""
+    """Print one setting."""
     invocation: CliOptions = ctx.obj
     if SHARED_KEYS.find(key) is not None:
         _shared(ctx, invocation, key)
@@ -510,9 +534,9 @@ def get(
     )
 
 
-@config_app.command("add", cls=ProviderHelpCommand)
+@config_app.command("add", cls=SelectorHelpCommand)
 def add(ctx: typer.Context, key: _ListKey, values: _References) -> None:
-    """Add channels to the saved inclusions or exclusions."""
+    """Add to a saved list."""
     invocation: CliOptions = ctx.obj
     _change(
         invocation,
@@ -520,7 +544,7 @@ def add(ctx: typer.Context, key: _ListKey, values: _References) -> None:
     )
 
 
-@config_app.command("remove", cls=ProviderHelpCommand)
+@config_app.command("remove", cls=SelectorHelpCommand)
 def remove(
     ctx: typer.Context,
     key: _ListKey,
@@ -528,12 +552,12 @@ def remove(
         list[str],
         typer.Argument(
             metavar=REFERENCE,
-            help="Saved entries, exactly as saved; one or more.",
+            help="What to remove, exactly as saved.",
             autocompletion=_complete_saved,
         ),
     ],
 ) -> None:
-    """Remove saved inclusions or exclusions, exactly as saved."""
+    """Remove from a saved list."""
     invocation: CliOptions = ctx.obj
     _change(
         invocation,
@@ -543,12 +567,12 @@ def remove(
 
 @config_app.command("clear", cls=ScorchCommand)
 def clear(ctx: typer.Context, key: _ListKey) -> None:
-    """Remove every saved exclusion; 'set include' replaces the inclusions."""
+    """Empty a saved list."""
     invocation: CliOptions = ctx.obj
     _change(invocation, lambda: _list_edit(key, ListEdit(clear=True)))
 
 
-@config_app.command("set", cls=ProviderHelpCommand)
+@config_app.command("set", cls=SelectorHelpCommand)
 def set_value(
     ctx: typer.Context,
     key: Annotated[
@@ -558,22 +582,18 @@ def set_value(
             metavar=CONFIG_KEYS.metavar,
             autocompletion=_complete_keys(CONFIG_KEYS.values),
             show_default=False,
+            help="The setting.",
         ),
     ],
     values: Annotated[
         list[str],
         typer.Argument(
             metavar="VALUE",
-            help=(
-                "For include or exclude, the channels that replace the "
-                "workspace's saved list; for credential-store, auto, keychain, "
-                "or file, and its saved credentials are moved there; for "
-                "timeout, which every workspace shares, seconds."
-            ),
+            help="The new value; for a list, its entries.",
         ),
     ],
 ) -> None:
-    """Replace a saved list, or set the credential store or the timeout."""
+    """Replace a setting."""
     invocation: CliOptions = ctx.obj
     if key in ("include", "exclude"):
         list_key: ListName = "include" if key == "include" else "exclude"
@@ -623,10 +643,11 @@ def unset(
             metavar=SHARED_KEYS.metavar,
             autocompletion=_complete_keys(SHARED_KEYS.values),
             show_default=False,
+            help="The setting to remove.",
         ),
     ],
 ) -> None:
-    """Remove the saved timeout, so requests wait the default."""
+    """Remove a saved setting."""
     invocation: CliOptions = ctx.obj
     _shared(ctx, invocation, key)
     guarded(

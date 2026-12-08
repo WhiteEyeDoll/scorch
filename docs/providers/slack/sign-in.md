@@ -6,7 +6,7 @@ Scorch acts as you, so it needs a credential that identifies you to Slack. There
 
 ## Supported sign-in methods
 
-Slack's sign-in methods, as `scorch --provider slack auth login --help` lists them:
+Slack's sign-in methods, as `scorch providers slack` lists them:
 
 | Method | Command | Works on | How long it lasts |
 | --- | --- | --- | --- |

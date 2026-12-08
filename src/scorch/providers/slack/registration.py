@@ -96,6 +96,7 @@ def _browser_token(token: str) -> bool:
 # What the registry adds for Slack.
 REGISTRATION = Registration(
     name="slack",
+    provider_class=SlackProvider,
     factory=create,
     selector_help=SELECTOR_HELP,
     sign_in=(

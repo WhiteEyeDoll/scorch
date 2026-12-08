@@ -4,9 +4,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 import typer
-from typer.core import TyperCommand, TyperGroup
+from typer.core import TyperCommand, TyperGroup, TyperOption
 
-from scorch.cli._click import Command, Context, UsageError
+from scorch.cli._click import Command, Context, Parameter, UsageError
 from scorch.cli.config import (
     ConfigError,
     WorkspaceSelection,
@@ -110,8 +110,20 @@ def _drawn(ctx: Context, invoke: Callable[[Context], Any]) -> Any:
         return invoke(ctx)
 
 
+def untyped_flags(params: list[Parameter]) -> list[Parameter]:
+    """``params``, each flag shown in help without a type: Typer labels one
+    ``<bool>``, which says nothing the flag's name does not."""
+    for param in params:
+        if isinstance(param, TyperOption) and param.is_flag and param.metavar is None:
+            param.metavar = ""
+    return params
+
+
 class ScorchCommand(TyperCommand):
     """Every Scorch command: it runs drawn in the palette its invocation chose."""
+
+    def get_params(self, ctx: Context) -> list[Parameter]:
+        return untyped_flags(super().get_params(ctx))
 
     def invoke(self, ctx: Context) -> Any:
         return _drawn(ctx, super().invoke)
@@ -120,6 +132,9 @@ class ScorchCommand(TyperCommand):
 class ScorchGroup(TyperGroup):
     """A Scorch command with subcommands, such as ``config``: it runs drawn in
     the palette its invocation chose, as each subcommand does."""
+
+    def get_params(self, ctx: Context) -> list[Parameter]:
+        return untyped_flags(super().get_params(ctx))
 
     def parse_args(self, ctx: Context, args: list[str]) -> list[str]:
         help_without_arguments(self, ctx, args)

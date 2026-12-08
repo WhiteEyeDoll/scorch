@@ -24,6 +24,7 @@ from scorch.models import Record
 from scorch.providers.sign_in import BrowserApproval, CredentialField, Grant
 from tests.support.cli_harness import ConfigDirCli, assert_hidden, json_output
 from tests.support.fake import FAKE, register_fake
+from tests.support.providers import FakeProvider
 from tests.support.secrets import COOKIE, CREDENTIALS, TOKEN
 
 # A sign-in that was saved with a session's token and cookie.
@@ -339,6 +340,7 @@ def offline_fake(isolated_registry):
     """The fake, with a browser sign-in, failing on entry like an unreachable host."""
     register_fake(
         _unreachable_provider,
+        provider_class=FakeProvider,
         approval=BrowserApproval(
             fields=(CredentialField(key="app", label="App", secret=False),),
             authorize=_unreachable_sign_in,

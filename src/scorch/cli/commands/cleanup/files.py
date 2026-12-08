@@ -14,18 +14,18 @@ from scorch.cli.commands.options import (
     ExtraExclusions,
     Inclusions,
     PreviewOnly,
-    SkipConfirmation,
     all_dates_option,
     cap_option,
     cleanup_group,
     date_option,
+    no_confirm_option,
     older_than_option,
     verbose_option,
 )
 from scorch.cli.failures import report_error
 from scorch.cli.invocation import CliOptions
 from scorch.cli.parsers import Duration, OptionChoice
-from scorch.cli.provider_help import ProviderHelpCommand
+from scorch.cli.provider_help import SelectorHelpCommand
 from scorch.cli.subjects import FILES, SubjectOptions
 from scorch.providers.models import FileScope
 
@@ -36,13 +36,10 @@ _FILES_SCOPES: Mapping[OrphanedFiles | None, FileScope] = MappingProxyType(
     {None: "channels", "only": "orphaned", "also": "channels_and_orphaned"}
 )
 
-files_app = cleanup_group(
-    "Delete your own uploaded files, in the chosen channels or with no share "
-    "you can see."
-)
+files_app = cleanup_group("Delete your own uploaded files.")
 
 
-@files_app.command("delete", cls=ProviderHelpCommand)
+@files_app.command("delete", cls=SelectorHelpCommand)
 def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
     ctx: typer.Context,
     *,
@@ -55,9 +52,8 @@ def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
             parser=_ORPHANED.parse,
             metavar=_ORPHANED.metavar,
             help=(
-                "Your uploads with no share you can see, from the whole "
-                "workspace: only those, instead of the files in the chosen "
-                "channels, or also those, besides them."
+                "Clean up your uploads shared in no channel you can see: only "
+                "those, or those as well."
             ),
         ),
     ] = None,
@@ -70,15 +66,14 @@ def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
         typer.Option(
             "--everywhere",
             help=(
-                "Delete a file that is also shared in channels you did not choose "
-                "everywhere it is shared, unless an excluded channel holds it. "
-                "Without it, such a file is only taken out of the chosen channels."
+                "Delete a file everywhere it is shared, not only in the selected "
+                "channels; an excluded channel still keeps it."
             ),
         ),
     ] = False,
     preview: PreviewOnly = False,
     cap: Annotated[int | None, cap_option(FILES)] = None,
-    skip_confirmation: SkipConfirmation = False,
+    skip_confirmation: Annotated[bool, no_confirm_option(FILES.words(None))] = False,
     verbose: Annotated[bool, verbose_option(FILES)] = False,
 ) -> None:
     """Delete your files permanently, after you confirm the plan."""

@@ -1,10 +1,10 @@
 """Sign in and save verified credentials, or check the saved ones.
 
-``auth`` is a group: ``check`` verifies the saved sign-in, and every other
-subcommand is one of the selected provider's sign-in methods, such as
-Slack's ``app``. Without a subcommand it signs in with the provider's first
-method. The CLI runs each method's flow by its kind: values typed at
-prompts, or an approval in the browser, here or on another device.
+``auth`` is a group: ``login`` signs in with one of the provider's sign-in
+methods, its first unless ``--method`` names another, ``reset`` does the same
+from nothing, and ``check`` verifies the saved sign-in. The CLI runs each
+method's flow by its kind: values typed at prompts, or an approval in the
+browser, here or on another device.
 """
 
 import asyncio
@@ -18,7 +18,7 @@ from pydantic import Field
 from rich.text import Text
 
 from scorch.cli import console as consoles
-from scorch.cli._click import Command, Context, HelpFormatter
+from scorch.cli._click import Command, Context
 from scorch.cli.authentication import (
     NOT_SIGNED_IN,
     check_identity,
@@ -53,10 +53,15 @@ from scorch.cli.credentials import (
     store_of,
 )
 from scorch.cli.failures import Activity, guarded, provider_code, report_error
-from scorch.cli.invocation import CliOptions, ScorchCommand, ScorchGroup
+from scorch.cli.invocation import CliOptions, ScorchCommand
+from scorch.cli.provider_help import (
+    SignInHelpCommand,
+    SignInHelpGroup,
+    selected_provider,
+)
 from scorch.cli.reports import SetupOutcome, SetupStatus
 from scorch.cli.theme import palette
-from scorch.cli.wording import RESET_ACCOUNT, SIGN_IN_AGAIN
+from scorch.cli.wording import NO_SIGN_IN, RESET_ACCOUNT, SIGN_IN_AGAIN
 from scorch.errors import (
     AuthenticationError,
     BrowserUnavailableError,
@@ -278,24 +283,17 @@ def _starting_values(
 def _chosen_method(registered: Registration, name: str | None) -> SignInMethod:
     """The method ``name`` names, else the provider's first."""
     if not registered.sign_in:
-        raise ConfigError(
-            "This provider has no interactive sign-in. Write its credentials into "
-            "credentials.yaml, then use auth check."
-        )
+        raise ConfigError(NO_SIGN_IN)
     if name is None:
         return registered.sign_in[0]
     method = registered.method(name)
     if method is None:
         raise CliError(
             "The workspace's provider has no sign-in method by that name; its "
-            f"methods are {_method_names(registered)}.",
+            f"methods are {', '.join(method.name for method in registered.sign_in)}.",
             code="invalid_options",
         )
     return method
-
-
-def _method_names(registered: Registration) -> str:
-    return ", ".join(method.name for method in registered.sign_in)
 
 
 def _grant(
@@ -527,11 +525,7 @@ _NoBrowser = Annotated[
     bool,
     typer.Option(
         "--no-browser",
-        help=(
-            "Approve in a browser on any device, then paste the address it ends "
-            "on; for machines without a browser, and only for a method approved "
-            "in a browser that allows it."
-        ),
+        help="Approve on another device, then paste the address the browser ends on.",
     ),
 ]
 
@@ -580,11 +574,8 @@ def _approves_elsewhere(method: SignInMethod) -> bool:
 # What login and reset do: reset starts over and may switch the account.
 _SIGN_IN_COMMANDS = MappingProxyType(
     {
-        "login": "Sign in with one of the provider's sign-in methods.",
-        "reset": (
-            "Sign in again from nothing: ignore the saved credentials, and let "
-            "this alias switch to another account."
-        ),
+        "login": "Sign in and save the credentials.",
+        "reset": "Sign in from scratch, possibly as another account.",
     }
 )
 
@@ -595,15 +586,10 @@ def _sign_in_command(name: str, provider: str | None) -> Command:
     it offers, and ``--no-browser`` is there only when one of them can be
     approved on another device."""
     methods = _offered(provider)
-    default = (
-        f"the default is {methods[0].name}"
-        if provider is not None and methods
-        else "the default is the provider's first"
-    )
     method_option = typer.Option(
         "--method",
         metavar="|".join(method.name for method in methods) or "METHOD",
-        help=f"The sign-in method; {default}.",
+        help="The sign-in method, from those listed below.",
         show_default=False,
     )
     reset = name == "reset"
@@ -611,8 +597,7 @@ def _sign_in_command(name: str, provider: str | None) -> Command:
     register = app.command(
         name,
         help=_SIGN_IN_COMMANDS[name],
-        epilog=_methods_text(provider),
-        cls=ScorchCommand,
+        cls=SignInHelpCommand,
     )
     if any(_approves_elsewhere(method) for method in methods):
 
@@ -637,72 +622,72 @@ def _sign_in_command(name: str, provider: str | None) -> Command:
     return typer.main.get_command(app)
 
 
-def _provider_of(ctx: Context) -> str | None:
+def _choose_provider_command(name: str) -> Command:
+    """``auth login`` or ``auth reset`` help without a provider: its methods
+    and options are a provider's, so its help says how to see them."""
+    app = typer.Typer(add_completion=False)
+
+    def choose(ctx: typer.Context) -> None:
+        # Help only: running without a provider resolves one first.
+        del ctx
+
+    app.command(name, help=_SIGN_IN_COMMANDS[name], cls=SignInHelpCommand)(choose)
+    return typer.main.get_command(app)
+
+
+def _saved_provider(ctx: Context) -> str | None:
+    """The saved workspace's provider, when --workspace or a single saved
+    workspace names one; never read for help."""
     invocation = ctx.find_object(CliOptions)
-    return None if invocation is None else invocation.provider
+    if invocation is None:
+        return None
+    try:
+        return invocation.saved_workspace().provider
+    except ConfigError:
+        # A new workspace, several, or an unreadable configuration: the sign-in
+        # asks which provider, or reports the configuration itself.
+        return None
 
 
-def _methods_text(provider: str | None) -> str:
-    """What ``auth``'s help ends with: the sign-in methods, by provider."""
-    if provider is not None:
-        registered = registration_of(provider)
-        if not registered.sign_in:
-            return "This provider has no interactive sign-in."
-        # One paragraph each: help keeps paragraphs apart.
-        return "\n\n".join(
-            [
-                "Sign-in methods, the first the default:",
-                *(f"{method.name}: {method.summary}" for method in registered.sign_in),
-            ]
-        )
-    listed = "; ".join(
-        f"{name}: {_method_names(registration_of(name))}"
-        for name in provider_names()
-        if registration_of(name).sign_in
-    )
-    return (
-        f"Sign-in methods, the first each provider's default: {listed}. Put "
-        "--provider NAME before auth for a provider's methods and options."
-    )
-
-
-class _AuthGroup(ScorchGroup):
+class _AuthGroup(SignInHelpGroup):
     """``auth``: ``login``, ``reset``, and ``check``. The first two are built
     for the provider --provider selects, so their options are that
-    provider's; without one, they offer every installed provider's. Help never
-    reads the configuration."""
+    provider's. Without one, their help says to give one; a run takes the
+    saved workspace's provider, or else offers every installed provider's
+    options and checks the chosen method once the provider is known. Help
+    never reads the configuration."""
+
+    def resolve_command(
+        self, ctx: Context, args: list[str]
+    ) -> tuple[str | None, Command | None, list[str]]:
+        name, rest = args[0], args[1:]
+        if name not in _SIGN_IN_COMMANDS:
+            return super().resolve_command(ctx, args)
+        provider = selected_provider(ctx)
+        if provider is None and any(arg in ctx.help_option_names for arg in rest):
+            return name, _choose_provider_command(name), rest
+        return name, _sign_in_command(name, provider or _saved_provider(ctx)), rest
 
     def get_command(self, ctx: Context, cmd_name: str) -> Command | None:
         if cmd_name in _SIGN_IN_COMMANDS:
-            return _sign_in_command(cmd_name, _provider_of(ctx))
+            return _sign_in_command(cmd_name, selected_provider(ctx))
         return super().get_command(ctx, cmd_name)
 
     def list_commands(self, ctx: Context) -> list[str]:
         return [*_SIGN_IN_COMMANDS, *super().list_commands(ctx)]
-
-    def format_help(self, ctx: Context, formatter: HelpFormatter) -> None:
-        # Read before any help is written, so an unknown provider is refused
-        # first.
-        text = _methods_text(_provider_of(ctx))
-        super().format_help(ctx, formatter)
-        formatter.write_paragraph()
-        formatter.write_text(text)
 
 
 auth_app = typer.Typer(
     cls=_AuthGroup,
     no_args_is_help=True,
     add_completion=False,
-    help=(
-        "Sign in to a workspace with one of its provider's sign-in methods, start "
-        "over, or check the saved sign-in."
-    ),
+    help="Sign in, start over, or check the saved sign-in.",
 )
 
 
 @auth_app.command("check", cls=ScorchCommand)
 def check(ctx: typer.Context) -> None:
-    """Check that the saved credentials work; change nothing."""
+    """Check that the saved sign-in works."""
     invocation: CliOptions = ctx.obj
     _report(
         invocation,

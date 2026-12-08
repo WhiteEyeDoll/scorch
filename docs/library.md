@@ -211,16 +211,17 @@ To show discovery progress, wrap discovery in `observe_discovery_progress(callba
 
 A provider is any object that satisfies `scorch.providers.base.ChatProvider` plus the operation protocols it supports. To add one:
 
-1. Implement `name`, `capabilities`, `limitations`, `get_identity()`, and `resolve_channels()`.
+1. Implement `name`, `capabilities` (declared on the class), `limitations`, `get_identity()`, and `resolve_channels()`.
 2. Implement the protocols you support (`MessageLister`/`MessageDeleter`/`MessageRedactor`, `FileLister`/`FileDeleter`/`FileShareRemover`, `ReactionLister`/`ReactionDeleter`, `LiteralResolver`, `ExclusionResolver`, `ChannelLabeler`) and declare the capability of each change among them; reads have none.
 3. Write a synchronous factory `factory(credentials, timeout)` that validates the credentials and returns an async context manager yielding the provider. `create_provider` validates the timeout before calling it, so the factory receives a finite, positive float. The context owns network resources; the provider object needs no `__aenter__` or `__aexit__`.
-4. Register it with `register_provider(Registration(name=..., factory=..., ...))`, from `scorch.providers.registry` and `scorch.providers.registration`, optionally with sign-in methods and channel-syntax help.
+4. Register it with `register_provider(Registration(name=..., provider_class=..., factory=..., ...))`, from `scorch.providers.registry` and `scorch.providers.registration`, optionally with sign-in methods and channel-syntax help. `provider_class` is the class of the providers the factory opens.
 
 This in-memory example deletes only from its own list:
 
 ```python
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
+from typing import ClassVar
 
 from scorch.cli.main import app
 from scorch.errors import RefusedInputError
@@ -240,7 +241,9 @@ from scorch.providers.sign_in import CredentialField, EnteredValues, SignInMetho
 
 class MemoryProvider:
     name = "custom"
-    capabilities: frozenset[ProviderCapability] = frozenset({"message_delete"})
+    capabilities: ClassVar[frozenset[ProviderCapability]] = frozenset(
+        {"message_delete"}
+    )
     limitations = ()
 
     def __init__(self):
@@ -287,6 +290,7 @@ def factory(credentials, timeout):
 register_provider(
     Registration(
         name="custom",
+        provider_class=MemoryProvider,
         factory=factory,
         sign_in=(
             SignInMethod(
@@ -333,13 +337,14 @@ The provider never prints or prompts. The CLI saves each sign-in as one record i
 
 ### Channel-syntax help
 
-`Registration(..., selector_help=SelectorHelp(...))` attaches static text that `scorch --provider NAME messages --help` appends, as does the help of every cleanup subcommand, `files`, `reactions`, and `config`, and `registration_of(name).selector_help` returns it, or `None`. None of these call the factory or read configuration.
+`Registration(..., selector_help=SelectorHelp(...))` attaches static text that `scorch providers NAME` shows, and `registration_of(name).selector_help` returns it, or `None`. None of these call the factory or read configuration.
 
 These frozen pydantic models live in `scorch.providers.selector_help` and, like the sign-in metadata, take keyword arguments and validate on construction: every text is a nonblank printable string, collections are tuples, an example includes at least one channel, and set selectors are unique. A `Registration` refuses anything other than a `SelectorHelp`.
 
 - `SelectorHelp(display_name, literals, patterns=None, sets=(), platform_limits=(), examples=())`, where the first two are required strings. It describes the provider's own syntax and limits only: the CLI states how exclusions combine with inclusions and which options pass them, the same for every provider, so the provider's text names no CLI option.
+- `PlatformLimit(text, subjects=None)` is one thing to know when running a cleanup, such as what makes a run slow or what a channel refuses, never setup such as permissions, which the provider's documents cover, nor what a plan cannot do, which its limitations state on each plan. `subjects` names the cleanups it concerns, at least one, or `None` for every one: `scorch providers NAME SUBJECT` shows the limits of every cleanup and of that subject.
 - `SelectorSet(selector, description)` describes one set such as `set:public_channels`.
-- `SelectorExample(description, include, exclude=())` holds channel references, not command strings; the CLI builds a quoted, read-only command from them for the command whose help is shown (`messages` for `config`), with the placeholder alias `work`.
+- `SelectorExample(description, include, exclude=())` holds channel references, not command strings; the CLI builds a quoted, read-only command from them that previews one cleanup's change, such as `messages delete`, with the placeholder alias `work`, and `scorch providers NAME SUBJECT` shows them.
 
 For the example above, replace its registration with:
 
@@ -361,6 +366,7 @@ help_details = SelectorHelp(
 register_provider(
     Registration(
         name="custom",
+        provider_class=MemoryProvider,
         factory=factory,
         sign_in=(
             SignInMethod(
@@ -379,7 +385,7 @@ assert registration_of("custom").selector_help is help_details
 
 The help is documentation only: `patterns=None` advertises nothing and does not forbid patterns, and none of it grants permissions or affects resolution.
 
-Registrations last for the running process and are shared by everything in it, including the CLI. A name registers once: `register_provider` refuses a second registration of it with `RefusedInputError`. `registration_of(name)` returns the provider's `Registration` record (`name`, `factory`, `sign_in`, `selector_help`) without calling the factory, `provider_names()` lists the registered names, and an unknown name raises `RefusedInputError`. The built-in providers are registered when `scorch.providers.registry` is first imported.
+Registrations last for the running process and are shared by everything in it, including the CLI. A name registers once: `register_provider` refuses a second registration of it with `RefusedInputError`. `registration_of(name)` returns the provider's `Registration` record (`name`, `provider_class`, `factory`, `sign_in`, `selector_help`) without calling the factory, its `cleanups()` the subjects the provider can preview, each with the changes it offers for it, `provider_names()` lists the registered names, and an unknown name raises `RefusedInputError`. The built-in providers are registered when `scorch.providers.registry` is first imported.
 
 ### Adapter responsibilities
 
@@ -401,7 +407,7 @@ An adapter may also report each request it sends through `notify_request` once t
 
 ### Operation capabilities
 
-`capabilities` is a `frozenset` of `ProviderCapability` values, the strings below, that does not change while the provider exists. A read-only provider declares `frozenset()`.
+`capabilities` is a `frozenset` of `ProviderCapability` values, the strings below, declared on the provider's class (a `ClassVar`), so an application can tell what a provider offers without signing in. A read-only provider declares `frozenset()`. `Registration.cleanups()` reads it from `provider_class`: each subject whose listing the class implements, which a preview needs, with the changes for it that the class declares and implements, none for a subject it only previews; a subject it cannot list is left out. `create_provider` refuses, when the provider opens, a provider that is not an instance of its registration's `provider_class`, or that declares other capabilities than the class does.
 
 | Capability        | Interface                                                     |
 | ----------------- | ------------------------------------------------------------- |
@@ -413,7 +419,7 @@ An adapter may also report each request it sends through `notify_request` once t
 
 `DeleteOutcome` is `"deleted"` or `"already_gone"`, and `RedactionOutcome` is `"redacted"` or `"already_gone"`. The engine reads a declaration and each outcome as these exact strings and fails safe on anything else: a capability it does not know makes the declaration invalid, and an answer that is not one of the operation's outcomes counts as a change whose outcome is unknown, recorded as an uncertain `invalid_delete_outcome` or `invalid_redaction_outcome`, which stops the run. An object that is not a string never counts as one of these values, however it compares.
 
-Capabilities exist only for changes; `SlackProvider` declares all four. The interfaces are runtime-checkable protocols, so inheritance is optional, but a method alone never opts a provider in: `apply()` requires the declaration and a callable method, and fails closed when either is missing. The other way round, `create_provider` raises `RefusedInputError` when the provider opens if it declares a capability whose method it lacks, or capabilities that are not a `frozenset` of `ProviderCapability` values. Code typed as `ChatProvider` must narrow to the protocol before calling a mutation. Unsupported operations get no placeholder methods.
+Capabilities exist only for changes; `SlackProvider` declares all five. The interfaces are runtime-checkable protocols, so inheritance is optional, but a method alone never opts a provider in: `apply()` requires the declaration and a callable method, and fails closed when either is missing. The other way round, `create_provider` raises `RefusedInputError` when the provider opens if it declares a capability whose method it lacks, or capabilities that are not a `frozenset` of `ProviderCapability` values. Code typed as `ChatProvider` must narrow to the protocol before calling a mutation. Unsupported operations get no placeholder methods.
 
 Reads need only their protocol, with no capability: `MessageLister`, `FileLister`, and `ReactionLister` for discovery, `ChannelLabeler` (below) for labels, and `LiteralResolver` (below) for the CLI's `pin` command. A read-only provider declaring `frozenset()` can therefore preview every subject it lists; a change is refused by `check_changes()`, which the CLI calls before discovery for a change subcommand, and by `apply()`. Every protocol method is also checked against its signature (`scorch.providers.conformance.conforms`): it must be a coroutine function that accepts the protocol's parameters, positional ones by position and keyword-only ones by name, both all of them and only the required ones. Extra parameters with defaults, `*args`, and `**kwargs` are accepted; a method whose signature cannot be read is refused. `create_provider` refuses, when the provider opens, a provider whose core methods or reads do not conform; discovery refuses the same before any call, and `check_changes()` and `apply()` count a change method that does not conform as missing. Annotations are not compared, so type-check your provider against the protocols as well.
 

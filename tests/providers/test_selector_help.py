@@ -7,17 +7,24 @@ from scorch.errors import RefusedInputError
 from scorch.models import STRICT_ADAPTER_CONFIG
 from scorch.providers import registry
 from scorch.providers.registration import Registration
-from scorch.providers.selector_help import SelectorExample, SelectorHelp, SelectorSet
+from scorch.providers.selector_help import (
+    PlatformLimit,
+    SelectorExample,
+    SelectorHelp,
+    SelectorSet,
+)
 from scorch.values import DisplayText
+from tests.support.providers import FakeProvider
 from tests.support.registry import PROTECTED_EXAMPLE, unreachable_factory
 
 _DISPLAY_TEXT = TypeAdapter(DisplayText, config=STRICT_ADAPTER_CONFIG)
+_LIMIT = PlatformLimit(text="A limit.")
 _HELP = SelectorHelp(
     display_name="Exemple privé",  # codespell:ignore exemple
     literals="Opaque references such as !room/one are provider-defined.",
     patterns="Provider-defined patterns, not Slack syntax.",
     sets=(SelectorSet(selector="room:*", description="A provider-defined set."),),
-    platform_limits=("Description, not permission evidence.",),
+    platform_limits=(PlatformLimit(text="Description, not permission evidence."),),
     examples=(PROTECTED_EXAMPLE,),
 )
 
@@ -46,7 +53,10 @@ def test_minimal_selector_help_and_example_defaults():
     assert example.exclude == ()
     registry.register_provider(
         Registration(
-            name="example", factory=unreachable_factory, selector_help=metadata
+            provider_class=FakeProvider,
+            name="example",
+            factory=unreachable_factory,
+            selector_help=metadata,
         )
     )
     assert registry.registration_of("example").selector_help is metadata
@@ -67,7 +77,12 @@ def test_selector_metadata_is_frozen(metadata: object, attribute: str, value: ob
 
 def test_provider_owned_descriptions_and_examples_are_not_interpreted():
     registry.register_provider(
-        Registration(name="example", factory=unreachable_factory, selector_help=_HELP)
+        Registration(
+            provider_class=FakeProvider,
+            name="example",
+            factory=unreachable_factory,
+            selector_help=_HELP,
+        )
     )
     metadata = registry.registration_of("example").selector_help
     assert metadata is not None
@@ -104,6 +119,10 @@ def test_unknown_or_invalid_provider_lookups_are_sanitized(name):
         lambda: replace(_HELP, platform_limits=list(_HELP.platform_limits)),
         lambda: replace(_HELP, platform_limits="private-invalid-limitations"),
         lambda: replace(_HELP, platform_limits=(None,)),
+        lambda: replace(_HELP, platform_limits=("private-untagged-text",)),
+        lambda: replace(_LIMIT, subjects=frozenset()),
+        lambda: replace(_LIMIT, subjects=frozenset({"private-subject"})),
+        lambda: replace(_LIMIT, subjects={"messages"}),
         lambda: replace(_HELP, examples=list(_HELP.examples)),
         lambda: replace(_HELP, examples=("private-invalid-example",)),
         lambda: replace(_HELP, examples=None),
@@ -146,7 +165,8 @@ def test_invalid_selector_help_is_refused_on_construction(build: Callable[[], ob
             id="set-description",
         ),
         pytest.param(
-            lambda text: replace(_HELP, platform_limits=(text,)), id="limitation"
+            lambda text: replace(_HELP, platform_limits=(PlatformLimit(text=text),)),
+            id="limitation",
         ),
         pytest.param(
             lambda text: replace(
@@ -204,11 +224,17 @@ def test_display_text_accepts_printable_unicode():
 
 def test_duplicate_registration_does_not_replace_selector_help():
     registry.register_provider(
-        Registration(name="example", factory=unreachable_factory, selector_help=_HELP)
+        Registration(
+            provider_class=FakeProvider,
+            name="example",
+            factory=unreachable_factory,
+            selector_help=_HELP,
+        )
     )
     with pytest.raises(RefusedInputError, match=r"^Provider is already registered\.$"):
         registry.register_provider(
             Registration(
+                provider_class=FakeProvider,
                 name="example",
                 factory=unreachable_factory,
                 selector_help=SelectorHelp(

@@ -13,6 +13,7 @@ from scorch.cli.config import (
 from scorch.cli.failures import report_error
 from tests.support.cli_harness import ConfigDirCli, Terminal, json_output
 from tests.support.fake import FAKE, register_fake
+from tests.support.providers import FakeProvider
 from tests.support.registry import unreachable_factory
 from tests.support.setup import replace_config_with_workspace
 
@@ -25,7 +26,7 @@ def unformatted_cli(
     isolated_registry: None,
 ) -> ConfigDirCli:
     # A prompt would cancel, as no run gives input; nothing may sign in.
-    register_fake(unreachable_factory)
+    register_fake(unreachable_factory, provider_class=FakeProvider)
     # No default format: these tests exercise terminal detection itself.
     return ConfigDirCli(monkeypatch, config_dir=tmp_path, default_output_format=None)
 
@@ -228,7 +229,7 @@ def test_report_error_streams_exit_code_and_terminal_sanitization(capsys, mode):
 def test_a_table_on_an_ascii_stream_replaces_what_it_cannot_encode(
     tmp_path, isolated_registry
 ):
-    register_fake(unreachable_factory)
+    register_fake(unreachable_factory, provider_class=FakeProvider)
     result = CliRunner(charset="ascii").invoke(
         cli_main.app,
         [

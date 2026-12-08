@@ -85,7 +85,7 @@ def _texts() -> list[str]:
         help_.literals,
         help_.patterns or "",
         *(entry.description for entry in help_.sets),
-        *help_.platform_limits,
+        *(limit.text for limit in help_.platform_limits),
         *(example.description for example in help_.examples),
     ]
 
@@ -93,34 +93,30 @@ def _texts() -> list[str]:
 def test_slack_help_describes_slack_and_names_no_cli_option():
     # The CLI states the options and how exclusions combine, for every provider.
     assert not [text for text in _texts() if "--" in text]
-    assert any(
-        "Archived channels stay in scope" in text and "exclude set:archived" in text
-        for text in SELECTOR_HELP.platform_limits
-    )
 
 
 @pytest.mark.parametrize(
-    "details",
+    ("details", "subjects"),
     [
-        ("Sets and patterns", "exclusions", "read permissions"),
-        ("Patterns", "channels:read", "groups:read"),
-        (
-            "set:all",
-            "channels:read",
-            "groups:read",
-            "im:read",
-            "mpim:read",
-            "one kind of conversation is excluded",
-        ),
-        ("browser session", "legacy read", "accepted", "date limit"),
-        ("set or pattern", "hundreds of channels", "takes longer"),
+        (("set or pattern", "hundreds of channels", "takes longer"), None),
+        (("browser session", "reactions", "slow"), {"reactions"}),
+        (("Archived channels stay in scope", "exclude set:archived"), {"messages"}),
     ],
 )
-def test_slack_help_states_permission_and_speed_limits(details):
+def test_slack_limits_concern_the_cleanups_they_slow_or_refuse(details, subjects):
     assert any(
-        all(detail in limitation for detail in details)
-        for limitation in SELECTOR_HELP.platform_limits
+        all(detail in limit.text for detail in details) and limit.subjects == subjects
+        for limit in SELECTOR_HELP.platform_limits
     )
+
+
+def test_slack_limits_leave_setup_to_the_documents():
+    # Permissions are settled at sign-in; the limits are for running a cleanup.
+    assert not [
+        limit.text
+        for limit in SELECTOR_HELP.platform_limits
+        if "permission" in limit.text or ":read" in limit.text
+    ]
 
 
 def test_slack_examples_are_selector_data_and_agree_with_parser():
@@ -152,21 +148,18 @@ def test_slack_examples_are_selector_data_and_agree_with_parser():
     assert selections[2].types == CONVERSATION_TYPES
 
 
-@pytest.mark.parametrize("command", ["messages", "config"])
-def test_slack_help_renders_once_through_the_cli_without_a_configuration(
-    tmp_path, monkeypatch, command
+@pytest.mark.parametrize("subject", [[], ["messages"]])
+def test_slack_reference_renders_once_through_the_cli_without_a_configuration(
+    tmp_path, monkeypatch, subject
 ):
-    # The CLI's rendering of any provider's help is tested with the shared
-    # fake; this shows Slack's own help is what `--provider slack` selects.
+    # The CLI's rendering of any provider's reference is tested with the
+    # shared fake; this shows Slack's own help is what `providers slack` shows.
     monkeypatch.setenv("COLUMNS", "160")
     config_dir = tmp_path / "never-created"
     cli = ConfigDirCli(monkeypatch, config_dir=config_dir, global_args=("--no-colour",))
-    result = cli.invoke(["--provider", "slack", command, "--help"])
+    result = cli.invoke(["providers", "slack", *subject])
     assert result.exit_code == 0, result.output
     assert result.stderr == ""
     assert result.stdout.count("Slack channel selectors") == 1
-    assert result.stdout.index("Usage:") < result.stdout.index(
-        "Slack channel selectors"
-    )
     assert "set:public_channels" in result.stdout
     assert not config_dir.exists()

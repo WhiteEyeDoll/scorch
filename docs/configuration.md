@@ -153,7 +153,7 @@ Without any pins for the workspace, for example on a new machine, runs still wor
 
 ## Channel syntax
 
-What a channel reference means is up to the provider: each has its own forms for names, IDs, and, where it offers them, sets and patterns. The same forms work in `include`, `exclude`, `--include`, and `--exclude`, and `scorch --provider NAME messages delete --help` prints them offline. Each provider's channel guide, listed under [providers](providers/README.md), describes them in full.
+What a channel reference means is up to the provider: each has its own forms for names, IDs, and, where it offers them, sets and patterns. The same forms work in `include`, `exclude`, `--include`, and `--exclude`, and `scorch providers NAME` prints them offline. Each provider's channel guide, listed under [providers](providers/README.md), describes them in full.
 
 How selections are resolved, for every provider:
 

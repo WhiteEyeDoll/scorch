@@ -174,10 +174,10 @@ Check that the saved sign-in still works:
 scorch --workspace work auth check
 ```
 
-Every option, with Slack's channel syntax:
+Slack's channel syntax, limits, and examples for messages:
 
 ```sh
-scorch --provider slack messages delete --help
+scorch providers slack messages
 ```
 
 Durations are hours, days, weeks, months, or years: `24h`, `30d`, `4w`, `6m`, `1y`. Dates are `YYYY-MM-DD` UTC days, and the day you name is never included. A time, `YYYY-MM-DDTHH:MM` with optional `:SS`, is UTC unless it ends in `Z` or an offset such as `+02:00`, and excludes only that instant. Repeat `--include` for several channels.

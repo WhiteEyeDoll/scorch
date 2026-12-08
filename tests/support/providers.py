@@ -9,7 +9,7 @@ engine's protocol checks see the same shape as with a real provider.
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from datetime import UTC, date, datetime, time
-from typing import Literal, NoReturn, cast
+from typing import ClassVar, Literal, NoReturn, cast
 
 from pydantic import BaseModel
 
@@ -171,12 +171,23 @@ class CoreProvider:
     items of the listed channels, every stored item when ``overshare`` is set
     (the engine owns the final scope), and with ``honour_hints`` only items
     inside the date hints. ``notes`` are sent as discovery notes whenever
-    their channel is listed. ``capabilities`` start as exactly the change
-    protocols the class implements; tests may replace them. ``limitations``
+    their channel is listed. ``capabilities`` are declared on each class as
+    exactly the change protocols it implements, unless the class declares
+    them itself; an engine test may replace them on one instance. ``limitations``
     start as none; a fake class or a test may declare some.
     """
 
     limitations: tuple[Limitation, ...] = ()
+    capabilities: ClassVar[frozenset[ProviderCapability]] = frozenset()
+
+    def __init_subclass__(cls) -> None:
+        super().__init_subclass__()
+        if "capabilities" not in vars(cls):
+            cls.capabilities = frozenset(
+                capability
+                for capability, protocol in CHANGE_PROTOCOLS.items()
+                if issubclass(cls, protocol)
+            )
 
     def __init__(
         self,
@@ -212,11 +223,6 @@ class CoreProvider:
         ) = None
         # Runs inside ``get_identity`` before it answers; it may raise.
         self.on_identity: Callable[[], None] | None = None
-        self.capabilities: frozenset[ProviderCapability] = frozenset(
-            capability
-            for capability, protocol in CHANGE_PROTOCOLS.items()
-            if isinstance(self, protocol)
-        )
         self.log: list[Call] = []
         self.resolutions: list[Resolution] = []
         self.listings: list[Listing] = []
@@ -295,6 +301,15 @@ class CoreProvider:
         if reply is None or isinstance(reply, str):
             return reply
         return await reply()
+
+
+def declare(
+    provider: CoreProvider, capabilities: frozenset[ProviderCapability]
+) -> None:
+    """Make ``provider`` declare ``capabilities`` instead of its class's: an
+    instance the engine still checks, as a library caller may hand it one
+    that no registry opened."""
+    vars(provider)["capabilities"] = capabilities
 
 
 class FakeProvider(CoreProvider):

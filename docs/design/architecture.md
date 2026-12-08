@@ -53,7 +53,7 @@ Inside the CLI:
 
 | Module | Responsibility |
 | --- | --- |
-| `main.py`, `commands/`, `invocation.py` | The Typer application, the global options every command receives (`CliOptions`), and the setup commands; `commands/cleanup/` holds the three cleanup commands and their shared flow |
+| `main.py`, `commands/`, `invocation.py` | The Typer application, the global options every command receives (`CliOptions`), the setup commands, and `providers`; `commands/cleanup/` holds the three cleanup commands and their shared flow |
 | `parsers.py` | Option values parsed once and refused without repeating what was typed: dates, durations, timeouts, choices, and channel references |
 | `subjects.py` | Messages, files, and reactions described once each |
 | `config.py`, `credentials.py`, `pins.py` | The three files of the configuration directory, one module each; `config.py` also holds the private, atomic writes and YAML reads all three share |
@@ -63,7 +63,7 @@ Inside the CLI:
 | `reports.py`, `output.py`, `render/` | The report models and their builders, the one place a result is printed, and the table views: `render/widgets.py` holds the cells, panels, and tables they are built from, and `render/items.py` how each kind of item is shown |
 | `console.py`, `progress.py`, `theme.py` | The two consoles and prompts, the progress line and discovery's live notes, and the colours |
 | `wording.py` | Wording messages share: the commands they advise running, and counts with their nouns |
-| `provider_help.py` | A provider's channel-syntax help in `--help` |
+| `provider_help.py` | Where command help points for what differs by provider, and the usage examples it shows |
 | `release.py` | The release names `--version` shows |
 | `_click.py` | The only import of Typer's bundled Click ([why](../development.md#typers-bundled-click)) |
 
@@ -155,7 +155,7 @@ The CLI owns the `asyncio.run` boundary.
 - `cli/reports.py` holds a frozen model for every JSON document the CLI prints, and the builders that fill them from typed values. Field order is key order, each optional field says when it is left out, and models that can hold private data are never dumped wholesale. `cli/output.py` prints a result once, as JSON or as the table view from `cli/render/`, which reads the same models, so the two views cannot drift apart.
 - `cli/failures.py` is the one boundary between a command's failures and its output. The error code follows from the error's type and the provider's code, never from the command or the step where it surfaced; `cli/codes.py` defines each code with its exit status. Once the engine has announced its first change, a failure without recorded outcomes is `apply_incomplete`.
 - A run's report and outcomes live in a run state the command creates before entering the event loop, so they survive teardown and runner finalization. Whether apply has started lives there too, never in the report.
-- `cli/provider_help.py` adds a provider's channel-syntax help to `messages`, `files`, `reactions`, and `config --help` only for an explicit root `--provider NAME`. It never reads configuration or credentials, constructs a provider, or uses the network, and it builds the example commands itself; providers never supply command strings.
+- `cli/commands/providers.py` shows what each provider registered, its sign-in methods, channel syntax, cleanups, limits, and examples, so each provider's facts appear in one place; the help of `auth`, `config`, and the cleanup commands stays the same for every provider and ends with a pointer to it (`cli/provider_help.py`). Neither reads configuration or credentials, constructs a provider, or uses the network, and the CLI builds the example commands itself; providers never supply command strings.
 
 Human mode shows the plan before confirmation, a transient progress line while working, and one result at the end. JSON mode prints one document and nothing else.
 

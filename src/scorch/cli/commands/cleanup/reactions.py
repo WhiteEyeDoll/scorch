@@ -12,22 +12,22 @@ from scorch.cli.commands.options import (
     ExtraExclusions,
     Inclusions,
     PreviewOnly,
-    SkipConfirmation,
     all_dates_option,
     cap_option,
     cleanup_group,
     date_option,
+    no_confirm_option,
     older_than_option,
     verbose_option,
 )
 from scorch.cli.parsers import Duration
-from scorch.cli.provider_help import ProviderHelpCommand
+from scorch.cli.provider_help import SelectorHelpCommand
 from scorch.cli.subjects import REACTIONS, SubjectOptions
 
-reactions_app = cleanup_group("Remove your own emoji reactions in the chosen channels.")
+reactions_app = cleanup_group("Remove your own emoji reactions.")
 
 
-@reactions_app.command("remove", cls=ProviderHelpCommand)
+@reactions_app.command("remove", cls=SelectorHelpCommand)
 def remove(  # noqa: PLR0913 - Typer declares one parameter per option.
     ctx: typer.Context,
     *,
@@ -38,8 +38,8 @@ def remove(  # noqa: PLR0913 - Typer declares one parameter per option.
         typer.Option(
             "--scan",
             help=(
-                "Read channel history for the date range instead of listing your "
-                "reactions directly; automatic when the credentials cannot list them."
+                "Find your reactions by reading channel history instead of the "
+                "service's index."
             ),
         ),
     ] = False,
@@ -49,9 +49,11 @@ def remove(  # noqa: PLR0913 - Typer declares one parameter per option.
     all_dates: Annotated[bool, all_dates_option(REACTIONS)] = False,
     preview: PreviewOnly = False,
     cap: Annotated[int | None, cap_option(REACTIONS)] = None,
-    skip_confirmation: SkipConfirmation = False,
+    skip_confirmation: Annotated[
+        bool, no_confirm_option(REACTIONS.words(None))
+    ] = False,
     verbose: Annotated[bool, verbose_option(REACTIONS)] = False,
 ) -> None:
-    """Remove your reactions, after you confirm the plan; messages stay."""
+    """Remove your reactions, after you confirm the plan; the messages stay."""
     own = SubjectOptions(scan=scan)
     run_cleanup_command(ctx.obj, REACTIONS, cleanup_options(ctx, own))

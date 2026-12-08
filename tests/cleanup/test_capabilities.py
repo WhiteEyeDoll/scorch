@@ -27,6 +27,7 @@ from tests.support.providers import (
     FileListing,
     ReactionListing,
     RedactOnlyProvider,
+    declare,
     deletion,
     message_plan,
     other_parameters,
@@ -85,12 +86,12 @@ def lacking(operation: Operation, problem: str) -> FakeProvider:
     """A message fake that has every operation but a usable ``operation``."""
     if problem == "missing":
         provider = operation.without()
-        provider.capabilities = ALL_CAPABILITIES
+        declare(provider, ALL_CAPABILITIES)
         return provider
     provider = DeletingRedactingProvider()
     if problem == "undeclared":
         # Every other capability, the other subjects' included, is declared.
-        provider.capabilities = ALL_CAPABILITIES - {operation.capability}
+        declare(provider, ALL_CAPABILITIES - {operation.capability})
     elif problem == "mismatched":
         setattr(provider, operation.method, other_parameters)
     else:
@@ -266,7 +267,7 @@ async def test_an_empty_plan_is_still_refused_without_its_operation(
         )
         refused = "^Invalid provider capabilities\\.$"
     else:
-        provider.capabilities = frozenset()
+        declare(provider, frozenset())
         refused = subject.refusal
     events: list[CleanupProgress] = []
     with pytest.raises(ChatError, match=refused):
@@ -321,17 +322,15 @@ async def test_malformed_capability_metadata_is_refused_without_details(
 ):
     _, plan = await planned(subject, [1])
     provider = subject.provider([1])
-    if problem == "absent":
-        monkeypatch.delattr(provider, "capabilities")
-    elif problem == "raising":
+    if problem in {"absent", "raising"}:
+        # The fakes declare theirs on each class; reading an absent one raises
+        # AttributeError.
+        error = AttributeError if problem == "absent" else RuntimeError
 
         def capabilities(self: FakeProvider) -> frozenset[ProviderCapability]:
-            raise RuntimeError("private capability data")
+            raise error("private capability data")
 
-        # A class property wins over the instance's declaration.
-        monkeypatch.setattr(
-            type(provider), "capabilities", property(capabilities), raising=False
-        )
+        monkeypatch.setattr(type(provider), "capabilities", property(capabilities))
     else:
         monkeypatch.setattr(
             provider, "capabilities", MALFORMED[problem](subject.capability)
@@ -348,7 +347,7 @@ async def test_malformed_capability_metadata_is_refused_without_details(
 async def test_plan_checks_come_before_capability_checks(subject):
     provider, plan = await planned(subject, [1])
     provider.log.clear()
-    provider.capabilities = frozenset()
+    declare(provider, frozenset())
     foreign = plan.model_copy(
         update={subject.items_field: (subject.item(1, "someone"),)}
     )

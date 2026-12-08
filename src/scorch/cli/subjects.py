@@ -205,9 +205,7 @@ MESSAGES = CleanupSubject[MessagePlan](
     scope_hint=_INCLUDE_HINT,
     cap_flag="--max-messages",
     cap_envvar="SCORCH_MAX_MESSAGES",
-    verbose_help=(
-        "List the messages with their text, and show each message as it is processed."
-    ),
+    verbose_help=("List the messages with their text, and each change as it happens."),
     wording={
         "delete": ActionWords(
             confirm="DELETE",
@@ -301,9 +299,7 @@ FILES = CleanupSubject[FilePlan](
     scope_hint=", pass --include, or give --orphaned only",
     cap_flag="--max-files",
     cap_envvar="SCORCH_MAX_FILES",
-    verbose_help=(
-        "List the files with their names, and show each file as it is deleted."
-    ),
+    verbose_help=("List the files with their names, and each deletion as it happens."),
     wording={
         "delete": ActionWords(
             # The Action row says a deleted file leaves every conversation;
@@ -359,7 +355,7 @@ REACTIONS = CleanupSubject[ReactionPlan](
     cap_flag="--max-reactions",
     cap_envvar="SCORCH_MAX_REACTIONS",
     verbose_help=(
-        "List the reactions with the message text, and show each one as it is removed."
+        "List the reactions with their messages' text, and each removal as it happens."
     ),
     wording={
         "delete": ActionWords(

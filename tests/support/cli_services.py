@@ -56,6 +56,7 @@ def serve_sign_in(
     served = ServedSignIn(provider, check=check)
     register_fake(
         served.factory,
+        provider_class=FakeProvider,
         name=name,
         fields=fields,
         approval=approval,

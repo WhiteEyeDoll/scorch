@@ -14,6 +14,7 @@ from scorch.cli._click import (
     BadParameter,
     Command,
     NoSuchOption,
+    Parameter,
     ParameterSource,
     UsageError,
 )
@@ -25,6 +26,7 @@ from scorch.cli.commands.cleanup.messages import messages_app
 from scorch.cli.commands.cleanup.reactions import reactions_app
 from scorch.cli.commands.config import config_app
 from scorch.cli.commands.pin import pin
+from scorch.cli.commands.providers import providers
 from scorch.cli.config import default_config_dir
 from scorch.cli.console import (
     interactive,
@@ -42,6 +44,7 @@ from scorch.cli.invocation import (
     UnknownCommandError,
     help_without_arguments,
     refuse_unknown,
+    untyped_flags,
 )
 from scorch.cli.parsers import (
     OUTPUT_MODES,
@@ -68,6 +71,19 @@ def resolve_output_format(mode: OutputMode) -> OutputFormat:
 # Typer's tab-completion options: set up once, they would take a quarter of
 # --help at 80 columns. They still work, and docs/cli.md lists them.
 _COMPLETION = frozenset({"install_completion", "show_completion"})
+# The order --help lists the commands in: what the providers offer, setup in
+# the order a new workspace needs it, then the three cleanup commands. Typer
+# would list a plain command, such as pin, before every command with
+# subcommands.
+_HELP_ORDER = (
+    "providers",
+    "auth",
+    "config",
+    "pin",
+    "messages",
+    "files",
+    "reactions",
+)
 
 
 class RootGroup(TyperGroup):
@@ -85,6 +101,12 @@ class RootGroup(TyperGroup):
                 parameter.hidden = True
         with replacing_unencodable():
             return super().main(*args, **kwargs)
+
+    def list_commands(self, ctx: ClickContext) -> list[str]:
+        return sorted(super().list_commands(ctx), key=_HELP_ORDER.index)
+
+    def get_params(self, ctx: ClickContext) -> list[Parameter]:
+        return untyped_flags(super().get_params(ctx))
 
     def _root_options(self, ctx: ClickContext) -> dict[str, tuple[TyperOption, bool]]:
         """Each root flag spelling, with its option and whether it switches it on.
@@ -294,6 +316,10 @@ app = typer.Typer(
     # Inherited by every command's context, so -h works everywhere.
     context_settings={"help_option_names": ["-h", "--help"]},
     pretty_exceptions_enable=False,
+    help=(
+        "Clean up your own messages, files, and reactions: preview the plan, and "
+        "change it only once you confirm."
+    ),
 )
 
 
@@ -311,9 +337,8 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             metavar="DIR",
             show_default=False,
             help=(
-                "Directory holding config.yaml, credentials.yaml, and pins.yaml "
-                "(default: ~/.config/scorch, or $XDG_CONFIG_HOME/scorch when that "
-                "is an absolute path)."
+                "Where the settings and credentials are saved (default: "
+                "~/.config/scorch, or $XDG_CONFIG_HOME/scorch)."
             ),
         ),
     ],
@@ -322,10 +347,7 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
         typer.Option(
             envvar="SCORCH_PROVIDER",
             metavar="NAME",
-            help=(
-                "Provider to use, by name; needed only when several are "
-                "configured, or before --help for its channel syntax."
-            ),
+            help="The provider to use.",
         ),
     ] = None,
     workspace: Annotated[
@@ -333,7 +355,7 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
         typer.Option(
             envvar="SCORCH_WORKSPACE",
             metavar="ALIAS",
-            help="Configured workspace to use, by its alias.",
+            help="The saved workspace to use, by its alias.",
         ),
     ] = None,
     timeout: Annotated[
@@ -342,9 +364,7 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             envvar="SCORCH_TIMEOUT",
             parser=parse_timeout,
             metavar="SECONDS",
-            help=(
-                "Request timeout in seconds for this run, overriding the saved timeout."
-            ),
+            help="Seconds to wait for each request, for this run only.",
         ),
     ] = None,
     output_format: Annotated[
@@ -353,10 +373,7 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             envvar="SCORCH_OUTPUT_FORMAT",
             parser=OUTPUT_MODES.parse,
             metavar=OUTPUT_MODES.metavar,
-            help=(
-                "Output style: table, json, or auto (table in a terminal, json when "
-                "piped or redirected)."
-            ),
+            help="Output format; auto is table in an interactive terminal, else json.",
         ),
     ] = "auto",
     theme: Annotated[
@@ -365,11 +382,7 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             envvar="SCORCH_THEME",
             parser=THEME_MODES.parse,
             metavar=THEME_MODES.metavar,
-            help=(
-                "Colours for a dark or a light terminal background; auto (the "
-                "default) reads COLORFGBG, else keeps the terminal's own text "
-                "colour."
-            ),
+            help="Colours for a dark or a light background; auto reads COLORFGBG.",
             show_default=False,
         ),
     ] = None,
@@ -379,10 +392,7 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
         typer.Option(
             "--no-colour/--colour",
             "--no-color/--color",
-            help=(
-                "Turn terminal colours off (NO_COLOR is also respected); --colour "
-                "returns to automatic detection."
-            ),
+            help="Turn colours off; --colour turns detection back on.",
             # The default is detection, which "[default: colour]" misstates.
             show_default=False,
         ),
@@ -393,8 +403,8 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             "--debug",
             envvar="SCORCH_DEBUG",
             help=(
-                "Trace each request and where an unexpected error happened, on "
-                "standard error; never credentials, content, or names."
+                "Trace requests and unexpected errors on standard error, without "
+                "credentials, content, or names."
             ),
         ),
     ] = False,
@@ -404,7 +414,7 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             "--debug-file",
             envvar="SCORCH_DEBUG_FILE",
             metavar="PATH",
-            help="Write the --debug trace to this file instead (owner-only).",
+            help="Write the --debug trace to this file instead.",
         ),
     ] = None,
     version: Annotated[
@@ -413,11 +423,11 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             "--version",
             callback=_show_version,
             is_eager=True,
-            help="Show the installed version and exit.",
+            help="Show the version and exit.",
         ),
     ] = False,
 ) -> None:
-    """Preview and, only when asked, delete your own messages, files, and reactions."""
+    """Read the root options; the app's help says what Scorch does."""
     ctx.obj = CliOptions(
         config_dir=config_dir,
         provider=provider,
@@ -461,8 +471,7 @@ def _debug_trace(invocation: CliOptions, path: Path | None) -> Generator[None]:
         yield
 
 
-# --help lists the commands in this order: setup in the order a new workspace
-# needs it, then the three cleanup commands.
+app.command("providers", cls=ScorchCommand)(providers)
 app.add_typer(auth_app, name="auth")
 app.add_typer(config_app, name="config")
 app.command("pin", cls=ScorchCommand)(pin)

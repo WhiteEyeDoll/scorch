@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from typing import Protocol
+from typing import ClassVar, Protocol
 
 from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.models import (
@@ -31,8 +31,9 @@ class ChatProvider(Protocol):
     @property
     def name(self) -> ProviderName: ...
 
-    @property
-    def capabilities(self) -> frozenset[ProviderCapability]: ...
+    # The changes the provider supports, declared on its class, so an
+    # application can tell what it offers without signing in.
+    capabilities: ClassVar[frozenset[ProviderCapability]]
 
     @property
     def limitations(self) -> tuple[Limitation, ...]:

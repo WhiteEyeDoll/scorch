@@ -10,6 +10,7 @@ from scorch.providers.sign_in import (
     SignInMethod,
 )
 from tests.support.builtins import builtin_names
+from tests.support.providers import FakeProvider
 from tests.support.registry import (
     unreachable_authorize,
     unreachable_factory,
@@ -46,7 +47,9 @@ def test_optional_auth_metadata_does_not_construct_a_provider():
     def factory(*args):
         pytest.fail("Metadata lookup must not construct a provider")
 
-    registry.register_provider(Registration(name="by-hand", factory=factory))
+    registry.register_provider(
+        Registration(provider_class=FakeProvider, name="by-hand", factory=factory)
+    )
     assert registry.registration_of("by-hand").sign_in == ()
     assert registry.registration_of("by-hand").method("token") is None
     assert registry.registration_of("by-hand").selector_help is None
@@ -59,7 +62,11 @@ def test_optional_auth_metadata_does_not_construct_a_provider():
     )
     registry.register_provider(
         Registration(
-            name="example", factory=factory, sign_in=(method,), selector_help=None
+            provider_class=FakeProvider,
+            name="example",
+            factory=factory,
+            sign_in=(method,),
+            selector_help=None,
         )
     )
     assert registry.registration_of("example").method("api-key") is method
@@ -86,7 +93,12 @@ def test_an_approval_is_frozen_and_registration_is_side_effect_free():
     method = SignInMethod(name="app", summary="Approve the app.", flow=approval)
     assert method.renews
     registry.register_provider(
-        Registration(name="browser", factory=unreachable_factory, sign_in=(method,))
+        Registration(
+            provider_class=FakeProvider,
+            name="browser",
+            factory=unreachable_factory,
+            sign_in=(method,),
+        )
     )
     assert registry.registration_of("browser").sign_in == (method,)
 
@@ -130,7 +142,10 @@ def test_typed_values_need_a_field_and_methods_need_unique_names():
     assert not method.renews
     assert_refused(
         lambda: Registration(
-            name="twice", factory=unreachable_factory, sign_in=(method, method)
+            provider_class=FakeProvider,
+            name="twice",
+            factory=unreachable_factory,
+            sign_in=(method, method),
         )
     )
     # Deliberately ill-typed: a look-alike flow is refused.

@@ -29,6 +29,7 @@ from tests.support.cli_cleanup import (
     changed,
     every_command,
     observer_failed,
+    undeclare,
 )
 from tests.support.cli_harness import Terminal, assert_error, json_output
 from tests.support.fake import FAKE
@@ -628,7 +629,7 @@ def test_a_provider_without_the_capability_refuses_the_change(
         "files": "file_delete",
         "reactions": "reaction_delete",
     }[command.name]
-    provider.capabilities = provider.capabilities - {needed}
+    undeclare(served, needed)
     result = apply_change(workspace_cli, command, output_format="json")
     assert result.exit_code == 2, result.output
     data = json_output(result)

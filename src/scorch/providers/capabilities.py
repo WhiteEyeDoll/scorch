@@ -20,6 +20,7 @@ from scorch.providers.models import (
     Reaction,
     RedactionOutcome,
     RemovalOutcome,
+    SubjectName,
 )
 
 # A change a provider supports: declared per provider, checked before use.
@@ -236,6 +237,22 @@ CHANGE_PROTOCOLS: Mapping[ProviderCapability, type] = MappingProxyType(
         "file_share_remove": FileShareRemover,
         "reaction_delete": ReactionDeleter,
     }
+)
+
+# The cleanup subject each change belongs to.
+CHANGE_SUBJECTS: Mapping[ProviderCapability, SubjectName] = MappingProxyType(
+    {
+        "message_delete": "messages",
+        "message_redact": "messages",
+        "file_delete": "files",
+        "file_share_remove": "files",
+        "reaction_delete": "reactions",
+    }
+)
+
+# The read that finds each subject's items, which a cleanup of it needs.
+SUBJECT_LISTERS: Mapping[SubjectName, type] = MappingProxyType(
+    {"messages": MessageLister, "files": FileLister, "reactions": ReactionLister}
 )
 
 # The optional reads, which need only their protocol.

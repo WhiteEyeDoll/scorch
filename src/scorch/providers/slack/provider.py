@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Sequence
+from typing import ClassVar
 
 from slack_sdk.web.async_client import AsyncWebClient
 
@@ -67,7 +68,7 @@ class SlackProvider:
     """
 
     name: ProviderName = "slack"
-    capabilities: frozenset[ProviderCapability] = frozenset(
+    capabilities: ClassVar[frozenset[ProviderCapability]] = frozenset(
         {
             "message_delete",
             "message_redact",

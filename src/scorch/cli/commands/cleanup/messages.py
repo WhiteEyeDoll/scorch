@@ -13,21 +13,19 @@ from scorch.cli.commands.options import (
     ExtraExclusions,
     Inclusions,
     PreviewOnly,
-    SkipConfirmation,
     all_dates_option,
     cap_option,
     cleanup_group,
     date_option,
+    no_confirm_option,
     older_than_option,
     verbose_option,
 )
 from scorch.cli.parsers import Duration
-from scorch.cli.provider_help import ProviderHelpCommand
+from scorch.cli.provider_help import SelectorHelpCommand
 from scorch.cli.subjects import MESSAGES, SubjectOptions
 
-messages_app = cleanup_group(
-    "Delete or redact your own messages in the chosen channels."
-)
+messages_app = cleanup_group("Delete or redact your own messages.")
 
 
 def _run(ctx: typer.Context, action: MessageAction) -> None:
@@ -35,7 +33,7 @@ def _run(ctx: typer.Context, action: MessageAction) -> None:
     run_cleanup_command(ctx.obj, MESSAGES, options)
 
 
-@messages_app.command("delete", cls=ProviderHelpCommand)
+@messages_app.command("delete", cls=SelectorHelpCommand)
 def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
     ctx: typer.Context,
     *,
@@ -49,22 +47,21 @@ def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
         bool,
         typer.Option(
             "--redact-on-failure",
-            help=(
-                "When a message cannot be deleted, replace its text with a marker "
-                "instead. This edits the message; it does not erase it."
-            ),
+            help="Redact a message the service refuses to delete.",
         ),
     ] = False,
     preview: PreviewOnly = False,
     cap: Annotated[int | None, cap_option(MESSAGES)] = None,
-    skip_confirmation: SkipConfirmation = False,
+    skip_confirmation: Annotated[
+        bool, no_confirm_option(MESSAGES.words("delete"))
+    ] = False,
     verbose: Annotated[bool, verbose_option(MESSAGES)] = False,
 ) -> None:
     """Delete your messages permanently, after you confirm the plan."""
     _run(ctx, "delete_or_redact" if redact_on_failure else "delete")
 
 
-@messages_app.command("redact", cls=ProviderHelpCommand)
+@messages_app.command("redact", cls=SelectorHelpCommand)
 def redact(  # noqa: PLR0913 - Typer declares one parameter per option.
     ctx: typer.Context,
     *,
@@ -78,15 +75,14 @@ def redact(  # noqa: PLR0913 - Typer declares one parameter per option.
         bool,
         typer.Option(
             "--delete-on-failure",
-            help=(
-                "When the service refuses to edit a message, delete it permanently "
-                "instead. Never after an uncertain failure."
-            ),
+            help="Delete a message the service refuses to edit.",
         ),
     ] = False,
     preview: PreviewOnly = False,
     cap: Annotated[int | None, cap_option(MESSAGES)] = None,
-    skip_confirmation: SkipConfirmation = False,
+    skip_confirmation: Annotated[
+        bool, no_confirm_option(MESSAGES.words("redact"))
+    ] = False,
     verbose: Annotated[bool, verbose_option(MESSAGES)] = False,
 ) -> None:
     """Replace your messages' text with a marker, after you confirm the plan."""

@@ -8,10 +8,16 @@ from scorch.cli import console as consoles
 from scorch.cli.invocation import OutputFormat
 from scorch.cli.render.cleanup import render_cleanup
 from scorch.cli.render.pins import render_pins
+from scorch.cli.render.providers import (
+    render_provider_list,
+    render_provider_reference,
+)
 from scorch.cli.render.setup import render_setting, render_setup, render_workspaces
 from scorch.cli.reports import (
     CleanupReport,
     PinReport,
+    ProviderList,
+    ProviderReference,
     SettingReport,
     SetupReport,
     WorkspaceList,
@@ -34,7 +40,13 @@ def emit_json(document: BaseModel) -> None:
 
 
 def emit(
-    report: CleanupReport | SetupReport | PinReport | WorkspaceList | SettingReport,
+    report: CleanupReport
+    | SetupReport
+    | PinReport
+    | WorkspaceList
+    | SettingReport
+    | ProviderList
+    | ProviderReference,
     output_format: OutputFormat,
     *,
     verbose: bool = False,
@@ -59,3 +71,7 @@ def emit(
             render_workspaces(report, console)
         case SettingReport():
             render_setting(report, console)
+        case ProviderList():
+            render_provider_list(report, console)
+        case ProviderReference():
+            render_provider_reference(report, console)

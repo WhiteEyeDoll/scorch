@@ -12,7 +12,7 @@ from scorch.errors import RefusedInputError
 from scorch.providers import registry
 from scorch.providers.models import ProviderName
 from scorch.providers.registration import ProviderFactory, Registration
-from scorch.providers.selector_help import SelectorHelp, SelectorSet
+from scorch.providers.selector_help import PlatformLimit, SelectorHelp, SelectorSet
 from scorch.providers.sign_in import (
     BrowserApproval,
     CredentialField,
@@ -38,7 +38,9 @@ SELECTOR_HELP = SelectorHelp(
     literals="Room names such as general, or room IDs such as C1.",
     patterns="Use * to match whole room names, such as project-*.",
     sets=(SelectorSet(selector="rooms:all", description="Every room you can read."),),
-    platform_limits=("The fake service keeps no history beyond its rooms.",),
+    platform_limits=(
+        PlatformLimit(text="The fake service keeps no history beyond its rooms."),
+    ),
     examples=(PROTECTED_EXAMPLE,),
 )
 
@@ -60,13 +62,15 @@ def check_credentials(credentials: Mapping[str, str], timeout: float) -> None:
 def register_fake(
     factory: ProviderFactory,
     *,
+    provider_class: type,
     name: ProviderName = FAKE,
     fields: tuple[CredentialField, ...] = FAKE_FIELDS,
     approval: BrowserApproval | None = None,
     selector_help: SelectorHelp | None = SELECTOR_HELP,
 ) -> None:
-    """Register ``factory`` with the fake's metadata unless told otherwise, in
-    place of any registration under ``name`` earlier in the test.
+    """Register ``factory``, which opens ``provider_class`` providers, with
+    the fake's metadata unless told otherwise, in place of any registration
+    under ``name`` earlier in the test.
 
     Its sign-in methods are ``app``, an approval in the browser, when
     ``approval`` is given, then ``token``, ``fields`` typed at prompts, when
@@ -100,6 +104,10 @@ def register_fake(
     )
     registry.register_provider(
         Registration(
-            name=name, factory=factory, sign_in=methods, selector_help=selector_help
+            name=name,
+            provider_class=provider_class,
+            factory=factory,
+            sign_in=methods,
+            selector_help=selector_help,
         )
     )

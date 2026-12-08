@@ -71,19 +71,28 @@ def create_provider(
         raise RefusedInputError(str(error)) from None
     if not isinstance(credentials, Mapping):
         raise RefusedInputError("Credentials must be a mapping.")
-    factory = registration_of(name).factory
-    return _checked_provider(name, factory(credentials, timeout))
+    registration = registration_of(name)
+    return _checked_provider(registration, registration.factory(credentials, timeout))
 
 
 @asynccontextmanager
 async def _checked_provider(
-    name: ProviderName, manager: AbstractAsyncContextManager[ChatProvider]
+    registration: Registration, manager: AbstractAsyncContextManager[ChatProvider]
 ) -> AsyncGenerator[ChatProvider]:
     async with manager as provider:
-        if declared_name(provider) != name:
+        if declared_name(provider) != registration.name:
             raise RefusedInputError("Provider name does not match its registration.")
         _check_interfaces(provider)
         _check_capabilities(provider)
+        # What an application reads from the registration, such as the
+        # cleanups it offers, is what this provider declares.
+        if not isinstance(provider, registration.provider_class) or (
+            declared_capabilities(provider)
+            != declared_capabilities(registration.provider_class)
+        ):
+            raise RefusedInputError(
+                "Provider capabilities do not match its registration."
+            )
         # Like the capabilities: refused as soon as the provider opens, before
         # anything is discovered. This only refuses earlier; the engine reads
         # the limitations again at discovery, and that check is authoritative.

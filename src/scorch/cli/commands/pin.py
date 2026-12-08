@@ -287,10 +287,10 @@ def pin(
     *,
     skip_confirmation: Annotated[
         bool,
-        typer.Option("--no-confirm", help="Save without asking for confirmation."),
+        typer.Option("--no-confirm", help="Save without asking."),
     ] = False,
 ) -> None:
-    """Save the configured channels' IDs so renames do not change the cleanup scope."""
+    """Save the configured channels' IDs, so renames cannot change the scope."""
     invocation: CliOptions = ctx.obj
     # Like a cleanup command's confirmation: refused before signing in, so a
     # later step can always ask. JSON mode previews instead of asking.

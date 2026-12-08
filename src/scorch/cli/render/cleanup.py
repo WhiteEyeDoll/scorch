@@ -1,6 +1,5 @@
 """A cleanup command's final output: the plan of a preview, or a run's result."""
 
-import shlex
 from collections import Counter
 from collections.abc import Sequence
 
@@ -11,10 +10,9 @@ from rich.text import Text
 
 from scorch.cleanup import CleanupResult
 from scorch.cleanup.models import AnyFailure
-from scorch.cli.console import escape_controls
 from scorch.cli.render.items import FailureRow, failure_row
 from scorch.cli.render.plan import render_plan
-from scorch.cli.render.widgets import outcome_text, print_table
+from scorch.cli.render.widgets import outcome_text, print_command, print_table
 from scorch.cli.reports import CleanupReport
 from scorch.cli.subjects import subject_named
 from scorch.cli.theme import palette
@@ -152,11 +150,7 @@ def render_change_command(
     console.print(
         Text("To make this change, run it without --preview:", style=palette().muted)
     )
-    # On a line of its own and never wrapped, so it can be copied whole.
-    console.print(
-        Text(escape_controls(shlex.join(command)), style=palette().emphasis),
-        soft_wrap=True,
-    )
+    print_command(console, command)
 
 
 def _heading(report: CleanupReport, result: CleanupResult) -> Text:

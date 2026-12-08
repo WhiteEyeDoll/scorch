@@ -111,8 +111,8 @@ def test_help_documents_the_change_and_its_confirmation(workspace_cli, command):
     plain = Text.from_ansi(result.stdout).plain
     assert {"--after", "--no-confirm", command.cap_flag} <= set(plain.split())
     assert "you confirm the plan" in unwrapped(plain)
-    group = workspace_cli.invoke([command.name, "--help"])
-    assert "such as DELETE" in unwrapped(Text.from_ansi(group.stdout).plain)
+    # --no-confirm names the word it skips.
+    assert f"Skip typing {command.confirm} to confirm" in unwrapped(plain)
 
 
 @every_command
@@ -138,8 +138,8 @@ def test_date_help_names_what_the_limits_date(workspace_cli, command):
     plain = unwrapped(Text.from_ansi(result.stdout).plain)
     dated = DATED[command.name]
     assert f"Only {dated} older than this" in plain
-    assert f"Only {dated} from before this UTC date" in plain
-    assert f"Only {dated} from after this UTC date" in plain
+    assert f"Only {dated} from before this date or time" in plain
+    assert f"Only {dated} from after this date or time" in plain
 
 
 @pytest.mark.parametrize(

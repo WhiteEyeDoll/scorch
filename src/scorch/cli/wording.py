@@ -8,6 +8,11 @@ in lowercase to follow a semicolon; ``sentence`` makes one stand alone.
 SIGN_IN_AGAIN = "run 'scorch auth login' to sign in again"
 # Switching a workspace's recorded account is a deliberate step of its own.
 RESET_ACCOUNT = "run 'scorch auth reset'"
+# Both a sign-in and the sign-in help say it.
+NO_SIGN_IN = (
+    "This provider has no interactive sign-in. Write its credentials into "
+    "credentials.yaml, then use auth check."
+)
 
 
 def sentence(clause: str) -> str:

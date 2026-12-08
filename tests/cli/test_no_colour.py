@@ -23,6 +23,7 @@ from tests.support.cli_harness import (
     use_consoles,
 )
 from tests.support.fake import FAKE, register_fake
+from tests.support.providers import FakeProvider
 from tests.support.registry import unreachable_factory
 from tests.support.reports import assert_role
 from tests.support.secrets import (
@@ -154,7 +155,7 @@ def colour_cli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, forced_consoles, isolated_registry
 ) -> ConfigDirCli:
     forbid_provider_requests(monkeypatch, "Colour tests must not make requests")
-    register_fake(unreachable_factory)
+    register_fake(unreachable_factory, provider_class=FakeProvider)
     return ConfigDirCli(monkeypatch, config_dir=tmp_path, color=True)
 
 

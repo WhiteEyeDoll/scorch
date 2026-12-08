@@ -5,7 +5,7 @@ of strings, and order-keeping deduplication.
 holds the rules every layer applies to the values themselves.
 """
 
-from collections.abc import Callable, Hashable, Iterable
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from typing import Annotated, TypeAliasType, get_args
 
 from pydantic import AfterValidator, TypeAdapter, ValidationError
@@ -46,6 +46,14 @@ def readable(value: object) -> str | None:
         return None
 
 
+def alternatives(values: Sequence[str]) -> str:
+    """``values`` as choices in a sentence: "a or b", or "a, b, or c"."""
+    *rest, last = values
+    if len(rest) > 1:
+        return f"{', '.join(rest)}, or {last}"
+    return " or ".join(values)
+
+
 class Choice[Member: str]:
     """One value of a ``type X = Literal[...]`` alias, read from the alias, so
     no check or message can drift from the type.
@@ -60,11 +68,7 @@ class Choice[Member: str]:
     def __init__(self, members: TypeAliasType) -> None:
         literal = members.__value__
         self.values: tuple[Member, ...] = get_args(literal)
-        *rest, last = self.values
-        if len(rest) > 1:
-            self.listed = f"{', '.join(rest)}, or {last}"
-        else:
-            self.listed = " or ".join(self.values)
+        self.listed = alternatives(self.values)
         self._adapter = TypeAdapter[Member](literal, config=STRICT_ADAPTER_CONFIG)
 
     def find(self, value: object) -> Member | None:

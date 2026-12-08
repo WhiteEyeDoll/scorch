@@ -108,6 +108,7 @@ _API_KEY_FIELDS = (
 
 REGISTRATION = Registration(
     name="zulip",
+    provider_class=ZulipProvider,
     factory=create,
     selector_help=SELECTOR_HELP,
     sign_in=(

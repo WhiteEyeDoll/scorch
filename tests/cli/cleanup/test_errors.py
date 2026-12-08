@@ -33,6 +33,7 @@ from tests.support.cli_cleanup import (
 )
 from tests.support.cli_harness import CliHarness, assert_error, json_output
 from tests.support.fake import FAKE, register_fake
+from tests.support.providers import FakeProvider
 from tests.support.secrets import (
     COOKIE,
     MESSAGE_TEXT,
@@ -439,7 +440,7 @@ def test_unexpected_errors_of_a_factory_are_sanitized(
     factory,
     error_type,
 ):
-    register_fake(factory)
+    register_fake(factory, provider_class=FakeProvider)
     result = workspace_cli.run(
         command.name, command.change, "--preview", output_format=output_format
     )
@@ -475,7 +476,7 @@ def test_preparation_keeps_typed_errors_exits_and_cancellation(
     def factory(credentials, timeout):
         raise error
 
-    register_fake(factory)
+    register_fake(factory, provider_class=FakeProvider)
     result = workspace_cli.run(
         "messages", "delete", "--preview", output_format=output_format
     )

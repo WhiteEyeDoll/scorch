@@ -26,6 +26,7 @@ from tests.support.providers import (
     ALL_CAPABILITIES,
     CoreProvider,
     FakeProvider,
+    declare,
     other_parameters,
 )
 from tests.support.subjects import changes, planned, subjects
@@ -156,11 +157,11 @@ async def test_an_unusable_change_operation_is_refused_before_changes(subject, p
     provider = subject.provider([1])
     if problem == "undeclared":
         # Implemented, but declared only for the other subjects.
-        provider.capabilities = ALL_CAPABILITIES - {subject.capability}
+        declare(provider, ALL_CAPABILITIES - {subject.capability})
     elif problem == "missing":
         # Declared, but the protocol method is absent.
         provider = FakeProvider(identity=ME, channels=(GENERAL, RANDOM))
-        provider.capabilities = frozenset({subject.capability})
+        declare(provider, frozenset({subject.capability}))
     elif problem == "mismatched":
         # Written against another version of the protocol.
         setattr(provider, subject.change("1").operation, other_parameters)

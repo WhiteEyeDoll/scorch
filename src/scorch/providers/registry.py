@@ -18,10 +18,11 @@ from scorch.providers.models import ProviderName
 from scorch.providers.registration import Registration
 from scorch.providers.slack.registration import REGISTRATION as SLACK
 from scorch.providers.values import DEFAULT_TIMEOUT, validate_timeout
+from scorch.providers.zulip.registration import REGISTRATION as ZULIP
 
 # The providers that ship with Scorch, registered when this module is first
 # imported.
-_BUILTINS: tuple[Registration, ...] = (SLACK,)
+_BUILTINS: tuple[Registration, ...] = (SLACK, ZULIP)
 
 # Process-wide: a registration lasts for the running process, and the CLI
 # reads the same registrations an embedding script made.

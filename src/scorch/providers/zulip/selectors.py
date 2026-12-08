@@ -7,7 +7,6 @@ by the other participants' user IDs, because Zulip hides other members' real
 emails by default.
 """
 
-import re
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Literal
@@ -16,6 +15,7 @@ from scorch.errors import RefusedInputError
 from scorch.models import Record
 from scorch.providers.models import ChannelKind
 from scorch.providers.values import channel_references
+from scorch.providers.zulip.validation import ID
 
 # How a selector names conversations.
 type SelectorKind = Literal["name", "id", "dm", "set", "pattern"]
@@ -34,7 +34,6 @@ _SET_KINDS: Mapping[str, frozenset[ChannelKind]] = MappingProxyType(
 )
 CHANNEL_KINDS: frozenset[ChannelKind] = frozenset({"public", "private"})
 DM_KINDS: frozenset[ChannelKind] = frozenset({"direct", "group_direct"})
-_IDS = re.compile(r"[1-9][0-9]{0,18}")
 # Zulip's longest channel name.
 _LONGEST_NAME = 60
 
@@ -88,7 +87,7 @@ class ChannelSelection(Record):
 
 def _ids(text: str) -> tuple[int, ...] | None:
     parts = text.split(",")
-    if not all(_IDS.fullmatch(part.strip()) for part in parts):
+    if not all(ID.fullmatch(part.strip()) for part in parts):
         return None
     ids = tuple(int(part) for part in parts)
     return ids if len(set(ids)) == len(ids) else None

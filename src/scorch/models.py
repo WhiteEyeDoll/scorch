@@ -34,6 +34,23 @@ class Record(BaseModel):
     )
 
 
+class MutableRecord(Record):
+    """A record whose fields change after construction, each assignment
+    validated as construction is.
+
+    Only for state that must change while one operation runs; a subclass's
+    docstring says why. Everything else is a ``Record``.
+    """
+
+    model_config = ConfigDict(
+        frozen=False,
+        validate_assignment=True,
+        strict=True,
+        extra="forbid",
+        hide_input_in_errors=True,
+    )
+
+
 class Payload(BaseModel):
     """A record of a service's answer: the fields Scorch reads, strictly typed.
 

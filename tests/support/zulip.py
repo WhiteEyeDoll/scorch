@@ -2,11 +2,25 @@
 server (tests/support/wire.py) and the answers Zulip sends."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import MagicMock
 from urllib.parse import parse_qs, urlsplit
 
-from scorch.providers.zulip.session import ZulipCredentials
+from scorch.providers.capabilities import ProviderCapability
+from scorch.providers.models import (
+    File,
+    FileShare,
+    Identity,
+    Message,
+    Reaction,
+    ShareMessage,
+)
+from scorch.providers.zulip.provider import ZulipProvider
+from scorch.providers.zulip.session import ZulipClient, ZulipCredentials, open_client
+from tests.support.builtins import ChangeCase, ProviderProfile, ShareCase
 from tests.support.wire import Answer, Request
 
 API_KEY = "zulip-test-api-key-0123456789abcd"
@@ -243,6 +257,32 @@ def by_narrow(rows: Mapping[str, list[dict[str, object]]]) -> object:
     return answer
 
 
+def emoji(
+    name: str = "thumbs_up",
+    code: str = "1f44d",
+    *,
+    kind: str = "unicode_emoji",
+    user: int = USER_ID,
+) -> dict[str, object]:
+    """One reaction on a message, by ``user``."""
+    return {
+        "emoji_name": name,
+        "emoji_code": code,
+        "reaction_type": kind,
+        "user_id": user,
+    }
+
+
+def reacted_row(
+    message_id: int, *reactions: dict[str, object], stream_id: int = 3
+) -> dict[str, object]:
+    """One message of a reaction scan, in channel ``stream_id``, by someone
+    else, with ``reactions``."""
+    return message_row(message_id, stream_id=stream_id, sender=10) | {
+        "reactions": list(reactions)
+    }
+
+
 def attachment(
     attachment_id: int,
     *message_ids: int,
@@ -280,3 +320,140 @@ def by_ids(rows: list[dict[str, object]]) -> object:
         return success(messages=[known[key] for key in asked if key in known])
 
     return answer
+
+
+# What the shared suites need to know about Zulip; see tests/support/builtins.py.
+# The rules every provider keeps, checked against a local server
+# (tests/providers/test_provider_rules.py): the answers to Zulip's requests.
+_ME = Identity(user_id=str(USER_ID), workspace_id=REALM_UUID)
+_SENT_AT = datetime.fromtimestamp(SENT, UTC)
+_MESSAGE = Message(
+    id="11",
+    channel_id="3",
+    author_id=str(USER_ID),
+    created_at=_SENT_AT,
+    deletable=True,
+    text="private message text",
+)
+_ORPHAN = File(
+    id="1", owner_id=str(USER_ID), created_at=_SENT_AT, channel_ids=(), deletable=True
+)
+_HELD = ShareMessage(channel_id="3", message_id="11", author_id=str(USER_ID))
+_SHARE = FileShare(
+    file=_ORPHAN.model_copy(
+        update={
+            "channel_ids": ("3", "4"),
+            "share_messages": (
+                _HELD,
+                ShareMessage(channel_id="4", message_id="12", author_id=str(USER_ID)),
+            ),
+        }
+    ),
+    message=_HELD,
+)
+# The test user's thumbs up on message 11 in general, sent at SENT + 11.
+REACTION = Reaction(
+    channel_id="3",
+    message_id="11",
+    user_id=str(USER_ID),
+    emoji_id="unicode_emoji:1f44d",
+    name="thumbs_up",
+    created_at=datetime.fromtimestamp(SENT + 11, UTC),
+)
+_LINKED = [
+    message_row(11, content="see [file](/user_uploads/2/ab/1/private-name.pdf)"),
+    message_row(
+        12, stream_id=4, content="[file](/user_uploads/2/ab/1/private-name.pdf)"
+    ),
+]
+_ANSWERS: Mapping[str, object] = {
+    "GET /api/v1/streams": streams(stream(3, "general"), stream(4, "random")),
+    "GET /api/v1/attachments": attachments(attachment(1)),
+    "GET /api/v1/messages": by_ids(_LINKED),
+    "DELETE /api/v1/messages/11": success(),
+    "PATCH /api/v1/messages/11": success(),
+    "DELETE /api/v1/attachments/1": success(),
+    "DELETE /api/v1/messages/11/reactions": success(),
+}
+
+
+@asynccontextmanager
+async def _open_at(url: str) -> AsyncGenerator[ZulipProvider]:
+    async with open_client(credentials(url), timeout=5) as client:
+        yield ZulipProvider(client)
+
+
+def _case(
+    capability: ProviderCapability,
+    change: Callable[[ZulipProvider], Awaitable[object]],
+    changed: str,
+    *,
+    write: str,
+    answers: Mapping[str, object] = _ANSWERS,
+) -> ChangeCase:
+    server = ZulipServer(answers)
+    return ChangeCase(
+        capability=capability,
+        respond=server,
+        is_write=lambda request: Sent(request).route == write,
+        rate_limited=rate_limited(),
+        change=change,
+        changed=changed,
+    )
+
+
+async def _unseen(provider: ZulipProvider) -> list[File]:
+    """The uploads in general, one of them also linked where the user
+    cannot see."""
+    channels = await provider.resolve_channels(["general"])
+    return await provider.list_files(_ME, channels, files_scope="channels")
+
+
+PROFILE = ProviderProfile(
+    sdk_packages=("zulip", "requests"),
+    request_methods=("zulip.Client.call_endpoint",),
+    offline=lambda: ZulipProvider(MagicMock(spec=ZulipClient)),
+    open_at=_open_at,
+    changes=(
+        _case(
+            "message_delete",
+            lambda p: p.delete_message(_MESSAGE),
+            "deleted",
+            write="DELETE /api/v1/messages/11",
+        ),
+        _case(
+            "message_redact",
+            lambda p: p.redact_message(_MESSAGE),
+            "redacted",
+            write="PATCH /api/v1/messages/11",
+        ),
+        _case(
+            "file_delete",
+            lambda p: p.delete_file(_ORPHAN),
+            "deleted",
+            write="DELETE /api/v1/attachments/1",
+        ),
+        _case(
+            "file_share_remove",
+            lambda p: p.remove_file_share(_SHARE),
+            "removed",
+            write="PATCH /api/v1/messages/11",
+            answers={
+                **_ANSWERS,
+                "GET /api/v1/attachments": attachments(attachment(1, 11, 12)),
+            },
+        ),
+        _case(
+            "reaction_delete",
+            lambda p: p.delete_reaction(REACTION),
+            "deleted",
+            write="DELETE /api/v1/messages/11/reactions",
+        ),
+    ),
+    unreadable_shares=ShareCase(
+        respond=ZulipServer(
+            {**_ANSWERS, "GET /api/v1/attachments": attachments(attachment(1, 11, 99))}
+        ),
+        listing=_unseen,
+    ),
+)

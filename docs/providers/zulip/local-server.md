@@ -2,7 +2,7 @@
 
 [Development guide](../../development.md#integration-tests) · [Test suite](../../testing.md)
 
-Zulip is a planned provider. Its live tests will run against a Zulip server on your own machine instead of a hosted organisation, so they need no account, no network beyond the image downloads, and leave nothing behind. `integration/zulip/server.py` starts that server, seeds it, and removes it.
+Zulip's live tests run against a Zulip server on your own machine instead of a hosted organisation, so they need no account, no network beyond the image downloads, and leave nothing behind. `integration/zulip/server.py` starts that server, seeds it, and removes it.
 
 ## Requirements
 
@@ -19,6 +19,16 @@ uv run python -m integration.zulip.server up       # start and seed; a first sta
 uv run python -m integration.zulip.server status   # stopped, or where it answers
 uv run python -m integration.zulip.server down     # remove the pod, its secrets, and the state
 ```
+
+To run the live suite against it, sign `me` in under an alias in the suite's own configuration directory, then run the suite with that alias; the Slack tests skip:
+
+```sh
+uv run python -m scripts.integration_tests --init                       # once, if the suite's directory is not set up
+uv run python -m integration.zulip.server sign-in --workspace zulip-local
+uv run python -m scripts.integration_tests --workspace zulip-local --acknowledge-disposable
+```
+
+`sign-in` saves `me`'s API key and the server's certificate path in the suite directory's credentials file, once the server confirms the account, and adds the alias to its `config.yaml`; `--config-dir DIR` names another suite directory. Run it again after each `up`, which creates new keys. The live tests act as `me` and `other`, work in channels they create under the run's tag, and the owner archives those channels at the end.
 
 `up --port PORT` serves on another port than 8443, and `--state-dir DIR` keeps the state elsewhere than `scorch-zulip-server` in the XDG state directory (`~/.local/state` by default). `up` refuses to start while the pod exists; run `down` first. Nothing persists between runs: `down` deletes the server's data with its containers, and every `up` starts empty.
 

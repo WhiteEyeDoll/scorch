@@ -2,13 +2,13 @@
 
 [Observed behaviour](behaviour.md) · [SDK integration](sdk-integration.md) · [Local server](local-server.md) · [Adding a provider](../../design/adding-a-provider.md) · [Architecture](../../design/architecture.md) · [Cleanup execution](../../design/cleanup-execution.md)
 
-Zulip is a planned provider. This note is its design before implementation, as [adding a provider](../../design/adding-a-provider.md#how-one-is-added) asks: the SDK, authentication, identity, the first supported scope, the endpoint behaviour classification relies on, and what stays unsupported. It is written against Zulip Server 13.3 and the observations in [observed behaviour](behaviour.md); the [SDK decisions](sdk-integration.md) cover the transport.
+This note is the Zulip provider's design, as [adding a provider](../../design/adding-a-provider.md#how-one-is-added) asks: the SDK, authentication, identity, the supported scope, the endpoint behaviour classification relies on, and what stays unsupported. It is written against Zulip Server 13.3 and the observations in [observed behaviour](behaviour.md); the [SDK decisions](sdk-integration.md) cover the transport.
 
 ## Scope
 
-The first version covers what Slack's provider does, with the same capabilities: `message_delete`, `message_redact`, `file_delete`, and `reaction_delete`, with message, file, and reaction discovery, literal resolution for pins, and labels for direct messages. It is added to the built-in providers only when all of them work.
+It covers what Slack's provider does, with the same capabilities: `message_delete`, `message_redact`, `file_delete`, `file_share_remove`, and `reaction_delete`, with message, file, and reaction discovery, literal resolution for pins, exclusions resolved on their own, and labels for direct messages.
 
-It supports Zulip Server 12.0 and later (feature level 466), the first with `realm_uuid`. An older server is refused when the provider opens, with a code that names the minimum version.
+It supports Zulip Server 13.0 and later (feature level 517): the release it was tested against, the local server's 13.3 having the same feature level. `realm_uuid`, its workspace ID, arrived with 12.0. An older server is refused when the provider opens, with a code that names the minimum version.
 
 Unsupported at first: selecting topics inside a channel, scheduled messages and drafts, a browser sign-in (see [open questions](sdk-integration.md#open-questions)), and messages the user can no longer see, such as in private channels they left.
 
@@ -81,7 +81,7 @@ A read-back follows only a refusal, which changed nothing, so one that fails cou
 
 `GET /attachments` lists the user's uploads in one answer, each with every message that references it. The provider reads those messages back by ID, a hundred at a time, to learn their conversations:
 
-- An upload with no references is orphaned.
+- An upload with no references the user can see is orphaned, including one linked only where the user cannot see, which is counted as hidden shares.
 - An upload whose referencing messages are all readable is shared in their conversations.
 - A reference the user cannot read, such as another user's message in a private channel, has no channel the plan can name. Zulip lets the owner delete the upload all the same ([observed](behaviour.md#changes)), so the provider counts such references as the upload's hidden shares; the upload stays deletable, and the plan warns about them.
 
@@ -91,7 +91,7 @@ Right before deleting, the provider lists the uploads again: one no longer liste
 
 ## Reactions
 
-Zulip has no index of the user's reactions. Discovery always scans: for each channel, a `has:reaction` narrow within the date hints, keeping the reactions whose `user_id` is the user's. The plan records the scan, and the scan's limitations apply. A reaction is identified by its emoji code and type, because one user can hold two reactions of the same name on one message ([observed](behaviour.md#changes)); removal sends the name, code, and type.
+Zulip has no index of the user's reactions. Discovery always scans, with or without `--scan`: for each conversation, a `has:reaction` narrow within the date hints, keeping the reactions whose `user_id` is the user's, and sending the `reaction_scan` note; progress counts the conversations. The narrow returns only messages that have reactions, so a scan needs no date limit, and it reads every topic of a channel, so no reply is missed. A row of another conversation, or an emoji of a type Scorch does not know, stops discovery. A reaction is identified by its emoji code and type, because one user can hold two reactions of the same name on one message ([observed](behaviour.md#changes)); removal sends the name, code, and type. `REACTION_DOES_NOT_EXIST` counts as already gone, and `BAD_REQUEST` is followed by the message read-back changes use: gone, the reaction went with it; present, the removal was refused.
 
 ## Limitations
 
@@ -101,20 +101,21 @@ Zulip has no index of the user's reactions. Discovery always scans: for each cha
 | `deleted_messages_restorable` | messages | Server administrators can restore deleted messages for 30 days |
 | `left_channels_unseen` | messages, reactions | Messages in private channels you have left cannot be found |
 | `uploads_follow_messages` | messages | Deleting the last message that links to an upload deletes the upload too |
+| `public_uploads_stay_open` | files, on plans that take uploads out | Once an upload was linked in a public channel, every member keeps access to it after the link is taken out |
 
-## Shared contract changes this needs
+## Shared contract changes it made
 
-Each is a change to shared code, to be agreed before it is made:
+Each changed shared code, agreed before it was made:
 
-- **Reaction identity** (done). `Reaction.emoji_id` identifies the emoji, because one user can hold two same-named reactions on one message in Zulip; Slack's provider sets it to the name. Zulip's will set it to the reaction type and emoji code.
-- **Why an item is not eligible** (done). A provider may give a not-deletable message or file an `Ineligibility`, and the plan counts them by reason; Zulip's will name the time limits and archived channels.
+- **Reaction identity** (done). `Reaction.emoji_id` identifies the emoji, because one user can hold two same-named reactions on one message in Zulip; Slack's provider sets it to the name, and Zulip's to the reaction type and emoji code.
+- **Why an item is not eligible** (done). A provider may give a not-deletable message or file an `Ineligibility`, and the plan counts them by reason; Zulip's names the time limits and archived channels.
 - **Messages as an optional read** (done). `list_messages` is the `MessageLister` read protocol, like files' and reactions'.
-- **Shared behaviour tests** (done). `tests/providers/test_provider_rules.py` holds every built-in provider to one write per change, observers notified only before a request is sent again, and files with unreported shares never deletable; Zulip's profile will supply its harness.
-- **Proxy selection** (done). `environment_proxy` in `providers/transport.py` picks the environment proxy for an address and honours `NO_PROXY`; Slack's transport uses it, and Zulip's will.
+- **Shared behaviour tests** (done). `tests/providers/test_provider_rules.py` holds every built-in provider to one write per change, observers notified only before a request is sent again, and a file whose shares it cannot all place deletable only when it counts the others as hidden shares; Zulip's profile supplies its harness.
+- **Proxy selection** (done). `environment_proxy` in `providers/transport.py` picks the environment proxy for an address and honours `NO_PROXY`; both providers' transports use it.
 
 ## Modules
 
-Planned, after Slack's division of responsibilities:
+After Slack's division of responsibilities:
 
 | Module | Responsibility |
 | --- | --- |
@@ -124,3 +125,4 @@ Planned, after Slack's division of responsibilities:
 | `identity.py`, `settings.py` | The account, the organisation, the minimum version; who may delete and edit what, and until when |
 | `selectors.py`, `selector_help.py`, `catalog.py`, `channel_resolution.py` | Channel syntax and its help, channel and direct message listing, subtraction by ID |
 | `messages.py`, `files.py`, `reactions.py` | Discovery and changes for each subject |
+| `changes.py`, `file_shares.py`, `history.py` | Deleting and redacting messages and what their answers mean; taking an upload out of a conversation; reading a narrow, and messages by ID |

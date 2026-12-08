@@ -35,7 +35,7 @@ def files(  # noqa: PLR0913 - Typer declares one parameter per option.
         typer.Option(
             "--orphaned",
             help=(
-                "Your uploads that are no longer shared in any channel, instead of "
+                "Your uploads with no share you can see, instead of "
                 "files in the chosen channels."
             ),
         ),
@@ -45,7 +45,7 @@ def files(  # noqa: PLR0913 - Typer declares one parameter per option.
         typer.Option(
             "--with-orphaned",
             help=(
-                "Also your uploads that are no longer shared in any channel, from "
+                "Also your uploads with no share you can see, from "
                 "the whole workspace, besides the files in the chosen channels."
             ),
         ),
@@ -96,14 +96,14 @@ def files(  # noqa: PLR0913 - Typer declares one parameter per option.
         report_error(
             invocation.output_format,
             "invalid_options",
-            "--orphaned selects files that are shared nowhere, so --exclude "
+            "--orphaned selects files with no share you can see, so --exclude "
             "cannot protect anything; leave it out.",
         )
     if orphaned and everywhere:
         report_error(
             invocation.output_format,
             "invalid_options",
-            "--orphaned selects files that are shared nowhere, so --everywhere "
+            "--orphaned selects files with no share you can see, so --everywhere "
             "has nothing to reach; leave it out.",
         )
     if orphaned:

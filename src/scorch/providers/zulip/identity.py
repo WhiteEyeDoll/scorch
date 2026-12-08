@@ -12,9 +12,11 @@ from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.payloads import OwnUser, Queued, Registered
 from scorch.providers.zulip.session import ZulipClient
 
-# Zulip Server 12.0, the first with ``realm_uuid``: an organisation's ID that
-# no other server shares and a move between hosts keeps.
-MINIMUM_FEATURE_LEVEL = 466
+# Zulip Server 13.0, the oldest release the provider was tested against
+# (docs/providers/zulip/behaviour.md): its feature level, 517, as Zulip's API
+# changelog gives it. ``realm_uuid``, the organisation's ID that no other
+# server shares and a move between hosts keeps, arrived earlier, with 12.0.
+MINIMUM_FEATURE_LEVEL = 517
 
 
 async def registered[Model: Queued](

@@ -1,10 +1,13 @@
 """Resolve a selection to the conversations of one organisation: every
 inclusion's matches, minus every exclusion's, by ID."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from fnmatch import fnmatchcase
 
+from pydantic import Field
+
 from scorch.errors import RefusedInputError
+from scorch.models import MutableRecord
 from scorch.providers.models import Channel
 from scorch.providers.resolution import subtract
 from scorch.providers.zulip.catalog import (
@@ -23,20 +26,19 @@ from scorch.providers.zulip.selectors import (
 from scorch.providers.zulip.session import ZulipClient
 
 
-class Catalog:
+class Catalog(MutableRecord):
     """What one resolution matches against, read once: mutable while it is
     filled, and only for the resolution that reads it."""
 
-    def __init__(self, user_id: int) -> None:
-        self.user_id = user_id
-        self.conversations: dict[str, Conversation] = {}
-        self.users: Mapping[int, str] = {}
+    user_id: int
+    conversations: dict[str, Conversation] = Field(default_factory=dict)
+    users: dict[int, str] = Field(default_factory=dict)
 
 
 async def _catalog(
     client: ZulipClient, selection: ChannelSelection, user_id: int
 ) -> Catalog:
-    catalog = Catalog(user_id)
+    catalog = Catalog(user_id=user_id)
     found: list[Conversation] = []
     if selection.lists_channels:
         found.extend(await list_channels(client))

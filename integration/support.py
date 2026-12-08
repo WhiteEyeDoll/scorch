@@ -4,6 +4,8 @@ import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+import pytest
+
 from scorch.models import Record
 
 # The variable a run must set to confirm that its workspace is disposable.
@@ -49,3 +51,15 @@ def eventually[T](
         time.sleep(5)
         value = probe()
     return value
+
+
+def require_provider(provider: str | None, expected: str) -> None:
+    """Skip a provider's live tests for another provider's alias."""
+    if provider != expected:
+        pytest.skip(f"the tested alias is not a {expected} workspace")
+
+
+def channel_suffix(test_name: str) -> str:
+    """The suffix of a channel named after a test, short enough for any
+    provider's channel names."""
+    return test_name.replace("test_", "").replace("_", "-")[:30]

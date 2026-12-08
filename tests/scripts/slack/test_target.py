@@ -12,8 +12,9 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
 from integration import directory
+from integration.cli import CliRun
 from integration.slack.seeding import SeedPlan
-from integration.slack.target import CliRun, SlackTarget
+from integration.slack.target import SlackTarget
 from integration.support import LiveRun
 from scorch.cleanup.models import CleanupResult
 from scorch.cli.config import ConfigError

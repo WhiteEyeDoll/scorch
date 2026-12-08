@@ -184,9 +184,9 @@ The README lists both as [untested](README.md#os-support). Run the test suite an
 
 ## More providers
 
-Shared code is written for any chat service, but only one provider proves it. A second one shows where the boundary leaks: by the [conventions' test](docs/conventions.md#provider-neutrality), adding it must need no change to a general document or shared module beyond the places providers are listed. Candidates:
+Slack and Zulip ship. Each further provider shows where the boundary still leaks: by the [conventions' test](docs/conventions.md#provider-neutrality), adding it must need no change to a general document or shared module beyond the places providers are listed. Candidates:
 
-- **Zulip, Mattermost, and Rocket.Chat.** Each can run in a container, so its live suite gets a disposable server instead of a hosted workspace.
+- **Mattermost and Rocket.Chat.** Each can run in a container, as Zulip's does, so its live suite gets a disposable server instead of a hosted workspace.
 - **Discord.** Its official API acts as a bot rather than as a person, so the design note must first answer whether it lets someone delete their own history with credentials it supports for that.
 
 Each starts with the design note [adding a provider](docs/design/adding-a-provider.md#how-one-is-added) asks for, and nothing of it ships before it is complete.

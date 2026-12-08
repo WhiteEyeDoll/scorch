@@ -253,7 +253,7 @@ def _add_request_rows(details: Table, report: CleanupReport) -> None:
     details.add_row("Dates", cell_text(_dates_text(report)))
     if report.files_scope == "orphaned":
         details.add_row(
-            "Files", Text("Orphaned · your uploads with no remaining shares")
+            "Files", Text("Orphaned · your uploads with no share you can see")
         )
     elif report.include:
         details.add_row("Include", reference_lines(report.include, report.pinned_by))
@@ -263,8 +263,8 @@ def _add_request_rows(details: Table, report: CleanupReport) -> None:
         details.add_row(
             "Files",
             Text(
-                "In these channels, and orphaned: your uploads with no remaining "
-                "shares, from the whole workspace"
+                "In these channels, and orphaned: your uploads with no share you "
+                "can see, from the whole workspace"
             ),
         )
     # Said only where a file reaches beyond the chosen channels.

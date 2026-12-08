@@ -1,7 +1,8 @@
 """Messages: every seeded shape previews, redacts and deletes; archives refuse edits."""
 
+from integration.cli import CliRun
 from integration.slack.seeding import SeedPlan
-from integration.slack.target import CliRun, SlackTarget
+from integration.slack.target import SlackTarget
 from integration.support import eventually
 from scorch.providers.values import REDACTION_TEXT
 

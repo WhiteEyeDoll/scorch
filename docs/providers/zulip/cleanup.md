@@ -1,0 +1,34 @@
+# Cleaning up in Zulip
+
+[Zulip](README.md) · [Channel syntax](channels.md) · [Troubleshooting](troubleshooting.md) · [CLI reference](../../cli.md)
+
+What Zulip adds to the cleanup commands, and its limits. Every plan states the limits that apply to it.
+
+## Messages
+
+- Scorch reads your messages in each selected channel and direct message conversation directly, with no search index, so a preview right after posting sees everything.
+- Your organisation decides whether, and until when, you may delete and edit your own messages. Scorch reads those settings and counts a message it may not change as not eligible, with the reason, such as a time limit that has passed.
+- Zulip refuses to delete or edit messages in archived channels; they are counted as not eligible.
+- Your messages in a private channel you have left cannot be found.
+- Server administrators can restore deleted messages for 30 days.
+- A redaction replaces the text, but Zulip keeps the original in the message's edit history, which other members can read. A message edited since the preview is left as it is (`message_changed`).
+- Deleting the last message that links an upload deletes the upload too.
+
+## Files
+
+`files` covers your uploads. An upload is shared in a conversation by the messages that link it.
+
+- An upload linked only in the chosen channels is deleted.
+- An upload also linked in channels you did not choose is taken out of the chosen ones: each of your messages there loses its links to it and keeps the rest of its text, and a message that holds nothing but the link is deleted. A link in someone else's message stays, and the plan says so. With `--everywhere`, such an upload is deleted instead, unless an excluded channel links it.
+- Zulip counts links from messages you cannot see, such as in private channels you are not in, without saying where. Your uploads are yours to delete, so such an upload is not skipped: the plan counts it, and deleting it breaks those links too.
+- Once an upload has been linked in a public channel, every member of the organisation can open it, and keeps that access after the link is taken out, while the upload exists. Only deleting the upload ends it.
+- `--orphaned` finds uploads no message you can see links, including ones never posted. One linked only in messages you cannot see is among them: deleting it breaks those links, and the plan counts and warns about them.
+
+## Reactions
+
+Zulip keeps no list of your reactions, so `reactions` always reads each selected conversation's messages that have reactions, within the date limits, and keeps yours; the plan says it scanned. A scan needs no date limit in Zulip. Two reactions of the same name, such as a standard emoji and a custom one, are told apart and removed one at a time.
+
+## Limits
+
+- Zulip limits how fast one account may send requests. Scorch waits when the server asks it to, up to a minute at a time; a longer wait stops the run (`ratelimited`).
+- A conversation with a very long history takes several pages to read; Scorch stops rather than work from a part of it (`pagination_limit`). Narrow the dates.

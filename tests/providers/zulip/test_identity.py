@@ -1,5 +1,5 @@
 """The signed-in account: its organisation's UUID, a bot refused, a server
-older than Zulip Server 12.0 refused, and register's event queue deleted."""
+older than Zulip Server 13.0 refused, and register's event queue deleted."""
 
 import json
 
@@ -66,9 +66,18 @@ async def test_a_queue_that_cannot_be_deleted_is_left_to_expire():
             },
             "server_too_old",
         ),
+        # A 12.x server has realm_uuid, and is still older than tested.
+        (
+            {
+                "POST /api/v1/register": registered(
+                    zulip_feature_level=MINIMUM_FEATURE_LEVEL - 1
+                )
+            },
+            "server_too_old",
+        ),
         ({"POST /api/v1/register": registered(realm_uuid="")}, "invalid_response"),
     ],
-    ids=["bot", "old-server", "no-uuid"],
+    ids=["bot", "old-server", "untested-server", "no-uuid"],
 )
 async def test_what_scorch_cannot_serve_is_refused(answers, code):
     with pytest.raises(ProviderError) as caught:

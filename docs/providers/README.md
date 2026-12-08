@@ -7,6 +7,7 @@ Scorch reaches each chat service through a provider. What holds for one service 
 | Provider | Name in `--provider` | Documents         |
 | -------- | -------------------- | ----------------- |
 | Slack    | `slack`              | [Slack](slack/README.md) |
+| Zulip    | `zulip`              | [Zulip](zulip/README.md) |
 
 ## What each provider documents
 

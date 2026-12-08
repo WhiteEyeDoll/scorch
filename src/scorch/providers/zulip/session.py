@@ -21,7 +21,7 @@ import requests.certs
 import zulip
 from pydantic import Field
 
-from scorch.models import Record
+from scorch.models import MutableRecord, Record
 from scorch.providers.transport import environment_proxy
 from scorch.providers.zulip.errors import adapter_error, transport_failure
 
@@ -47,14 +47,13 @@ class ZulipCredentials(Record):
     ca_file: Path | None = None
 
 
-class Exchange:
+class Exchange(MutableRecord):
     """What one request's answer said that the SDK does not return: its HTTP
     status and Retry-After. Mutable: the response hook fills it in the worker
     thread, and the request boundary reads it once the thread returns."""
 
-    def __init__(self) -> None:
-        self.status: int | None = None
-        self.retry_after: str | None = None
+    status: int | None = None
+    retry_after: str | None = None
 
 
 # The request in flight. The boundary sets it before it hands the request to

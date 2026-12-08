@@ -104,11 +104,13 @@ branch = true
 source = [
     "src/scorch",
     "scripts",
+    "integration.cli",
     "integration.directory",
     "integration.slack.create_test_data",
     "integration.slack.seeding",
     "integration.slack.target",
     "integration.zulip.server",
+    "integration.zulip.target",
 ]
 relative_files = true
 patch = ["subprocess"]

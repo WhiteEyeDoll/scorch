@@ -7,16 +7,7 @@ from pathlib import Path
 import pytest
 
 from scorch.errors import ProviderError, RefusedInputError
-from scorch.providers.base import ChatProvider
-from scorch.providers.capabilities import (
-    ChannelLabeler,
-    ExclusionResolver,
-    FileLister,
-    LiteralResolver,
-    MessageLister,
-    ReactionLister,
-)
-from scorch.providers.conformance import conforms, implements
+from scorch.providers.conformance import conforms
 from scorch.providers.zulip import registration
 from scorch.providers.zulip.provider import ZulipProvider
 from scorch.providers.zulip.registration import (
@@ -25,7 +16,8 @@ from scorch.providers.zulip.registration import (
     validate_credentials,
 )
 from scorch.providers.zulip.session import ZulipCredentials, open_client
-from tests.support.protocols import typed_as_protocols
+from tests.support.protocols import PROTOCOLS, typed_as_every_protocol
+from tests.support.providers import ALL_CAPABILITIES
 from tests.support.wire import local_server
 from tests.support.zulip import ZulipServer, credentials
 
@@ -93,41 +85,16 @@ def test_a_sign_in_asks_for_the_address_email_key_and_optional_ca_file():
     assert REGISTRATION.selector_help is not None
 
 
-async def test_the_provider_conforms_to_what_it_implements_and_no_more():
+async def test_the_provider_implements_every_protocol():
     with local_server(ZulipServer()) as url:
         async with open_client(credentials(url), timeout=5) as client:
             provider = ZulipProvider(client)
-            views = typed_as_protocols(
-                file_deleter=provider,
-                share_remover=provider,
-                exclusions=provider,
-                file_lister=provider,
-                labeler=provider,
-                resolver=provider,
-                redactor=provider,
-                deleter=provider,
-                message_lister=provider,
-                chat=provider,
-            )
-            assert len(views) == 10
-    for protocol in (
-        ChatProvider,
-        MessageLister,
-        FileLister,
-        LiteralResolver,
-        ExclusionResolver,
-        ChannelLabeler,
-    ):
+            views = typed_as_every_protocol(provider)
+            assert len(views) == len(PROTOCOLS)
+    for protocol in PROTOCOLS:
         assert conforms(provider, protocol), protocol.__name__
     assert provider.name == "zulip"
-    assert provider.capabilities == {
-        "message_delete",
-        "message_redact",
-        "file_delete",
-        "file_share_remove",
-    }
-    for capability in provider.capabilities:
-        assert implements(provider, capability), capability
+    assert provider.capabilities == ALL_CAPABILITIES
     assert [limitation.code for limitation in provider.limitations] == [
         "left_channels_unseen",
         "deleted_messages_restorable",
@@ -135,7 +102,6 @@ async def test_the_provider_conforms_to_what_it_implements_and_no_more():
         "uploads_follow_messages",
         "public_uploads_stay_open",
     ]
-    assert not isinstance(provider, ReactionLister)
 
 
 async def test_the_factory_opens_nothing_until_its_context_does(tmp_path: Path):

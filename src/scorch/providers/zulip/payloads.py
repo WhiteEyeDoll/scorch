@@ -27,8 +27,8 @@ class Queued(ZulipPayload):
 
 class Registered(Queued):
     """``POST /register``: the organisation, from the server's feature level
-    on. ``realm_uuid`` arrived with Zulip Server 12.0, so an older server's
-    answer has none."""
+    on. ``realm_uuid`` arrived with Zulip Server 12.0, so a server older than
+    that has none; the provider refuses one older than 13.0 anyway."""
 
     zulip_feature_level: int
     realm_name: str
@@ -101,6 +101,22 @@ class MessageRow(Row):
 
     sender_id: int
     content: str
+
+
+class ReactionRow(ZulipPayload):
+    """One reaction on a message: its emoji, by name, code, and type, and
+    the user who reacted."""
+
+    emoji_name: str
+    emoji_code: str
+    reaction_type: str
+    user_id: int
+
+
+class ReactedRow(MessageRow):
+    """A message as a reaction scan reads it, with everyone's reactions."""
+
+    reactions: Array[ReactionRow]
 
 
 class UserGroup(ZulipPayload):

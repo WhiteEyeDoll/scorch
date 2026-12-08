@@ -1,5 +1,4 @@
-"""Zulip's factory and registration. Not among the built-in providers until
-every capability of its design works (docs/providers/zulip/design.md)."""
+"""Zulip's factory and registration."""
 
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager

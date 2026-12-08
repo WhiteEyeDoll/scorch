@@ -78,7 +78,9 @@ def forbid_provider_requests(monkeypatch: pytest.MonkeyPatch, reason: str) -> No
     """Fail the test on any built-in provider's SDK request; ``reason`` states
     the suite's rule. Each provider's profile names its request methods."""
 
-    async def forbidden(*args: object, **kwargs: object) -> None:
+    # Fails when called, before anything is awaited or sent, for an async
+    # method and for one a worker thread runs alike.
+    def forbidden(*args: object, **kwargs: object) -> None:
         pytest.fail(reason)
 
     for name in builtin_names():

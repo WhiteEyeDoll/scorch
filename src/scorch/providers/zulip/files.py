@@ -7,10 +7,10 @@ by ID; a message that read leaves out is one the user cannot see, whose
 conversation no plan can name. Zulip deletes the upload all the same
 (docs/providers/zulip/behaviour.md), so those messages are its hidden
 shares: the upload stays deletable, and the plan warns about them. An upload
-no message links is orphaned.
+no message the user can see links is orphaned, hidden shares or not.
 """
 
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
@@ -30,14 +30,12 @@ from scorch.providers.zulip.payloads import (
     Row,
 )
 from scorch.providers.zulip.session import ZulipClient
+from scorch.providers.zulip.validation import AccountUser
 
 # Messages one read back asks for.
 _BATCH = 100
 # A creation time this large is in milliseconds.
 _MILLISECONDS = 10**11
-
-# The user a file must belong to: the signed-in account's.
-type AccountUser = Callable[[], Awaitable[str]]
 
 
 def _created(attachment: Attachment) -> datetime:

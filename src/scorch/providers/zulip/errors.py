@@ -96,7 +96,7 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
             "channels were resolved for"
         ),
         "server_too_old": (
-            "The Zulip server is older than Zulip Server 12.0, the first release "
+            "The Zulip server is older than Zulip Server 13.0, the first release "
             "Scorch supports"
         ),
         "bot_unsupported": (

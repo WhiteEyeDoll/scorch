@@ -23,6 +23,7 @@ Scorch only automates what the chat service already lets you do by hand. It has 
 | Service | Delete messages | Redact messages | Delete your files | Remove your reactions |
 | ------- | :-------------: | :-------------: | :---------------: | :-------------------: |
 | [Slack](docs/providers/slack/README.md) |       ✅        |       ✅        |        ✅         |          ✅           |
+| [Zulip](docs/providers/zulip/README.md) |       ✅        |       ✅        |        ✅         |          ✅           |
 
 ## OS support
 
@@ -81,7 +82,7 @@ A tagged or wheel install stays on its version: `uv tool upgrade` reports nothin
 
 Each provider's guide, listed under [providers](docs/providers/README.md), walks through a first cleanup that ends with deleting two test messages in a channel made for it. The steps are the same for every provider; `work` is a name you choose for the workspace.
 
-1. **Sign in:** `scorch --workspace work auth`. Scorch verifies the credentials, shows the account and workspace they belong to, saves them in your operating system's keychain when one is available, otherwise in `credentials.yaml`, and adds `work` to `config.yaml` with no channels chosen yet.
+1. **Sign in:** `scorch --provider slack --workspace work auth`, naming the provider of the service, such as `slack` or `zulip`; later commands need only the workspace's name. Scorch verifies the credentials, shows the account and workspace they belong to, saves them in your operating system's keychain when one is available, otherwise in `credentials.yaml`, and adds `work` to `config.yaml` with no channels chosen yet.
 2. **Choose the channels:** `scorch --workspace work config` asks which channels to clean and which must never be touched. Nothing is sent to the service.
 3. **Pin the channels:** `scorch --workspace work pin` remembers their IDs, so a renamed channel stays in, or out, of what Scorch touches.
 4. **Preview:** `scorch --workspace work messages --all-dates --verbose` shows the account, the channels, and every message that qualifies, with its text. **It deletes nothing.** Every run names its dates: `--all-dates` here, because the test channel is new; with real channels a limit such as `--older-than 30d`.

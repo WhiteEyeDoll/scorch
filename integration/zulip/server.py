@@ -2,6 +2,8 @@
 
 Usage: uv run python -m integration.zulip.server up [--port PORT] [--state-dir DIR]
        uv run python -m integration.zulip.server status|down [--state-dir DIR]
+       uv run python -m integration.zulip.server sign-in --workspace ALIAS
+                [--config-dir DIR] [--state-dir DIR]
 
 ``up`` runs Zulip's official images (docker-zulip) as one podman pod: the
 server and the PostgreSQL, memcached, RabbitMQ, and Redis it needs, reaching
@@ -14,9 +16,14 @@ directory, privately, for the live tests to read.
 
 Nothing persists: the services' passwords are new for every ``up``, held only
 as podman secrets, and ``down`` removes the pod, the secrets, and the state.
+
+``sign-in`` saves ``me``'s API key under a Zulip alias in the live suite's
+configuration directory, in its credentials file, once the server confirms
+the account, so the suite can run with ``--workspace ALIAS``.
 """
 
 import argparse
+import asyncio
 import json
 import os
 import secrets
@@ -26,16 +33,32 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Protocol
 
 import yaml
 from pydantic import Field, JsonValue
 
+from integration import directory
 from integration.support import eventually
-from scorch.cli.config import write_private_atomically, write_private_yaml
+from scorch.cli.config import (
+    WorkspaceAlias,
+    WorkspaceConfig,
+    WorkspaceSelection,
+    config_file,
+    directory_lock,
+    load_config,
+    save_config,
+    upsert_workspace,
+    write_private_atomically,
+    write_private_yaml,
+)
+from scorch.cli.credentials import RecordedAccount, SignIn, save_sign_in
+from scorch.errors import ChatError
 from scorch.models import ReadOnlyMap, Record, StringMap
+from scorch.providers.models import Identity
+from scorch.providers.zulip.registration import create
 
 POD = "scorch-zulip"
 HOST = "zulip.localhost"
@@ -72,6 +95,8 @@ USERS = (OWNER, "me", "other")
 ORGANISATION = "Scorch Test"
 # Waits for a server that is still starting; a first start takes minutes.
 READY_TIMEOUT = 600.0
+# How long the server may take to confirm an account, in seconds.
+IDENTITY_TIMEOUT = 30.0
 
 
 class ServerError(RuntimeError):
@@ -411,16 +436,92 @@ def down(run: Run, *, state_dir: Path) -> None:
         (state_dir / filename).unlink(missing_ok=True)
 
 
+def load_state(state_dir: Path) -> State | None:
+    """What ``up`` left in ``state_dir``, or None when it left nothing."""
+    state_file = state_dir / STATE_FILENAME
+    if not state_file.exists():
+        return None
+    return State.model_validate(yaml.safe_load(state_file.read_text(encoding="utf-8")))
+
+
+def credentials_of(state: State, name: str) -> StringMap:
+    """User ``name``'s credentials, as Scorch's Zulip provider takes them."""
+    user = state.users[name]
+    return {
+        "site": state.url,
+        "email": user.email,
+        "api_key": user.api_key,
+        "ca_file": str(state.ca_file),
+    }
+
+
 def status(run: Run, fetch: Fetch, *, state_dir: Path) -> str:
     """One line: whether the pod exists and, from the state, whether it answers."""
     if run(["pod", "exists", POD]).returncode != 0:
         return "stopped"
-    state_file = state_dir / STATE_FILENAME
-    if not state_file.exists():
+    state = load_state(state_dir)
+    if state is None:
         return "running, not seeded (no state file)"
-    state = State.model_validate(yaml.safe_load(state_file.read_text(encoding="utf-8")))
     answer = fetch(f"{state.url}/", ca_file=state.ca_file)
     return f"running at {state.url}, answering {answer.status}"
+
+
+# Confirms credentials with the server: the account they sign in as.
+type Identify = Callable[[StringMap], Identity]
+
+
+def identify(credentials: StringMap) -> Identity:
+    """The account ``credentials`` sign in as, asked of the server."""
+
+    async def ask() -> Identity:
+        async with create(credentials, IDENTITY_TIMEOUT) as provider:
+            return await provider.get_identity()
+
+    return asyncio.run(ask())
+
+
+def sign_in(
+    state_dir: Path,
+    config_dir: Path,
+    alias: WorkspaceAlias,
+    *,
+    identify: Identify = identify,
+) -> Identity:
+    """Save ``me``'s credentials under the Zulip alias ``alias`` in the live
+    suite's directory, once the server confirms them; returns the account."""
+    state = load_state(state_dir)
+    if state is None:
+        raise ServerError("The server has no state; run 'up' first.")
+    lock = directory.claim(config_dir)
+    try:
+        credentials = credentials_of(state, "me")
+        account = identify(credentials)
+        selection = WorkspaceSelection(
+            provider="zulip", workspace=alias, settings=WorkspaceConfig()
+        )
+        save_sign_in(
+            config_dir,
+            selection,
+            SignIn(
+                method="manual",
+                account=RecordedAccount.of(account),
+                credentials=credentials,
+            ),
+            preference="file",
+        )
+        with directory_lock(config_dir):
+            path = config_file(config_dir)
+            config = load_config(path, missing_ok=True)
+            if alias not in config.aliases("zulip"):
+                save_config(
+                    path,
+                    upsert_workspace(
+                        config, "zulip", alias, settings=WorkspaceConfig()
+                    ),
+                )
+    finally:
+        os.close(lock)
+    return account
 
 
 def default_state_dir() -> Path:
@@ -430,16 +531,33 @@ def default_state_dir() -> Path:
 
 
 def main(
-    argv: Sequence[str] | None = None, *, run: Run = podman, fetch: Fetch = fetch
+    argv: Sequence[str] | None = None,
+    *,
+    run: Run = podman,
+    fetch: Fetch = fetch,
+    sign_in_identify: Identify = identify,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("action", choices=("up", "down", "status"))
+    parser.add_argument("action", choices=("up", "down", "status", "sign-in"))
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--state-dir", type=Path, default=None)
+    parser.add_argument("--workspace", help="The alias sign-in saves.")
+    parser.add_argument("--config-dir", type=Path, default=None)
     options = parser.parse_args(argv)
     state_dir = options.state_dir or default_state_dir()
     try:
-        if options.action == "up":
+        if options.action == "sign-in":
+            if not options.workspace:
+                parser.error("sign-in needs --workspace ALIAS")
+            config_dir = options.config_dir or directory.default_directory()
+            account = sign_in(
+                state_dir, config_dir, options.workspace, identify=sign_in_identify
+            )
+            print(
+                f"Signed in {options.workspace} as user {account.user_id} in "
+                f"{config_dir}."
+            )
+        elif options.action == "up":
             state = up(run, fetch, port=options.port, state_dir=state_dir)
             print(f"Zulip is up at {state.url}; state in {state_dir}.")
         elif options.action == "down":
@@ -447,7 +565,7 @@ def main(
             print("Zulip is down.")
         else:
             print(status(run, fetch, state_dir=state_dir))
-    except ServerError as error:
+    except (ServerError, ChatError) as error:
         print(error, file=sys.stderr)
         return 1
     return 0

@@ -14,8 +14,6 @@ request that changed something.
 """
 
 import hashlib
-import re
-from collections.abc import Awaitable, Callable
 from typing import Any
 
 from scorch.errors import ChangeKind, ProviderError
@@ -25,12 +23,7 @@ from scorch.providers.zulip.boundary import call
 from scorch.providers.zulip.errors import adapter_error, is_authentication, refusal
 from scorch.providers.zulip.history import by_ids
 from scorch.providers.zulip.session import ZulipClient
-
-_MESSAGE_ID = re.compile(r"[1-9][0-9]{0,18}")
-_CHANNEL_ID = re.compile(r"[1-9][0-9]{0,18}|dm:[1-9][0-9]{0,18}(,[1-9][0-9]{0,18})*")
-
-# The user a change's target must belong to: the signed-in account's.
-type AccountUser = Callable[[], Awaitable[str]]
+from scorch.providers.zulip.validation import CONVERSATION_ID, ID, AccountUser
 
 
 async def _check(message: Message, account_user: AccountUser) -> int:
@@ -42,8 +35,8 @@ async def _check(message: Message, account_user: AccountUser) -> int:
     """
     if (
         message.deletable is not True
-        or not _MESSAGE_ID.fullmatch(message.id)
-        or not _CHANNEL_ID.fullmatch(message.channel_id)
+        or not ID.fullmatch(message.id)
+        or not CONVERSATION_ID.fullmatch(message.channel_id)
     ):
         raise adapter_error("message_not_changeable")
     if message.author_id != await account_user():

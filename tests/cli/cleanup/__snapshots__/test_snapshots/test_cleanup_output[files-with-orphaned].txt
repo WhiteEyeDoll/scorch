@@ -10,7 +10,7 @@ exit code: 0
 │  Dates          All dates                                                                        │
 │  Include        C1                                                                               │
 │  Exclude        C9                                                                               │
-│  Files          In these channels, and orphaned: your uploads with no remaining shares, from     │
+│  Files          In these channels, and orphaned: your uploads with no share you can see, from    │
 │                 the whole workspace                                                              │
 │                                                                                                  │
 │  Scope          2 eligible files · 1 in 1 channel · 1 orphaned · 4.0 KiB · uploaded 2023-11-14   │

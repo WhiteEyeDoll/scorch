@@ -170,7 +170,9 @@ def test_orphaned_preview_has_no_channel_table():
     assert "# Channels" not in output
     assert "Include" not in output
     assert "Exclude" not in output
-    assert "Files Orphaned · your uploads with no remaining shares" in unwrapped(output)
+    assert "Files Orphaned · your uploads with no share you can see" in unwrapped(
+        output
+    )
     assert "1 eligible file · 2.0 KiB · uploaded 2026-01-01 – 2026-01-01" in unwrapped(
         output
     )

@@ -8,7 +8,7 @@ exit code: 0
 │  User           alice · me                                                                       │
 │                                                                                                  │
 │  Dates          All dates                                                                        │
-│  Files          Orphaned · your uploads with no remaining shares                                 │
+│  Files          Orphaned · your uploads with no share you can see                                │
 │                                                                                                  │
 │  Scope          1 eligible file · 2.0 KiB · uploaded 2023-11-14 – 2023-11-14                     │
 │  Notes          Some shares are not reported; deleting a file removes it from them too           │

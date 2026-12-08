@@ -2,7 +2,7 @@
 
 [Design](design.md) · [Observed behaviour](behaviour.md) · [Slack's SDK decisions](../slack/sdk-integration.md) · [Execution safety](../../design/cleanup-execution.md)
 
-How Zulip's provider uses the official [`zulip`](https://pypi.org/project/zulip/) Python SDK, where Scorch adds its own safeguards, and why. Zulip is a planned provider, not yet registered: the session and the request boundary (`providers/zulip/session.py`, `boundary.py`) exist, and the rest follows the [design](design.md). These decisions were made against `zulip` 0.9.1, the only release `pyproject.toml` allows, and `requests` 2.34; the tests in `tests/providers/zulip/` check them with the real SDK against a local server. Each section states a decision, then the reason.
+How Zulip's provider uses the official [`zulip`](https://pypi.org/project/zulip/) Python SDK, where Scorch adds its own safeguards, and why. The session and the request boundary are `providers/zulip/session.py` and `boundary.py`; the [design](design.md) covers the rest. These decisions were made against `zulip` 0.9.1, the only release `pyproject.toml` allows, and `requests` 2.34; the tests in `tests/providers/zulip/` check them with the real SDK against a local server. Each section states a decision, then the reason.
 
 ## Use the official SDK, in threads
 

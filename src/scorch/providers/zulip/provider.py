@@ -18,6 +18,7 @@ from scorch.providers.models import (
     Message,
     OpaqueId,
     ProviderName,
+    Reaction,
     RedactionOutcome,
     RemovalOutcome,
 )
@@ -28,6 +29,7 @@ from scorch.providers.zulip import (
     file_shares,
     files,
     messages,
+    reactions,
 )
 from scorch.providers.zulip.catalog import Conversation, participants_of, people
 from scorch.providers.zulip.errors import adapter_error
@@ -35,6 +37,11 @@ from scorch.providers.zulip.identity import get_identity
 from scorch.providers.zulip.selectors import parse_exclusions, parse_selection
 from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.settings import read_permissions
+
+# Messages are deleted, or redacted with the hash of their content.
+_MESSAGE_CHANGES: tuple[ProviderCapability, ...] = ("message_delete", "message_redact")
+# Uploads are deleted, or taken out of a conversation.
+_UPLOAD_CHANGES: tuple[ProviderCapability, ...] = ("file_delete", "file_share_remove")
 
 # Zulip stops showing the user their own messages in a private channel they
 # left (docs/providers/zulip/behaviour.md), and nothing tells such a channel
@@ -103,9 +110,7 @@ class ZulipProvider:
 
     @property
     def capabilities(self) -> frozenset[ProviderCapability]:
-        return frozenset(
-            {"message_delete", "message_redact", "file_delete", "file_share_remove"}
-        )
+        return frozenset({*_MESSAGE_CHANGES, *_UPLOAD_CHANGES, "reaction_delete"})
 
     @property
     def limitations(self) -> tuple[Limitation, ...]:
@@ -203,6 +208,26 @@ class ZulipProvider:
             conversations,
             user_id=int(identity.user_id),
             files_scope=files_scope,
+        )
+
+    async def list_reactions(
+        self,
+        identity: Identity,
+        channels: Sequence[Channel],
+        *,
+        hints: DateHints = NO_HINTS,
+        scan: bool = False,
+    ) -> list[Reaction]:
+        # Zulip has no index of a user's reactions: every listing scans.
+        del scan
+        conversations = await self._listing(identity, channels)
+        return await reactions.list_reactions(
+            self._client, conversations, user_id=int(identity.user_id), hints=hints
+        )
+
+    async def delete_reaction(self, reaction: Reaction) -> DeleteOutcome:
+        return await reactions.delete_reaction(
+            self._client, reaction, account_user=self._account_user
         )
 
     async def delete_file(self, file: File) -> DeleteOutcome:

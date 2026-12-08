@@ -14,7 +14,7 @@ from scorch.providers.models import NO_HINTS, DateHints, Message
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.history import Term, read_narrow
-from scorch.providers.zulip.payloads import MessageRow
+from scorch.providers.zulip.payloads import MessageRow, Row
 from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.settings import Permissions
 
@@ -23,15 +23,23 @@ def _midnight(day: date) -> datetime:
     return datetime.combine(day, time(), tzinfo=UTC)
 
 
-def _narrow(conversation: Conversation, user_id: int) -> list[Term]:
-    sender: Term = {"operator": "sender", "operand": user_id}
+def where(conversation: Conversation, user_id: int) -> Term:
+    """The narrow term for ``conversation``, as ``user_id`` sees it."""
     if not conversation.participants:
-        return [sender, {"operator": "channel", "operand": int(conversation.id)}]
+        return {"operator": "channel", "operand": int(conversation.id)}
     others = [person for person in conversation.participants if person != user_id]
-    return [sender, {"operator": "dm", "operand": others or [user_id]}]
+    return {"operator": "dm", "operand": others or [user_id]}
 
 
-def _in(row: MessageRow, conversation: Conversation) -> bool:
+def within(hints: DateHints) -> tuple[datetime | None, datetime | None]:
+    """Where a narrow read starts and stops for ``hints``; each hint
+    excludes its own day, and reading more is fine, the engine filters."""
+    start = None if hints.after is None else _midnight(hints.after) + timedelta(days=1)
+    stop = None if hints.before is None else _midnight(hints.before)
+    return start, stop
+
+
+def held_in(row: Row, conversation: Conversation) -> bool:
     """Whether ``row`` is a message of ``conversation``."""
     if isinstance(row.display_recipient, str):
         return (
@@ -53,21 +61,19 @@ async def list_messages(
     """The user's messages in ``conversations``, each with whether it may be
     deleted and edited, judged now."""
     user_id = permissions.user_id
-    # Each hint excludes its own day; reading more is fine, the engine filters.
-    start = None if hints.after is None else _midnight(hints.after) + timedelta(days=1)
-    stop = None if hints.before is None else _midnight(hints.before)
+    start, stop = within(hints)
     now = datetime.now(UTC)
     found: list[Message] = []
     for done, conversation in enumerate(conversations, start=1):
         rows = await read_narrow(
             client,
-            _narrow(conversation, user_id),
+            [{"operator": "sender", "operand": user_id}, where(conversation, user_id)],
             MessageRow,
             start=start,
             stop=stop,
         )
         for row in rows:
-            if row.sender_id != user_id or not _in(row, conversation):
+            if row.sender_id != user_id or not held_in(row, conversation):
                 raise adapter_error("invalid_response")
             sent = datetime.fromtimestamp(row.timestamp, UTC)
             reason = permissions.deletion(conversation, sent=sent, now=now)

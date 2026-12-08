@@ -1,0 +1,25 @@
+"""Reactions: always scanned, the user's own removed, everyone else's left."""
+
+from integration.zulip.target import ZulipTarget
+from scorch.providers.models import Channel
+
+
+def test_own_reactions_are_scanned_and_removed(live: ZulipTarget, channel: Channel):
+    message_id = live.send("other", channel, "react to this")
+    for emoji in ("tada", "thumbs_up"):
+        live.react("me", message_id, emoji)
+    live.react("other", message_id, "tada")
+    run = ("reactions", "--all-dates", "--include", channel.name)
+    preview = live.cli(*run)
+    assert preview.exit_code == 0, preview
+    assert (preview.report().eligible, preview.report().scanned) == (2, True), preview
+
+    removed = live.cli(*run, "--remove", "--no-confirm")
+    assert removed.exit_code == 0, removed
+    assert removed.result().deleted == 2, removed
+    message = live.message(message_id)
+    assert message is not None
+    assert [
+        (reaction["emoji_name"], reaction["user_id"])
+        for reaction in message["reactions"]
+    ] == [("tada", live.other_id)]

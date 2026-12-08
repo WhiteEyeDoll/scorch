@@ -1,0 +1,36 @@
+# Signing in to Zulip
+
+[Zulip](README.md) · [Your first cleanup](first-cleanup.md) · [Troubleshooting](troubleshooting.md) · [Configuration](../../configuration.md)
+
+Scorch signs in to Zulip with your own account's API key, the same key Zulip's own tools use. There is no browser sign-in and nothing to install in the organisation.
+
+## Supported sign-in methods
+
+| Method | What Scorch can do | Renewal |
+| --- | --- | --- |
+| Your API key | Everything: messages, uploads, and reactions | None needed: the key works until you generate a new one |
+
+A bot's API key is refused (`bot_unsupported`): a bot can neither find nor change your messages. Zulip Server 13.0 or later is required (`server_too_old` otherwise); Zulip Cloud is always recent.
+
+## Sign in
+
+```sh
+scorch --provider zulip --workspace work auth
+```
+
+Scorch asks for:
+
+| Prompt | What to enter |
+| --- | --- |
+| Zulip organization address | The address you open Zulip at, such as `https://chat.example.com`: `https://`, the host, and nothing after it |
+| Your Zulip login email | The email you sign in to Zulip with |
+| Your Zulip API key | In Zulip, open **Personal settings**, then **Account & privacy**, and choose **Manage your API key**. Zulip asks for your password before it shows the key |
+| CA certificate file | Only for a self-hosted server whose certificate your system does not trust, such as one with a self-signed certificate: the full path of the certificate that signed it. Press Enter otherwise |
+
+Scorch asks the server who the key belongs to, shows the account and organisation, and saves the credentials in your operating system's keychain when one is available, otherwise in `~/.config/scorch/credentials.yaml`, privately. The certificate path is not a secret and is stored with them. `work` is a name you choose; [configuration](../../configuration.md#the-configuration-directory) describes the files.
+
+`scorch --workspace work auth --check` verifies the saved key without changing anything.
+
+## Keeping the key safe
+
+The API key acts as you: anyone who has it can read and change everything you can. Scorch never prints it, never puts it in logs or reports, and never reads it from the environment. To revoke it, generate a new key in the same Zulip settings; the old one stops working at once, and `scorch auth` asks for the new one.

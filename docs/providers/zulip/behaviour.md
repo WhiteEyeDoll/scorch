@@ -2,7 +2,7 @@
 
 [Design](design.md) · [SDK integration](sdk-integration.md) · [Local server](local-server.md) · [Cleanup execution](../../design/cleanup-execution.md)
 
-What Zulip's provider will rely on about Zulip's REST API, and what each point rests on. Zulip is a planned provider: this page records what its design is built on, before any of it is implemented. Only endpoints, status codes, error codes, and field names were recorded.
+What Zulip's provider relies on about Zulip's REST API, and what each point rests on. Only endpoints, status codes, error codes, and field names were recorded.
 
 The **Basis** column says where each point comes from:
 
@@ -11,9 +11,9 @@ The **Basis** column says where each point comes from:
 
 ## Identity and settings
 
-| Behaviour | Planned handling | Basis |
+| Behaviour | Scorch's handling | Basis |
 | --- | --- | --- |
-| `POST /register` returns `realm_uuid`, `zulip_feature_level`, and the organisation's settings for deleting and editing messages: `realm_can_delete_own_message_group` (a group ID), `realm_message_content_delete_limit_seconds`, `realm_allow_message_editing`, `realm_message_content_edit_limit_seconds`, and `realm_message_edit_history_visibility_policy` | `realm_uuid` is the workspace ID; a server below 12.0 (feature level 466), which has no `realm_uuid`, is refused; a plan reads the settings once | Zulip docs ([register](https://zulip.com/api/register-queue)); local server |
+| `POST /register` returns `realm_uuid`, `zulip_feature_level`, and the organisation's settings for deleting and editing messages: `realm_can_delete_own_message_group` (a group ID), `realm_message_content_delete_limit_seconds`, `realm_allow_message_editing`, `realm_message_content_edit_limit_seconds`, and `realm_message_edit_history_visibility_policy` | `realm_uuid` is the workspace ID; a server older than 13.0 (feature level 517, the oldest tested; 12.0 brought `realm_uuid`) is refused; a plan reads the settings once | Zulip docs ([register](https://zulip.com/api/register-queue)); local server |
 | Every role is a system group: `role:nobody` (9), `role:owners`, `role:administrators`, `role:moderators`, `role:fullmembers`, `role:members`, `role:everyone` (15), `role:internet`. By default `role:everyone` may delete their own messages, and channels add their own `can_delete_own_message_group`, `role:nobody` by default | Whether a message is deletable combines the organisation's group with the channel's, by the user's membership | Local server |
 | A delete or edit time limit of `None` means no limit; the default is 600 seconds for both | A message older than the limit is not deletable, or not editable | Zulip docs; local server |
 | A user in the group allowed to delete anyone's messages (`role:administrators` by default, which includes owners) deletes their own past the time limit; a member is refused | Being allowed to delete anyone's messages lifts the limit | Local server (a 2-second limit; an owner and a member) |
@@ -22,7 +22,7 @@ The **Basis** column says where each point comes from:
 
 ## Messages and channels
 
-| Behaviour | Planned handling | Basis |
+| Behaviour | Scorch's handling | Basis |
 | --- | --- | --- |
 | `GET /messages` with a `sender` narrow, alone or with a `channel` or `dm` narrow, returns exactly the user's messages, oldest first, and pages from an anchor: each page anchored on the previous last ID with `include_anchor=false` reads every message once, and `found_oldest` and `found_newest` say when an end is reached. At most 5000 messages a request | Discovery reads each narrow to `found_newest`; a page that does not advance, or a missing flag, stops discovery | Zulip docs ([get messages](https://zulip.com/api/get-messages)); local server (seven messages in pages of three) |
 | `anchor=date` with `anchor_date` starts a read at the first message from that time | Date hints start a read there; the engine still filters exactly | Local server |
@@ -36,14 +36,14 @@ The **Basis** column says where each point comes from:
 
 ## Changes
 
-| Behaviour | Planned handling | Basis |
+| Behaviour | Scorch's handling | Basis |
 | --- | --- | --- |
 | `DELETE /messages/{id}` answers `BAD_REQUEST` for a message already deleted, one that never existed, one in a channel the user cannot see, someone else's ("You don't have permission to delete this message"), and one in an archived channel; only the translated `msg` differs | The provider reads the message back by ID after such an answer: absent counts as already gone, present as a refusal that changed nothing | Local server |
 | `GET /messages` with `message_ids` returns the messages that exist and are visible, and leaves out deleted and unknown IDs | The read-back above | Zulip docs; local server |
-| `PATCH /messages/{id}` answers success without the new content; `prev_content_sha256` that does not match answers `EXPECTATION_MISMATCH` | Redaction sends the hash of the content discovery read and reads the message back to confirm the marker | Zulip docs ([update message](https://zulip.com/api/update-message)); local server |
+| `PATCH /messages/{id}` answers success without the new content; `prev_content_sha256` that does not match answers `EXPECTATION_MISMATCH` | Redaction sends the hash of the content discovery read; the server's success answer is the confirmation, with no read-back after a change | Zulip docs ([update message](https://zulip.com/api/update-message)); local server |
 | The edit history keeps the original content, and other members can read it (`realm_message_edit_history_visibility_policy` `all`, the default) | Redaction is not erasure: a limitation every redaction plan states | Zulip docs; local server |
 | Deleted messages are archived for 30 days, and server administrators can restore them | A limitation every message deletion plan states | Zulip docs ([delete a message](https://zulip.com/help/delete-a-message)) |
-| `GET /attachments` lists the user's own uploads with `message_ids`, every message that references each one, including another user's message in a private channel the user cannot see, once that user could see the upload when posting | A reference the user cannot read has no channel the plan can name, so its file is not deletable; an upload with no references is orphaned | Zulip docs ([get attachments](https://zulip.com/api/get-attachments)); local server |
+| `GET /attachments` lists the user's own uploads with `message_ids`, every message that references each one, including another user's message in a private channel the user cannot see, once that user could see the upload when posting | A reference the user cannot read has no channel the plan can name, so it is counted as one of the upload's hidden shares, and the upload stays deletable; an upload with no references the user can see is orphaned | Zulip docs ([get attachments](https://zulip.com/api/get-attachments)); local server |
 | `GET /attachments` gives `create_time` in seconds since the epoch, although Zulip's reference says milliseconds | Read as seconds; a value large enough to be milliseconds is read as those | Local server (an upload's `create_time` equal to the time it was made, in seconds) |
 | Reading the messages that link an upload by `message_ids` returns those in channels and direct messages the user can see, and leaves out one in a private channel they are not in | A message left out is a hidden share | Local server |
 | A message only adds itself to an upload's `message_ids` when its sender could see the upload; a link posted by someone who never could is not listed | Such a link was never a share: its readers could not open the upload | Local server |
@@ -60,6 +60,6 @@ The **Basis** column says where each point comes from:
 
 ## Rate limits
 
-| Behaviour | Planned handling | Basis |
+| Behaviour | Scorch's handling | Basis |
 | --- | --- | --- |
 | After 200 requests in a minute the server answers HTTP 429 with `Retry-After` and `X-RateLimit-*` headers and a body with `code` `RATE_LIMIT_HIT` and `retry-after` in seconds, before acting on the request | A bounded number of waits of the stated time, for reads and changes alike, each reported as a rate-limit wait | Zulip docs ([HTTP headers](https://zulip.com/api/http-headers)); local server |

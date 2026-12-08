@@ -17,14 +17,14 @@ from pydantic import ValidationError
 
 from scorch.providers.models import FileShare, RemovalOutcome
 from scorch.providers.zulip.boundary import call
-from scorch.providers.zulip.changes import AccountUser, settled
+from scorch.providers.zulip.changes import settled
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.files import check_file, current_upload
 from scorch.providers.zulip.history import by_ids
 from scorch.providers.zulip.payloads import MessageRow
 from scorch.providers.zulip.session import ZulipClient
+from scorch.providers.zulip.validation import ID, AccountUser
 
-_MESSAGE_ID = re.compile(r"[1-9][0-9]{0,18}")
 # A link to an upload, as Zulip writes one: in Markdown, an image or not,
 # with the server's address or without; or a bare address, which Zulip links
 # only with its scheme, and never in code.
@@ -62,7 +62,7 @@ async def remove_file_share(
     upload and the message again right before."""
     file, held = share.file, share.message
     check_file(file)
-    if not _MESSAGE_ID.fullmatch(held.message_id):
+    if not ID.fullmatch(held.message_id):
         raise adapter_error("message_not_changeable")
     user = await account_user()
     if user != file.owner_id or user != held.author_id:

@@ -1,5 +1,7 @@
 """Every provider protocol, and a static check of an object against them."""
 
+from typing import Protocol
+
 from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import (
     CHANGE_PROTOCOLS,
@@ -60,3 +62,40 @@ def typed_as_protocols(
         labeler,
     )
     return tuple(view for view in views if view is not None)
+
+
+class EveryProtocol(
+    ChatProvider,
+    MessageLister,
+    MessageDeleter,
+    MessageRedactor,
+    FileLister,
+    FileDeleter,
+    FileShareRemover,
+    ReactionLister,
+    ReactionDeleter,
+    LiteralResolver,
+    ExclusionResolver,
+    ChannelLabeler,
+    Protocol,
+):
+    """A provider that implements every protocol, as the built-in ones do."""
+
+
+def typed_as_every_protocol(provider: EveryProtocol) -> tuple[object, ...]:
+    """``provider`` as each protocol, so ``ty check`` holds it to every one's
+    annotated signatures; one view per protocol."""
+    return typed_as_protocols(
+        chat=provider,
+        message_lister=provider,
+        deleter=provider,
+        redactor=provider,
+        file_lister=provider,
+        file_deleter=provider,
+        share_remover=provider,
+        reaction_lister=provider,
+        reaction_deleter=provider,
+        resolver=provider,
+        exclusions=provider,
+        labeler=provider,
+    )

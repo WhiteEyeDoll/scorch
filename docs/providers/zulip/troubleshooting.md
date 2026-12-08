@@ -1,0 +1,30 @@
+# Troubleshooting Zulip
+
+[Zulip](README.md) · [Signing in](sign-in.md) · [Channel syntax](channels.md) · [Troubleshooting](../../troubleshooting.md)
+
+What Zulip's codes and messages mean, and what to do. The codes every provider shares, and Scorch's own, are in the [general troubleshooting guide](../../troubleshooting.md); this page adds what is particular to Zulip. A Zulip code appears in an error's JSON `provider_code`, and as the `code` of a failed item in the JSON result.
+
+## Setup and sign-in
+
+| Code | What to do |
+| --- | --- |
+| `unauthorized`, `invalid_api_key` | The server refused the email or the API key. Check both, or generate a new key in Zulip and run `auth` again |
+| `user_deactivated`, `realm_deactivated` | The account or the organisation is deactivated. An administrator can reactivate it |
+| `bot_unsupported` | The key is a bot's. Use your own account's API key |
+| `server_too_old` | The server runs a release before Zulip Server 13.0, the oldest Scorch was tested with. Ask its administrator to upgrade |
+| `zulip_redirect_rejected` | The address answered with a redirect. Enter the address Zulip itself shows, with `https://` and nothing after the host |
+| `request_failed` | The server could not be reached, or its certificate could not be verified. For a self-hosted server with its own certificate, give the certificate file at sign-in |
+
+## Choosing channels
+
+| Code | What to do |
+| --- | --- |
+| `channel_not_found` | No channel, or no user of a direct message, matches. Private channels you are not in are not listed; check the name, or use `id:` and the channel's ID |
+| `ambiguous_channel` | Several channels match one name. Use `id:` and the channel's ID |
+| `selector_no_matches` | A set or pattern matched no conversation |
+
+## Failures during a change
+
+- **The run continues** after a definitive refusal that left the item unchanged: `change_refused` (the server refused, for example a message past your organisation's time limit, or in a channel archived since the preview), `message_changed` (the message was edited since the preview, so it was not redacted), `file_changed` (the upload was linked somewhere new since the preview), and `share_not_removable` (the upload's address is in your message in a form Scorch does not edit out, such as in code).
+- **Already gone:** a message, upload, or reaction removed since the preview.
+- **The run stops** when the credentials are refused, and when an answer does not say what happened, which may follow a change the server made. Preview again before retrying.

@@ -15,16 +15,16 @@ Then run one of these:
 
 ```sh
 # Slack app: opens the browser
-scorch --workspace work auth
+scorch --provider slack --workspace work auth
 
 # Slack app on a server: approve on another device
-scorch --workspace work auth --no-browser
+scorch --provider slack --workspace work auth --no-browser
 
 # Browser session: paste the token, then the cookie
-scorch --workspace work auth --manual
+scorch --provider slack --workspace work auth --manual
 ```
 
-`work` is just a name you choose for this workspace; you can configure several. Scorch verifies the credentials, shows the account and workspace they belong to, and saves them in your operating system's keychain when one is available, otherwise in `~/.config/scorch/credentials.yaml`. It also adds `work` to `~/.config/scorch/config.yaml`, with no channels chosen yet; [configuration](../../configuration.md#the-configuration-directory) describes the files Scorch uses. [Supported sign-in methods](sign-in.md#supported-sign-in-methods) lists every method.
+`work` is just a name you choose for this workspace; you can configure several. `--provider slack` is needed only to sign in a new workspace: later commands find it by name. Scorch verifies the credentials, shows the account and workspace they belong to, and saves them in your operating system's keychain when one is available, otherwise in `~/.config/scorch/credentials.yaml`. It also adds `work` to `~/.config/scorch/config.yaml`, with no channels chosen yet; [configuration](../../configuration.md#the-configuration-directory) describes the files Scorch uses. [Supported sign-in methods](sign-in.md#supported-sign-in-methods) lists every method.
 
 ## 2. Choose the channels
 

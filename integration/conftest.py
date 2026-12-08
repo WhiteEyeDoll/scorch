@@ -17,6 +17,7 @@ import pytest
 
 from integration.directory import TAG, default_directory
 from integration.support import ACKNOWLEDGEMENT, LiveRun
+from scorch.cli.config import config_file, load_config
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -63,3 +64,17 @@ def live_run(request: pytest.FixtureRequest) -> LiveRun:
         keep=request.config.getoption("--integration-keep"),
         setup_alias=setup or None,
     )
+
+
+@pytest.fixture(scope="session")
+def live_provider(live_run: LiveRun) -> str | None:
+    """The provider the tested alias is saved under in the suite's directory,
+    or None when it is under none or several. Each provider's live tests run
+    only for an alias of their own."""
+    config = load_config(config_file(live_run.config_dir), missing_ok=True)
+    owners = [
+        name
+        for name, provider in config.providers.items()
+        if live_run.alias in provider.workspaces
+    ]
+    return owners[0] if len(owners) == 1 else None

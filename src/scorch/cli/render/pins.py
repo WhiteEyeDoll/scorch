@@ -6,8 +6,8 @@ from types import MappingProxyType
 from rich.console import Console
 from rich.text import Text
 
+from scorch.application.pins import ListName
 from scorch.cli.console import escape_controls
-from scorch.cli.pins import ListName
 from scorch.cli.render.widgets import (
     account_grid,
     heading,

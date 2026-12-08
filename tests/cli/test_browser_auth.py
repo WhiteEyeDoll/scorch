@@ -5,13 +5,13 @@ from functools import partial
 import pytest
 import typer
 
-from scorch.cli.codes import EXIT_STATUS
-from scorch.cli.config import (
+from scorch.application.config import (
     ScorchConfig,
     WorkspaceConfig,
     save_config,
 )
-from scorch.cli.credentials import RecordedAccount, SignIn, credentials_path
+from scorch.application.credentials import RecordedAccount, SignIn, credentials_path
+from scorch.cli.codes import EXIT_STATUS
 from scorch.errors import (
     AuthenticationError,
     BrowserUnavailableError,

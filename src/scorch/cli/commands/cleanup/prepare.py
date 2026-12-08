@@ -2,12 +2,12 @@
 
 from contextlib import AbstractAsyncContextManager
 
+from scorch.application.authentication import signed_in_provider_context
+from scorch.application.config import ConfigError
+from scorch.application.pins import apply_pins, load_pins
 from scorch.cleanup import TimeBounds
-from scorch.cli.authentication import signed_in_provider_context
 from scorch.cli.commands.cleanup.request import CleanupOptions, RunRequest
-from scorch.cli.config import ConfigError
 from scorch.cli.invocation import CliOptions
-from scorch.cli.pins import apply_pins, load_pins
 from scorch.cli.subjects import DiscoveryRequest, Subject
 from scorch.providers.base import ChatProvider
 from scorch.providers.values import channel_references

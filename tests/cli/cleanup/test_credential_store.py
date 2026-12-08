@@ -2,7 +2,7 @@
 
 import pytest
 
-from scorch.cli.authentication import NOT_SIGNED_IN
+from scorch.application.authentication import NOT_SIGNED_IN
 from tests.support.cli_cleanup import (
     CONFIG_DIR,
     CREDENTIALS_PATH,

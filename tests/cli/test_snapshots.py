@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from scorch.cli.config import config_file
+from scorch.application.config import config_file
 from tests.support.fake import FAKE
 from tests.support.secrets import (
     COOKIE,

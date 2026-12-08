@@ -10,10 +10,9 @@ from typing import Literal, TypeAliasType
 import typer
 from pydantic import TypeAdapter
 
+from scorch.application.config import CredentialStore, ThemeMode
 from scorch.cli.codes import CliError
-from scorch.cli.config import CredentialStore
 from scorch.cli.invocation import OutputMode
-from scorch.cli.theme import ThemeMode
 from scorch.models import STRICT_ADAPTER_CONFIG, Record
 from scorch.providers.values import TIMEOUT_RULE, channel_references, validate_timeout
 from scorch.values import Choice

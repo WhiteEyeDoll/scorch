@@ -10,6 +10,8 @@ from typing import Annotated, Any, NoReturn
 import typer
 from typer.core import TyperGroup, TyperOption
 
+from scorch.application.config import ThemeMode, default_config_dir, observe_lock_waits
+from scorch.application.errors import ApplicationError
 from scorch.cli._click import (
     BadParameter,
     Command,
@@ -27,8 +29,8 @@ from scorch.cli.commands.cleanup.reactions import reactions_app
 from scorch.cli.commands.config import config_app
 from scorch.cli.commands.pin import pin
 from scorch.cli.commands.providers import providers
-from scorch.cli.config import default_config_dir
 from scorch.cli.console import (
+    announce_lock_wait,
     interactive,
     quiet_error_console,
     replacing_unencodable,
@@ -54,7 +56,7 @@ from scorch.cli.parsers import (
     parse_timeout,
 )
 from scorch.cli.release import describe
-from scorch.cli.theme import ThemeMode, drawing_in
+from scorch.cli.theme import drawing_in
 from scorch.errors import RefusedInputError
 
 
@@ -167,7 +169,7 @@ class RootGroup(TyperGroup):
                 self._refuse_empty_variables()
             except UsageError as error:
                 self._report_usage_error(ctx, error)
-            except CliError as error:
+            except (CliError, ApplicationError) as error:
                 # An option's default that cannot be resolved, such as the
                 # configuration directory without a home directory.
                 report_failure(_output_format_of(ctx), coded_failure(error))
@@ -204,12 +206,13 @@ class RootGroup(TyperGroup):
         with (
             without_colour(disabled=ctx.meta.get("no_colour", False)),
             quiet_error_console(enabled=ctx.meta.get("output_format") == "json"),
+            observe_lock_waits(announce_lock_wait),
         ):
             try:
                 return super().invoke(ctx)
             except UsageError as error:
                 self._report_usage_error(ctx, error)
-            except (CliError, RefusedInputError) as error:
+            except (CliError, ApplicationError, RefusedInputError) as error:
                 # The last boundary: a refusal a command did not report itself,
                 # such as an unknown provider in help, still ends as a coded
                 # error, never a traceback. Both carry only safe messages.

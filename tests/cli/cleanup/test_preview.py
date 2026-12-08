@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 from rich.text import Text
 
-from scorch.cli.config import load_config, select_workspace
-from scorch.cli.credentials import load_sign_in
+from scorch.application.config import load_config, select_workspace
+from scorch.application.credentials import load_sign_in
 from scorch.providers.models import Channel
 from tests.support.cli_cleanup import (
     CONFIG_DIR,

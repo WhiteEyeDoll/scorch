@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from integration.target import LiveTarget
-from scorch.cli.credentials import credentials_path, keychain_backend, store_of
+from scorch.application.credentials import credentials_path, keychain_backend, store_of
 
 
 def test_credential_store_switches_and_verifies(live: LiveTarget[Any]):

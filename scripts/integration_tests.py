@@ -26,7 +26,7 @@ from typing import Protocol
 
 from integration.directory import default_directory, initialize, refuse_real
 from integration.support import ACKNOWLEDGEMENT, scorch_variables
-from scorch.cli.config import ConfigError
+from scorch.application.config import ConfigError
 
 ROOT = Path(__file__).resolve().parent.parent
 

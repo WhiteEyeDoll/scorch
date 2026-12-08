@@ -6,17 +6,17 @@ from keyring.errors import KeyringLocked
 from pydantic import BaseModel, ValidationError
 from typer.testing import CliRunner
 
-from scorch.cli.commands import auth as auth_command
-from scorch.cli.config import (
+from scorch.application.config import (
     WorkspaceConfig,
     load_config,
     matching_workspaces,
     save_config,
     upsert_workspace,
 )
+from scorch.application.credentials import RecordedAccount, SignIn, credentials_path
+from scorch.application.errors import RESET_ACCOUNT
+from scorch.cli.commands import auth as auth_command
 from scorch.cli.console import read_answer
-from scorch.cli.credentials import RecordedAccount, SignIn, credentials_path
-from scorch.cli.wording import RESET_ACCOUNT
 from scorch.errors import ProviderError, RefusedInputError
 from scorch.providers import registry
 from scorch.providers.models import Identity

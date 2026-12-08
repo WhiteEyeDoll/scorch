@@ -1,10 +1,10 @@
 import fcntl
 import os
-import sys
 import tempfile
 import threading
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -19,9 +19,7 @@ from pydantic import (
 )
 from yaml.resolver import BaseResolver
 
-from scorch.cli import console as consoles
-from scorch.cli.codes import CliError, ErrorCode
-from scorch.cli.theme import ThemeMode
+from scorch.application.errors import ApplicationCode, ApplicationError
 from scorch.models import ReadOnlyMap, Record, empty_map
 from scorch.providers.models import ChannelReference, ProviderName
 from scorch.providers.values import DEFAULT_TIMEOUT, Timeout
@@ -51,12 +49,15 @@ SavedReferences = Annotated[
     Field(strict=True),
     AfterValidator(unique),
 ]
+# How a front end's palette is chosen: for a dark or a light background, or
+# from what the terminal says about its background.
+type ThemeMode = Literal["auto", "dark", "light"]
 # Where a workspace's credentials live: "auto" until the first save chooses
 # the OS keychain or the private credentials file beside the configuration.
 type CredentialStore = Literal["auto", "keychain", "file"]
 
 
-class ConfigError(CliError, ValueError):
+class ConfigError(ApplicationError, ValueError):
     """A configuration failure whose message never contains parsed values.
 
     It is ``invalid_configuration`` unless the refusal names a more specific
@@ -64,13 +65,9 @@ class ConfigError(CliError, ValueError):
     """
 
     def __init__(
-        self,
-        message: str,
-        *,
-        code: ErrorCode = "invalid_configuration",
-        provider_code: str | None = None,
+        self, message: str, *, code: ApplicationCode = "invalid_configuration"
     ) -> None:
-        super().__init__(message, code=code, provider_code=provider_code)
+        super().__init__(message, code=code)
 
 
 class ConfigModel(BaseModel):
@@ -364,6 +361,25 @@ def load_config(path: Path, *, missing_ok: bool = False) -> ScorchConfig:
 _held: dict[Path, int] = {}
 _held_guard = threading.RLock()
 
+# Who is told that another command holds the directory's lock and this one
+# waits: the front end's callback, or nobody. Context-local, as the
+# providers' observers are, so a front end scopes it to its own work.
+_lock_waits: ContextVar[Callable[[], None] | None] = ContextVar(
+    "lock_waits", default=None
+)
+
+
+@contextmanager
+def observe_lock_waits(callback: Callable[[], None] | None) -> Generator[None]:
+    """Call ``callback`` whenever a lock is held elsewhere and is waited for,
+    within this scope; None tells nobody."""
+    token = _lock_waits.set(callback)
+    try:
+        yield
+    finally:
+        _lock_waits.reset(token)
+
+
 _LOCK_UNAVAILABLE = (
     "Cannot lock the configuration directory; its file system may not support "
     "locks. Use a local directory with --config-dir."
@@ -409,7 +425,7 @@ def directory_lock(config_dir: Path) -> Generator[None]:
 
 
 def _acquire(descriptor: int) -> None:
-    """Take the lock; say so on a terminal when another command holds it."""
+    """Take the lock; tell the observer when another command holds it."""
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -418,12 +434,9 @@ def _acquire(descriptor: int) -> None:
         raise ConfigError(_LOCK_UNAVAILABLE) from None
     else:
         return
-    if sys.stderr.isatty() and not consoles.error_console.quiet:
-        # Only a person at a terminal is told; JSON mode stays silent there.
-        consoles.error_console.print(
-            "Waiting for another Scorch command to finish with the configuration "
-            "directory (it may be waiting for a keychain dialog)..."
-        )
+    waiting = _lock_waits.get()
+    if waiting is not None:
+        waiting()
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX)
     except OSError:

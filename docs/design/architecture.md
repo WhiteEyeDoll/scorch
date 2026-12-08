@@ -14,11 +14,13 @@ Arrows mean "uses".
 
 ```mermaid
 flowchart TD
-    CLI[CLI commands and authentication] --> Engine[Cleanup engine]
+    CLI[CLI commands and sign-in prompts] --> Engine[Cleanup engine]
     CLI --> Registry[Provider registry and factories]
-    CLI --> Config[Configuration and credential stores]
+    CLI --> Application[Application layer: configuration, credentials, pins, renewal]
     CLI --> Presentation[Human rendering and JSON reports]
     CLI --> Contracts[Shared provider contracts]
+    Application --> Registry
+    Application --> Contracts
     Engine --> Contracts
     Registry --> Contracts
     Registry --> Registration[Provider registration]
@@ -31,7 +33,9 @@ flowchart TD
     Session --> SDK
 ```
 
-The registry is where providers are plugged in; the built-in ones are listed in `_BUILTINS`, Slack among them. Importing the cleanup API must not import any provider's composition, such as Slack's or `slack_sdk`, nor Rich, Typer, or the CLI; fresh-process tests in `tests/cleanup/test_architecture.py` enforce this. The CLI reaches providers only through the registry and the shared contracts, and never imports a provider's modules.
+The registry is where providers are plugged in; the built-in ones are listed in `_BUILTINS`, Slack among them. Importing the cleanup API must not import any provider's composition, such as Slack's or `slack_sdk`, nor Rich, Typer, the application layer, or the CLI; fresh-process tests in `tests/cleanup/test_architecture.py` enforce this. The CLI reaches providers only through the registry and the shared contracts, and never imports a provider's modules.
+
+The CLI is a front end: a package a person uses Scorch through, built on the rest. Every other package and top-level module is library code, the engine, the providers, the application layer, and `errors.py`, `models.py`, and `values.py` among them, and none imports a front end; the application layer also imports no Typer, Click, or Rich, so a terminal UI or a GUI could be a front end of its own. `tests/test_architecture.py` enforces both from the source and lists the front ends in one place, `FRONT_ENDS`.
 
 ## Modules
 
@@ -45,7 +49,8 @@ Paths are under `src/scorch/`.
 | `providers/registry.py`, `registration.py`, `sign_in.py`, `selector_help.py` | The process-wide registrations and the `Registration` record: display names, factories, sign-in methods with their typed fields or browser approval hooks and the grants they return, channel-syntax help, and platform limits | Credential files, prompting, rendering, cleanup policy, the rules every provider shares |
 | `providers/<name>/`                    | One provider, such as Slack's `providers/slack/`: its channel syntax and resolution, identity, discovery and verification, changes, pagination, SDK calls, error translation, sign-in | Configuration, persistence, output, authorization |
 | `errors.py`, `models.py`, `values.py`  | `ChatError` and its subclasses; the shared `Record` base and its field types; the value rules records share: readable text, closed sets (`Choice`), deduplication |                                                         |
-| `cli/`                                 | Workspace selection, sign-in, credential stores and identity binding, confirmation, the event loop, reports, progress, help   | Provider transport, provider-specific branches             |
+| `application/`                         | The application layer every front end shares: the configuration directory's three files, one module each (`config.py`, `credentials.py`, `pins.py`), with the private, atomic writes, YAML reads, and directory lock they share in `config.py`; choosing a workspace; token renewal before a run and refusing credentials that sign in as another account (`authentication.py`); and its refusals, each naming its code, with the advice they give (`errors.py`). Internal in v0.2.0: the [library reference](../library.md) does not document it, and it may change in any release | Options, prompts, confirmation, rendering, reports, exit statuses, provider-specific branches |
+| `cli/`                                 | The command line: options, sign-in prompts, confirmation, the event loop, reports, error codes and exit statuses, progress, help | Provider transport, provider-specific branches, the configuration directory's files |
 
 Each provider's own modules are described in its design document, listed under [providers](../providers/README.md).
 
@@ -56,13 +61,11 @@ Inside the CLI:
 | `main.py`, `commands/`, `invocation.py` | The Typer application, the global options every command receives (`CliOptions`), the setup commands, and `providers`; `commands/cleanup/` holds the three cleanup commands and their shared flow |
 | `parsers.py` | Option values parsed once and refused without repeating what was typed: dates, durations, timeouts, choices, and channel references |
 | `subjects.py` | Messages, files, and reactions described once each |
-| `config.py`, `credentials.py`, `pins.py` | The three files of the configuration directory, one module each; `config.py` also holds the private, atomic writes and YAML reads all three share |
-| `authentication.py` | Token renewal before a run, and refusing credentials that sign in as another account |
-| `codes.py`, `failures.py` | The error codes with their exit statuses, and the one mapping from a failure to a code and a message |
+| `codes.py`, `failures.py` | The error codes with their exit statuses, the application layer's codes among them, and the one mapping from a failure to a code and a message |
 | `debug.py` | The `--debug` trace: Scorch's own events and where an unexpected error happened, never what anyone wrote |
 | `reports.py`, `output.py`, `render/` | The report models and their builders, the one place a result is printed, and the table views: `render/widgets.py` holds the cells, panels, and tables they are built from, and `render/items.py` how each kind of item is shown |
-| `console.py`, `progress.py`, `theme.py` | The two consoles and prompts, the progress line and discovery's live notes, and the colours |
-| `wording.py` | Wording messages share: the commands they advise running, and counts with their nouns |
+| `console.py`, `progress.py`, `theme.py` | The two consoles and prompts, saying that a command waits for the configuration directory's lock, the progress line and discovery's live notes, and the colours |
+| `wording.py` | Wording messages share: clauses made sentences, and counts with their nouns |
 | `provider_help.py` | Where command help points for what differs by provider, and the usage examples it shows |
 | `release.py` | The release names `--version` shows |
 | `_click.py` | The only import of Typer's bundled Click ([why](../development.md#typers-bundled-click)) |
@@ -131,11 +134,11 @@ An invocation selects one provider, one workspace alias, and explicit channels. 
 
 | File               | Module               | Written by                                                    |
 | ------------------ | -------------------- | ------------------------------------------------------------- |
-| `config.yaml`      | `cli/config.py`      | `config`; `auth` adds a new workspace                      |
-| `credentials.yaml` | `cli/credentials.py` | `auth`, token renewal, and `config set credential-store`     |
-| `pins.yaml`        | `cli/pins.py`        | `pin`; `config` drops the pins of entries it removes       |
+| `config.yaml`      | `application/config.py`      | `config`; `auth` adds a new workspace                      |
+| `credentials.yaml` | `application/credentials.py` | `auth`, token renewal, and `config set credential-store`     |
+| `pins.yaml`        | `application/pins.py`        | `pin`; `config` drops the pins of entries it removes       |
 
-The split keeps credentials and account-specific IDs out of a file users may share. Nothing is loaded on import; the CLI decides when to read and save. [Credentials and concurrent runs](cleanup-execution.md#credentials-and-concurrent-runs) covers how the credential and pin files are kept safe.
+The split keeps credentials and account-specific IDs out of a file users may share. Nothing is loaded on import; the CLI decides when to read and save. A command that waits for the directory's lock says so through an observer the CLI scopes to the command (`observe_lock_waits`), so the application layer prints nothing itself. [Credentials and concurrent runs](cleanup-execution.md#credentials-and-concurrent-runs) covers how the credential and pin files are kept safe.
 
 The CLI assembles a run's channel lists without interpreting references:
 
@@ -146,11 +149,11 @@ The CLI assembles a run's channel lists without interpreting references:
 - No name is stored in a pin: an entry that is neither the channel's ID nor its current name means the channel was renamed, and runs and `pin` ask for the entry to be corrected while the ID keeps the scope unchanged.
 - A pin for an entry no longer in its list, or pins from another workspace than the credentials sign in to, stop the run with `stale_pins`. Silently ignoring an exclusion's pin would let a renamed channel slip back into scope.
 
-Sign-in and token renewal are provider hooks; the CLI verifies the identity they produce and owns the persistence. `credentials.yaml` keeps one sign-in record per workspace: how it was made, the account IDs `get_identity()` confirmed, the token's expiry, and the provider's credentials, inline or in one OS keychain entry. The CLI's facts and the provider's credentials are separate fields, so a provider receives only its credentials. Providers mark secret fields in their registered `CredentialField` metadata, which controls only prompting.
+Sign-in and token renewal are provider hooks. The application layer owns the persistence and the checks of the identity they produce, and renews a due sign-in before a run; the CLI's `auth` commands run a sign-in, asking for what it needs. `credentials.yaml` keeps one sign-in record per workspace: how it was made, the account IDs `get_identity()` confirmed, the token's expiry, and the provider's credentials, inline or in one OS keychain entry. The CLI's facts and the provider's credentials are separate fields, so a provider receives only its credentials. Providers mark secret fields in their registered `CredentialField` metadata, which controls only prompting.
 
 ## Command flow and output
 
-The CLI owns the `asyncio.run` boundary.
+The CLI owns the `asyncio.run` boundary. The application layer's one synchronous entry point, `signed_in_provider_context`, renews a due sign-in in an event loop of its own before the command starts the run's.
 
 - `cli/subjects.py` describes messages, files, and reactions once each: their words, flags, cap option, the words for each message action, report fields, and engine calls. The commands, the plan report, the renderer, and the progress line read the same description, so no view words a subject on its own.
 - `cli/commands/cleanup/` holds the flow the three commands share, in `flow.py`. Each command checks only its own options; `request.py` resolves the date limits and refuses an unconfirmable change before any credential work, `prepare.py` selects the workspace, assembles the scope with the pins, and signs in, and `execution.py` runs discovery, the report, the cap, confirmation, and apply.

@@ -6,14 +6,7 @@ import typer
 from pydantic import ValidationError
 from rich.text import Text
 
-from scorch.cli import console as consoles
-from scorch.cli._click import ParameterSource
-from scorch.cli.commands.options import REFERENCE
-from scorch.cli.commands.setup import (
-    report_setup,
-    require_terminal,
-)
-from scorch.cli.config import (
+from scorch.application.config import (
     ConfigError,
     CredentialStore,
     WorkspaceConfig,
@@ -28,8 +21,7 @@ from scorch.cli.config import (
     upsert_workspace,
     workspace_settings,
 )
-from scorch.cli.console import escape_controls, read_answer
-from scorch.cli.credentials import (
+from scorch.application.credentials import (
     KEYCHAIN_SERVICE,
     credential_location,
     load_sign_in,
@@ -37,6 +29,16 @@ from scorch.cli.credentials import (
     store_of,
     unreachable_entry,
 )
+from scorch.application.errors import SIGN_IN_AGAIN
+from scorch.application.pins import LIST_ENTRIES, ListName, drop_unconfigured, load_pins
+from scorch.cli import console as consoles
+from scorch.cli._click import ParameterSource
+from scorch.cli.commands.options import REFERENCE
+from scorch.cli.commands.setup import (
+    report_setup,
+    require_terminal,
+)
+from scorch.cli.console import escape_controls, read_answer
 from scorch.cli.failures import Activity, guarded, report_error
 from scorch.cli.invocation import CliOptions, ScorchCommand
 from scorch.cli.output import emit
@@ -47,7 +49,6 @@ from scorch.cli.parsers import (
     option_references,
     parse_timeout,
 )
-from scorch.cli.pins import LIST_ENTRIES, ListName, drop_unconfigured, load_pins
 from scorch.cli.provider_help import (
     SelectorHelpCommand,
     SelectorHelpGroup,
@@ -64,7 +65,6 @@ from scorch.cli.reports import (
     workspace_entry,
 )
 from scorch.cli.theme import palette
-from scorch.cli.wording import SIGN_IN_AGAIN
 from scorch.models import Record
 from scorch.providers.models import ChannelReference
 from scorch.providers.values import DEFAULT_TIMEOUT, Timeout

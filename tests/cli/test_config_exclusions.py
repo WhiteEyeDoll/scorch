@@ -1,6 +1,6 @@
 import pytest
 
-from scorch.cli.config import load_config
+from scorch.application.config import load_config
 from tests.support.cli_harness import json_output
 from tests.support.fake import FAKE
 from tests.support.reports import unwrapped

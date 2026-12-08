@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from scorch.cli.config import config_file
+from scorch.application.config import config_file
 from tests.support.cli_harness import ConfigDirCli, json_output
 
 PRIVATE_ARGUMENT = "synthetic_private_argument"

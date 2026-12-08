@@ -6,9 +6,9 @@ import pytest
 
 from integration.slack.target import SlackTarget
 from integration.support import eventually
-from scorch.cli.config import directory_lock
-from scorch.cli.credentials import load_sign_in, save_sign_in
-from scorch.cli.pins import WorkspacePins, load_pins
+from scorch.application.config import directory_lock
+from scorch.application.credentials import load_sign_in, save_sign_in
+from scorch.application.pins import WorkspacePins, load_pins
 from scorch.cli.reports import PinReport, PinResult
 from scorch.providers.models import Channel
 

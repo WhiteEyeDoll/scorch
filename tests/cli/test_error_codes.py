@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from scorch.application.config import WorkspaceConfig
 from scorch.cli.codes import EXIT_STATUS, ErrorCode
-from scorch.cli.config import WorkspaceConfig
 from scorch.errors import AuthenticationError, FailureMeaning, ProviderError
 from scorch.models import Record
 from scorch.providers.models import Channel, DeleteOutcome

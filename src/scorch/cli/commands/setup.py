@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 from pydantic import ValidationError
 
-from scorch.cli.config import (
+from scorch.application.config import (
     INVALID_WORKSPACE,
     ConfigError,
     ScorchConfig,
@@ -13,8 +13,8 @@ from scorch.cli.config import (
     matching_workspaces,
     select_workspace,
 )
+from scorch.application.credentials import credential_location, keychain_name
 from scorch.cli.console import interactive
-from scorch.cli.credentials import credential_location, keychain_name
 from scorch.cli.failures import Activity, guarded
 from scorch.cli.invocation import CliOptions
 from scorch.cli.output import emit

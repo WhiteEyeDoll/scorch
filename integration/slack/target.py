@@ -26,15 +26,15 @@ from integration.slack.seeding import (
 )
 from integration.support import LiveRun
 from integration.target import Connect, LiveTarget
-from scorch.cli.authentication import prepare_sign_in
-from scorch.cli.config import (
+from scorch.application.authentication import prepare_sign_in
+from scorch.application.config import (
     ConfigError,
     WorkspaceSelection,
     config_file,
     load_config,
     select_workspace,
 )
-from scorch.cli.credentials import SignIn
+from scorch.application.credentials import SignIn
 from scorch.errors import ProviderError
 from scorch.models import Array
 from scorch.providers.models import Channel

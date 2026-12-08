@@ -16,9 +16,9 @@ from integration.cli import CliRun
 from integration.slack.seeding import SeedPlan
 from integration.slack.target import SlackTarget
 from integration.support import LiveRun
+from scorch.application.config import ConfigError
+from scorch.application.credentials import RecordedAccount
 from scorch.cleanup.models import CleanupResult
-from scorch.cli.config import ConfigError
-from scorch.cli.credentials import RecordedAccount
 from scorch.cli.reports import (
     ChannelEntry,
     CleanupReport,

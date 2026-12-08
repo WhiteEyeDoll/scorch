@@ -5,8 +5,8 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from scorch.application.config import WorkspaceSelection
 from scorch.cleanup import CleanupProgress
-from scorch.cli.config import WorkspaceSelection
 from scorch.providers.models import Identity, Message
 from tests.support.fake import FAKE
 

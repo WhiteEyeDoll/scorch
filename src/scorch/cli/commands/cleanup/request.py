@@ -5,8 +5,8 @@ from datetime import UTC, datetime
 import typer
 from pydantic import ValidationError
 
+from scorch.application.config import WorkspaceAlias
 from scorch.cleanup import TimeBounds
-from scorch.cli.config import WorkspaceAlias
 from scorch.cli.console import interactive
 from scorch.cli.failures import report_error
 from scorch.cli.invocation import CliOptions, OutputFormat

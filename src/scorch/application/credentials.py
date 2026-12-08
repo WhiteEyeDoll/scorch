@@ -34,7 +34,7 @@ from keyring.backends.chainer import ChainerBackend
 from keyring.errors import KeyringLocked
 from pydantic import Field, ValidationError, model_validator
 
-from scorch.cli.config import (
+from scorch.application.config import (
     OPEN_TO_OTHERS,
     ConfigError,
     ConfigModel,
@@ -47,7 +47,7 @@ from scorch.cli.config import (
     refuse_exposed,
     write_private_yaml,
 )
-from scorch.cli.wording import SIGN_IN_AGAIN
+from scorch.application.errors import SIGN_IN_AGAIN
 from scorch.models import Record
 from scorch.providers.models import Credentials, Identity, OpaqueId, UtcTimestamp
 from scorch.providers.sign_in import Grant, MethodName

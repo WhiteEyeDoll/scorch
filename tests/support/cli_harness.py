@@ -15,8 +15,8 @@ from rich.text import Text
 from typer.core import TyperGroup
 from typer.testing import CliRunner, Result
 
+from scorch.application.config import config_file
 from scorch.cli import console, main
-from scorch.cli.config import config_file
 from scorch.cli.main import app
 from tests.support.builtins import builtin_names, profile
 
@@ -24,11 +24,15 @@ type ResultCheck = Callable[[Result], None]
 
 
 class Terminal:
-    """Whether the CLI's stdin and stdout checks see a terminal; tests flip it."""
+    """Whether the CLI's checks of its standard streams see a terminal; tests
+    flip it."""
 
-    def __init__(self, *, stdin: bool = False, stdout: bool = False) -> None:
+    def __init__(
+        self, *, stdin: bool = False, stdout: bool = False, stderr: bool = False
+    ) -> None:
         self.stdin = stdin
         self.stdout = stdout
+        self.stderr = stderr
 
 
 class _TerminalStream:
@@ -52,6 +56,7 @@ class _TerminalSys:
     def __init__(self, terminal: Terminal) -> None:
         self.stdin = _TerminalStream(lambda: sys.stdin, lambda: terminal.stdin)
         self.stdout = _TerminalStream(lambda: sys.stdout, lambda: terminal.stdout)
+        self.stderr = _TerminalStream(lambda: sys.stderr, lambda: terminal.stderr)
 
 
 class TtyStream(StringIO):
@@ -78,8 +83,10 @@ class TtyStream(StringIO):
 def patch_terminal(monkeypatch: pytest.MonkeyPatch, terminal: Terminal) -> None:
     """Answer the CLI's terminal checks from ``terminal``.
 
-    ``console.interactive()`` decides whether a prompt can be answered, and the
-    root callback detects ``--output-format auto``; nothing else reads a TTY.
+    ``console.interactive()`` decides whether a prompt can be answered,
+    ``console.announce_lock_wait()`` whether a person sees a wait for the
+    configuration directory, and the root callback detects
+    ``--output-format auto``; nothing else reads a TTY.
     """
 
     for module in (console, main):

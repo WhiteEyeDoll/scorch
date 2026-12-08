@@ -1,13 +1,10 @@
-"""Wording the CLI's messages share: the commands they advise, and counts.
+"""Wording the CLI's messages share: clauses made sentences, and counts.
 
-Every module that advises signing in again uses these clauses, so the
-advice names the command the same way wherever it appears. A clause starts
-in lowercase to follow a semicolon; ``sentence`` makes one stand alone.
+The advice the application's refusals give, such as signing in again, is
+the application's (``scorch.application.errors``); ``sentence`` makes one of
+its clauses stand alone.
 """
 
-SIGN_IN_AGAIN = "run 'scorch auth login' to sign in again"
-# Switching a workspace's recorded account is a deliberate step of its own.
-RESET_ACCOUNT = "run 'scorch auth reset'"
 # Both a sign-in and the sign-in help say it.
 NO_SIGN_IN = (
     "This provider has no interactive sign-in. Write its credentials into "

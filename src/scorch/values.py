@@ -6,7 +6,7 @@ holds the rules every layer applies to the values themselves.
 """
 
 from collections.abc import Callable, Hashable, Iterable, Sequence
-from typing import Annotated, TypeAliasType, get_args
+from typing import Annotated, Any, Literal, TypeAliasType, get_args, get_origin
 
 from pydantic import AfterValidator, TypeAdapter, ValidationError
 
@@ -54,9 +54,20 @@ def alternatives(values: Sequence[str]) -> str:
     return " or ".join(values)
 
 
+def _members(literal: object) -> tuple[Any, ...]:
+    """The strings of a ``Literal``, or of a union of them and of aliases of
+    such unions, in order."""
+    if isinstance(literal, TypeAliasType):
+        return _members(literal.__value__)
+    if get_origin(literal) is Literal:
+        return get_args(literal)
+    return tuple(member for part in get_args(literal) for member in _members(part))
+
+
 class Choice[Member: str]:
     """One value of a ``type X = Literal[...]`` alias, read from the alias, so
-    no check or message can drift from the type.
+    no check or message can drift from the type. The alias may also join
+    such literals and aliases of them, as ``Literal[...] | Other``.
 
     ``values`` are the members in order and ``listed`` names them as prose
     (``a, b, or c``); a caller words its own refusal around them. The one
@@ -67,7 +78,7 @@ class Choice[Member: str]:
 
     def __init__(self, members: TypeAliasType) -> None:
         literal = members.__value__
-        self.values: tuple[Member, ...] = get_args(literal)
+        self.values: tuple[Member, ...] = _members(literal)
         self.listed = alternatives(self.values)
         self._adapter = TypeAdapter[Member](literal, config=STRICT_ADAPTER_CONFIG)
 

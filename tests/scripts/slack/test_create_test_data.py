@@ -11,8 +11,8 @@ from typer.testing import CliRunner, Result
 
 from integration.directory import MARKER
 from integration.slack.create_test_data import command
-from scorch.cli.config import CredentialStore, default_config_dir
-from scorch.cli.credentials import RecordedAccount
+from scorch.application.config import CredentialStore, default_config_dir
+from scorch.application.credentials import RecordedAccount
 from scorch.providers.events import RateLimitWait, notify_rate_limit
 from tests.support.cli_harness import Terminal, patch_terminal
 from tests.support.setup import write_credentials

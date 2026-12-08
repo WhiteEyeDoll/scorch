@@ -13,12 +13,23 @@ import scorch
 from scorch.models import Record
 
 
+def _dotted(relative: Path) -> str:
+    """The module a ``.py`` file is, by its path from the import root."""
+    parts = relative.with_suffix("").parts
+    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+
+
 class Imported(Record):
     """One module name a file imports, and the line that imports it."""
 
     path: Path
     line: int
     module: str
+
+    @property
+    def importer(self) -> str:
+        """The module of the file that imports it."""
+        return _dotted(self.path)
 
     def __str__(self) -> str:
         return f"{self.path}:{self.line}: {self.module}"
@@ -79,8 +90,6 @@ def reaching(imports: Iterable[Imported], packages: Iterable[str]) -> list[str]:
 def scorch_modules() -> list[str]:
     """Every module of the installed ``scorch`` package, by its dotted name."""
     root = Path(scorch.__file__).parent
-    names = []
-    for path in sorted(root.rglob("*.py")):
-        parts = path.relative_to(root.parent).with_suffix("").parts
-        names.append(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
-    return names
+    return [
+        _dotted(path.relative_to(root.parent)) for path in sorted(root.rglob("*.py"))
+    ]

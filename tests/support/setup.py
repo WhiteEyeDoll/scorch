@@ -5,9 +5,10 @@ from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
 
-from scorch.cli.config import (
+from scorch.application.config import (
     CredentialStore,
     ScorchConfig,
+    ThemeMode,
     WorkspaceConfig,
     WorkspaceSelection,
     config_file,
@@ -15,7 +16,7 @@ from scorch.cli.config import (
     save_config,
     upsert_workspace,
 )
-from scorch.cli.credentials import (
+from scorch.application.credentials import (
     RecordedAccount,
     SignIn,
     credentials_path,
@@ -23,9 +24,8 @@ from scorch.cli.credentials import (
     save_sign_in,
     store_of,
 )
+from scorch.application.pins import pins_path
 from scorch.cli.invocation import CliOptions
-from scorch.cli.pins import pins_path
-from scorch.cli.theme import ThemeMode
 from scorch.models import Record
 from tests.support.fake import FAKE
 from tests.support.items import LABELLED_ME

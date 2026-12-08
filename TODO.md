@@ -1,6 +1,6 @@
 # To do
 
-Planned for a future release. Nothing here is implemented yet.
+Planned for a future release. Nothing here is implemented yet, unless an entry says which part is done.
 
 ## Reading saved reports: `scorch report FILE`
 
@@ -119,18 +119,18 @@ Parts of the code are more complicated than the behaviour needs: features and fi
 
 ## Separating the application from the CLI
 
-The CLI owns more than the command line: besides options, prompts, and rendering, `cli/` holds the application every front end would need ([component responsibilities](docs/conventions.md#component-responsibilities)). The configuration, credential, and pin files (`config.py`, `credentials.py`, `pins.py`), choosing a workspace, signing in and renewing (`authentication.py`, `commands/auth.py`, `commands/setup.py`), the run itself from selection to result (`commands/cleanup/`), the report models (`reports.py`), and turning a provider's failure into a code and advice (`failures.py`) all live beside Typer, Click, and Rich. A terminal UI or a desktop GUI would have to copy them or drive the CLI as a subprocess. Move them into an application layer that the CLI is one front end of:
+The first step is done: the application layer, `scorch.application`, holds the configuration, credential, and pin files (`config.py`, `credentials.py`, `pins.py`), choosing a workspace, token renewal before a run and binding a sign-in to its account (`authentication.py`), and its refusals with their codes (`errors.py`). It prints nothing: a wait for the configuration directory reaches the CLI through an observer. It imports no front end, nor Typer, Click, or Rich, which [`tests/test_architecture.py`](tests/test_architecture.py) enforces, and it is internal, with no library promise. The rest of what every front end needs still lives in the CLI ([component responsibilities](docs/conventions.md#component-responsibilities)): signing in (`commands/auth.py`, `commands/setup.py`), the run itself from selection to result (`commands/cleanup/`, with `subjects.py`, whose words are the CLI's and whose engine calls are not), the report models (`reports.py`), and turning a provider's failure into a code and advice (`failures.py`). A terminal UI or a desktop GUI would still have to copy them or drive the CLI as a subprocess. What remains:
 
-- An application package between the CLI and the engine, holding configuration, credentials, pins, workspace selection, sign-in, and the run, that imports no Typer, Click, or Rich, enforced by an architecture test like the engine's.
-- What a front end decides is passed in rather than done inside: asking for a value or a secret, approving a sign-in in a browser, confirming a change, and showing progress become callbacks or small protocols, as the engine's progress callback is today. The CLI implements them with prompts and Rich; a TUI or GUI with its own widgets.
-- Reports and failures cross as records, which each front end renders; the CLI's table views, JSON output, exit statuses, and error codes stay the CLI's contract.
-- The library guide gains the application layer beside the engine and providers, for scripts that want saved workspaces and credentials without the CLI.
+- What a front end decides is passed in rather than done inside: asking for a value or a secret, approving a sign-in in a browser, confirming a change, and showing progress become callbacks or small protocols, as the engine's progress callback and the lock-wait observer are today. The CLI implements them with prompts and Rich; a TUI or GUI with its own widgets.
+- Async entry points: `signed_in_provider_context` runs its own event loop to renew a sign-in, and the commands run theirs with `asyncio.run`; the application layer's entry points become async, with the CLI wrapping them.
+- Splitting the commands: sign-in and setup (`commands/auth.py`, `commands/setup.py`, `commands/config.py`, `commands/pin.py`) and the run's flow (`commands/cleanup/`, with `prepare.py`) keep their options and prompts in the CLI and move the rest into the application layer, with each subject's engine calls apart from its words.
+- Reports and failures cross as records, which each front end renders; the CLI's table views, JSON output, exit statuses, and error codes stay the CLI's contract. The application layer's refusals still advise the CLI's commands, such as `scorch auth login`; each front end words its own advice.
+- The library guide gains the application layer beside the engine and providers, for scripts that want saved workspaces and credentials without the CLI, once its interface is settled.
 
 Open questions:
 
 - Confirmation. [Safety contract 1](AGENTS.md#safety-contracts) requires a change subcommand without `--preview` and the change's word typed in capitals, or `--no-confirm`. A GUI needs an equivalent that is just as deliberate, such as typing the word into a dialog, and the contract must say what counts for every front end rather than for the command line only.
-- Error codes. They are the CLI's today; decide whether a GUI shows the same codes and advice or only the provider's meaning, and where the advice's wording lives when it names CLI commands.
-- Sync or async. The CLI runs each command with `asyncio.run`; a GUI has its own event loop, so the application layer's entry points should be async, with the CLI wrapping them.
+- Error codes. The CLI gives every code its exit status, and the application layer names the codes of its own refusals; decide whether a GUI shows the same codes and advice or only the provider's meaning, and where the advice's wording lives when it names CLI commands.
 - Pace. Do it alongside [simplifying the code](#simplifying-the-code), as behaviour-preserving moves first, before any second front end exists to pull it in a direction.
 - Install weight. If it matters, make Typer and Rich an optional extra (`scorch[cli]`), so a GUI or a script that embeds the library does not pull them in. It is a packaging change, separate from the package layout.
 

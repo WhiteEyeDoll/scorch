@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from integration import directory
-from scorch.cli.config import (
+from scorch.application.config import (
     ConfigError,
     ScorchConfig,
     WorkspaceConfig,
@@ -18,7 +18,7 @@ from scorch.cli.config import (
     select_workspace,
     upsert_workspace,
 )
-from scorch.cli.pins import pins_path
+from scorch.application.pins import pins_path
 
 
 @pytest.fixture

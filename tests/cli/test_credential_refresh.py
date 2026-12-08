@@ -5,9 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from scorch.cli import authentication
-from scorch.cli.codes import CliError
-from scorch.cli.config import (
+from scorch.application import authentication
+from scorch.application.config import (
     ConfigError,
     ScorchConfig,
     WorkspaceConfig,
@@ -18,14 +17,14 @@ from scorch.cli.config import (
     select_workspace,
     upsert_workspace,
 )
-from scorch.cli.credentials import (
+from scorch.application.credentials import (
     RecordedAccount,
     SignIn,
     credentials_path,
     load_sign_in,
     store_of,
 )
-from scorch.cli.wording import SIGN_IN_AGAIN
+from scorch.application.errors import SIGN_IN_AGAIN, ApplicationError
 from scorch.errors import ChatError, ProviderError
 from scorch.providers import registry
 from scorch.providers.models import Identity
@@ -216,7 +215,7 @@ def test_a_command_reports_a_failed_refresh_without_its_text(
 async def test_refresh_cannot_switch_user_or_workspace(flow: Flow, identity):
     original = saved_files(flow.config_dir)
     flow.served.provider.identity = identity
-    with pytest.raises(CliError, match="different user or workspace") as caught:
+    with pytest.raises(ApplicationError, match="different user or workspace") as caught:
         await prepare(flow)
     assert caught.value.code == "identity_mismatch"
     assert saved_files(flow.config_dir) == original
@@ -226,7 +225,7 @@ async def test_a_renewal_naming_another_account_is_refused(flow: Flow):
     flow.renewal.reply = renewal(NEW).model_copy(
         update={"identity": Identity(user_id="U1", workspace_id="T2")}
     )
-    with pytest.raises(CliError, match="different user or workspace") as caught:
+    with pytest.raises(ApplicationError, match="different user or workspace") as caught:
         await prepare(flow)
     assert caught.value.code == "identity_mismatch"
     assert saved(flow) == OLD

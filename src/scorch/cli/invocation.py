@@ -6,15 +6,16 @@ from typing import Any, Literal
 import typer
 from typer.core import TyperCommand, TyperGroup, TyperOption
 
-from scorch.cli._click import Command, Context, Parameter, UsageError
-from scorch.cli.config import (
+from scorch.application.config import (
     ConfigError,
+    ThemeMode,
     WorkspaceSelection,
     config_file,
     load_config,
     select_workspace,
 )
-from scorch.cli.theme import Palette, ThemeMode, drawing_in, palette, palette_for
+from scorch.cli._click import Command, Context, Parameter, UsageError
+from scorch.cli.theme import Palette, drawing_in, palette, palette_for
 from scorch.models import Record
 from scorch.providers.values import Timeout
 

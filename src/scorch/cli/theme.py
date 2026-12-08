@@ -9,16 +9,12 @@ turn colour off whatever the palette.
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Literal
 
+from scorch.application.config import ThemeMode
 from scorch.models import Record
 
 FLAME = "🔥"
 WORDMARK = f"{FLAME} SCORCH"
-
-# How the palette is chosen: for a dark or a light background, or from what
-# the terminal says about its background.
-type ThemeMode = Literal["auto", "dark", "light"]
 
 
 class Palette(Record):

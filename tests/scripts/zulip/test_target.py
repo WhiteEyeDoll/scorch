@@ -15,8 +15,13 @@ from integration import directory
 from integration.support import LiveRun
 from integration.zulip import server
 from integration.zulip.target import SeedError, Upload, ZulipTarget
-from scorch.cli.config import ConfigError, config_file, load_config, matching_workspaces
-from scorch.cli.credentials import credentials_path
+from scorch.application.config import (
+    ConfigError,
+    config_file,
+    load_config,
+    matching_workspaces,
+)
+from scorch.application.credentials import credentials_path
 from scorch.providers.models import Identity
 from scorch.providers.zulip.session import ZulipClient, ZulipCredentials, open_client
 from tests.support.wire import local_server

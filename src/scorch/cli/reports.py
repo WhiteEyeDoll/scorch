@@ -31,6 +31,14 @@ from pydantic import (
     WrapValidator,
 )
 
+from scorch.application.config import (
+    CredentialStore,
+    WorkspaceAlias,
+    WorkspaceConfig,
+    WorkspaceSelection,
+)
+from scorch.application.credentials import CredentialLocation
+from scorch.application.pins import ListName, needs_correction
 from scorch.cleanup import (
     FilePlan,
     FileReach,
@@ -40,14 +48,6 @@ from scorch.cleanup import (
     ReactionPlan,
 )
 from scorch.cleanup.models import CleanupResult, MessageAction
-from scorch.cli.config import (
-    CredentialStore,
-    WorkspaceAlias,
-    WorkspaceConfig,
-    WorkspaceSelection,
-)
-from scorch.cli.credentials import CredentialLocation
-from scorch.cli.pins import ListName, needs_correction
 from scorch.models import (
     OMIT_FALSY,
     OMIT_NONE,

@@ -17,6 +17,7 @@ from typing import NoReturn
 import typer
 from rich.text import Text
 
+from scorch.application.errors import SIGN_IN_AGAIN, ApplicationError
 from scorch.cleanup import PlanIdentityError
 from scorch.cli import console as consoles
 from scorch.cli.codes import EXIT_STATUS, CliError, ErrorCode
@@ -25,7 +26,7 @@ from scorch.cli.debug import trace_unexpected
 from scorch.cli.invocation import CliOptions, OutputFormat
 from scorch.cli.output import emit_json
 from scorch.cli.reports import CodedMessage, ErrorDocument
-from scorch.cli.wording import SIGN_IN_AGAIN, sentence
+from scorch.cli.wording import sentence
 from scorch.errors import (
     ChatError,
     FailureMeaning,
@@ -156,13 +157,17 @@ def _provider_code(error: BaseException) -> str | None:
     return error.provider_code if isinstance(error, CliError) else None
 
 
-def coded_failure(error: CliError | RefusedInputError) -> Failure:
+def coded_failure(error: CliError | ApplicationError | RefusedInputError) -> Failure:
     """The report of an error that names its code, or of refused inputs."""
-    if isinstance(error, CliError):
-        return Failure(
-            code=error.code, message=str(error), provider_code=error.provider_code
-        )
-    return Failure(code="invalid_configuration", message=str(error))
+    match error:
+        case CliError():
+            return Failure(
+                code=error.code, message=str(error), provider_code=error.provider_code
+            )
+        case ApplicationError():
+            return Failure(code=error.code, message=str(error))
+        case _:
+            return Failure(code="invalid_configuration", message=str(error))
 
 
 def _incomplete(error: BaseException, activity: Activity, changed_noun: str) -> Failure:
@@ -197,7 +202,7 @@ def failure_of(
     match error:
         case _ if isinstance(error, CANCELLATIONS):
             return Failure(code="cancelled", message=activity.cancelled_message)
-        case CliError() | RefusedInputError():
+        case CliError() | ApplicationError() | RefusedInputError():
             return coded_failure(error)
         case ProviderError():
             return Failure(

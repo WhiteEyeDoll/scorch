@@ -17,7 +17,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
 from integration.directory import initialize
-from scorch.cli.config import (
+from scorch.application.config import (
     ScorchConfig,
     WorkspaceConfig,
     config_file,

@@ -8,10 +8,8 @@ from typing import Annotated
 import typer
 from rich.console import Console
 
-from scorch.cli import console as consoles
-from scorch.cli.authentication import signed_in_provider_context
-from scorch.cli.codes import CliError
-from scorch.cli.config import (
+from scorch.application.authentication import signed_in_provider_context
+from scorch.application.config import (
     ConfigError,
     WorkspaceConfig,
     WorkspaceSelection,
@@ -20,11 +18,7 @@ from scorch.cli.config import (
     load_config,
     workspace_settings,
 )
-from scorch.cli.console import interactive, read_confirmation
-from scorch.cli.failures import Activity, guarded, report_error
-from scorch.cli.invocation import CliOptions
-from scorch.cli.output import emit
-from scorch.cli.pins import (
+from scorch.application.pins import (
     LISTS,
     DynamicReferences,
     ListName,
@@ -33,6 +27,12 @@ from scorch.cli.pins import (
     load_pins,
     save_pins,
 )
+from scorch.cli import console as consoles
+from scorch.cli.codes import CliError
+from scorch.cli.console import interactive, read_confirmation
+from scorch.cli.failures import Activity, guarded, report_error
+from scorch.cli.invocation import CliOptions
+from scorch.cli.output import emit
 from scorch.cli.progress import channel_listing_label, discovery_shown
 from scorch.cli.render.pins import render_pin_preview
 from scorch.cli.reports import PinEntry, PinReport, pin_report

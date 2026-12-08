@@ -3,8 +3,8 @@
 import pytest
 import yaml
 
-from scorch.cli.config import ConfigError, WorkspaceConfig, WorkspaceSelection
-from scorch.cli.pins import (
+from scorch.application.config import ConfigError, WorkspaceConfig, WorkspaceSelection
+from scorch.application.pins import (
     WorkspacePins,
     apply_pins,
     load_pins,

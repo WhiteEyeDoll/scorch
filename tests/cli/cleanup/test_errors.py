@@ -12,10 +12,10 @@ import pytest
 import typer
 from pydantic import BaseModel, ValidationError
 
+from scorch.application.config import ConfigError
 from scorch.cleanup import TimeBounds
 from scorch.cli.codes import EXIT_STATUS, ErrorCode
 from scorch.cli.commands.cleanup import request
-from scorch.cli.config import ConfigError
 from scorch.cli.subjects import subject_named
 from scorch.errors import (
     AuthenticationError,

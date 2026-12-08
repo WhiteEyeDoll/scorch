@@ -5,15 +5,18 @@ from collections.abc import AsyncGenerator, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 
-from scorch.cli.codes import CliError
-from scorch.cli.config import ConfigError, WorkspaceSelection, directory_lock
-from scorch.cli.credentials import (
+from scorch.application.config import ConfigError, WorkspaceSelection, directory_lock
+from scorch.application.credentials import (
     RecordedAccount,
     SignIn,
     load_sign_in,
     save_sign_in,
 )
-from scorch.cli.wording import RESET_ACCOUNT, SIGN_IN_AGAIN
+from scorch.application.errors import (
+    RESET_ACCOUNT,
+    SIGN_IN_AGAIN,
+    ApplicationError,
+)
 from scorch.providers.base import ChatProvider
 from scorch.providers.models import Identity, OpaqueId, ProviderName
 from scorch.providers.registry import create_provider, registration_of
@@ -37,7 +40,7 @@ def check_identity(
 ) -> None:
     """Refuse a live account that differs from any recorded ID, with ``refusal``."""
     if account.conflicts_with(RecordedAccount.of(identity)):
-        raise CliError(refusal, code="identity_mismatch")
+        raise ApplicationError(refusal, code="identity_mismatch")
 
 
 async def live_identity(
@@ -51,7 +54,7 @@ async def live_identity(
 def checked_grant(value: object, refusal: str) -> Grant:
     """``value`` as a provider's sign-in grant; anything else is refused."""
     if not isinstance(value, Grant):
-        raise CliError(refusal, code="invalid_provider_data")
+        raise ApplicationError(refusal, code="invalid_provider_data")
     return value
 
 

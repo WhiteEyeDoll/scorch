@@ -22,7 +22,7 @@ import pytest
 from integration.directory import TAG, default_directory
 from integration.support import ACKNOWLEDGEMENT, LiveRun, channel_suffix
 from integration.target import LiveTarget
-from scorch.cli.config import config_file, load_config
+from scorch.application.config import config_file, load_config
 from scorch.providers.models import Channel
 
 

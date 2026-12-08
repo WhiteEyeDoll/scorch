@@ -9,8 +9,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from scorch.cli.codes import EXIT_STATUS
-from scorch.cli.config import (
+from scorch.application.config import (
     ConfigError,
     ScorchConfig,
     WorkspaceConfig,
@@ -22,7 +21,8 @@ from scorch.cli.config import (
     select_workspace,
     upsert_workspace,
 )
-from scorch.cli.pins import WorkspacePins, load_pins, save_pins
+from scorch.application.pins import WorkspacePins, load_pins, save_pins
+from scorch.cli.codes import EXIT_STATUS
 from tests.support.cli_harness import CliHarness, json_output
 from tests.support.fake import FAKE
 from tests.support.secrets import TOKEN, assert_sanitized
@@ -423,7 +423,7 @@ def test_save_persists_the_directory_entry_after_the_atomic_replace(
 
     monkeypatch.setattr(Path, "replace", replace)
     monkeypatch.setattr(
-        "scorch.cli.config.sync_directory",
+        "scorch.application.config.sync_directory",
         lambda directory: events.append(("fsync", directory)),
     )
     save_config(path, document())
@@ -436,7 +436,7 @@ def test_failed_directory_sync_is_reported_without_secrets(tmp_path, monkeypatch
     def failed_sync(directory):
         raise OSError(TOKEN)
 
-    monkeypatch.setattr("scorch.cli.config.sync_directory", failed_sync)
+    monkeypatch.setattr("scorch.application.config.sync_directory", failed_sync)
     with pytest.raises(ConfigError) as caught:
         save_config(path, document())
     assert TOKEN not in str(caught.value)

@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from scorch.application.config import WorkspaceConfig, WorkspaceSelection
 from scorch.cleanup import CleanupResult, MessageFailure
 from scorch.cli.commands.cleanup.execution import RunState
-from scorch.cli.config import WorkspaceConfig, WorkspaceSelection
 from scorch.cli.reports import (
     ChannelEntry,
     CleanupReport,

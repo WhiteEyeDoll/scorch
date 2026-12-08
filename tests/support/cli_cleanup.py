@@ -27,7 +27,7 @@ import yaml
 from rich.console import Console
 from typer.testing import Result
 
-from scorch.cli.pins import WorkspacePins, load_pins
+from scorch.application.pins import WorkspacePins, load_pins
 from scorch.models import Record
 from scorch.providers import registry
 from scorch.providers.base import ChatProvider

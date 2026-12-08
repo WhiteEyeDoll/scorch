@@ -26,7 +26,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from scorch.cli.config import (
+from scorch.application.config import (
     ConfigError,
     ConfigModel,
     WorkspaceConfig,

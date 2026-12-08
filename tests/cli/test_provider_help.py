@@ -7,7 +7,7 @@ import typer
 from rich.console import Console
 from typer.testing import CliRunner, Result
 
-from scorch.cli.config import load_config
+from scorch.application.config import load_config
 from scorch.cli.invocation import CliOptions
 from scorch.cli.provider_help import SelectorHelpCommand, render_selector_hint
 from scorch.providers import registry

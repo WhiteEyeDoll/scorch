@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from scorch.cli.config import ConfigModel
+from scorch.application.config import ConfigModel
 from scorch.models import STRICT_ADAPTER_CONFIG, Payload, Record
 from tests.support.imports import scorch_modules
 
@@ -33,7 +33,7 @@ BANNED = {
 # Configuration comes from the shared bases alone.
 CONFIG_MODULES = {
     "src/scorch/models.py",
-    "src/scorch/cli/config.py",
+    "src/scorch/application/config.py",
 }
 
 

@@ -19,14 +19,14 @@ from contextlib import AbstractAsyncContextManager
 from integration import directory
 from integration.cli import CliRun, run_cli
 from integration.support import LiveRun
-from scorch.cli.authentication import check_identity, prepare_sign_in
-from scorch.cli.config import (
+from scorch.application.authentication import check_identity, prepare_sign_in
+from scorch.application.config import (
     WorkspaceSelection,
     config_file,
     load_config,
     select_workspace,
 )
-from scorch.cli.credentials import SignIn
+from scorch.application.credentials import SignIn
 from scorch.providers.models import Channel, Identity
 
 # Opens a provider's client for saved credentials, waiting ``timeout``

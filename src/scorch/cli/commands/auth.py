@@ -19,18 +19,14 @@ import typer
 from pydantic import Field
 from rich.text import Text
 
-from scorch.cli import console as consoles
-from scorch.cli._click import Command, Context, Parameter
-from scorch.cli.authentication import (
+from scorch.application.authentication import (
     NOT_SIGNED_IN,
     check_identity,
     checked_grant,
     live_identity,
     saved_method,
 )
-from scorch.cli.codes import CliError
-from scorch.cli.commands.setup import choose_workspace, report_setup
-from scorch.cli.config import (
+from scorch.application.config import (
     ConfigError,
     WorkspaceConfig,
     WorkspaceSelection,
@@ -41,8 +37,7 @@ from scorch.cli.config import (
     save_config,
     upsert_workspace,
 )
-from scorch.cli.console import escape_controls, interactive, read_answer, read_line
-from scorch.cli.credentials import (
+from scorch.application.credentials import (
     RecordedAccount,
     SignIn,
     check_store,
@@ -51,6 +46,12 @@ from scorch.cli.credentials import (
     save_sign_in,
     store_of,
 )
+from scorch.application.errors import RESET_ACCOUNT, SIGN_IN_AGAIN
+from scorch.cli import console as consoles
+from scorch.cli._click import Command, Context, Parameter
+from scorch.cli.codes import CliError
+from scorch.cli.commands.setup import choose_workspace, report_setup
+from scorch.cli.console import escape_controls, interactive, read_answer, read_line
 from scorch.cli.failures import Activity, guarded, provider_code
 from scorch.cli.invocation import CliOptions, ScorchCommand
 from scorch.cli.provider_help import (
@@ -59,7 +60,7 @@ from scorch.cli.provider_help import (
 )
 from scorch.cli.reports import SetupOutcome, SetupStatus
 from scorch.cli.theme import palette
-from scorch.cli.wording import NO_SIGN_IN, RESET_ACCOUNT, SIGN_IN_AGAIN
+from scorch.cli.wording import NO_SIGN_IN
 from scorch.errors import (
     AuthenticationError,
     BrowserUnavailableError,

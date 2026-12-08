@@ -27,7 +27,7 @@ from pydantic import (
 from slack_sdk.web.async_client import AsyncWebClient
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
-from scorch.cli.config import write_private_atomically
+from scorch.application.config import write_private_atomically
 from scorch.errors import ChatError
 from scorch.models import Array, Record
 from scorch.providers.models import Identity

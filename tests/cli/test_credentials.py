@@ -19,11 +19,10 @@ from keyring.backends import SecretService, fail, kwallet, libsecret, macOS, nul
 from keyring.backends.chainer import ChainerBackend
 from keyring.errors import KeyringLocked
 
-from scorch.cli import config as config_module
-from scorch.cli import credentials
-from scorch.cli.config import ConfigError, WorkspaceConfig, WorkspaceSelection
-from scorch.cli.console import quiet_error_console
-from scorch.cli.credentials import (
+from scorch.application import config as config_module
+from scorch.application import credentials
+from scorch.application.config import ConfigError, WorkspaceConfig, WorkspaceSelection
+from scorch.application.credentials import (
     KEYCHAIN_SERVICE,
     KeychainLockedError,
     RecordedAccount,
@@ -34,8 +33,8 @@ from scorch.cli.credentials import (
     save_sign_in,
     store_of,
 )
-from scorch.cli.pins import WorkspacePins, load_pins, save_pins
-from scorch.cli.wording import SIGN_IN_AGAIN
+from scorch.application.errors import SIGN_IN_AGAIN
+from scorch.application.pins import WorkspacePins, load_pins, save_pins
 from tests.support.fake import FAKE
 from tests.support.secrets import TOKEN
 
@@ -281,7 +280,7 @@ def test_a_failure_after_the_file_was_replaced_keeps_the_new_entry(
 
     # The replacement is visible; only its durability is unconfirmed. No test
     # file system fails a directory sync on demand, so the sync is replaced.
-    monkeypatch.setattr("scorch.cli.config.sync_directory", failed_sync)
+    monkeypatch.setattr("scorch.application.config.sync_directory", failed_sync)
     with pytest.raises(ConfigError, match="could not be confirmed as durable"):
         save_sign_in(tmp_path, WORK, with_token("second"))
     monkeypatch.undo()
@@ -484,7 +483,7 @@ _HOLD_LOCK = """
 import sys
 from pathlib import Path
 
-from scorch.cli.config import directory_lock
+from scorch.application.config import directory_lock
 
 with directory_lock(Path(sys.argv[1])):
     print("held", flush=True)
@@ -622,12 +621,12 @@ def test_a_file_system_without_locks_gives_a_clean_error(
 
 
 @pytest.mark.parametrize(
-    ("terminal", "json_mode", "announced"),
-    [(True, False, True), (False, False, False), (True, True, False)],
+    ("on_terminal", "output_format", "announced"),
+    [(True, "table", True), (False, "table", False), (True, "json", False)],
     ids=["terminal", "redirected", "json-on-a-terminal"],
 )
 def test_waiting_for_the_lock_is_announced_only_on_a_terminal_outside_json_mode(
-    *, tmp_path, fake_keychain, monkeypatch, capsys, terminal, json_mode, announced
+    *, cli, terminal, monkeypatch, on_terminal, output_format, announced
 ):
     calls = []
 
@@ -636,17 +635,17 @@ def test_waiting_for_the_lock_is_announced_only_on_a_terminal_outside_json_mode(
         if len(calls) == 1:
             raise BlockingIOError
 
-    # A lock held once, without a second process, and a stderr that is or is
-    # not a terminal: neither has a seam of its own.
+    # A lock held once, without a second process: it has no seam of its own.
     monkeypatch.setattr(config_module.fcntl, "flock", busy_once)
-    monkeypatch.setattr(config_module.sys.stderr, "isatty", lambda: terminal)
-    with quiet_error_console(enabled=json_mode):
-        save_sign_in(tmp_path, WORK, manual(TOKEN), preference="file")
+    terminal.stderr = on_terminal
+    result = cli.run(
+        "config", "set", "timeout", "5", workspace=None, output_format=output_format
+    )
+    assert result.exit_code == 0, result.output
     assert len(calls) == 2
-    err = capsys.readouterr().err
-    assert ("Waiting for another Scorch command" in err) == announced
-    if json_mode:
-        assert err == ""
+    assert ("Waiting for another Scorch command" in result.stderr) == announced
+    if output_format == "json":
+        assert result.stderr == ""
 
 
 def test_a_read_racing_a_replacement_reads_the_new_entry(tmp_path, fake_keychain):

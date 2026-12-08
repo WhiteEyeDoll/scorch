@@ -68,7 +68,7 @@ Discovery changes nothing. The engine checks the arguments (including limits bui
 3. lists the candidates with one `list_messages(identity, channels, hints=...)` call that receives every final channel, so a provider can search them all at once when that takes fewer requests. The `DateHints` are hints: a provider may return more than asked.
 4. groups every listed version of each message (by channel and message ID) before looking at the author, and keeps only messages by that user, in those channels, that the plan's action may change (`deletable` for a deletion; for a redaction `editable`, which follows `deletable` when the provider leaves it unknown; either for an action with a fallback), and inside the limits. A message listed more than once whose versions disagree, including on the author, is ineligible: disagreement never favours a change.
 
-The engine never interprets reference syntax itself: `set:`, `#`, and `*` mean whatever the provider says; each provider's channel guide, listed under [providers](providers/README.md), describes its syntax. When you load Scorch's own configuration through `scorch.cli.config`, `WorkspaceConfig.include` and `exclude` are plain reference strings as the user wrote them; the CLI's pins in `pins.yaml` are not part of that API.
+The engine never interprets reference syntax itself: `set:`, `#`, and `*` mean whatever the provider says; each provider's channel guide, listed under [providers](providers/README.md), describes its syntax. The `include` and `exclude` lists in Scorch's own `config.yaml` are plain reference strings as the user wrote them; the CLI's pins in `pins.yaml` are not part of this API.
 
 The plan is an immutable snapshot:
 

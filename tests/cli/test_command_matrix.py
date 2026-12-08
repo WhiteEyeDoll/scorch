@@ -17,8 +17,8 @@ from typing import Never
 
 import pytest
 
+from scorch.application.config import LOCK_FILENAME
 from scorch.cli.codes import EXIT_STATUS
-from scorch.cli.config import LOCK_FILENAME
 from scorch.errors import ProviderError
 from scorch.models import Record
 from scorch.providers.sign_in import BrowserApproval, CredentialField, Grant

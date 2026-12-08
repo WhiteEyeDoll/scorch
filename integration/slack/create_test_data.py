@@ -34,8 +34,8 @@ from integration.slack.seeding import (
 )
 from integration.slack.target import connect
 from integration.target import Connect
-from scorch.cli.authentication import check_identity, prepare_sign_in
-from scorch.cli.config import (
+from scorch.application.authentication import check_identity, prepare_sign_in
+from scorch.application.config import (
     ConfigError,
     WorkspaceSelection,
     config_file,

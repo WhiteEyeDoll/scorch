@@ -2,7 +2,7 @@
 
 import pytest
 
-from scorch.cli.pins import WorkspacePins
+from scorch.application.pins import WorkspacePins
 from tests.support.cli_cleanup import (
     PINS_PATH,
     merge_workspace_settings,

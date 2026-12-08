@@ -11,7 +11,7 @@ import pytest
 import typer.rich_utils
 from syrupy.assertion import SnapshotAssertion
 
-from scorch.cli import credentials
+from scorch.application import credentials
 from tests.support import registry
 from tests.support.keychain import FakeKeychain
 from tests.support.snapshots import TextSnapshot

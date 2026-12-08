@@ -23,7 +23,7 @@ from typing import Any, Literal
 from integration.support import LiveRun
 from integration.target import Connect, LiveTarget
 from integration.zulip.server import credentials_of, default_state_dir, load_state
-from scorch.cli.credentials import SignIn
+from scorch.application.credentials import SignIn
 from scorch.errors import ChatError, ProviderError
 from scorch.models import Array, Record
 from scorch.providers.models import Channel, Identity

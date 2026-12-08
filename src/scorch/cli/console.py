@@ -108,6 +108,16 @@ def quiet_error_console(*, enabled: bool) -> Generator[None]:
         error_console.quiet = previous
 
 
+def announce_lock_wait() -> None:
+    """Say that another command holds the configuration directory, to a
+    person at a terminal only; JSON mode stays silent there."""
+    if sys.stderr.isatty() and not error_console.quiet:
+        error_console.print(
+            "Waiting for another Scorch command to finish with the configuration "
+            "directory (it may be waiting for a keychain dialog)..."
+        )
+
+
 # Kept as they are: line breaks and tabs, and the joiners that hold emoji
 # sequences and some scripts' letters together, which cannot reorder or
 # hide text.

@@ -1,13 +1,13 @@
 import pytest
 
-from scorch.cli.commands import config as config_command
-from scorch.cli.config import (
+from scorch.application.config import (
     WorkspaceConfig,
     load_config,
     save_config,
     upsert_workspace,
 )
-from scorch.cli.credentials import credentials_path
+from scorch.application.credentials import credentials_path
+from scorch.cli.commands import config as config_command
 from tests.support.cli_cleanup import update_yaml
 from tests.support.cli_harness import json_output
 from tests.support.fake import FAKE

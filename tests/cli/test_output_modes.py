@@ -5,11 +5,11 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
-from scorch.cli import main as cli_main
-from scorch.cli.codes import EXIT_STATUS
-from scorch.cli.config import (
+from scorch.application.config import (
     load_config,
 )
+from scorch.cli import main as cli_main
+from scorch.cli.codes import EXIT_STATUS
 from scorch.cli.failures import report_error
 from tests.support.cli_harness import ConfigDirCli, Terminal, json_output
 from tests.support.fake import FAKE, register_fake

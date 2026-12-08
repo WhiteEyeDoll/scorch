@@ -19,7 +19,7 @@ import os
 import re
 from pathlib import Path
 
-from scorch.cli.config import (
+from scorch.application.config import (
     CONFIG_FILENAME,
     ConfigError,
     WorkspaceConfig,
@@ -31,8 +31,8 @@ from scorch.cli.config import (
     save_config,
     upsert_workspace,
 )
-from scorch.cli.credentials import CREDENTIALS_FILENAME
-from scorch.cli.pins import PINS_FILENAME, pins_path
+from scorch.application.credentials import CREDENTIALS_FILENAME
+from scorch.application.pins import PINS_FILENAME, pins_path
 
 TAG = re.compile(r"[a-z0-9][a-z0-9-]{0,19}")
 MARKER = ".scorch-integration"

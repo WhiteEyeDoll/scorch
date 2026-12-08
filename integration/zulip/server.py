@@ -42,7 +42,7 @@ from pydantic import Field, JsonValue
 
 from integration import directory
 from integration.support import eventually
-from scorch.cli.config import (
+from scorch.application.config import (
     WorkspaceAlias,
     WorkspaceConfig,
     WorkspaceSelection,
@@ -55,7 +55,7 @@ from scorch.cli.config import (
     write_private_atomically,
     write_private_yaml,
 )
-from scorch.cli.credentials import RecordedAccount, SignIn, save_sign_in
+from scorch.application.credentials import RecordedAccount, SignIn, save_sign_in
 from scorch.errors import ChatError
 from scorch.models import ReadOnlyMap, Record, StringMap
 from scorch.providers.models import Identity

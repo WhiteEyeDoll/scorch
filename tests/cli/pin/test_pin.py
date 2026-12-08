@@ -2,7 +2,7 @@
 
 import pytest
 
-from scorch.cli.pins import DynamicReferences, WorkspacePins
+from scorch.application.pins import DynamicReferences, WorkspacePins
 from scorch.errors import ProviderError
 from scorch.providers.events import (
     DiscoveryProgress,

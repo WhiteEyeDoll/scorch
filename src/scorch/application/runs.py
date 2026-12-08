@@ -40,7 +40,7 @@ from scorch.cleanup import (
 from scorch.errors import ChatError
 from scorch.models import STRICT_ADAPTER_CONFIG, ReadOnlyMap, Record, empty_map
 from scorch.providers.base import ChatProvider
-from scorch.providers.capabilities import ChannelLabeler, LiteralResolver
+from scorch.providers.capabilities import LiteralResolver, ParticipantNamer
 from scorch.providers.conformance import conforms
 from scorch.providers.events import RateLimitWait, observe_rate_limits
 from scorch.providers.models import Channel, ChannelReference, OpaqueId
@@ -155,11 +155,14 @@ async def prepare_run(
 
 
 class Discovery[PlanT: (MessagePlan, FilePlan, ReactionPlan)](Record):
-    """A discovered plan, with what a front end shows beside it: the labels
-    of the channels its items are in, and whether the provider can pin."""
+    """A discovered plan, with what a front end shows beside it: the names of
+    the other participants of the direct messages its items are in, which
+    label them, and whether the provider can pin."""
 
     plan: PlanT
-    labels: ReadOnlyMap[OpaqueId, DisplayText] = Field(default_factory=empty_map)
+    participants: ReadOnlyMap[OpaqueId, tuple[DisplayText, ...]] = Field(
+        default_factory=empty_map
+    )
     can_pin: bool
 
 
@@ -288,8 +291,8 @@ async def _discover_and_apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
             # Labels are for people to read, and only the channels with an
             # item to change are labelled.
             item_channel_ids = set(subject.item_channel_ids(plan))
-            labels = (
-                await _labels(
+            participants = (
+                await _participants(
                     provider,
                     [
                         channel
@@ -301,7 +304,9 @@ async def _discover_and_apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
                 else {}
             )
         state.discovery = Discovery[PlanT](
-            plan=plan, labels=labels, can_pin=conforms(provider, LiteralResolver)
+            plan=plan,
+            participants=participants,
+            can_pin=conforms(provider, LiteralResolver),
         )
         # With nothing to change there is nothing to authorize or apply: the
         # plan is the whole outcome.
@@ -316,42 +321,53 @@ async def _discover_and_apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
 _CHANNEL_ID = TypeAdapter[str](OpaqueId, config=STRICT_ADAPTER_CONFIG)
 
 
-def readable_labels(labels: object) -> dict[OpaqueId, str]:
-    """The labels a provider gave that are text a person can read, by
+def _readable_names(names: object) -> tuple[str, ...] | None:
+    """``names``, when it is a sequence of names a person can read, at
+    least one; None otherwise."""
+    if not isinstance(names, (list, tuple)) or not names:
+        return None
+    shown = tuple(text for name in names if (text := readable(name)) is not None)
+    return shown if len(shown) == len(names) else None
+
+
+def readable_participants(participants: object) -> dict[OpaqueId, tuple[str, ...]]:
+    """The participants' names a provider gave that a person can read, by
     channel ID.
 
     Labels are display only, so anything else, such as a result that is not
-    a mapping, a key that is no channel ID, or a label that is blank or holds
-    control characters, is left out instead of failing the run.
+    a mapping, a key that is no channel ID, or names that are not a sequence
+    or hold one that is blank or has control characters, is left out instead
+    of failing the run.
     """
-    if not isinstance(labels, Mapping):
+    if not isinstance(participants, Mapping):
         return {}
-    labels_by_id: dict[OpaqueId, str] = {}
-    for channel_id, label in labels.items():
-        text = readable(label)
+    names_by_id: dict[OpaqueId, tuple[str, ...]] = {}
+    for channel_id, names in participants.items():
+        shown = _readable_names(names)
         try:
-            if text is not None:
-                labels_by_id[_CHANNEL_ID.validate_python(channel_id)] = text
+            if shown is not None:
+                names_by_id[_CHANNEL_ID.validate_python(channel_id)] = shown
         except ValidationError:
             continue
-    return labels_by_id
+    return names_by_id
 
 
-async def _labels(
+async def _participants(
     provider: ChatProvider, channels: Sequence[Channel]
-) -> dict[OpaqueId, str]:
-    """The provider's readable labels for ``channels``; none if it has none.
+) -> dict[OpaqueId, tuple[str, ...]]:
+    """The provider's readable participants' names for ``channels``; none
+    if it has none.
 
     Labels are display only: a provider that fails to give them costs the
     labels, never the discovery that already finished.
     """
-    if not conforms(provider, ChannelLabeler):
+    if not conforms(provider, ParticipantNamer):
         return {}
     try:
-        labels = await provider.label_channels(channels)
+        participants = await provider.name_participants(channels)
     except ChatError:
         return {}
-    return readable_labels(labels)
+    return readable_participants(participants)
 
 
 async def _settled(state: RunState, *, teardown_failed: bool) -> None:

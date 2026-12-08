@@ -34,14 +34,7 @@ from scorch.cleanup._validation import (
     checked_arguments,
     provided_all,
 )
-from scorch.cleanup.models import (
-    ALL_DATES,
-    FailureCause,
-    FileFailure,
-    FileShareFailure,
-    Plan,
-    TimeBounds,
-)
+from scorch.cleanup.models import FailureCause, FileFailure, FileShareFailure, Plan
 from scorch.errors import ChatError
 from scorch.providers.capabilities import (
     ExclusionResolver,
@@ -51,6 +44,7 @@ from scorch.providers.capabilities import (
 )
 from scorch.providers.conformance import implements
 from scorch.providers.models import (
+    ALL_DATES,
     Channel,
     DeleteOutcome,
     File,
@@ -64,6 +58,7 @@ from scorch.providers.models import (
     ProviderName,
     RemovalOutcome,
     ShareMessage,
+    TimeBounds,
 )
 from scorch.values import unique, unique_by
 
@@ -467,7 +462,7 @@ class FileCleanup(Cleanup[FileItem, FilePlan]):
                 scope.identity,
                 scope.channels,
                 files_scope=files_scope,
-                hints=arguments.bounds.hints,
+                bounds=arguments.bounds,
             )
 
         def draft(

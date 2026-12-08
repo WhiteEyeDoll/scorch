@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from scorch.application.runs import readable_labels
+from scorch.application.runs import readable_participants
 from scorch.cleanup import FilePlan, MessagePlan
 from scorch.providers.models import Channel, File
 from tests.support.fake import FAKE
@@ -265,25 +265,49 @@ def test_item_tables_rule_between_rows_while_the_channel_table_does_not():
     )
 
 
-def test_a_labelled_direct_message_shows_its_label_but_json_keeps_only_the_name():
-    channel = Channel(id="D1", name="dm:U9", kind="direct")
+@pytest.mark.parametrize(
+    ("kind", "label"),
+    [
+        ("direct", "DM with Bo Example"),
+        ("group_direct", "Group DM with Bo Example, Ann"),
+        # Names label only a direct message, whichever provider gave them.
+        ("private", "dm:U9"),
+        (None, "dm:U9"),
+    ],
+)
+def test_a_direct_message_is_labelled_by_its_participants_but_json_keeps_none(
+    kind, label
+):
+    channel = Channel(id="D1", name="dm:U9", kind=kind)
     plan = MessagePlan(
         provider=FAKE,
         identity=ME,
         channels=(channel,),
         messages=(sent(channel="D1"),),
     )
-    report = report_of(plan, verbose=True, labels={"D1": "DM with Bo Example"})
+    names = ("Bo Example",) if kind == "direct" else ("Bo Example", "Ann")
+    report = report_of(plan, verbose=True, participants={"D1": names})
     rows = table_rows(rendered(report, verbose=True), "# Channels")
-    assert rows[1][0] == "DM with Bo Example"
+    assert rows[1][0] == label
     # Other people's names never reach the JSON a person saves or shares.
     document = report.model_dump(mode="json")
-    assert document["channels"] == [{"id": "D1", "kind": "direct", "count": 1}]
+    assert document["channels"] == [
+        {"id": "D1", "count": 1} | ({} if kind is None else {"kind": kind})
+    ]
     assert "Bo Example" not in report.model_dump_json()
 
 
-def test_a_label_a_person_cannot_read_is_left_out():
-    labels = readable_labels(
-        {"D1": "DM with Bo", "D2": "bad\nlabel", "D3": " ", "D4": 7}
+def test_names_a_person_cannot_read_are_left_out():
+    names = readable_participants(
+        {
+            "D1": ("Bo",),
+            "D2": ["Ann", "Bo"],
+            "D3": ("Bo", "bad\nname"),
+            "D4": (" ",),
+            "D5": (),
+            "D6": "Bo",
+            "D7": (7,),
+            7: ("Bo",),
+        }
     )
-    assert labels == {"D1": "DM with Bo"}
+    assert names == {"D1": ("Bo",), "D2": ("Ann", "Bo")}

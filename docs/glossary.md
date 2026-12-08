@@ -18,7 +18,7 @@ Code, CLI output, and documents use these terms with these meanings.
 | Saved exclusions     | `exclude`, the only place exclusions are saved; applied by channel ID, kept when `--include` overrides the channels, cleared only explicitly. |
 | Pin                  | A `pins.yaml` record binding an entry to the channel ID it was verified as, in one workspace.                                            |
 | Concrete scope       | The channel IDs left after expansion and exclusion; shown before authorization and frozen in the plan.                                   |
-| Date limits          | `--before`, `--after`, and `--older-than`, held as one `TimeBounds` of UTC instants, `start` included and `end` excluded. Providers receive them as `DateHints`. A CLI run needs at least one, or `--all-dates` for none. |
+| Date limits          | `--before`, `--after`, and `--older-than`, held as one `TimeBounds` of UTC instants, `start` included and `end` excluded. Providers' listings receive the same record. A CLI run needs at least one, or `--all-dates` for none. |
 
 **Discovery and plans**
 

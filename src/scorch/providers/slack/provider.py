@@ -7,10 +7,9 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.providers.events import Wait
 from scorch.providers.models import (
-    NO_HINTS,
+    ALL_DATES,
     Channel,
     ChannelReference,
-    DateHints,
     DeleteOutcome,
     File,
     FileScope,
@@ -23,6 +22,7 @@ from scorch.providers.models import (
     Reaction,
     RedactionOutcome,
     RemovalOutcome,
+    TimeBounds,
 )
 from scorch.providers.resolution import Resolution
 from scorch.providers.slack import file_shares, files, messages, reactions
@@ -35,7 +35,7 @@ from scorch.providers.slack.channel_resolution import (
 from scorch.providers.slack.errors import adapter_error
 from scorch.providers.slack.identity import Accounts, account_ids, get_identity
 from scorch.providers.slack.message_discovery import discover_messages
-from scorch.providers.slack.people import channel_labels
+from scorch.providers.slack.people import participant_names
 from scorch.providers.slack.selectors import (
     parse_exclusions,
     parse_references,
@@ -101,14 +101,17 @@ class SlackProvider:
             )
         )
 
-    async def label_channels(self, channels: Sequence[Channel]) -> dict[OpaqueId, str]:
-        """Labels for the direct and group direct messages among ``channels``
-        that this provider resolved; see ``people.channel_labels``."""
-        bound = self._resolution.account
-        if bound is None:
-            return {}
-        return await channel_labels(
-            self._client, self._resolution.among(channels), me=bound.user_id
+    async def name_participants(
+        self, channels: Sequence[Channel]
+    ) -> dict[OpaqueId, tuple[str, ...]]:
+        """The other members' names of the direct and group direct messages
+        among ``channels`` that this provider resolved; see
+        ``people.participant_names``."""
+        return await self._resolution.named(
+            channels,
+            lambda conversations, me: participant_names(
+                self._client, conversations, me=me.user_id
+            ),
         )
 
     async def resolve_literals(
@@ -125,7 +128,7 @@ class SlackProvider:
         identity: Identity,
         channels: Sequence[Channel],
         *,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
     ) -> list[Message]:
         user_id = USER_ID.require(identity.user_id)
         listing = await self._resolution.listing(identity, channels)
@@ -133,7 +136,7 @@ class SlackProvider:
             self._client,
             user_id,
             listing.conversations,
-            hints=hints,
+            bounds=bounds,
             wait=self._wait,
         )
 
@@ -153,7 +156,7 @@ class SlackProvider:
         channels: Sequence[Channel],
         *,
         files_scope: FileScope,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
     ) -> list[File]:
         user_id = USER_ID.require(identity.user_id)
         listing = await self._resolution.listing(identity, channels)
@@ -162,7 +165,7 @@ class SlackProvider:
             user_id,
             listing.conversations,
             files_scope=files_scope,
-            hints=hints,
+            bounds=bounds,
         )
         return await file_shares.mark_removable(
             self._client,
@@ -186,7 +189,7 @@ class SlackProvider:
         identity: Identity,
         channels: Sequence[Channel],
         *,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
         scan: bool = False,
     ) -> list[Reaction]:
         user_id = USER_ID.require(identity.user_id)
@@ -195,7 +198,7 @@ class SlackProvider:
             self._client,
             user_id,
             listing.conversations,
-            hints=hints,
+            bounds=bounds,
             scan=scan,
         )
 

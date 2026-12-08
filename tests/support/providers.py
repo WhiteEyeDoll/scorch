@@ -8,7 +8,7 @@ engine's protocol checks see the same shape as with a real provider.
 
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable, Sequence
-from datetime import UTC, date, datetime, time
+from datetime import UTC, datetime
 from typing import Literal, NoReturn, cast
 
 from pydantic import BaseModel
@@ -22,10 +22,9 @@ from scorch.providers.events import (
     notify_discovery_note,
 )
 from scorch.providers.models import (
-    NO_HINTS,
+    ALL_DATES,
     Channel,
     ChannelReference,
-    DateHints,
     DeleteOutcome,
     File,
     FileScope,
@@ -115,11 +114,11 @@ class Resolution(Record):
 
 
 class Listing(Record):
-    """The arguments of one listing call: its channels, hints, and flags."""
+    """The arguments of one listing call: its channels, time bounds, and flags."""
 
     operation: ListOperation
     channel_ids: tuple[str, ...]
-    hints: DateHints = NO_HINTS
+    bounds: TimeBounds = ALL_DATES
     scan: bool = False
     # A file listing's scope; its orphaned part is logged with no channels.
     files_scope: FileScope | None = None
@@ -144,17 +143,6 @@ async def cancel_in_flight() -> NoReturn:
     raise AssertionError("unreachable")
 
 
-def _midnight(day: date) -> datetime:
-    return datetime.combine(day, time.min, tzinfo=UTC)
-
-
-def _within_hints(created_at: datetime, hints: DateHints) -> bool:
-    # As loose as a provider may be: the whole ``after`` day is still returned.
-    return (hints.before is None or created_at < _midnight(hints.before)) and (
-        hints.after is None or created_at > _midnight(hints.after)
-    )
-
-
 class CoreProvider:
     """An in-memory, read-only ``ChatProvider`` that logs every call in order,
     and lists nothing: what a provider must implement, and no more.
@@ -163,11 +151,11 @@ class CoreProvider:
     ``resolve_channels`` keeps the channels whose ID or name is included and
     subtracts those whose ID or name is excluded. A listing returns the stored
     items of the listed channels, every stored item when ``overshare`` is set
-    (the engine owns the final scope), and with ``honour_hints`` only items
-    inside the date hints. ``notes`` are sent as discovery notes whenever
-    their channel is listed. What it lists and changes is what its class
-    implements, through the mixins below. ``limitations`` start as none; a
-    fake class or a test may declare some.
+    (the engine owns the final scope), and with ``honour_bounds`` only items
+    inside the time bounds it received. ``notes`` are sent as discovery notes
+    whenever their channel is listed. What it lists and changes is what its
+    class implements, through the mixins below. ``limitations`` start as
+    none; a fake class or a test may declare some.
     """
 
     limitations: tuple[Limitation, ...] = ()
@@ -192,7 +180,7 @@ class CoreProvider:
         self.file_versions: dict[str, list[File]] = {}
         self.notes: dict[str, list[DiscoveryNoteKind]] = {}
         self.overshare = False
-        self.honour_hints = False
+        self.honour_bounds = False
         self.replies: dict[Call, Reply] = {}
         self.resolution_error: BaseException | None = None
         # Raised by every listing after it is logged.
@@ -272,7 +260,7 @@ class CoreProvider:
 
     def _returns(self, in_scope: bool, created_at: datetime, listing: Listing) -> bool:
         return (in_scope or self.overshare) and (
-            not self.honour_hints or _within_hints(created_at, listing.hints)
+            not self.honour_bounds or listing.bounds.contains(created_at)
         )
 
     async def _change(self, call: Call, item: Item, default: ChangeOutcome) -> object:
@@ -294,13 +282,13 @@ class FakeProvider(CoreProvider):
         identity: Identity,
         channels: Sequence[Channel],
         *,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
     ) -> list[Message]:
         """Lists channel by channel, logging one listing for each."""
         found: list[Message] = []
         for channel in channels:
             listing = Listing(
-                operation="list_messages", channel_ids=(channel.id,), hints=hints
+                operation="list_messages", channel_ids=(channel.id,), bounds=bounds
             )
             self._listed(listing)
             found.extend(
@@ -333,7 +321,7 @@ class FileListing(CoreProvider):
         channels: Sequence[Channel],
         *,
         files_scope: FileScope,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
     ) -> list[File]:
         """Lists channel by channel, logging one listing for each; the orphans
         of ``files_scope`` are logged as one listing more, with no channels."""
@@ -342,7 +330,7 @@ class FileListing(CoreProvider):
             listing = Listing(
                 operation="list_files",
                 channel_ids=(),
-                hints=hints,
+                bounds=bounds,
                 files_scope=files_scope,
             )
             self._listed(listing)
@@ -355,7 +343,7 @@ class FileListing(CoreProvider):
             listing = Listing(
                 operation="list_files",
                 channel_ids=(channel.id,),
-                hints=hints,
+                bounds=bounds,
                 files_scope=files_scope,
             )
             self._listed(listing)
@@ -408,13 +396,13 @@ class ReactionListing(CoreProvider):
         identity: Identity,
         channels: Sequence[Channel],
         *,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
         scan: bool = False,
     ) -> list[Reaction]:
         listing = Listing(
             operation="list_reactions",
             channel_ids=tuple(channel.id for channel in channels),
-            hints=hints,
+            bounds=bounds,
             scan=scan,
         )
         self._listed(listing)

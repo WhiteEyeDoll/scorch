@@ -8,10 +8,10 @@ import pytest
 
 from scorch.errors import ProviderError
 from scorch.providers.events import DiscoveryNote, observe_discovery_notes
-from scorch.providers.models import DateHints
 from scorch.providers.zulip import history
 from scorch.providers.zulip.history import read_narrow
 from scorch.providers.zulip.payloads import Page, Row
+from tests.support.items import excluding
 from tests.support.zulip import dm_row, pages, success
 
 ROUTE = "GET /api/v1/messages"
@@ -102,7 +102,7 @@ async def test_a_stop_ends_the_reading_after_the_page_that_reaches_it(client, zu
     ]
     zulip.answers[ROUTE] = pages(rows, size=2)
     found = await read_narrow(
-        client, NARROW, Page[Row], channel_id=None, hints=DateHints(before=before)
+        client, NARROW, Page[Row], channel_id=None, bounds=excluding(before=before)
     )
     # The second page reaches it: the rows after it are not read.
     assert [row.id for row in found] == [1, 2, 3, 4]

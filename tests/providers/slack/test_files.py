@@ -1,11 +1,11 @@
 """Slack file listing and deletion: pagination, conversion, outcomes, and scopes."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 
 import pytest
 
 from scorch.errors import ProviderError
-from scorch.providers.models import DateHints, File, ShareMessage
+from scorch.providers.models import File, ShareMessage, TimeBounds
 from scorch.providers.slack.files import (
     NOT_AN_UPLOAD,
     SHARES_INCOMPLETE,
@@ -134,7 +134,7 @@ async def test_an_empty_title_falls_back_to_the_name_and_size_is_optional(title)
     assert found.size is None
 
 
-async def test_pages_are_walked_completely_and_date_hints_are_read_exactly():
+async def test_pages_are_walked_completely_and_time_bounds_are_read_exactly():
     client = mock_client()
     client.files_list.side_effect = [
         file_page([file_row("F1")], total=2, page=1, pages=2, count=1),
@@ -144,7 +144,10 @@ async def test_pages_are_walked_completely_and_date_hints_are_read_exactly():
         client,
         "U123",
         [CONVERSATION],
-        hints=DateHints(before=date(2024, 1, 10), after=date(2024, 1, 2)),
+        bounds=TimeBounds(
+            start=datetime(2024, 1, 3, 9, 30, 0, 500000, tzinfo=UTC),
+            end=datetime(2024, 1, 10, 12, 30, 0, 1, tzinfo=UTC),
+        ),
         files_scope="channels",
     )
     assert [f.id for f in found] == ["F1", "F2"]
@@ -154,10 +157,11 @@ async def test_pages_are_walked_completely_and_date_hints_are_read_exactly():
             "channel": "C123",
             "count": 100,
             "page": page,
-            # files.list takes exact timestamps: from midnight after the day
-            # `after` excludes to midnight starting the day `before` excludes.
-            "ts_from": "1704240000",  # 2024-01-03T00:00Z
-            "ts_to": "1704844800",  # 2024-01-10T00:00Z
+            # files.list takes exact timestamps in whole seconds: the limits
+            # themselves, the start rounded down and the end up, not the
+            # midnights around them.
+            "ts_from": "1704274200",  # 2024-01-03T09:30:00Z
+            "ts_to": "1704889801",  # 2024-01-10T12:30:01Z
         }
 
 
@@ -506,23 +510,22 @@ async def test_the_total_only_bounds_the_listing():
 
 
 @pytest.mark.parametrize(
-    ("after", "expected"),
+    ("start", "expected"),
     [
         # Before the epoch, the listing starts at the epoch.
-        (date.min, "0"),
-        (date(1969, 12, 30), "0"),
-        # After the last day nothing is left out, so the listing has no start.
-        (date.max, None),
+        (datetime.min.replace(tzinfo=UTC), "0"),
+        (datetime(1969, 12, 31, 23, 59, 59, tzinfo=UTC), "0"),
+        (datetime(1970, 1, 1, 0, 0, 1, 1, tzinfo=UTC), "1"),
     ],
 )
-async def test_lower_hints_outside_the_epoch_are_clamped_or_omitted(after, expected):
+async def test_lower_limits_outside_the_epoch_are_clamped(start, expected):
     client = mock_client()
     client.files_list.return_value = file_page([])
     await list_files(
         client,
         "U123",
         [CONVERSATION],
-        hints=DateHints(after=after),
+        bounds=TimeBounds(start=start),
         files_scope="channels",
     )
     assert client.files_list.await_args.kwargs["ts_from"] == expected

@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from scorch.cleanup import TimeBounds
 from scorch.cli.parsers import parse_older_than
 from scorch.errors import ProviderError
 from tests.support.cli_cleanup import (
@@ -81,8 +82,8 @@ def test_rolling_retention_uses_one_utc_cutoff(
     assert "start" not in data
     assert data["eligible"] == 1
     assert command.planned_ids(data) == [command.key(older)]
-    # Discovery may list whole days; the cutoff's own day is the last one.
-    assert provider.listings[0].hints.before == cutoff.date() + timedelta(days=1)
+    # Discovery receives the cutoff itself.
+    assert provider.listings[0].bounds == TimeBounds(end=cutoff)
     if apply:
         assert data["result"]["deleted"] == 1
         assert provider.changes == [command.change_of(older)]

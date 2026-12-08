@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from scorch.providers.events import DiscoveryNote, notify_discovery_note
-from scorch.providers.models import NO_HINTS, DateHints, OpaqueId
+from scorch.providers.models import ALL_DATES, OpaqueId, TimeBounds
 from scorch.providers.zulip.boundary import read
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.payloads import Fetched, Identified, Page, Row
@@ -36,10 +36,10 @@ async def read_narrow[Item: Row](
     page: type[Page[Item]],
     *,
     channel_id: OpaqueId | None,
-    hints: DateHints = NO_HINTS,
+    bounds: TimeBounds = ALL_DATES,
 ) -> list[Item]:
-    """The messages of ``narrow`` within ``hints``, oldest first, each read
-    as ``page`` reads its rows: from the hints' start, or the oldest message,
+    """The messages of ``narrow`` within ``bounds``, oldest first, each read
+    as ``page`` reads its rows: from the bounds' start, or the oldest message,
     to the newest, or no further than the first page that reaches their end.
     Messages past the end may be read too; the engine filters.
 
@@ -54,7 +54,7 @@ async def read_narrow[Item: Row](
         "num_after": PAGE_SIZE,
         "apply_markdown": "false",
     }
-    start, stop = hints.start, hints.end
+    start, stop = bounds.start, bounds.end
     if start is not None:
         request |= {"anchor": "date", "anchor_date": start.isoformat()}
     limited = False

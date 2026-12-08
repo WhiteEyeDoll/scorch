@@ -1,9 +1,9 @@
 """Message discovery through ``ZulipProvider``: one ``sender`` narrow per
-conversation, every row checked, eligibility from the settings, date hints
+conversation, every row checked, eligibility from the settings, time bounds
 as anchors, and progress per conversation."""
 
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 
 import pytest
 
@@ -14,7 +14,7 @@ from scorch.providers.events import (
     observe_discovery_notes,
     observe_discovery_progress,
 )
-from scorch.providers.models import DateHints, Identity
+from scorch.providers.models import Identity, TimeBounds
 from scorch.providers.zulip.provider import ZulipProvider
 from scorch.providers.zulip.settings import ARCHIVED, EDITING_OFF
 from tests.support.zulip import (
@@ -53,9 +53,9 @@ def zulip() -> ZulipServer:
     )
 
 
-async def listed(provider: ZulipProvider, include: list[str], **hints):
+async def listed(provider: ZulipProvider, include: list[str], **limits):
     channels = await provider.resolve_channels(include)
-    return await provider.list_messages(ME, channels, hints=DateHints(**hints))
+    return await provider.list_messages(ME, channels, bounds=TimeBounds(**limits))
 
 
 async def test_each_conversations_messages_are_found_with_their_verdicts(provider):
@@ -100,14 +100,18 @@ async def test_the_narrows_ask_for_the_users_messages_in_each_conversation(
     ]
 
 
-async def test_date_hints_start_and_stop_the_reading(provider, zulip):
+async def test_time_bounds_start_and_stop_the_reading(provider, zulip):
     await listed(
-        provider, ["general"], after=date(2023, 11, 13), before=date(2023, 11, 20)
+        provider,
+        ["general"],
+        start=datetime(2023, 11, 14, 9, 30, 0, 1, tzinfo=UTC),
+        end=datetime(2023, 11, 20, tzinfo=UTC),
     )
     [sent] = [sent for sent in zulip.sent if sent.route == MESSAGES]
+    # The reading starts at the exact limit, not at the midnight before it.
     assert (sent.params["anchor"], sent.params["anchor_date"]) == (
         "date",
-        "2023-11-14T00:00:00+00:00",
+        "2023-11-14T09:30:00.000001+00:00",
     )
 
 

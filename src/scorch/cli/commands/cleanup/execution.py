@@ -84,7 +84,7 @@ class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
                 else options.dates.older_than.text
             ),
             cap=options.cap,
-            labels=discovery.labels,
+            participants=discovery.participants,
         )
 
     def callbacks(self) -> RunCallbacks[PlanT]:

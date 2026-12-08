@@ -1,5 +1,5 @@
-"""Other people's display names, and the labels of direct and group direct
-messages made from them."""
+"""Other people's display names, and the names of the other members of
+direct and group direct messages, which label them."""
 
 from collections.abc import Sequence
 
@@ -123,19 +123,20 @@ async def conversation_members(
     return members
 
 
-async def channel_labels(
+async def participant_names(
     client: AsyncWebClient, conversations: Sequence[Conversation], *, me: UserId
-) -> dict[OpaqueId, str]:
-    """The labels of the direct and group direct messages among ``conversations``.
+) -> dict[OpaqueId, tuple[str, ...]]:
+    """The other members' names of the direct and group direct messages
+    among ``conversations``.
 
-    Direct messages come first: each costs one lookup and earns one label. A
-    group direct message is labelled only when every other member can be
+    Direct messages come first: each costs one lookup and earns one name. A
+    group direct message is named only when every other member can be
     named within the lookups left, and no more members are read once none
-    are. A refusal that would refuse every lookup ends the labelling, which
-    keeps the labels it has.
+    are. A refusal that would refuse every lookup ends the naming, which
+    keeps the names it has.
     """
     names: dict[UserId, str | None] = {}
-    labels: dict[OpaqueId, str] = {}
+    labels: dict[OpaqueId, tuple[str, ...]] = {}
     try:
         for conversation in conversations:
             if conversation.peer is None or len(names) >= LABEL_LOOKUPS:
@@ -144,13 +145,13 @@ async def channel_labels(
                 names[conversation.peer] = await shown_name(client, conversation.peer)
             shown = names[conversation.peer]
             if shown is not None:
-                labels[conversation.id] = f"DM with {shown}"
+                labels[conversation.id] = (shown,)
         for conversation in conversations:
             if conversation.conversation_type != "mpim" or len(names) >= LABEL_LOOKUPS:
                 continue
-            label = await _group_label(client, conversation.id, names, me=me)
-            if label is not None:
-                labels[conversation.id] = label
+            others = await _group_names(client, conversation.id, names, me=me)
+            if others is not None:
+                labels[conversation.id] = others
     except ProviderError:
         # Labels are display only: the refusal costs the labels not yet
         # found, never the run.
@@ -158,15 +159,15 @@ async def channel_labels(
     return labels
 
 
-async def _group_label(
+async def _group_names(
     client: AsyncWebClient,
     channel_id: OpaqueId,
     names: dict[UserId, str | None],
     *,
     me: UserId,
-) -> str | None:
-    """ "Group DM with A, B", looking up into ``names`` only when every other
-    member fits in the lookups left."""
+) -> tuple[str, ...] | None:
+    """The other members' names, looking up into ``names`` only when every
+    other member fits in the lookups left."""
     members = await conversation_members(client, channel_id)
     others = [member for member in members or [] if member != me]
     unknown = unique(member for member in others if member not in names)
@@ -174,7 +175,5 @@ async def _group_label(
         return None
     for member in unknown:
         names[member] = await shown_name(client, member)
-    shown = [names[member] for member in others]
-    if any(name is None for name in shown):
-        return None
-    return "Group DM with " + ", ".join(name for name in shown if name is not None)
+    shown = tuple(name for member in others if (name := names[member]) is not None)
+    return shown if len(shown) == len(others) else None

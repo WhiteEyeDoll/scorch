@@ -1,13 +1,11 @@
-from datetime import date, datetime, time, timedelta
 from typing import Annotated, Literal, Self
 
 from pydantic import Field, model_validator
-from pydantic_core import PydanticCustomError
 
 from scorch.errors import SafeCode
 from scorch.models import OMIT_FALSY, OMIT_NONE, Record
 from scorch.providers.models import (
-    DateHints,
+    ALL_DATES,
     File,
     FileShare,
     Identity,
@@ -17,59 +15,9 @@ from scorch.providers.models import (
     OpaqueId,
     ProviderName,
     Reaction,
-    UtcTimestamp,
+    TimeBounds,
 )
 from scorch.values import DisplayText, unique_by
-
-
-class TimeBounds(Record):
-    """When an item may have been created, in UTC; no limit means all dates.
-
-    Items from ``start``, included, up to ``end``, excluded, qualify. Limits
-    that leave no time between them are refused with the error type
-    ``no_time_between``, so a caller can word it for its own options.
-    """
-
-    start: UtcTimestamp | None = None
-    end: UtcTimestamp | None = None
-
-    @property
-    def hints(self) -> DateHints:
-        """The days a provider may filter by, never narrower than these bounds."""
-        return DateHints(before=self._provider_before, after=self._provider_after)
-
-    @property
-    def _provider_before(self) -> date | None:
-        if self.end is None:
-            return None
-        day = self.end.date()
-        if self.end.time() == time.min:
-            return day
-        # Providers accept excluded dates, so round up to keep same-day
-        # candidates. At date.max an unbounded request is the only safe superset.
-        return day + timedelta(days=1) if day < date.max else None
-
-    @property
-    def _provider_after(self) -> date | None:
-        # The day before start's own day ends at or before start, so nothing
-        # from start onwards is filtered out. At date.min no such day exists.
-        if self.start is None or self.start.date() == date.min:
-            return None
-        return self.start.date() - timedelta(days=1)
-
-    def contains(self, instant: datetime) -> bool:
-        return (self.start is None or instant >= self.start) and (
-            self.end is None or instant < self.end
-        )
-
-    @model_validator(mode="after")
-    def _leave_time(self) -> Self:
-        if self.start is not None and self.end is not None and self.start >= self.end:
-            raise PydanticCustomError(
-                "no_time_between", "Cleanup start must be earlier than its end."
-            )
-        return self
-
 
 # One item of a subject, as refusals and failure records name it.
 type ItemNoun = Literal["message", "file", "reaction"]
@@ -82,10 +30,6 @@ type FailureKind = Literal["message", "file", "file_share", "reaction"]
 # delete it, redacting it when the platform definitively refuses deletion; or
 # redact it, deleting it when the platform definitively refuses the edit.
 type MessageAction = Literal["delete", "redact", "delete_or_redact", "redact_or_delete"]
-
-
-# No limits: every date.
-ALL_DATES = TimeBounds()
 
 
 class IneligibleCount(Record):

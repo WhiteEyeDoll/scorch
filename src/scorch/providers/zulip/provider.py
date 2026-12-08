@@ -4,10 +4,9 @@ one account."""
 from collections.abc import Sequence
 
 from scorch.providers.models import (
-    NO_HINTS,
+    ALL_DATES,
     Channel,
     ChannelReference,
-    DateHints,
     DeleteOutcome,
     File,
     FileScope,
@@ -20,6 +19,7 @@ from scorch.providers.models import (
     Reaction,
     RedactionOutcome,
     RemovalOutcome,
+    TimeBounds,
 )
 from scorch.providers.resolution import Resolution
 from scorch.providers.zulip import (
@@ -34,7 +34,7 @@ from scorch.providers.zulip import (
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.identity import Account, read_account
-from scorch.providers.zulip.people import channel_labels
+from scorch.providers.zulip.people import participant_names
 from scorch.providers.zulip.selectors import (
     parse_exclusions,
     parse_references,
@@ -89,7 +89,7 @@ class ZulipProvider:
         identity: Identity,
         channels: Sequence[Channel],
         *,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
     ) -> list[Message]:
         listing = await self._resolution.listing(identity, channels)
         # The settings come with the account the listing verified: one
@@ -98,7 +98,7 @@ class ZulipProvider:
             self._client,
             listing.conversations,
             permissions=listing.account.permissions,
-            hints=hints,
+            bounds=bounds,
         )
 
     async def delete_message(self, message: Message) -> DeleteOutcome:
@@ -117,10 +117,10 @@ class ZulipProvider:
         channels: Sequence[Channel],
         *,
         files_scope: FileScope,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
     ) -> list[File]:
         # Uploads have no date filter; the engine filters by date exactly.
-        del hints
+        del bounds
         listing = await self._resolution.listing(identity, channels)
         uploads = await files.list_uploads(
             self._client,
@@ -140,7 +140,7 @@ class ZulipProvider:
         identity: Identity,
         channels: Sequence[Channel],
         *,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
         scan: bool = False,
     ) -> list[Reaction]:
         # Zulip has no index of a user's reactions: every listing scans.
@@ -150,7 +150,7 @@ class ZulipProvider:
             self._client,
             listing.conversations,
             user_id=int(identity.user_id),
-            hints=hints,
+            bounds=bounds,
         )
 
     async def delete_reaction(self, reaction: Reaction) -> DeleteOutcome:
@@ -190,12 +190,15 @@ class ZulipProvider:
             self._client, selectors, user_id=int(current.identity.user_id)
         )
 
-    async def label_channels(self, channels: Sequence[Channel]) -> dict[OpaqueId, str]:
-        """Labels for the direct messages among ``channels`` that this
-        provider resolved; see ``people.channel_labels``."""
-        bound = self._resolution.account
-        if bound is None:
-            return {}
-        return await channel_labels(
-            self._client, self._resolution.among(channels), me=int(bound.user_id)
+    async def name_participants(
+        self, channels: Sequence[Channel]
+    ) -> dict[OpaqueId, tuple[str, ...]]:
+        """The other participants' names of the direct messages among
+        ``channels`` that this provider resolved; see
+        ``people.participant_names``."""
+        return await self._resolution.named(
+            channels,
+            lambda conversations, me: participant_names(
+                self._client, conversations, me=int(me.user_id)
+            ),
         )

@@ -11,12 +11,13 @@ from scorch.providers.events import (
     observe_discovery_progress,
 )
 from scorch.providers.models import (
-    DateHints,
     Reaction,
+    TimeBounds,
 )
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.provider import SlackProvider
 from scorch.providers.slack.reactions import SCAN_THREADS, list_reactions
+from tests.support.items import excluding
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
     CONVERSATION,
@@ -181,10 +182,13 @@ async def test_browser_tokens_fall_back_to_a_bounded_scan_with_one_note_per_chan
             client,
             "U123",
             [CONVERSATION, other],
-            hints=DateHints(before=date(2024, 1, 10), after=date(2024, 1, 2)),
+            bounds=TimeBounds(
+                start=datetime(2024, 1, 3, 0, 0, 0, 1, tzinfo=UTC),
+                end=datetime(2024, 1, 10, 12, 30, 0, 250000, tzinfo=UTC),
+            ),
         )
         await list_reactions(
-            client, "U123", [CONVERSATION], hints=DateHints(after=date(2024, 1, 2))
+            client, "U123", [CONVERSATION], bounds=excluding(after=date(2024, 1, 2))
         )
     assert found == [
         expected(FIRST, "fire"),
@@ -199,15 +203,14 @@ async def test_browser_tokens_fall_back_to_a_bounded_scan_with_one_note_per_chan
     ]
     # Every discovery asks the index once; nothing is remembered between them.
     assert client.reactions_list.await_count == 2
-    # History takes exact timestamps, so the read starts at midnight after the
-    # excluded 2 January and ends at midnight starting the excluded 10
-    # January, not days beyond them.
+    # History takes exact timestamps, so the read starts and ends at the
+    # limits themselves, to the microsecond, not at the midnights around them.
     assert client.conversations_history.await_args_list[0].kwargs == {
         "channel": "C123",
         "inclusive": True,
         "limit": 200,
-        "oldest": "1704240000.000000",
-        "latest": "1704844800.000000",
+        "oldest": "1704240000.000001",
+        "latest": "1704889800.250000",
         "cursor": None,
     }
     assert client.conversations_replies.await_args_list[0].kwargs["ts"] == FIRST
@@ -227,7 +230,7 @@ async def test_scans_require_a_date_window_and_report_limited_history():
             client,
             "U123",
             [CONVERSATION],
-            hints=DateHints(before=date(2024, 1, 10)),
+            bounds=excluding(before=date(2024, 1, 10)),
             scan=True,
         )
     assert found == [expected(FIRST, "fire")]
@@ -252,7 +255,7 @@ async def test_a_reaction_note_callback_exception_reaches_the_caller_unchanged()
             client,
             "U123",
             [CONVERSATION],
-            hints=DateHints(before=date(2024, 1, 10)),
+            bounds=excluding(before=date(2024, 1, 10)),
             scan=True,
         )
 
@@ -300,7 +303,7 @@ async def test_malformed_scan_pages_and_rows_fail_closed_without_echoing_text(
             client,
             "U123",
             [CONVERSATION],
-            hints=DateHints(before=date(2024, 1, 10)),
+            bounds=excluding(before=date(2024, 1, 10)),
             scan=True,
         )
     assert PRIVATE not in str(caught.value)
@@ -326,7 +329,7 @@ async def test_a_full_replies_page_may_repeat_the_parent_beyond_the_limit(
         ]
     )
     scan = list_reactions(
-        client, "U123", [CONVERSATION], hints=DateHints(before=date(2024, 1, 10))
+        client, "U123", [CONVERSATION], bounds=excluding(before=date(2024, 1, 10))
     )
     if accepted:
         assert await scan == []
@@ -356,7 +359,7 @@ async def test_another_users_odd_reaction_or_message_does_not_block_discovery():
         client,
         "U123",
         [CONVERSATION],
-        hints=DateHints(before=date(2024, 1, 10)),
+        bounds=excluding(before=date(2024, 1, 10)),
         scan=True,
     )
     assert found == [expected(FIRST, "fire"), expected(THIRD, "eyes")]
@@ -369,7 +372,7 @@ def _indexed(client, raw):
 
 def _scanned(client, raw):
     client.conversations_history.return_value = history_response([raw])
-    return {"hints": DateHints(before=date(2024, 1, 10)), "scan": True}
+    return {"bounds": excluding(before=date(2024, 1, 10)), "scan": True}
 
 
 LISTINGS = {"index": _indexed, "scan": _scanned}
@@ -479,7 +482,7 @@ async def test_a_malformed_copy_of_the_thread_parent_in_its_replies_is_skipped()
         client,
         "U123",
         [CONVERSATION],
-        hints=DateHints(before=date(2024, 1, 10)),
+        bounds=excluding(before=date(2024, 1, 10)),
         scan=True,
     )
     assert found == [expected(FIRST, "fire"), expected(THIRD, "eyes")]
@@ -490,7 +493,7 @@ async def test_other_index_refusals_stop_without_scanning():
     client.reactions_list.side_effect = api_error("invalid_auth")
     with pytest.raises(ProviderError, match="invalid_auth") as caught:
         await list_reactions(
-            client, "U123", [CONVERSATION], hints=DateHints(before=date(2024, 1, 10))
+            client, "U123", [CONVERSATION], bounds=excluding(before=date(2024, 1, 10))
         )
     assert caught.value.outcome != "refused"
     assert_sanitized(caught.value)
@@ -533,7 +536,7 @@ async def test_a_scan_without_history_scopes_names_them(method):
             client,
             "U123",
             [CONVERSATION],
-            hints=DateHints(before=date(2024, 1, 10)),
+            bounds=excluding(before=date(2024, 1, 10)),
             scan=True,
         )
     assert "reaction scanning" in str(caught.value)
@@ -555,20 +558,18 @@ async def test_the_provider_lists_and_removes_reactions_in_resolved_channels():
 
 
 @pytest.mark.parametrize(
-    ("after", "expected"),
+    ("start", "expected"),
     [
-        (date.min, "0.000000"),
-        (date(1970, 1, 1), "86400.000000"),
-        (date.max, None),
+        (datetime.min.replace(tzinfo=UTC), "0.000000"),
+        (datetime(1970, 1, 2, tzinfo=UTC), "86400.000000"),
+        (datetime(2024, 1, 3, 0, 0, 0, 1, tzinfo=UTC), "1704240000.000001"),
     ],
 )
-async def test_scan_bounds_at_the_ends_of_the_calendar_are_clamped_or_omitted(
-    after, expected
-):
+async def test_scan_bounds_are_exact_and_clamped_at_the_epoch(start, expected):
     client = mock_client()
     client.conversations_history.return_value = history_response([])
     found = await list_reactions(
-        client, "U123", [CONVERSATION], hints=DateHints(after=after), scan=True
+        client, "U123", [CONVERSATION], bounds=TimeBounds(start=start), scan=True
     )
     assert found == []
     kwargs = client.conversations_history.await_args.kwargs

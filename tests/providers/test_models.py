@@ -1,11 +1,10 @@
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from pydantic import ValidationError
 
 from scorch.providers.models import (
     Channel,
-    DateHints,
     File,
     Identity,
     Ineligibility,
@@ -118,27 +117,6 @@ def test_timestamps_are_normalized_to_utc(model):
     assert record.created_at.tzinfo is UTC
 
 
-class _Day(date):
-    pass
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "2024-01-01 private-secret",
-        datetime(2024, 1, 1),  # noqa: DTZ001 - naive on purpose
-        _Day(2024, 1, 1),
-        True,
-        1,
-    ],
-)
-@pytest.mark.parametrize("limit", ["before", "after"])
-def test_date_hints_take_only_plain_dates_and_hide_the_input(limit, value):
-    with pytest.raises(ValidationError) as caught:
-        DateHints.model_validate({limit: value})
-    assert "private-secret" not in str(caught.value)
-
-
 @pytest.mark.parametrize("value", ["C\x9b", "C\x85"])
 def test_identifiers_refuse_c1_controls_too(value):
     # C1 controls steer some terminals as their escaped C0 forms do.
@@ -152,8 +130,7 @@ class _Instant(datetime):
 
 @pytest.mark.parametrize("model", [Message, File, Reaction])
 def test_timestamps_take_only_plain_datetimes(model):
-    # A subclass can redefine the comparisons date limits rely on, as a date
-    # subclass can for date hints.
+    # A subclass can redefine the comparisons date limits rely on.
     instant = _Instant(2026, 1, 2, 12, tzinfo=UTC)
     with pytest.raises(ValidationError, match="Timestamps must be datetimes"):
         model.model_validate(RECORDS[model] | {"created_at": instant})
@@ -219,13 +196,3 @@ def test_a_listing_returns_the_files_its_scope_covers(files_scope, listed):
         for name, candidate in files.items()
         if candidate.in_listing(files_scope, frozenset({"C1", "C2"}))
     } == listed
-
-
-def test_date_hints_name_the_instants_a_read_between_exact_times_covers():
-    hints = DateHints(after=date(2024, 1, 2), before=date(2024, 1, 10))
-    # Each limit excludes its own day.
-    assert hints.start == datetime(2024, 1, 3, tzinfo=UTC)
-    assert hints.end == datetime(2024, 1, 10, tzinfo=UTC)
-    assert (DateHints().start, DateHints().end) == (None, None)
-    # Past the last day nothing can be left out, so a read has no start.
-    assert DateHints(after=date.max).start is None

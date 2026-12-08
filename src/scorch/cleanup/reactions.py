@@ -23,20 +23,20 @@ from scorch.cleanup._engine import (
 )
 from scorch.cleanup._execution import ChangeOperations, Operation
 from scorch.cleanup._validation import checked_arguments
-from scorch.cleanup.models import (
-    ALL_DATES,
-    FailureCause,
-    Plan,
-    ReactionFailure,
-    TimeBounds,
-)
+from scorch.cleanup.models import FailureCause, Plan, ReactionFailure
 from scorch.errors import ChatError
 from scorch.providers.capabilities import (
     ReactionDeleter,
     ReactionLister,
 )
 from scorch.providers.events import DiscoveryNote
-from scorch.providers.models import Channel, LimitationCondition, Reaction
+from scorch.providers.models import (
+    ALL_DATES,
+    Channel,
+    LimitationCondition,
+    Reaction,
+    TimeBounds,
+)
 from scorch.values import unique_by
 
 
@@ -168,7 +168,7 @@ class ReactionCleanup(OneChangeCleanup[Reaction, ReactionPlan]):
             lambda scope: lister.list_reactions(
                 scope.identity,
                 scope.channels,
-                hints=arguments.bounds.hints,
+                bounds=arguments.bounds,
                 scan=scan,
             ),
             draft=partial(ReactionPlan, reactions=()),

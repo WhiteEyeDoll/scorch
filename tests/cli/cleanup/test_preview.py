@@ -1,7 +1,7 @@
 """Previews: the default of every cleanup command, and how a run is selected."""
 
 import shlex
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -9,6 +9,7 @@ from rich.text import Text
 
 from scorch.application.config import load_config, select_workspace
 from scorch.application.credentials import load_sign_in
+from scorch.cleanup import TimeBounds
 from scorch.providers.models import Channel
 from tests.support.cli_cleanup import (
     CONFIG_DIR,
@@ -184,7 +185,9 @@ def test_root_options_and_a_leap_day(workspace_cli, served, provider):
     )
     assert result.exit_code == 0, result.output
     assert provider.resolutions == [Resolution(include=("random",), exclude=())]
-    assert provider.listings[0].hints.before == date(2024, 2, 29)
+    assert provider.listings[0].bounds == TimeBounds(
+        end=datetime(2024, 2, 29, tzinfo=UTC)
+    )
     assert served.calls == [FactoryCall(credentials={"token": TOKEN}, timeout=2.5)]
     assert json_output(result)["end"] == "2024-02-29T00:00:00+00:00"
 

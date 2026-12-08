@@ -18,21 +18,20 @@ from scorch.cleanup._engine import (
 )
 from scorch.cleanup._execution import ChangeOperations, Operation, Step, first_step
 from scorch.cleanup._validation import RefusingChoice, checked_arguments
-from scorch.cleanup.models import (
-    ALL_DATES,
-    FailureCause,
-    MessageAction,
-    MessageFailure,
-    Plan,
-    TimeBounds,
-)
+from scorch.cleanup.models import FailureCause, MessageAction, MessageFailure, Plan
 from scorch.providers.capabilities import (
     MessageDeleter,
     MessageLister,
     MessageRedactor,
 )
 from scorch.providers.events import DiscoveryNote
-from scorch.providers.models import Channel, Ineligibility, Message
+from scorch.providers.models import (
+    ALL_DATES,
+    Channel,
+    Ineligibility,
+    Message,
+    TimeBounds,
+)
 from scorch.values import unique_by
 
 
@@ -208,7 +207,7 @@ class MessageCleanup(Cleanup[Message, MessagePlan]):
         return await self._discover(
             arguments,
             lambda scope: lister.list_messages(
-                scope.identity, scope.channels, hints=arguments.bounds.hints
+                scope.identity, scope.channels, bounds=arguments.bounds
             ),
             draft=partial(MessagePlan, messages=(), action=action),
             on_note=on_note,

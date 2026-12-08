@@ -4,7 +4,7 @@ table; they never decide anything and are looked up only when asked for."""
 import pytest
 
 from scorch.errors import ProviderError
-from scorch.providers.capabilities import ChannelLabeler
+from scorch.providers.capabilities import ParticipantNamer
 from scorch.providers.models import Channel
 from scorch.providers.slack import people as slack_people
 from scorch.providers.slack.people import shown_name
@@ -78,9 +78,9 @@ async def test_resolution_reads_no_names():
 async def test_a_direct_message_is_labelled_with_its_other_member():
     client = mock_client()
     provider, channels = await _resolved(client, ["D123"])
-    assert isinstance(provider, ChannelLabeler)
+    assert isinstance(provider, ParticipantNamer)
     client.users_info.side_effect = people(U456={"real_name": "Bo Example"})
-    assert await provider.label_channels(channels) == {"D123": "DM with Bo Example"}
+    assert await provider.name_participants(channels) == {"D123": ("Bo Example",)}
 
 
 async def test_a_group_dm_is_labelled_with_its_other_members_only():
@@ -92,7 +92,7 @@ async def test_a_group_dm_is_labelled_with_its_other_members_only():
     client.users_info.side_effect = people(
         U456={"real_name": "Ann"}, U789={"display_name": "Bo"}
     )
-    assert await provider.label_channels(channels) == {"G456": "Group DM with Ann, Bo"}
+    assert await provider.name_participants(channels) == {"G456": ("Ann", "Bo")}
     # The account itself is never looked up for its own group's label.
     looked_up = [call.kwargs["user"] for call in client.users_info.await_args_list]
     assert "U123" not in looked_up[1:]
@@ -105,10 +105,10 @@ async def test_unnamed_members_and_other_channels_keep_their_own_names():
     )
     provider, channels = await _resolved(client, ["set:public_channels"])
     client.users_info.reset_mock()
-    assert await provider.label_channels(channels) == {}
+    assert await provider.name_participants(channels) == {}
     client.users_info.assert_not_awaited()
     # A channel this provider did not resolve is never looked up.
-    assert await provider.label_channels([Channel(id="D999", name="dm:U9")]) == {}
+    assert await provider.name_participants([Channel(id="D999", name="dm:U9")]) == {}
 
 
 async def test_the_lookups_for_one_plan_are_bounded(monkeypatch):
@@ -119,7 +119,7 @@ async def test_the_lookups_for_one_plan_are_bounded(monkeypatch):
     provider, channels = await _resolved(client, ["set:direct_messages"])
     client.users_info.reset_mock()
     client.users_info.side_effect = lambda *, user: person(user, real_name=user)
-    labels = await provider.label_channels(channels)
+    labels = await provider.name_participants(channels)
     assert len(labels) == 2
     assert client.users_info.await_count == 2
 
@@ -153,7 +153,7 @@ async def test_a_refusal_of_every_lookup_is_sent_once_and_costs_only_labels():
     provider, channels = await _resolved(client, _conversations(client, *_direct(5)))
     client.users_info.reset_mock()
     client.users_info.side_effect = api_error("missing_scope")
-    assert await provider.label_channels(channels) == {}
+    assert await provider.name_participants(channels) == {}
     assert client.users_info.await_count == 1
 
 
@@ -168,9 +168,9 @@ async def test_a_refusal_about_one_person_leaves_only_that_one_unnamed():
         return person(user, real_name=user)
 
     client.users_info.side_effect = answer
-    assert await provider.label_channels(channels) == {
-        "D0": "DM with U000",
-        "D2": "DM with U200",
+    assert await provider.name_participants(channels) == {
+        "D0": ("U000",),
+        "D2": ("U200",),
     }
 
 
@@ -180,7 +180,7 @@ async def test_a_refused_member_list_of_every_group_ends_the_labelling():
         client, _conversations(client, _group("G1"), _group("G2"))
     )
     client.conversations_members.side_effect = api_error("missing_scope")
-    assert await provider.label_channels(channels) == {}
+    assert await provider.name_participants(channels) == {}
     assert client.conversations_members.await_count == 1
 
 
@@ -191,8 +191,8 @@ async def test_direct_messages_use_the_lookups_before_group_dms(monkeypatch):
     provider, channels = await _resolved(client, references)
     client.users_info.reset_mock()
     client.users_info.side_effect = lambda *, user: person(user, real_name=user)
-    labels = await provider.label_channels(channels)
-    assert labels == {"D0": "DM with U000", "D1": "DM with U100"}
+    labels = await provider.name_participants(channels)
+    assert labels == {"D0": ("U000",), "D1": ("U100",)}
     # The limit is spent, so the group's members are not even read.
     client.conversations_members.assert_not_awaited()
 
@@ -211,8 +211,8 @@ async def test_a_group_dm_that_cannot_be_named_within_the_limit_is_skipped(
         sdk_response({"ok": True, "members": ["U123", "U4", "U5"]}),
     ]
     client.users_info.side_effect = lambda *, user: person(user, real_name=user)
-    labels = await provider.label_channels(channels)
+    labels = await provider.name_participants(channels)
     # Three others do not fit in two lookups; the second group's two do.
-    assert labels == {"G2": "Group DM with U4, U5"}
+    assert labels == {"G2": ("U4", "U5")}
     looked_up = [call.kwargs["user"] for call in client.users_info.await_args_list]
     assert looked_up == ["U4", "U5"]

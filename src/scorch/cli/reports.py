@@ -18,9 +18,10 @@ the private text a report may hold.
 """
 
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -465,8 +466,11 @@ class PlanContext(Record):
     can_pin: bool
     older_than: str | None
     cap: int | None
-    # What the table shows in place of channel names, by channel ID.
-    labels: ReadOnlyMap[OpaqueId, DisplayText] = Field(default_factory=empty_map)
+    # The names of the other participants of direct messages, by channel ID,
+    # which the table shows in place of their channels' names.
+    participants: ReadOnlyMap[OpaqueId, tuple[DisplayText, ...]] = Field(
+        default_factory=empty_map
+    )
 
 
 def message_findings(
@@ -584,12 +588,29 @@ def reaction_findings(
     )
 
 
+# What the table calls a direct message of each kind, before the names of its
+# other participants.
+_DIRECT_LABELS: Mapping[ChannelKind, str] = MappingProxyType(
+    {"direct": "DM with", "group_direct": "Group DM with"}
+)
+
+
+def _label(channel: Channel, names: Sequence[str] | None) -> str | None:
+    """What the table shows in place of a direct message's name, such as
+    "DM with Bo" or "Group DM with Ann, Bo", worded alike for every
+    provider; None for another kind of channel, or without names."""
+    prefix = None if channel.kind is None else _DIRECT_LABELS.get(channel.kind)
+    if prefix is None or not names:
+        return None
+    return f"{prefix} {', '.join(names)}"
+
+
 def _channel_entries(
     channels: Iterable[Channel],
     item_channel_ids: Iterable[OpaqueId],
     *,
     pinned_by: Mapping[OpaqueId, ChannelReference],
-    labels: Mapping[OpaqueId, str],
+    participants: Mapping[OpaqueId, Sequence[str]],
 ) -> tuple[ChannelEntry, ...]:
     counts = Counter(item_channel_ids)
     return tuple(
@@ -599,7 +620,7 @@ def _channel_entries(
             kind=channel.kind,
             pinned_as=pinned_by.get(channel.id),
             count=counts[channel.id],
-            label=labels.get(channel.id),
+            label=_label(channel, participants.get(channel.id)),
         )
         for channel in channels
     )
@@ -630,7 +651,7 @@ def plan_report[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
         plan.channels,
         run.item_channel_ids(plan),
         pinned_by=sent.pinned_by,
-        labels=context.labels,
+        participants=context.participants,
     )
     referenced = {*(context.include or ()), *(context.exclude or ())}
     created_times = run.created_times(plan)

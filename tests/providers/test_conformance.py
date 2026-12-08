@@ -11,8 +11,8 @@ import pytest
 from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import (
     OPTIONAL_PROTOCOLS,
-    ChannelLabeler,
     LiteralResolver,
+    ParticipantNamer,
 )
 from scorch.providers.conformance import conforms
 from tests.support.builtins import builtin_names, profile
@@ -47,7 +47,7 @@ def test_the_shared_fakes_implement_the_protocols_they_stand_in_for():
     )
     assert typed_as_protocols(chat=pinning, resolver=pinning) == (pinning, pinning)
     for protocol in PROTOCOLS:
-        expected = protocol not in {LiteralResolver, ChannelLabeler}
+        expected = protocol not in {LiteralResolver, ParticipantNamer}
         assert conforms(redacting, protocol) is expected, protocol.__name__
     assert len(redacting_views) == len(PROTOCOLS) - 2
     assert conforms(pinning, ChatProvider)

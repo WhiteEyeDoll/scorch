@@ -1,5 +1,5 @@
 from collections.abc import Container
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -86,39 +86,37 @@ Day = Annotated[date, BeforeValidator(_exact_date)]
 ChannelReference = Annotated[str, AfterValidator(_checked_reference)]
 
 
-class DateHints(Record):
-    """Calendar days a provider may filter discovery by; no limit means all dates.
+class TimeBounds(Record):
+    """When an item may have been created, in UTC; no limit means all dates.
 
-    Each limit excludes its own day, in UTC. A provider must not drop anything
-    created from midnight after ``after`` up to midnight starting ``before``;
-    returning more is fine, because cleanup enforces its exact bounds itself.
+    Items from ``start``, included, up to ``end``, excluded, qualify. Limits
+    that leave no time between them are refused with the error type
+    ``no_time_between``, so a caller can word it for its own options.
+
+    A provider's listing receives them to narrow its reads: it must not drop
+    anything inside them, and returning more is fine, because cleanup
+    enforces them exactly itself.
     """
 
-    before: Day | None = None
-    after: Day | None = None
+    start: UtcTimestamp | None = None
+    end: UtcTimestamp | None = None
 
-    @property
-    def start(self) -> datetime | None:
-        """The first instant the hints admit, for a read between exact
-        times: midnight UTC after the day ``after`` excludes. None without
-        ``after``, or when it is the last supported date, past which no
-        instant can be left out."""
-        if self.after is None or self.after == date.max:
-            return None
-        return datetime.combine(self.after + timedelta(days=1), time(), tzinfo=UTC)
+    def contains(self, instant: datetime) -> bool:
+        return (self.start is None or instant >= self.start) and (
+            self.end is None or instant < self.end
+        )
 
-    @property
-    def end(self) -> datetime | None:
-        """The first instant the hints leave out, for a read between exact
-        times: midnight UTC starting the day ``before`` excludes; None
-        without ``before``."""
-        if self.before is None:
-            return None
-        return datetime.combine(self.before, time(), tzinfo=UTC)
+    @model_validator(mode="after")
+    def _leave_time(self) -> Self:
+        if self.start is not None and self.end is not None and self.start >= self.end:
+            raise PydanticCustomError(
+                "no_time_between", "Cleanup start must be earlier than its end."
+            )
+        return self
 
 
-# Hints without limits: discovery over every date.
-NO_HINTS = DateHints()
+# No limits: every date.
+ALL_DATES = TimeBounds()
 
 
 class Identity(Record):

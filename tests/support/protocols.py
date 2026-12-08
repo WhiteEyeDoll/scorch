@@ -5,7 +5,6 @@ from typing import Protocol
 from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import (
     OPTIONAL_PROTOCOLS,
-    ChannelLabeler,
     ExclusionResolver,
     FileDeleter,
     FileLister,
@@ -14,6 +13,7 @@ from scorch.providers.capabilities import (
     MessageDeleter,
     MessageLister,
     MessageRedactor,
+    ParticipantNamer,
     ReactionDeleter,
     ReactionLister,
 )
@@ -35,7 +35,7 @@ def typed_as_protocols(
     reaction_deleter: ReactionDeleter | None = None,
     resolver: LiteralResolver | None = None,
     exclusions: ExclusionResolver | None = None,
-    labeler: ChannelLabeler | None = None,
+    participant_namer: ParticipantNamer | None = None,
 ) -> tuple[object, ...]:
     """The arguments given, each as the protocol its parameter names.
 
@@ -54,7 +54,7 @@ def typed_as_protocols(
         reaction_deleter,
         resolver,
         exclusions,
-        labeler,
+        participant_namer,
     )
     return tuple(view for view in views if view is not None)
 
@@ -71,7 +71,7 @@ class EveryProtocol(
     ReactionDeleter,
     LiteralResolver,
     ExclusionResolver,
-    ChannelLabeler,
+    ParticipantNamer,
     Protocol,
 ):
     """A provider that implements every protocol, as the built-in ones do."""
@@ -92,5 +92,5 @@ def typed_as_every_protocol(provider: EveryProtocol) -> tuple[object, ...]:
         reaction_deleter=provider,
         resolver=provider,
         exclusions=provider,
-        labeler=provider,
+        participant_namer=provider,
     )

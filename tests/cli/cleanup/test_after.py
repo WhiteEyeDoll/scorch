@@ -1,9 +1,10 @@
 """--after: the lower bound, early range checks, and exact UTC boundaries."""
 
-from datetime import UTC, date, datetime, time, timedelta, timezone
+from datetime import UTC, datetime, time, timedelta, timezone
 
 import pytest
 
+from scorch.cleanup import TimeBounds
 from scorch.errors import ProviderError
 from tests.support.cli_cleanup import (
     CONFIG_PATH,
@@ -162,11 +163,10 @@ def test_the_window_excludes_exactly_the_days_and_times_it_names(
     assert (data["start"], data["end"]) == limits
     assert data["eligible"] == len(inside)
     assert command.planned_ids(data) == [command.key(items[key]) for key in inside]
-    # Providers still filter by whole days, never narrower than the window.
+    # Providers receive the window's exact limits.
     (listing,) = provider.listings
-    assert (listing.hints.after, listing.hints.before) == (
-        date(2024, 2, 28),
-        date(2024, 3, 1),
+    assert listing.bounds == TimeBounds(
+        start=datetime.fromisoformat(limits[0]), end=datetime.fromisoformat(limits[1])
     )
     changes = [command.change_of(items[key]) for key in inside] if apply else []
     assert provider.changes == changes
@@ -239,8 +239,7 @@ def test_after_and_rolling_retention_use_the_exact_cutoff_as_the_end(
         command.key(items[key]) for key in ("lower", "last")
     ]
     (listing,) = provider.listings
-    assert listing.hints.after == date(2024, 2, 28)
-    assert listing.hints.before == end.date() + timedelta(days=1)
+    assert listing.bounds == TimeBounds(start=LOWER, end=end)
 
 
 @every_command
@@ -292,7 +291,7 @@ def test_a_human_preview_names_the_lower_bound_and_no_upper_limit(
     assert "no upper limit" in output
     assert "All dates" not in output
     (listing,) = provider.listings
-    assert (listing.hints.after, listing.hints.before) == (date(2023, 1, 1), None)
+    assert listing.bounds == TimeBounds(start=datetime(2023, 1, 2, tzinfo=UTC))
     assert provider.changes == []
     assert_private(result)
 

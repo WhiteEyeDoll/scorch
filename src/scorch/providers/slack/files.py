@@ -11,14 +11,14 @@ from scorch.errors import ProviderError
 from scorch.models import Array, ReadOnlyMap, Record, empty_map
 from scorch.providers.events import per_channel
 from scorch.providers.models import (
-    NO_HINTS,
-    DateHints,
+    ALL_DATES,
     DeleteOutcome,
     File,
     FileScope,
     Ineligibility,
     Limitation,
     ShareMessage,
+    TimeBounds,
 )
 from scorch.providers.resolution import OwnerCheck
 from scorch.providers.slack.boundary import DELETED, change, read
@@ -41,7 +41,7 @@ from scorch.providers.slack.payloads import (
     UserId,
 )
 from scorch.providers.slack.scopes import FILE_DISCOVERY
-from scorch.providers.slack.times import epoch_bound
+from scorch.providers.slack.times import epoch_seconds
 from scorch.providers.slack.validation import (
     FILE_ID,
     check_target,
@@ -290,11 +290,11 @@ def _merged(listed: File, complete: File) -> File:
 
 class _Wanted(Record):
     """Whose files a listing reads, the conversations the run selected, and
-    the days it may filter by."""
+    the time bounds it may read within."""
 
     user_id: UserId
     selected: frozenset[ChannelId]
-    hints: DateHints
+    bounds: TimeBounds
 
 
 async def _list(
@@ -312,7 +312,7 @@ async def _list(
     completed for the files it lists, so stopping early never drops one. A
     listing across every channel reports its pages as discovery progress.
     """
-    user_id, selected, hints = wanted.user_id, wanted.selected, wanted.hints
+    user_id, selected, bounds = wanted.user_id, wanted.selected, wanted.bounds
 
     async def page(number: int) -> FilePage[FileRecord]:
         return await read(
@@ -321,10 +321,10 @@ async def _list(
                 channel=channel_id,
                 count=PAGE_SIZE_LIMIT,
                 page=number,
-                # files.list takes exact timestamps, so the hints are read as
-                # they are, never widened as search's day-granular dates are.
-                ts_from=epoch_bound(hints.start),
-                ts_to=epoch_bound(hints.end),
+                # files.list takes exact timestamps, so the bounds' exact
+                # limits are read, never widened as search's days are.
+                ts_from=epoch_seconds(bounds.start),
+                ts_to=epoch_seconds(bounds.end, rounded_up=True),
             ),
             FilePage[FileRecord],
             "invalid_file_list",
@@ -360,7 +360,7 @@ async def list_files(
     conversations: Sequence[Conversation],
     *,
     files_scope: FileScope,
-    hints: DateHints = NO_HINTS,
+    bounds: TimeBounds = ALL_DATES,
 ) -> list[File]:
     """Own files in ``files_scope``, with all of their shares: those shared in
     any of ``conversations``, those shared nowhere, or both.
@@ -373,7 +373,7 @@ async def list_files(
     channel.
     """
     selected = frozenset(conversation.id for conversation in conversations)
-    scope = _Wanted(user_id=user_id, selected=selected, hints=hints)
+    scope = _Wanted(user_id=user_id, selected=selected, bounds=bounds)
     if files_scope != "channels":
         every = await _list(client, scope, channel_id=None)
     else:

@@ -16,7 +16,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 from scorch.errors import ProviderError
 from scorch.models import Array
 from scorch.providers.events import DiscoveryNote, Wait, notify_discovery_note
-from scorch.providers.models import DateHints
+from scorch.providers.models import TimeBounds
 from scorch.providers.slack.boundary import read
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.errors import (
@@ -177,7 +177,7 @@ _SEARCH_CODES: Mapping[str, AdapterCode] = MappingProxyType(
 
 
 def search_query(
-    user_id: UserId, conversation: Conversation | None, hints: DateHints
+    user_id: UserId, conversation: Conversation | None, bounds: TimeBounds
 ) -> str:
     # Channels are searched by conversation ID and DMs by their verified peer;
     # display names never enter the query. Without a channel the search covers
@@ -186,7 +186,7 @@ def search_query(
     if conversation is not None:
         query += f" in:{require_search_target(conversation.search_target)}"
     # Slack documents calendar dates, not exact UTC instants.
-    wide = widened(hints)
+    wide = widened(bounds)
     if wide.before is not None:
         query += f" before:{wide.before.isoformat()}"
     if wide.after is not None:
@@ -312,7 +312,7 @@ async def workspace_candidates(
     user_id: UserId,
     conversations: Sequence[Conversation],
     *,
-    hints: DateHints,
+    bounds: TimeBounds,
     wait: Wait,
 ) -> dict[ChannelId, list[SlackTimestamp]] | None:
     """The user's search hits in ``conversations`` from one workspace-wide search.
@@ -330,7 +330,7 @@ async def workspace_candidates(
         try:
             return await settled_search(
                 client,
-                search_query(user_id, None, hints),
+                search_query(user_id, None, bounds),
                 channel_id=None,
                 wait=wait,
                 page_budget=budget,

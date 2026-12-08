@@ -10,9 +10,10 @@ from typing import TypeAliasType, cast
 from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticSerializationError
 
-from scorch.cleanup.models import ItemNoun, TimeBounds
+from scorch.cleanup.models import ItemNoun
 from scorch.errors import ChatError
 from scorch.models import Record
+from scorch.providers.models import TimeBounds
 from scorch.providers.values import channel_references
 from scorch.values import Choice
 

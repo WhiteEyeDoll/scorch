@@ -26,7 +26,7 @@ from scorch.providers.events import (
     notify_discovery_progress,
     per_channel,
 )
-from scorch.providers.models import NO_HINTS, DateHints, Ineligibility, Message
+from scorch.providers.models import ALL_DATES, Ineligibility, Message, TimeBounds
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.errors import adapter_error
 from scorch.providers.slack.history import (
@@ -261,7 +261,7 @@ async def discover_messages(
     user_id: UserId,
     conversations: Sequence[Conversation],
     *,
-    hints: DateHints = NO_HINTS,
+    bounds: TimeBounds = ALL_DATES,
     wait: Wait = asyncio.sleep,
 ) -> list[Message]:
     """Search is only a candidate index; history/replies establish eligibility.
@@ -272,11 +272,11 @@ async def discover_messages(
     a search that covered them all, within each channel otherwise.
     """
     hits_by_channel = await workspace_candidates(
-        client, user_id, conversations, hints=hints, wait=wait
+        client, user_id, conversations, bounds=bounds, wait=wait
     )
     if hits_by_channel is None:
         return await _search_each(
-            client, user_id, conversations, hints=hints, wait=wait
+            client, user_id, conversations, bounds=bounds, wait=wait
         )
     # Only the channels with hits are read; their count is the confirm step's.
     with_hits = [
@@ -306,7 +306,7 @@ async def _search_each(
     user_id: UserId,
     conversations: Sequence[Conversation],
     *,
-    hints: DateHints,
+    bounds: TimeBounds,
     wait: Wait,
 ) -> list[Message]:
     """Search each channel, confirming its hits before the next."""
@@ -314,7 +314,7 @@ async def _search_each(
     async def search(conversation: Conversation) -> list[Message]:
         matches = await settled_search(
             client,
-            search_query(user_id, conversation, hints),
+            search_query(user_id, conversation, bounds),
             channel_id=conversation.id,
             wait=wait,
         )

@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from scorch.providers.events import per_channel
-from scorch.providers.models import NO_HINTS, DateHints, Message
+from scorch.providers.models import ALL_DATES, Message, TimeBounds
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.history import read_narrow
@@ -24,7 +24,7 @@ async def list_messages(
     conversations: Sequence[Conversation],
     *,
     permissions: Permissions,
-    hints: DateHints = NO_HINTS,
+    bounds: TimeBounds = ALL_DATES,
 ) -> list[Message]:
     """The user's messages in ``conversations``, each with whether it may be
     deleted and edited, judged now."""
@@ -40,7 +40,7 @@ async def list_messages(
             ],
             Page[MessageRow],
             channel_id=conversation.id,
-            hints=hints,
+            bounds=bounds,
         )
         found: list[Message] = []
         for row in rows:

@@ -121,7 +121,7 @@ def report_of(
     include: Sequence[str] = INCLUDE,
     exclude: Sequence[str] = (),
     older_than: str | None = None,
-    labels: Mapping[str, str] | None = None,
+    participants: Mapping[str, tuple[str, ...]] | None = None,
 ) -> CleanupReport:
     """The plan's report, for the run that discovered it in workspace ``work``.
 
@@ -147,7 +147,7 @@ def report_of(
             can_pin=False,
             older_than=older_than,
             cap=None,
-            labels=labels or {},
+            participants=participants or {},
         )
 
     match plan:

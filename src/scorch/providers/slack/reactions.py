@@ -29,11 +29,11 @@ from scorch.providers.events import (
     notify_discovery_progress,
 )
 from scorch.providers.models import (
-    NO_HINTS,
-    DateHints,
+    ALL_DATES,
     DeleteOutcome,
     Limitation,
     Reaction,
+    TimeBounds,
 )
 from scorch.providers.resolution import OwnerCheck
 from scorch.providers.slack.boundary import DELETED, change, read
@@ -58,7 +58,7 @@ from scorch.providers.slack.payloads import (
     essentials,
 )
 from scorch.providers.slack.scopes import REACTION_DISCOVERY
-from scorch.providers.slack.times import epoch_bound
+from scorch.providers.slack.times import message_ts
 from scorch.providers.slack.validation import (
     CHANNEL_ID,
     check_target,
@@ -284,7 +284,7 @@ async def _scan(
     user_id: UserId,
     conversation: Conversation,
     *,
-    hints: DateHints,
+    bounds: TimeBounds,
     on_read: Callable[[int], None],
 ) -> list[Reaction]:
     """Own reactions in ``conversation``'s history and threads within the
@@ -292,12 +292,12 @@ async def _scan(
     are checked, a thread's replies without its first message."""
     found: list[Reaction] = []
     limited = False
-    # History reads take exact timestamps, so the hints are read as they are,
-    # never widened as search's day-granular filters need.
+    # History reads take exact timestamps, so the bounds' exact limits are
+    # read, never widened as search's day-granular filters need.
     window = HistoryWindow(
         channel_id=conversation.id,
-        oldest=epoch_bound(hints.start, as_message_ts=True),
-        latest=epoch_bound(hints.end, as_message_ts=True),
+        oldest=message_ts(bounds.start),
+        latest=message_ts(bounds.end),
     )
     async for page in history_pages(
         client, window, _ScanPage, limit=CURSOR_PAGE_SIZE, purpose="reaction scanning"
@@ -351,7 +351,7 @@ async def list_reactions(
     user_id: UserId,
     conversations: Sequence[Conversation],
     *,
-    hints: DateHints = NO_HINTS,
+    bounds: TimeBounds = ALL_DATES,
     scan: bool = False,
 ) -> list[Reaction]:
     """Own reactions in the given channels, via the index when the token can use it.
@@ -361,7 +361,7 @@ async def list_reactions(
     """
     index = None if scan else await _index(client, user_id)
     if index is None:
-        if hints == NO_HINTS:
+        if bounds == ALL_DATES:
             raise adapter_error("reaction_scan_needs_dates")
 
         # A scan reads everyone's messages, so one busy channel can take long:
@@ -381,7 +381,7 @@ async def list_reactions(
                 DiscoveryNote(kind="reaction_scan", channel_id=conversation.id)
             )
             scanned.extend(
-                await _scan(client, user_id, conversation, hints=hints, on_read=count)
+                await _scan(client, user_id, conversation, bounds=bounds, on_read=count)
             )
         return scanned
     found: list[Reaction] = []

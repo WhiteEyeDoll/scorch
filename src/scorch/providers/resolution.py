@@ -20,6 +20,9 @@ from scorch.providers.models import Channel, Identity, OpaqueId
 # A provider's own refusal, built when a rule fails.
 type Refusal = Callable[[], Exception]
 
+# The names of a conversation's other participants (``ParticipantNamer``).
+type Names = tuple[str, ...]
+
 # A change's check, before any request, that its target's owner is the bound
 # account's user: it raises the provider's refusal for any other value.
 type OwnerCheck = Callable[[object], Awaitable[None]]
@@ -195,6 +198,18 @@ class Resolution[Account, Item: Resolved]:
             for channel in channels
             if channel.id in self._latest
         ]
+
+    async def named(
+        self,
+        channels: Sequence[Channel],
+        name: Callable[[list[Item], Identity], Awaitable[dict[OpaqueId, Names]]],
+    ) -> dict[OpaqueId, Names]:
+        """``name``'s names of the participants of those of ``channels`` the
+        latest resolution returned, for the bound account (``ParticipantNamer``);
+        none before an account is bound, as nothing was resolved for one."""
+        if self.account is None:
+            return {}
+        return await name(self.among(channels), self.account)
 
     async def check_owner(self, owner: object) -> None:
         """Refuse, before any change request, an item ``owner`` owns unless

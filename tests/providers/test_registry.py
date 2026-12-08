@@ -11,15 +11,15 @@ from scorch.errors import RefusedInputError
 from scorch.providers import registry
 from scorch.providers.base import ChatProvider
 from scorch.providers.models import (
-    NO_HINTS,
+    ALL_DATES,
     Channel,
-    DateHints,
     DeleteOutcome,
     File,
     Identity,
     Limitation,
     Message,
     RedactionOutcome,
+    TimeBounds,
 )
 from scorch.providers.registration import Registration
 from scorch.providers.selector_help import SelectorHelp
@@ -62,7 +62,7 @@ class AlternateProvider:
         identity: Identity,
         channels: Sequence[Channel],
         *,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
     ) -> list[Message]:
         return []
 
@@ -261,7 +261,7 @@ async def test_cleanup_uses_operations_only_provider_inside_factory_context():
             identity: Identity,
             channels: Sequence[Channel],
             *,
-            hints: DateHints = NO_HINTS,
+            bounds: TimeBounds = ALL_DATES,
         ) -> list[Message]:
             events.append("list")
             return [target]

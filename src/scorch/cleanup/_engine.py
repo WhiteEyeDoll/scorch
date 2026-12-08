@@ -46,7 +46,6 @@ from scorch.cleanup.models import (
     IneligibleCount,
     ItemNoun,
     Plan,
-    TimeBounds,
 )
 from scorch.errors import ChatError
 from scorch.models import Record
@@ -75,6 +74,7 @@ from scorch.providers.models import (
     ProviderName,
     Reaction,
     SubjectName,
+    TimeBounds,
 )
 from scorch.values import Choice
 

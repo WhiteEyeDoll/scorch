@@ -9,7 +9,7 @@ from collections.abc import Sequence
 import pytest
 
 from scorch.providers.events import DiscoveryNote, notify_discovery_note
-from scorch.providers.models import NO_HINTS, Channel, DateHints, Identity, Message
+from scorch.providers.models import ALL_DATES, Channel, Identity, Message, TimeBounds
 from tests.support.cli_cleanup import (
     COMMANDS,
     CleanupProvider,
@@ -62,12 +62,12 @@ class _UnsafeNotes(CleanupProvider):
         identity: Identity,
         channels: Sequence[Channel],
         *,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
     ) -> list[Message]:
         notify_discovery_note(
             DiscoveryNote.model_construct(kind="search_retry", channel_id="C1\x1b[2J\n")
         )
-        return await super().list_messages(identity, channels, hints=hints)
+        return await super().list_messages(identity, channels, bounds=bounds)
 
 
 @pytest.fixture

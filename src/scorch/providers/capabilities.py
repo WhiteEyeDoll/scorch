@@ -7,10 +7,9 @@ from typing import Literal, Protocol, runtime_checkable
 
 from scorch.models import Record
 from scorch.providers.models import (
-    NO_HINTS,
+    ALL_DATES,
     Channel,
     ChannelReference,
-    DateHints,
     DeleteOutcome,
     File,
     FileScope,
@@ -22,6 +21,7 @@ from scorch.providers.models import (
     RedactionOutcome,
     RemovalOutcome,
     SubjectName,
+    TimeBounds,
 )
 
 # A change a provider supports by implementing its protocol, which the engine
@@ -45,10 +45,10 @@ class MessageLister(Protocol):
         identity: Identity,
         channels: Sequence[Channel],
         *,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
     ) -> list[Message]:
         """Return the messages in ``channels``, each confirmed by an
-        authoritative read, no narrower than ``hints``.
+        authoritative read, no narrower than ``bounds``.
 
         One call covers one discovery: it receives every resolved channel, so a
         provider can search them all at once when that takes fewer requests.
@@ -120,19 +120,23 @@ class ExclusionResolver(Protocol):
 
 
 @runtime_checkable
-class ChannelLabeler(Protocol):
-    """Optional labels for a person to read in place of channel names.
+class ParticipantNamer(Protocol):
+    """Optional names of the people a direct message is with, which its own
+    name does not say.
 
-    Such as a direct message's other member, which a channel's own name does
-    not say. ``label_channels`` receives channels this provider resolved and
-    returns a label by channel ID for those it can name; it leaves out any it
-    cannot, and never fails for want of a label. Labels are display only: the
-    engine never sees them, and nothing matches, saves, or reports them.
+    ``name_participants`` receives channels this provider resolved and
+    returns, by channel ID, the names of the other participants of each
+    direct or group direct message among them it can name, or the user's
+    own for a message to themselves; it leaves out any it cannot, and never
+    fails for want of a name. An application words a label from them and
+    the channel's kind, the same for every provider. The names are display
+    only: the engine never sees them, and nothing matches, saves, or reports
+    them.
     """
 
-    async def label_channels(
+    async def name_participants(
         self, channels: Sequence[Channel]
-    ) -> dict[OpaqueId, str]: ...
+    ) -> dict[OpaqueId, tuple[str, ...]]: ...
 
 
 @runtime_checkable
@@ -156,7 +160,7 @@ class FileLister(Protocol):
         channels: Sequence[Channel],
         *,
         files_scope: FileScope,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
     ) -> list[File]: ...
 
 
@@ -207,7 +211,7 @@ class ReactionLister(Protocol):
     One call covers one discovery: it receives every selected channel, so a
     provider with a workspace-wide reaction index reads that index once and
     never keeps it for a later discovery. When the credentials cannot use an index,
-    providers may scan channel history within the supplied date hints and
+    providers may scan channel history within the supplied time bounds and
     report that through the ``reaction_scan`` discovery note, once per channel;
     ``scan=True`` forces the scan. Both paths are read-only and return only
     reactions by the identity.
@@ -218,7 +222,7 @@ class ReactionLister(Protocol):
         identity: Identity,
         channels: Sequence[Channel],
         *,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
         scan: bool = False,
     ) -> list[Reaction]: ...
 
@@ -266,7 +270,7 @@ READ_PROTOCOLS: tuple[type, ...] = (
     *SUBJECT_LISTERS.values(),
     LiteralResolver,
     ExclusionResolver,
-    ChannelLabeler,
+    ParticipantNamer,
 )
 
 # Every optional protocol a provider may implement, reads and changes.

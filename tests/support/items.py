@@ -7,7 +7,7 @@ and report suites build theirs here too, with their own workspace's values
 (``tests/support/cli_cleanup.py`` and ``tests/support/reports.py``).
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time, timedelta
 
 from scorch.providers.models import (
     Channel,
@@ -17,6 +17,7 @@ from scorch.providers.models import (
     Message,
     Reaction,
     ShareMessage,
+    TimeBounds,
 )
 
 ME = Identity(user_id="me", workspace_id="ws")
@@ -31,6 +32,17 @@ OTHER = Channel(id="C3", name="other")
 
 def noon(day: int) -> datetime:
     return datetime(2024, 1, day, 12, tzinfo=UTC)
+
+
+def excluding(*, before: date | None = None, after: date | None = None) -> TimeBounds:
+    """The time bounds of limits that exclude whole UTC days, as the CLI's
+    dates do: from midnight after ``after`` to midnight starting ``before``."""
+    return TimeBounds(
+        start=None
+        if after is None
+        else datetime.combine(after + timedelta(days=1), time.min, tzinfo=UTC),
+        end=None if before is None else datetime.combine(before, time.min, tzinfo=UTC),
+    )
 
 
 def message(

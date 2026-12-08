@@ -86,7 +86,7 @@ async def test_scan_flag_and_notes_are_forwarded_and_recorded():
         Listing(
             operation="list_reactions",
             channel_ids=("C1",),
-            hints=TimeBounds(start=datetime(2024, 1, 2, tzinfo=UTC)).hints,
+            bounds=TimeBounds(start=datetime(2024, 1, 2, tzinfo=UTC)),
             scan=True,
         )
     ]

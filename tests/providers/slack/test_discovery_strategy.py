@@ -19,12 +19,13 @@ from scorch.providers.events import (
     observe_discovery_notes,
     observe_discovery_progress,
 )
-from scorch.providers.models import NO_HINTS, DateHints
+from scorch.providers.models import ALL_DATES
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.files import list_files
 from scorch.providers.slack.pages import OverBudgetError
 from scorch.providers.slack.provider import SlackProvider
 from scorch.providers.slack.reactions import list_reactions
+from tests.support.items import excluding
 from tests.support.slack import (
     CONVERSATION,
     FIRST,
@@ -68,10 +69,10 @@ def history_by_channel(rows: dict[str, list[dict]]):
     return lambda *, channel, **kwargs: history_response(rows.get(channel, []))
 
 
-async def discover_with_progress(client, channels=CHANNELS, *, hints=NO_HINTS):
+async def discover_with_progress(client, channels=CHANNELS, *, bounds=ALL_DATES):
     progress: list[DiscoveryProgress] = []
     with observe_discovery_progress(progress.append):
-        found = await discover(client, channels, hints=hints)
+        found = await discover(client, channels, bounds=bounds)
     return found, progress
 
 
@@ -92,7 +93,7 @@ async def test_several_channels_are_searched_once_and_hits_kept_by_channel():
         {"C123": [history_row(FIRST)], "C456": [history_row(SECOND)]}
     )
     found, progress = await discover_with_progress(
-        client, hints=DateHints(before=date(2024, 1, 10), after=date(2024, 1, 5))
+        client, bounds=excluding(before=date(2024, 1, 10), after=date(2024, 1, 5))
     )
     assert [(item.channel_id, item.id) for item in found] == [
         ("C123", FIRST),
@@ -297,7 +298,7 @@ async def test_a_reaction_scan_counts_the_messages_it_reads_across_channels():
             client,
             "U123",
             CHANNELS,
-            hints=DateHints(after=date(2024, 1, 1)),
+            bounds=excluding(after=date(2024, 1, 1)),
             scan=True,
         )
     assert found == []

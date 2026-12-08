@@ -3,11 +3,11 @@ from datetime import UTC, date, datetime, timedelta, timezone
 import pytest
 from aiohttp import web
 
-from scorch.providers.models import DateHints
 from scorch.providers.slack import session as slack_session
 from scorch.providers.slack.message_discovery import discover_messages
 from scorch.providers.slack.provider import SlackProvider
 from tests.providers.slack.transport.support import server
+from tests.support.items import excluding
 from tests.support.slack import (
     CONVERSATION,
     FIRST,
@@ -40,11 +40,11 @@ CHANNEL_INFO = {"ok": True, "channel": conversation_row("C123")}
         (None, date.min, ""),
         (None, date(1, 1, 2), ""),
         (None, date(1, 1, 3), " after:0001-01-01"),
-        (None, date.max, " after:9999-12-29"),
+        (None, date(9999, 12, 30), " after:9999-12-28"),
         (date(2024, 1, 10), date.min, " before:2024-01-11"),
     ],
 )
-async def test_real_sdk_search_date_hints_preserve_resolved_scope(
+async def test_real_sdk_search_date_limits_preserve_resolved_scope(
     before, after, query_dates
 ):
     calls = []
@@ -67,7 +67,7 @@ async def test_real_sdk_search_date_hints_preserve_resolved_scope(
         provider = SlackProvider(client)
         channel = (await provider.resolve_channels(["C123"]))[0]
         found = await provider.list_messages(
-            IDENTITY, [channel], hints=DateHints(before=before, after=after)
+            IDENTITY, [channel], bounds=excluding(before=before, after=after)
         )
         assert found == []
     assert calls == [
@@ -86,7 +86,7 @@ async def test_real_sdk_search_date_hints_preserve_resolved_scope(
 
 
 @pytest.mark.parametrize("offset_hours", [-12, 0, 14])
-async def test_lower_hint_is_a_superset_even_if_slack_excludes_the_named_local_day(
+async def test_lower_limit_is_a_superset_even_if_slack_excludes_the_named_local_day(
     offset_hours,
 ):
     lower = date(2024, 1, 2)
@@ -119,7 +119,7 @@ async def test_lower_hint_is_a_superset_even_if_slack_excludes_the_named_local_d
             client,
             "U123",
             [CONVERSATION],
-            hints=DateHints(after=lower),
+            bounds=excluding(after=lower),
         )
     assert [item.id for item in found] == [just_after]
     assert found[0].created_at == datetime(2024, 1, 2, 0, 0, 0, 1, tzinfo=UTC)

@@ -2,7 +2,7 @@
 
 Zulip keeps no index of the reactions a user added, so discovery always
 scans: a ``has:reaction`` narrow for each resolved conversation, within the
-date hints, keeping the reactions whose ``user_id`` is the user's
+time bounds, keeping the reactions whose ``user_id`` is the user's
 (docs/providers/zulip/design.md). The narrow returns only messages that have
 reactions, so a scan needs no date limit; each conversation sends the
 ``reaction_scan`` note, and the plan records the scan.
@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from scorch.providers.events import DiscoveryNote, notify_discovery_note, per_channel
-from scorch.providers.models import NO_HINTS, DateHints, DeleteOutcome, Reaction
+from scorch.providers.models import ALL_DATES, DeleteOutcome, Reaction, TimeBounds
 from scorch.providers.resolution import OwnerCheck
 from scorch.providers.zulip.boundary import call, settle
 from scorch.providers.zulip.catalog import Conversation
@@ -73,7 +73,7 @@ async def list_reactions(
     conversations: Sequence[Conversation],
     *,
     user_id: int,
-    hints: DateHints = NO_HINTS,
+    bounds: TimeBounds = ALL_DATES,
 ) -> list[Reaction]:
     """The user's reactions on messages of ``conversations``, scanned."""
 
@@ -89,7 +89,7 @@ async def list_reactions(
             ],
             Page[ReactedRow],
             channel_id=conversation.id,
-            hints=hints,
+            bounds=bounds,
         )
         return [
             reaction

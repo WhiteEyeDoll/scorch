@@ -7,9 +7,9 @@ from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
 from scorch.errors import ProviderError
 from scorch.providers.events import observe_discovery_notes
-from scorch.providers.models import NO_HINTS, DateHints
+from scorch.providers.models import ALL_DATES
 from scorch.providers.slack.message_discovery import ARCHIVED_EDITS, discover_messages
-from scorch.providers.slack.times import widened
+from tests.support.items import excluding
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
     CONVERSATION,
@@ -349,16 +349,8 @@ async def test_other_authors_channels_and_authorless_events_are_not_hydrated():
     client.conversations_replies.assert_not_awaited()
 
 
-def test_hints_that_cannot_be_widened_are_omitted():
-    assert widened(DateHints(before=date.max)) == NO_HINTS
-    assert widened(DateHints(after=date.min)) == NO_HINTS
-    assert widened(DateHints(before=date(2024, 1, 10), after=date(2024, 1, 5))) == (
-        DateHints(before=date(2024, 1, 11), after=date(2024, 1, 3))
-    )
-
-
 @pytest.mark.parametrize("before", [None, date(2025, 1, 1)])
-async def test_lower_hint_narrows_the_search_subject_to_the_same_cap(before):
+async def test_lower_limit_narrows_the_search_subject_to_the_same_cap(before):
     client = discovery_client()
 
     async def search(*, query, **kwargs):
@@ -368,12 +360,12 @@ async def test_lower_hint_narrows_the_search_subject_to_the_same_cap(before):
 
     client.search_messages.side_effect = search
     with pytest.raises(ProviderError, match="search_result_limit"):
-        await discover(client, hints=DateHints(before=before))
+        await discover(client, bounds=excluding(before=before))
     client.conversations_history.assert_not_awaited()
     assert [
         item.id
         for item in await discover(
-            client, hints=DateHints(before=before, after=date(2023, 11, 14))
+            client, bounds=excluding(before=before, after=date(2023, 11, 14))
         )
     ] == [FIRST]
     assert client.search_messages.await_count == 2
@@ -383,13 +375,15 @@ async def test_lower_hint_narrows_the_search_subject_to_the_same_cap(before):
 
 
 @pytest.mark.parametrize("before", [None, date(2025, 1, 1)])
-async def test_lower_hint_does_not_bypass_cap_or_hydrate_partial_results(before):
+async def test_lower_limit_does_not_bypass_cap_or_hydrate_partial_results(before):
     client = discovery_client()
     client.search_messages.return_value = search_response(
         [search_hit()], total=10000, pages=100, count=100
     )
     with pytest.raises(ProviderError, match="search_result_limit") as caught:
-        await discover(client, hints=DateHints(before=before, after=date(2023, 11, 14)))
+        await discover(
+            client, bounds=excluding(before=before, after=date(2023, 11, 14))
+        )
     assert caught.value.outcome != "refused"
     assert caught.value.fallback != "redact"
     assert "after:2023-11-12" in client.search_messages.await_args.kwargs["query"]
@@ -695,7 +689,7 @@ async def test_messages_in_archived_channels_are_marked_not_editable(
     # unknown state included, a message may be edited when it may be deleted.
     client = discovery_client([search_hit()])
     channel = CONVERSATION.model_copy(update={"archived": archived})
-    found = await discover_messages(client, "U123", [channel], hints=NO_HINTS)
+    found = await discover_messages(client, "U123", [channel], bounds=ALL_DATES)
     assert [(m.editable, m.not_editable_reason) for m in found] == [(editable, reason)]
     assert [message.can_edit for message in found] == [archived is not True]
     assert all(message.deletable for message in found)

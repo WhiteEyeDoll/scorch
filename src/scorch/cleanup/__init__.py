@@ -7,7 +7,6 @@ from scorch.cleanup._execution import (
 from scorch.cleanup.files import FileCleanup, FilePlan
 from scorch.cleanup.messages import MessageCleanup, MessagePlan
 from scorch.cleanup.models import (
-    ALL_DATES,
     CleanupProgress,
     CleanupProgressStatus,
     CleanupResult,
@@ -23,15 +22,20 @@ from scorch.cleanup.models import (
     Outcome,
     Plan,
     ReactionFailure,
-    TimeBounds,
 )
 from scorch.cleanup.reactions import ReactionCleanup, ReactionPlan
 
 # Discovery takes or reports them; the provider layer owns them, as a listing
-# interface uses the file scope and reach, providers send the notes, and a
-# file plan removes file shares.
+# interface uses the time bounds, file scope, and reach, providers send the
+# notes, and a file plan removes file shares.
 from scorch.providers.events import DiscoveryNote
-from scorch.providers.models import FileReach, FileScope, FileShare
+from scorch.providers.models import (
+    ALL_DATES,
+    FileReach,
+    FileScope,
+    FileShare,
+    TimeBounds,
+)
 
 __all__ = [
     "ALL_DATES",

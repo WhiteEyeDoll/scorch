@@ -7,10 +7,10 @@ from scorch.providers.capabilities import CHANGES
 from scorch.providers.conformance import implements
 from scorch.providers.models import (
     Channel,
-    DateHints,
     Identity,
 )
 from scorch.providers.slack.provider import SlackProvider
+from tests.support.items import excluding
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
     CHANNEL,
@@ -98,7 +98,7 @@ async def test_dm_search_target_and_authoritative_metadata_exact_utc_time():
     found = await provider.list_messages(
         IDENTITY,
         [Channel(id="D123", name="other")],
-        hints=DateHints(before=date(2024, 1, 2)),
+        bounds=excluding(before=date(2024, 1, 2)),
     )
     assert channels[0].id == "D123"
     assert found[0].id == timestamp

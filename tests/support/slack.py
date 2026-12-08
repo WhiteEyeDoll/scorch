@@ -19,15 +19,15 @@ from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
 from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.models import (
-    NO_HINTS,
+    ALL_DATES,
     Channel,
-    DateHints,
     File,
     FileShare,
     Identity,
     Message,
     Reaction,
     ShareMessage,
+    TimeBounds,
 )
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.channel_resolution import resolve_channels
@@ -500,12 +500,12 @@ async def discover(
     client: AsyncWebClient,
     channels: Sequence[Conversation] = (CONVERSATION,),
     *,
-    hints: DateHints = NO_HINTS,
+    bounds: TimeBounds = ALL_DATES,
     wait: RecordedWaits | None = None,
 ) -> list[Message]:
     """Discover ``IDENTITY``'s messages in ``channels`` without ever sleeping."""
     return await discover_messages(
-        client, "U123", channels, hints=hints, wait=wait or RecordedWaits()
+        client, "U123", channels, bounds=bounds, wait=wait or RecordedWaits()
     )
 
 

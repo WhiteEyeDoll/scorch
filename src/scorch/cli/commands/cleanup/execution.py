@@ -38,7 +38,7 @@ from scorch.cli.progress import (
     discovery_label,
     discovery_shown,
 )
-from scorch.cli.render.plan import render_plan
+from scorch.cli.render.plan import confirmation_warnings, render_plan
 from scorch.cli.reports import (
     CleanupReport,
     PlanContext,
@@ -157,7 +157,7 @@ def _authorize(subject: Subject, request: RunRequest, report: CleanupReport) -> 
         # exact token confirms; anything else, or Ctrl-C, cancels.
         console.print()
         prompt = with_limitations(
-            subject.words(options.action).prompt, report.at_confirmation
+            subject.words(options.action).prompt, confirmation_warnings(report)
         )
         if read_confirmation(prompt) != "DELETE":
             console.print()

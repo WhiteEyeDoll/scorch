@@ -3,6 +3,8 @@
 ## v0.2.0 (Payachata), unreleased
 
 - A plan says why items are not eligible when the provider can: the Notes row counts them by reason, such as Slack's canvases and lists, files with shares Slack did not list in full, and system notices, and JSON reports add `ineligible_reasons`, each a `reason` (`code` and `message`) with its `count`. Items without a reason keep the general explanation.
+- A file plan counts files the service says are also shared where you cannot see, without saying where, and warns in its notes and at the `DELETE` prompt that deleting them removes them there too. Such files are not skipped: your files are yours to delete. JSON reports add `hidden_shares`, the number of such files, and with `--verbose` each file's `hidden_shares`. Slack's provider never reports them; its limitation about unreported shares stays.
+- Library: `File` has an optional `hidden_shares`, the shares a provider counts but cannot place. A file discovery does not skip a file for them; versions of one file keep the largest count.
 - Library: `item_owner_mismatch` is a code every provider shares (`CommonCode`) rather than Slack's own.
 - Library: `list_messages` is no longer part of `ChatProvider` but the optional `MessageLister` read protocol, as file and reaction listing are, so a provider for a service without message listing needs no placeholder. Message discovery refuses a provider without it, as file and reaction discovery do.
 - Library: a provider may give a `Message` or `File` it marks not `deletable` an `ineligible_reason`, an `Ineligibility(code, message)`, and every plan counts them in `ineligible_reasons`, `IneligibleCount` records.

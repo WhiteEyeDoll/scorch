@@ -116,9 +116,8 @@ def _dates_text(report: CleanupReport) -> str:
     return " · ".join(parts) if parts else "All dates"
 
 
-def _notes(report: CleanupReport, subject: Subject) -> list[str]:
-    """What the plan leaves out or cannot check, one note per line."""
-    # Every note is escaped when printed.
+def _pin_notes(report: CleanupReport) -> list[str]:
+    """Which channels were looked up by name instead of by a pinned ID."""
     notes = [renamed_note(entry) for entry in report.renamed]
     if report.unpinned_references:
         notes.append(
@@ -135,6 +134,13 @@ def _notes(report: CleanupReport, subject: Subject) -> list[str]:
             "No pins are saved for this workspace; channel names were looked up as "
             "written (run scorch pin)"
         )
+    return notes
+
+
+def _notes(report: CleanupReport, subject: Subject) -> list[str]:
+    """What the plan leaves out or cannot check, one note per line."""
+    # Every note is escaped when printed.
+    notes = _pin_notes(report)
     if report.ineligible:
         notes.append(_ineligible_note(report, subject))
     if report.shared_elsewhere:
@@ -143,6 +149,8 @@ def _notes(report: CleanupReport, subject: Subject) -> list[str]:
             f"{counted(count, 'file is', 'files are')} also shared outside the "
             f"scope and {word(count, 'was', 'were')} skipped"
         )
+    if report.hidden_shares:
+        notes.append(_hidden_shares_note(report.hidden_shares))
     if report.not_editable:
         count = report.not_editable
         notes.append(
@@ -162,6 +170,24 @@ def _notes(report: CleanupReport, subject: Subject) -> list[str]:
             "listing your reactions directly"
         )
     return notes
+
+
+def _hidden_shares_note(count: int) -> str:
+    return (
+        f"{counted(count, 'file is', 'files are')} also shared where you cannot "
+        f"see; deleting {word(count, 'it', 'them')} removes "
+        f"{word(count, 'it', 'them')} there too"
+    )
+
+
+def confirmation_warnings(report: CleanupReport) -> tuple[str, ...]:
+    """What the prompt that confirms the change repeats from the plan: the
+    files shared where the user cannot see, then the provider's limitations
+    marked for it."""
+    hidden = (
+        (_hidden_shares_note(report.hidden_shares),) if report.hidden_shares else ()
+    )
+    return (*hidden, *report.at_confirmation)
 
 
 def _ineligible_note(report: CleanupReport, subject: Subject) -> str:

@@ -1,0 +1,171 @@
+"""The official ``zulip`` SDK client, with the session Scorch configures.
+
+``zulip.Client`` fills anything it is not given from ``ZULIP_*`` variables and
+``~/.zuliprc``, builds a ``requests`` session that trusts the environment, and
+reads the server's settings while it is constructed. ``ZulipClient``
+overrides the SDK's public ``ensure_session`` so that even that first request
+goes out through Scorch's own session, and passes everything else
+explicitly (docs/providers/zulip/sdk-integration.md).
+"""
+
+import asyncio
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
+from contextvars import ContextVar
+from pathlib import Path
+from typing import Any
+
+import requests
+import requests.auth
+import requests.certs
+import zulip
+from pydantic import Field
+
+from scorch.models import Record
+from scorch.providers.transport import environment_proxy
+from scorch.providers.zulip.errors import adapter_error, transport_failure
+
+# A path that never exists, so the SDK never reads ~/.zuliprc or ZULIP_CONFIG.
+_NO_CONFIG_FILE = "/nonexistent/scorch/zuliprc"
+# What every request names itself as; the SDK's own adds the operating
+# system's distribution and version.
+USER_AGENT = "Scorch"
+# How a rate-limit wait is waited out; tests pass one that records.
+type Wait = Callable[[float], Awaitable[None]]
+# The HTTP statuses of a redirect.
+_REDIRECTS = range(300, 400)
+
+
+class ZulipCredentials(Record):
+    """What a Zulip session sends: the server's address, the account's email
+    and API key, and the CA certificate file that verifies the server, None for
+    the default trust. Checked where they are entered (registration)."""
+
+    site: str
+    email: str
+    api_key: str = Field(repr=False)
+    ca_file: Path | None = None
+
+
+class Exchange:
+    """What one request's answer said that the SDK does not return: its HTTP
+    status and Retry-After. Mutable: the response hook fills it in the worker
+    thread, and the request boundary reads it once the thread returns."""
+
+    def __init__(self) -> None:
+        self.status: int | None = None
+        self.retry_after: str | None = None
+
+
+# The request in flight. The boundary sets it before it hands the request to
+# a worker thread, which runs in a copy of this context.
+CURRENT_EXCHANGE: ContextVar[Exchange | None] = ContextVar(
+    "zulip_exchange", default=None
+)
+
+
+class RedirectRefusedError(Exception):
+    """A redirect answered a request, which is never followed."""
+
+
+def _on_response(response: requests.Response, *args: Any, **kwargs: Any) -> None:
+    """Record the answer for the boundary, and refuse a redirect before the
+    session follows it: credentials and changes never go to another address."""
+    del args, kwargs
+    exchange = CURRENT_EXCHANGE.get()
+    if exchange is not None:
+        exchange.status = response.status_code
+        exchange.retry_after = response.headers.get("Retry-After")
+    if response.status_code in _REDIRECTS:
+        # Its connection is never used again.
+        response.close()
+        raise RedirectRefusedError
+
+
+class ZulipClient(zulip.Client):
+    """``zulip.Client`` whose session is Scorch's, and whose construction
+    request waits ``timeout`` seconds like every other. ``wait`` waits out a
+    rate limit for the request boundary."""
+
+    def __init__(
+        self,
+        credentials: ZulipCredentials,
+        *,
+        timeout: float,
+        wait: Wait = asyncio.sleep,
+    ) -> None:
+        # Read by ensure_session and get_server_settings, which the SDK's
+        # constructor calls.
+        self.credentials = credentials
+        self.timeout = timeout
+        self.wait = wait
+        self.session = None
+        try:
+            super().__init__(
+                email=credentials.email,
+                api_key=credentials.api_key,
+                site=credentials.site,
+                config_file=_NO_CONFIG_FILE,
+                insecure=False,
+                # Always one, as an unset bundle reads ZULIP_CERT_BUNDLE; the
+                # session's own trust is what verifies the server.
+                cert_bundle=str(credentials.ca_file or requests.certs.where()),
+                retry_on_errors=False,
+                verbose=False,
+                client=USER_AGENT,
+            )
+        except BaseException:
+            # The constructor's request failed: its connections close with it.
+            if self.session is not None:
+                self.session.close()
+            raise
+
+    def ensure_session(self) -> None:
+        if self.session is not None:
+            return
+        session = requests.Session()
+        # No .netrc, REQUESTS_CA_BUNDLE, or proxy variables of its own.
+        session.trust_env = False
+        session.auth = requests.auth.HTTPBasicAuth(
+            self.credentials.email, self.credentials.api_key
+        )
+        ca_file = self.credentials.ca_file
+        session.verify = True if ca_file is None else str(ca_file)
+        # No client certificate, whatever ZULIP_CERT says.
+        session.cert = None
+        session.headers["User-Agent"] = USER_AGENT
+        proxy = environment_proxy(self.credentials.site)
+        if proxy is not None:
+            scheme = self.credentials.site.split(":", 1)[0]
+            session.proxies = {scheme: proxy}
+        session.hooks["response"] = [_on_response]
+        self.session = session
+
+    def get_server_settings(self) -> dict[str, Any]:
+        return self.call_endpoint(
+            url="server_settings", method="GET", timeout=self.timeout
+        )
+
+
+@asynccontextmanager
+async def open_client(
+    credentials: ZulipCredentials, *, timeout: float, wait: Wait = asyncio.sleep
+) -> AsyncGenerator[ZulipClient]:
+    """The configured client, built in a worker thread because the SDK reads
+    the server's settings while it is built; its session closes on exit."""
+    try:
+        client = await asyncio.to_thread(
+            ZulipClient, credentials, timeout=timeout, wait=wait
+        )
+    except RedirectRefusedError:
+        raise adapter_error("zulip_redirect_rejected") from None
+    except Exception as error:  # noqa: BLE001 - Sanitization boundary: SDK failures carry the address and its configuration.
+        raise transport_failure(error) from None
+    try:
+        yield client
+    finally:
+        if client.session is not None:
+            # Closing frees the connections; it cannot fail in a way that
+            # changes anything, and must not replace the caller's error.
+            with suppress(Exception):
+                client.session.close()

@@ -101,6 +101,56 @@ def test_json_file_plans_and_reports_state_the_unreported_share_limitation(
     assert "limitations" not in json_output(result)
 
 
+HIDDEN_NOTE = "also shared where you cannot see"
+
+
+@pytest.fixture
+def with_hidden_shares(with_files):
+    with_files.files[0] = file("F1", "C1", hidden_shares=2)
+    return with_files
+
+
+def test_files_with_hidden_shares_are_planned_and_counted(
+    workspace_cli, with_hidden_shares
+):
+    data = json_output(workspace_cli.run("files", "--verbose", output_format="json"))
+    assert data["eligible"] == 1
+    assert data["hidden_shares"] == 1
+    assert [(item["id"], item["hidden_shares"]) for item in data["files"]] == [
+        ("F1", 2)
+    ]
+    shown = unwrapped(
+        workspace_cli.run("files", "--verbose", terminal_width=160).stdout
+    )
+    assert f"1 file is {HIDDEN_NOTE}; deleting it removes it there too" in shown
+    assert "general, 2 where you cannot see" in shown
+
+
+def test_files_without_hidden_shares_say_nothing_of_them(workspace_cli, with_files):
+    data = json_output(workspace_cli.run("files", "--verbose", output_format="json"))
+    assert "hidden_shares" not in data
+    assert all("hidden_shares" not in item for item in data["files"])
+    assert HIDDEN_NOTE not in workspace_cli.run("files", terminal_width=160).stdout
+
+
+def test_the_delete_prompt_repeats_the_hidden_shares(
+    terminal, workspace_cli, with_hidden_shares
+):
+    terminal.stdin = True
+    result = workspace_cli.run(
+        "files", "--delete", input="DELETE\n", terminal_width=160
+    )
+    assert result.exit_code == 0, result.output
+    assert _deleted(with_hidden_shares) == ["F1"]
+    shown = unwrapped(result.stderr)
+    # The note in the plan and the prompt, before the provider's limitation.
+    assert shown.count(HIDDEN_NOTE) == 2
+    assert (
+        f"permanently delete these files. 1 file is {HIDDEN_NOTE}; deleting it "
+        f"removes it there too. {UNREPORTED_SHARES.message}"
+    ) in shown
+
+
 def test_orphaned_mode_ignores_the_channels(workspace_cli, with_files):
     result = workspace_cli.run("files", "--orphaned", "--verbose", output_format="json")
     assert result.exit_code == 0, result.output

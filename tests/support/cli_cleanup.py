@@ -96,7 +96,7 @@ RESOLUTION: Mapping[str, Channel | None] = {
 }
 
 
-# A limitation like a platform's hidden file shares, so the CLI's file plans
+# A limitation like a platform's unreported file shares, so the CLI's file plans
 # show a declared one at the plan, in JSON, and where deletion is confirmed.
 UNREPORTED_SHARES = Limitation(
     code="unreported_shares",
@@ -179,6 +179,7 @@ def file(
     day: int = 14,
     name: str = PRIVATE_FILE_NAME,
     created_at: datetime | None = None,
+    hidden_shares: int | None = None,
 ) -> File:
     """One of Alice's PDF uploads, shared in ``channels`` (none: orphaned).
 
@@ -193,6 +194,7 @@ def file(
         file_type="pdf",
         size=2048,
         name=name,
+        hidden_shares=hidden_shares,
     )
 
 

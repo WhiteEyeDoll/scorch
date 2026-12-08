@@ -22,6 +22,8 @@ class Request(Record):
     method: str
     # The path with its query string, as sent.
     path: str
+    # The headers, by their names in lower case.
+    headers: StringMap = Field(default_factory=empty_map, repr=False)
     body: bytes = Field(default=b"", repr=False)
 
 
@@ -39,11 +41,17 @@ type Respond = Callable[[Request], Answer]
 def _handler(respond: Respond) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        # Answers go out at once instead of waiting on the client's
+        # delayed acknowledgement, some 40 ms a request.
+        disable_nagle_algorithm = True
 
         def _answer(self) -> None:
             length = int(self.headers.get("Content-Length") or 0)
             request = Request(
-                method=self.command, path=self.path, body=self.rfile.read(length)
+                method=self.command,
+                path=self.path,
+                headers={name.lower(): value for name, value in self.headers.items()},
+                body=self.rfile.read(length),
             )
             answer = respond(request)
             self.send_response(answer.status)

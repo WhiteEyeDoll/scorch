@@ -3,7 +3,9 @@
 Files differ from messages in one safety-relevant way: a deletion removes the
 file from every channel it is shared in. Discovery therefore keeps only files
 whose shares all lie inside the selected scope, files that have no shares left
-at all, or both, as ``FileScope`` says.
+at all, or both, as ``FileScope`` says. Shares the service counts but does not
+place (``File.hidden_shares``) cannot be judged by scope; the file stays the
+user's to delete, and the plan carries the count for the warning.
 """
 
 from collections.abc import Callable, Hashable, Sequence
@@ -60,9 +62,9 @@ def _reconcile(versions: Sequence[File]) -> File | None:
     """One view of a file listed several times; disagreements never favour deletion.
 
     Listings through different channels can describe the same file at different
-    moments. Shares are the union of everything observed, deletability needs
-    every version to agree, and a file whose identity-level facts differ is
-    unverifiable (None).
+    moments. Shares are the union of everything observed, hidden shares the
+    largest count, deletability needs every version to agree, and a file
+    whose identity-level facts differ is unverifiable (None).
     """
     first = versions[0]
     if any(
@@ -76,6 +78,15 @@ def _reconcile(versions: Sequence[File]) -> File | None:
         update={
             "channel_ids": unique(
                 channel_id for version in versions for channel_id in version.channel_ids
+            ),
+            # The most any version counted, unknown only when none could tell.
+            "hidden_shares": max(
+                (
+                    version.hidden_shares
+                    for version in versions
+                    if version.hidden_shares is not None
+                ),
+                default=None,
             ),
             "deletable": all(version.deletable for version in versions),
             # A version that is not deletable says why, if any does.

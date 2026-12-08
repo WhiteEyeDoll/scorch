@@ -1,0 +1,185 @@
+"""Zulip's session: configuration only from Scorch, never from the SDK's
+environment variables or ~/.zuliprc; redirects refused; failures sanitized.
+
+The real SDK runs against the local server in tests/support/wire.py.
+"""
+
+import base64
+from pathlib import Path
+
+import pytest
+
+from scorch.errors import ProviderError
+from scorch.providers.zulip import session as zulip_session
+from scorch.providers.zulip.session import USER_AGENT, open_client
+from tests.support.secrets import assert_sanitized
+from tests.support.wire import Answer, local_server
+from tests.support.zulip import API_KEY, EMAIL, ZulipServer, credentials
+
+PLANTED_KEY = "planted-environment-api-key"
+
+
+@pytest.fixture(autouse=True)
+def planted_configuration(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Every source the SDK reads on its own, set to something else."""
+    rc = tmp_path / ".zuliprc"
+    rc.write_text(
+        f"[api]\nemail=planted@example.test\nkey={PLANTED_KEY}\n"
+        "site=https://planted.invalid\ninsecure=true\n"
+    )
+    netrc = tmp_path / ".netrc"
+    netrc.write_text("machine 127.0.0.1 login netrc-user password netrc-password\n")
+    netrc.chmod(0o600)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("ZULIP_CONFIG", str(rc))
+    monkeypatch.setenv("ZULIP_EMAIL", "planted@example.test")
+    monkeypatch.setenv("ZULIP_API_KEY", PLANTED_KEY)
+    monkeypatch.setenv("ZULIP_SITE", "https://planted.invalid")
+    monkeypatch.setenv("ZULIP_ALLOW_INSECURE", "true")
+    monkeypatch.setenv("ZULIP_CERT_BUNDLE", str(tmp_path / "planted-bundle.pem"))
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(tmp_path / "planted-bundle.pem"))
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    return tmp_path
+
+
+def _basic(email: str, key: str) -> str:
+    return "Basic " + base64.b64encode(f"{email}:{key}".encode()).decode()
+
+
+async def test_only_the_given_credentials_and_scorchs_settings_are_used():
+    server = ZulipServer()
+    with local_server(server) as url:
+        async with open_client(credentials(url), timeout=5) as client:
+            session = client.session
+            assert session is not None
+            assert session.trust_env is False
+            assert session.verify is True
+            assert session.cert is None
+            assert session.proxies == {}
+    # The constructor's own request already went out through Scorch's session.
+    assert server.routes() == ["GET /api/v1/server_settings"]
+    [sent] = server.sent
+    assert sent.headers["authorization"] == _basic(EMAIL, API_KEY)
+    assert sent.headers["user-agent"] == USER_AGENT
+
+
+async def test_a_ca_file_is_the_only_trust(tmp_path: Path):
+    ca_file = tmp_path / "ca.crt"
+    ca_file.write_text("pem")
+    with local_server(ZulipServer()) as url:
+        async with open_client(credentials(url, ca_file=ca_file), timeout=5) as client:
+            assert client.session is not None
+            assert client.session.verify == str(ca_file)
+
+
+async def test_the_environment_proxy_is_chosen_for_the_server_only(monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    with local_server(ZulipServer()) as url:
+        async with open_client(credentials(url), timeout=5) as client:
+            assert client.session is not None
+            assert client.session.proxies == {}
+            monkeypatch.setenv("NO_PROXY", "")
+            monkeypatch.setenv("no_proxy", "")
+            client.session.close()
+            client.session = None
+            client.ensure_session()
+            assert client.session is not None
+            assert client.session.proxies == {"http": "http://127.0.0.1:9"}
+
+
+async def test_a_redirect_is_refused_before_it_is_followed():
+    server = ZulipServer(
+        {
+            "GET /api/v1/server_settings": Answer(
+                status=302, headers={"Location": "http://127.0.0.1:9/elsewhere"}
+            )
+        }
+    )
+    with local_server(server) as url, pytest.raises(ProviderError) as caught:
+        async with open_client(credentials(url), timeout=5):
+            pass
+    assert caught.value.code == "zulip_redirect_rejected"
+    assert server.routes() == ["GET /api/v1/server_settings"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        Answer(status=200, body=b"not json"),
+        Answer(status=200, body=b'{"result": "error", "code": "BAD_REQUEST"}'),
+    ],
+    ids=["not-zulip", "no-version"],
+)
+async def test_a_server_that_is_not_zulip_is_refused_privately(answer):
+    server = ZulipServer({"GET /api/v1/server_settings": answer})
+    with local_server(server) as url, pytest.raises(ProviderError) as caught:
+        async with open_client(credentials(url), timeout=5):
+            pass
+    assert caught.value.code == "request_failed"
+    assert_sanitized(caught.value, url, API_KEY)
+
+
+async def test_an_unreachable_server_is_described_without_its_address():
+    with local_server(ZulipServer()) as url:
+        pass
+    with pytest.raises(ProviderError) as caught:
+        async with open_client(credentials(url), timeout=5):
+            pass
+    assert caught.value.code == "request_failed"
+    assert "Could not reach the Zulip server" in str(caught.value)
+    assert_sanitized(caught.value, url, API_KEY)
+
+
+async def test_the_session_closes_even_when_the_caller_fails(monkeypatch):
+    closed = []
+
+    async def fail_inside(url: str) -> None:
+        async with open_client(credentials(url), timeout=5) as client:
+            assert client.session is not None
+            close = client.session.close
+
+            def recorded_close() -> None:
+                closed.append(1)
+                close()
+
+            monkeypatch.setattr(client.session, "close", recorded_close)
+            raise RuntimeError("caller")
+
+    with (
+        local_server(ZulipServer()) as url,
+        pytest.raises(RuntimeError, match="caller"),
+    ):
+        await fail_inside(url)
+    assert closed == [1]
+
+
+def test_a_response_outside_a_request_records_nothing():
+    # The hook only records while the boundary has a request in flight.
+    assert zulip_session.CURRENT_EXCHANGE.get() is None
+
+
+async def test_a_session_already_dropped_is_not_closed_again():
+    with local_server(ZulipServer()) as url:
+        async with open_client(credentials(url), timeout=5) as client:
+            assert client.session is not None
+            client.session.close()
+            client.session = None
+
+
+async def test_a_zulip_cert_naming_a_missing_file_stops_before_any_request(
+    monkeypatch, planted_configuration
+):
+    # The SDK reads ZULIP_CERT whenever no client certificate is passed, and
+    # none can be passed to mean none; a missing file stops its constructor.
+    monkeypatch.setenv("ZULIP_CERT", str(planted_configuration / "missing.pem"))
+    server = ZulipServer()
+    with local_server(server) as url, pytest.raises(ProviderError) as caught:
+        async with open_client(credentials(url), timeout=5):
+            pass
+    assert caught.value.code == "request_failed"
+    assert_sanitized(caught.value, str(planted_configuration))
+    assert server.sent == []

@@ -166,13 +166,19 @@ class File(Record):
     """An upload of the user's; ``channel_ids`` are its shares (empty = orphaned).
 
     The shares have no default: whether a file may be deleted depends on all
-    of them, so a provider states them, even when there are none.
+    of them, so a provider states them, even when there are none. A file with
+    ``hidden_shares`` has others the service counts but does not place; it
+    may still be deleted, and plans warn about them.
     """
 
     id: OpaqueId
     owner_id: OpaqueId
     created_at: UtcTimestamp
     channel_ids: Annotated[tuple[OpaqueId, ...], AfterValidator(unique)]
+    # Shares the service reports without saying where, such as links from
+    # messages the user cannot see: deleting the file removes it from them
+    # too. None when the provider cannot tell.
+    hidden_shares: int | None = Field(default=None, ge=0)
     # Adapters must distinguish deletable uploads from placeholders or external refs.
     deletable: bool
     # Why it is not deletable, when the provider can say; None otherwise.

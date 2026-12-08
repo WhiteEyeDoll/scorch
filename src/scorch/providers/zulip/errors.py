@@ -1,0 +1,188 @@
+"""Every ``ProviderError`` Zulip's provider reports: its code and its message,
+and how a failed request is described.
+
+Scorch's own codes are ``AdapterCode``: the codes every provider shares
+(``CommonCode``) and Zulip's own (``ZulipOnlyCode``), each with one message in
+``MESSAGES``. Zulip's own error codes are upper case, such as ``BAD_REQUEST``;
+they are reported lowercased, as plain identifiers. A message never names a
+CLI command or option: the CLI adds that hint from the code.
+"""
+
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Literal
+
+import requests
+import zulip
+
+from scorch.errors import (
+    ChangeKind,
+    CommonCode,
+    ErrorWording,
+    FailureMeaning,
+    FailureOutcome,
+    ProviderError,
+)
+
+# Zulip's refusals of the credentials themselves, lowercased.
+_AUTHENTICATION = frozenset(
+    {"unauthorized", "invalid_api_key", "user_deactivated", "realm_deactivated"}
+)
+
+type ZulipOnlyCode = Literal[
+    # The server is older than the first release Scorch supports.
+    "server_too_old",
+    # The credentials belong to a bot, which acts for itself, not the user.
+    "bot_unsupported",
+    # A redirect answered a request; nothing is sent to another address.
+    "zulip_redirect_rejected",
+    # The server refused a change, and the item is still there.
+    "change_refused",
+    # The message was edited since the plan, so redacting it was refused.
+    "message_changed",
+]
+type AdapterCode = CommonCode | ZulipOnlyCode
+
+MESSAGES: Mapping[str, str] = MappingProxyType(
+    {
+        "request_failed": "The request to the Zulip server failed",
+        "http_error": "The Zulip server answered with an unexpected HTTP status",
+        "invalid_response": "The Zulip server's answer could not be read",
+        "ratelimited": (
+            "The Zulip server's rate limit asked for a longer wait than Scorch "
+            "waits, or for more waits"
+        ),
+        "pagination_limit": (
+            "A Zulip message listing ran past the most pages Scorch reads; "
+            "narrow the channels or the dates"
+        ),
+        "invalid_pagination": (
+            "A page of a Zulip message listing did not follow the one before"
+        ),
+        "incomplete_listing": (
+            "The Zulip server hides older history, so a listing would be incomplete"
+        ),
+        "listing_changed": "The Zulip channel listing named one channel twice",
+        "repeated_cursor": "A Zulip listing returned a page it had returned already",
+        "repeated_message": "A Zulip message listing returned one message twice",
+        "repeated_file": "The Zulip upload listing returned one upload twice",
+        "file_changed": (
+            "The upload is now linked from a channel the plan did not show, or "
+            "from more messages you cannot see than it counted; it was not deleted"
+        ),
+        "file_not_deletable": "The plan did not mark this Zulip upload deletable",
+        "message_not_changeable": (
+            "The plan did not mark this Zulip message as one Scorch may change"
+        ),
+        "item_owner_mismatch": (
+            "The item belongs to another Zulip user than the one signed in"
+        ),
+        "change_refused": "The Zulip server refused the change; nothing was changed",
+        "message_changed": (
+            "The message was edited after the plan was made; it was left as it is"
+        ),
+        "channel_not_found": (
+            "No Zulip channel, or no user of a direct message, matches a name or "
+            "ID; private channels you are not in are not listed"
+        ),
+        "ambiguous_channel": "Several Zulip channels match one name",
+        "selector_no_matches": "A Zulip set or pattern matches no conversation",
+        "channel_identity_mismatch": (
+            "The Zulip credentials now act as another account than the one the "
+            "channels were resolved for"
+        ),
+        "server_too_old": (
+            "The Zulip server is older than Zulip Server 12.0, the first release "
+            "Scorch supports"
+        ),
+        "bot_unsupported": (
+            "These credentials are a bot's; a bot can neither find nor change "
+            "your own messages. Use your own account's API key"
+        ),
+        "zulip_redirect_rejected": (
+            "The Zulip server answered with a redirect; check the server address"
+        ),
+        "unauthorized": "The Zulip server refused the email and API key",
+        "invalid_api_key": "The Zulip server refused the API key",
+        "user_deactivated": "The Zulip account is deactivated",
+        "realm_deactivated": "The Zulip organization is deactivated",
+    }
+)
+
+_MEANINGS: Mapping[str, FailureMeaning] = MappingProxyType(
+    {
+        "bot_unsupported": "setup_required",
+        "server_too_old": "setup_required",
+        "item_owner_mismatch": "other_account",
+    }
+)
+
+
+_WORDING = ErrorWording(
+    messages=MESSAGES, meanings=_MEANINGS, authentication=_AUTHENTICATION
+)
+
+
+def adapter_error(
+    code: AdapterCode,
+    *,
+    outcome: FailureOutcome = "stopped",
+    fallback: ChangeKind | None = None,
+) -> ProviderError:
+    """One of Scorch's own failures, with its message from ``MESSAGES``; only
+    a refusal may name a ``fallback``."""
+    return _WORDING.error(
+        code, message=MESSAGES[code], outcome=outcome, fallback=fallback
+    )
+
+
+def is_authentication(code: object) -> bool:
+    """Whether Zulip's error ``code`` refuses the credentials themselves."""
+    return isinstance(code, str) and code.lower() in _AUTHENTICATION
+
+
+def refusal(code: object, *, outcome: FailureOutcome = "stopped") -> ProviderError:
+    """Zulip's own error ``code``, lowercased, and described when ``MESSAGES``
+    knows it; ``ProviderError`` replaces any code that is not a plain
+    identifier with ``unknown_error``, so answer text never reaches output."""
+    lowered = code.lower() if isinstance(code, str) else "unknown_error"
+    return _WORDING.error(lowered, outcome=outcome)
+
+
+def _transport_description(error: BaseException) -> str:
+    """Describe a failure without an answer by its kind and class name only.
+
+    The exception's message holds the server's address and may hold more, so
+    it is never used.
+    """
+    name = type(error).__qualname__
+    cause = error.__cause__ if isinstance(error, zulip.ZulipError) else error
+    if isinstance(cause, requests.exceptions.Timeout):
+        return f"The Zulip server did not answer ({name}) within the request timeout"
+    if isinstance(cause, requests.exceptions.SSLError):
+        return (
+            f"Could not verify the Zulip server's TLS certificate ({name}); give "
+            "the CA certificate of a self-hosted server with the credentials"
+        )
+    if isinstance(cause, requests.exceptions.ConnectionError):
+        return f"Could not reach the Zulip server ({name}); check its address"
+    if isinstance(error, zulip.ConfigNotFoundError):
+        # The SDK checks the certificate files before any request.
+        return (
+            f"A certificate file the credentials or ZULIP_CERT name does not "
+            f"exist ({name})"
+        )
+    return f"Unexpected {name} while talking to the Zulip server"
+
+
+def transport_failure(
+    error: BaseException, *, outcome: FailureOutcome = "stopped"
+) -> ProviderError:
+    """``request_failed`` for a request the server never answered, by kind.
+
+    ``outcome`` is ``uncertain`` for a change that may have happened before the
+    answer was lost.
+    """
+    return _WORDING.error(
+        "request_failed", message=_transport_description(error), outcome=outcome
+    )

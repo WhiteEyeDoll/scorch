@@ -105,7 +105,9 @@ async def test_a_rate_limit_observer_failure_leaves_the_change_unsent(name, case
 @pytest.mark.parametrize(
     "name", [name for name in builtin_names() if profile(name).unreadable_shares]
 )
-async def test_a_file_whose_shares_are_not_reported_is_never_deletable(name):
+async def test_a_file_whose_shares_are_not_all_placed_is_deletable_only_counting_them(
+    name,
+):
     built = profile(name)
     shares = built.unreadable_shares
     assert shares is not None
@@ -113,4 +115,4 @@ async def test_a_file_whose_shares_are_not_reported_is_never_deletable(name):
         async with built.open_at(url) as provider:
             listed = await shares.listing(provider)
     assert listed
-    assert not any(file.deletable for file in listed)
+    assert all(not file.deletable or file.hidden_shares for file in listed)

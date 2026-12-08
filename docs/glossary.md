@@ -31,7 +31,8 @@ Code, CLI output, and documents use these terms with these meanings.
 | Plan                 | The frozen discovery snapshot (`MessagePlan`, `FilePlan`, or `ReactionPlan`, sharing the base `Plan`), checked again in full before the first change. |
 | Eligible             | An item the plan may change: the user's own, in scope, inside the date limits, and changeable. Own items in scope that do not qualify are counted as `ineligible`. |
 | Message action       | What `messages` does to each message (`MessageAction`): `delete`, `redact`, `delete_or_redact`, or `redact_or_delete`.                  |
-| Limitation           | Something a provider declares it cannot check or do (`Limitation`), such as Slack's hidden file shares; every plan of its subjects with something to change that meets its `condition` (always, or only a scanned reaction plan) states it, and `apply()` refuses a plan that does not state the current declaration. |
+| Hidden share         | A share of a file that the service counts but does not place (`File.hidden_shares`), such as Zulip's link from a message the user cannot see. It does not keep a file out of a plan; the plan counts such files and warns at confirmation. |
+| Limitation           | Something a provider declares it cannot check or do (`Limitation`), such as Slack's unreported file shares; every plan of its subjects with something to change that meets its `condition` (always, or only a scanned reaction plan) states it, and `apply()` refuses a plan that does not state the current declaration. |
 | Capability           | A `ProviderCapability` a provider declares, with the operation protocol that implements it; both are checked before any change.         |
 
 **Changes and outcomes**

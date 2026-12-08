@@ -67,7 +67,7 @@ SHARES_INCOMPLETE = Ineligibility(
 # member, and drops the others without a sign, yet files.delete removes the
 # file there too (docs/providers/slack/behaviour.md). It cannot be detected,
 # so every file plan states it, and so does the confirmation.
-HIDDEN_SHARES = Limitation(
+UNREPORTED_SHARES = Limitation(
     code="unreported_private_shares",
     message=(
         "Shares in private conversations you are not a member of are not "

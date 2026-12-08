@@ -71,7 +71,10 @@ class SlackProvider:
             "reaction_delete",
         }
     )
-    limitations: tuple[Limitation, ...] = (files.HIDDEN_SHARES, reactions.SCAN_THREADS)
+    limitations: tuple[Limitation, ...] = (
+        files.UNREPORTED_SHARES,
+        reactions.SCAN_THREADS,
+    )
 
     def __init__(self, client: AsyncWebClient, *, wait: Wait = asyncio.sleep):
         """``wait`` sleeps between search attempts after Slack's index lags."""

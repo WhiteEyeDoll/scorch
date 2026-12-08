@@ -90,7 +90,17 @@ def _file_rows(report: CleanupReport, names: Mapping[str, str]) -> list[ItemRow]
             size="—" if file.size is None else human_size(file.size),
             uploaded_at=compact_timestamp(file.created_at),
             channels=", ".join(
-                names.get(channel_id, channel_id) for channel_id in file.channel_ids
+                [
+                    *(
+                        names.get(channel_id, channel_id)
+                        for channel_id in file.channel_ids
+                    ),
+                    *(
+                        [f"{file.hidden_shares:,} where you cannot see"]
+                        if file.hidden_shares
+                        else []
+                    ),
+                ]
             )
             or "—",
         )

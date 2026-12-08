@@ -37,8 +37,9 @@ class ChangeCase(Record):
 
 
 class ShareCase(Record):
-    """A file listing in which the platform does not report a file's shares
-    in full, scripted for the local server."""
+    """A file listing in which the platform does not place every share of a
+    file, scripted for the local server: the provider must count the others
+    as hidden shares or not offer the file."""
 
     respond: Callable[[Request], Answer]
     # Lists the files on the opened provider.

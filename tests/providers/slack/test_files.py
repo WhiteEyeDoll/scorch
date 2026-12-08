@@ -7,9 +7,9 @@ import pytest
 from scorch.errors import ProviderError
 from scorch.providers.models import DateHints, File
 from scorch.providers.slack.files import (
-    HIDDEN_SHARES,
     NOT_AN_UPLOAD,
     SHARES_INCOMPLETE,
+    UNREPORTED_SHARES,
     delete_file,
     list_files,
 )
@@ -512,12 +512,12 @@ async def test_unrepresentable_lower_hints_are_omitted_not_underflowed(after, ex
     assert client.files_list.await_args.kwargs["ts_from"] == expected
 
 
-def test_slack_declares_hidden_shares_as_a_files_limitation_shown_at_confirmation():
+def test_slack_declares_unreported_shares_as_a_files_limitation_shown_at_confirmation():
     # Slack drops shares in private conversations the user is not a member of,
     # such as one they left, without a sign, and files.delete still removes the
     # file there (safety contract 8).
     provider = SlackProvider(mock_client())
-    assert HIDDEN_SHARES in provider.limitations
-    assert HIDDEN_SHARES.subjects == frozenset({"files"})
-    assert HIDDEN_SHARES.at_confirmation
-    assert "private conversations you are not a member of" in HIDDEN_SHARES.message
+    assert UNREPORTED_SHARES in provider.limitations
+    assert UNREPORTED_SHARES.subjects == frozenset({"files"})
+    assert UNREPORTED_SHARES.at_confirmation
+    assert "private conversations you are not a member of" in UNREPORTED_SHARES.message

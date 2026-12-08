@@ -205,6 +205,23 @@ async def test_shares_seen_in_any_version_count_for_the_scope_rule():
         assert plan.ineligible == 0
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "kept"), [(1, 3, 3), (None, 2, 2), (None, None, None)]
+)
+async def test_hidden_shares_never_skip_a_file_and_the_largest_count_is_kept(
+    first, second, kept
+):
+    # Shares the service does not place are not judged by scope: the file
+    # stays the user's to delete, with the most any listing counted.
+    for provider in either_order(
+        file("F1", "C1", "C2", hidden_shares=first),
+        file("F1", "C1", "C2", hidden_shares=second),
+    ):
+        plan = await FileCleanup(provider).discover(["C1", "C2"])
+        assert [(f.id, f.hidden_shares) for f in plan.files] == [("F1", kept)]
+        assert (plan.shared_elsewhere, plan.ineligible) == (0, 0)
+
+
 async def test_skipped_files_are_counted_once_however_often_they_are_listed():
     provider = provider_of(
         [file("F1", "C1", "C2", "C3"), file("F2", "C1", "C2", deletable=False)]

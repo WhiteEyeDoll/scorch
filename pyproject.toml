@@ -35,6 +35,9 @@ dependencies = [
     # Imported directly for its error types; the version pydantic 2.14.0 pins.
     "pydantic-core>=2.50.0",
     "pyyaml>=6.0.1",
+    # Imported directly by Zulip's session for its hooks and error types; the
+    # first release with its current certificate verification fixes.
+    "requests>=2.32.4,<3",
     # The output tests read terminal output back with Text.from_ansi, which
     # drops newlines before 15.0.0.
     "rich>=15.0.0",
@@ -44,6 +47,10 @@ dependencies = [
     # Capped below the first release not checked: scorch.cli._click imports
     # Typer's private vendored Click, which 0.26 introduced.
     "typer>=0.26.8,<0.30",
+    # Capped below the next major, pinned to the only release checked: the
+    # Zulip session overrides its ensure_session and relies on its request
+    # loop (docs/providers/zulip/sdk-integration.md).
+    "zulip>=0.9.1,<0.10",
     # Imported directly for proxy URLs; the range aiohttp itself requires.
     "yarl>=1.17.0,<2",
 ]
@@ -101,6 +108,7 @@ source = [
     "integration.slack.create_test_data",
     "integration.slack.seeding",
     "integration.slack.target",
+    "integration.zulip.server",
 ]
 relative_files = true
 patch = ["subprocess"]
@@ -191,8 +199,10 @@ ignore = [
 "tests/support/*.py" = ["PLR0913"]
 # The live suite asserts and compares with expected numbers.
 "integration/**" = ["S101", "PLR2004"]
-# The release, install, and live-suite scripts run fixed commands.
+# The release, install, and live-suite scripts, and the local Zulip server's
+# command, run fixed commands.
 "scripts/**" = ["S603", "S607"]
+"integration/zulip/server.py" = ["S603", "S607"]
 
 # The limits docs/conventions.md sets for every function.
 [tool.ruff.lint.mccabe]

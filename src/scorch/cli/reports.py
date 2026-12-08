@@ -203,6 +203,9 @@ class FileEntry(Record):
     file_type: Annotated[str | None, OMIT_NONE] = None
     size: Annotated[int | None, OMIT_NONE] = None
     channel_ids: tuple[OpaqueId, ...]
+    # Shares the service counts but does not place; left out when none or
+    # not known.
+    hidden_shares: Annotated[int | None, OMIT_FALSY] = None
     # Only in verbose reports, and only in the table.
     name: Annotated[str | None, _TABLE_ONLY] = None
 
@@ -419,6 +422,9 @@ class CleanupReport(Record):
     not_editable: Annotated[int, OMIT_FALSY] = 0
     stale_candidates: Annotated[int, OMIT_FALSY] = 0
     shared_elsewhere: Annotated[int, OMIT_FALSY] = 0
+    # Eligible files also shared where the service does not say, which a
+    # deletion removes from there too.
+    hidden_shares: Annotated[int, OMIT_FALSY] = 0
     scanned: Annotated[bool, OMIT_FALSY] = False
     history_limited: Annotated[bool, OMIT_FALSY] = False
     limitations: Annotated[tuple[CodedMessage, ...], OMIT_FALSY] = ()
@@ -460,6 +466,7 @@ class Findings(Record):
     not_editable: int = 0
     stale_candidates: int = 0
     shared_elsewhere: int = 0
+    hidden_shares: int = 0
     scanned: bool = False
     history_limited: bool = False
     total_size: int = 0
@@ -532,6 +539,7 @@ def file_findings(plan: FilePlan, *, verbose: bool) -> Findings:
         created_times=tuple(file.created_at for file in plan.files),
         files_scope=plan.files_scope,
         shared_elsewhere=plan.shared_elsewhere,
+        hidden_shares=sum(1 for file in plan.files if file.hidden_shares),
         total_size=sum(sizes),
         unknown_sizes=len(plan.files) - len(sizes),
         orphaned=sum(1 for file in plan.files if not file.channel_ids),
@@ -542,6 +550,7 @@ def file_findings(plan: FilePlan, *, verbose: bool) -> Findings:
                 file_type=file.file_type,
                 size=file.size,
                 channel_ids=file.channel_ids,
+                hidden_shares=file.hidden_shares,
                 name=file.name,
             )
             for file in plan.files
@@ -687,6 +696,7 @@ def plan_report(
         not_editable=findings.not_editable,
         stale_candidates=findings.stale_candidates,
         shared_elsewhere=findings.shared_elsewhere,
+        hidden_shares=findings.hidden_shares,
         scanned=findings.scanned,
         history_limited=findings.history_limited,
         limitations=tuple(

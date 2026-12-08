@@ -68,6 +68,7 @@ def file(
     size: int | None = 3,
     name: str | None = None,
     reason: Ineligibility | None = None,
+    hidden_shares: int | None = None,
 ) -> File:
     """A file shared in ``channels``, with none an orphaned one; ``reason``
     makes it not deletable, for that reason."""
@@ -76,6 +77,7 @@ def file(
         owner_id=owner,
         created_at=created_at or noon(day),
         channel_ids=channels,
+        hidden_shares=hidden_shares,
         deletable=deletable and reason is None,
         ineligible_reason=reason,
         file_type=file_type,

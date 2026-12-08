@@ -3,16 +3,13 @@ show, links the user cannot see counted as hidden shares, the scopes, and
 deleting one after reading it again right before."""
 
 import json
-from collections.abc import AsyncGenerator, Iterator
 from datetime import UTC, datetime
 
 import pytest
 
-from scorch.errors import AuthenticationError, ProviderError
+from scorch.errors import ProviderError
 from scorch.providers.models import File, Identity
 from scorch.providers.zulip.provider import ZulipProvider
-from scorch.providers.zulip.session import open_client
-from tests.support.wire import Answer, local_server
 from tests.support.zulip import (
     REALM_UUID,
     SENT,
@@ -21,8 +18,6 @@ from tests.support.zulip import (
     attachment,
     attachments,
     by_ids,
-    credentials,
-    error,
     members,
     message_row,
     stream,
@@ -60,18 +55,6 @@ def zulip() -> ZulipServer:
             MESSAGES: by_ids(ROWS),
         }
     )
-
-
-@pytest.fixture
-def url(zulip: ZulipServer) -> Iterator[str]:
-    with local_server(zulip) as address:
-        yield address
-
-
-@pytest.fixture
-async def provider(url: str) -> AsyncGenerator[ZulipProvider]:
-    async with open_client(credentials(url), timeout=5) as client:
-        yield ZulipProvider(client)
 
 
 async def listed(provider: ZulipProvider, include: list[str], scope="channels"):
@@ -236,66 +219,3 @@ async def test_another_upload_under_the_same_id_stops_the_run(provider, zulip):
     with pytest.raises(ProviderError) as caught:
         await provider.delete_file(file)
     assert (caught.value.code, caught.value.outcome) == ("invalid_response", "stopped")
-
-
-@pytest.mark.parametrize(
-    ("after", "outcome"),
-    [([], "already_gone"), ([attachment(1, 11)], "refused"), (None, "refused")],
-    ids=["gone", "still-there", "cannot-tell"],
-)
-async def test_a_refused_deletion_is_read_back(provider, zulip, after, outcome):
-    file = await planned(provider)
-    calls = iter([attachments(attachment(1, 11))])
-
-    def listing(sent: object) -> object:
-        first = next(calls, None)
-        if first is not None:
-            return first
-        return (
-            attachments(*after) if after is not None else Answer(status=200, body=b"x")
-        )
-
-    zulip.answers[ATTACHMENTS] = listing
-    zulip.answers[DELETE] = error("BAD_REQUEST")
-    if outcome == "already_gone":
-        assert await provider.delete_file(file) == "already_gone"
-        return
-    with pytest.raises(ProviderError) as caught:
-        await provider.delete_file(file)
-    assert (caught.value.code, caught.value.outcome) == ("change_refused", "refused")
-
-
-@pytest.mark.parametrize(
-    ("answer", "kind", "outcome"),
-    [
-        (error("UNAUTHORIZED"), AuthenticationError, "stopped"),
-        (error("SOMETHING_NEW"), ProviderError, "uncertain"),
-    ],
-)
-async def test_other_answers_stop_the_run(provider, zulip, answer, kind, outcome):
-    file = await planned(provider)
-    zulip.answers[DELETE] = answer
-    with pytest.raises(kind) as caught:
-        await provider.delete_file(file)
-    assert caught.value.outcome == outcome
-
-
-@pytest.mark.parametrize(
-    ("changes", "code"),
-    [
-        ({"deletable": False}, "file_not_deletable"),
-        ({"id": "x1"}, "file_not_deletable"),
-        ({"id": "01"}, "file_not_deletable"),
-        ({"owner_id": "10"}, "item_owner_mismatch"),
-    ],
-)
-async def test_an_upload_scorch_could_not_have_listed_is_never_read_or_sent(
-    provider, zulip, changes, code
-):
-    file = (await planned(provider)).model_copy(update=changes)
-    reads = zulip.routes().count(ATTACHMENTS)
-    with pytest.raises(ProviderError) as caught:
-        await provider.delete_file(file)
-    assert caught.value.code == code
-    assert zulip.routes().count(ATTACHMENTS) == reads
-    assert DELETE not in zulip.routes()

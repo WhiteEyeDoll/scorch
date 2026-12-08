@@ -6,7 +6,6 @@ The real SDK runs against the local server in tests/support/wire.py.
 """
 
 import time
-from collections.abc import AsyncGenerator, Iterator
 
 import pytest
 
@@ -18,43 +17,21 @@ from scorch.providers.events import (
     observe_requests,
 )
 from scorch.providers.zulip.boundary import RETRIES, call, read
-from scorch.providers.zulip.payloads import OwnUser
+from scorch.providers.zulip.payloads import OwnUser, Reply
 from scorch.providers.zulip.session import ZulipClient, open_client
 from tests.support.secrets import assert_sanitized
 from tests.support.wire import Answer, local_server
 from tests.support.zulip import (
     API_KEY,
-    RecordedWaits,
     ZulipServer,
     credentials,
     error,
+    own_user,
     rate_limited,
     success,
 )
 
 ROUTE = "DELETE /api/v1/messages/42"
-
-
-@pytest.fixture
-def zulip() -> ZulipServer:
-    return ZulipServer()
-
-
-@pytest.fixture
-def waits() -> RecordedWaits:
-    return RecordedWaits()
-
-
-@pytest.fixture
-def url(zulip: ZulipServer) -> Iterator[str]:
-    with local_server(zulip) as address:
-        yield address
-
-
-@pytest.fixture
-async def client(url: str, waits: RecordedWaits) -> AsyncGenerator[ZulipClient]:
-    async with open_client(credentials(url), timeout=5, wait=waits) as opened:
-        yield opened
 
 
 def answering(zulip: ZulipServer, *answers: object) -> None:
@@ -63,7 +40,7 @@ def answering(zulip: ZulipServer, *answers: object) -> None:
     zulip.answers[ROUTE] = lambda sent: queue.pop(0) if len(queue) > 1 else queue[0]
 
 
-async def delete(client: ZulipClient) -> dict:
+async def delete(client: ZulipClient) -> Reply:
     return await call(client, "messages/42", method="DELETE", outcome="uncertain")
 
 
@@ -73,7 +50,7 @@ async def test_a_rate_limit_is_waited_out_and_announced_around_the_wait(
     answering(zulip, rate_limited(0.2), success())
     events: list[RateLimitWait] = []
     with observe_rate_limits(events.append):
-        assert (await delete(client))["result"] == "success"
+        assert (await delete(client)).result == "success"
     assert waits.delays == [1]
     assert events == [RateLimitWait(seconds=1), RateLimitWait()]
     assert zulip.routes().count(ROUTE) == 2
@@ -156,6 +133,17 @@ async def test_a_read_is_parsed_or_refused_by_its_code(client, zulip):
         await read(client, "users/me", OwnUser)
 
 
+@pytest.mark.parametrize(
+    "user_id", [0, -9, 2**63], ids=["zero", "negative", "too-large"]
+)
+async def test_an_id_zulip_could_not_have_sent_makes_the_answer_invalid(
+    client, zulip, user_id
+):
+    zulip.answers["GET /api/v1/users/me"] = own_user(user_id=user_id)
+    with pytest.raises(ProviderError, match="invalid_response"):
+        await read(client, "users/me", OwnUser)
+
+
 async def test_each_request_is_traced_by_its_endpoint_and_method_only(client, zulip):
     answering(zulip, rate_limited(0), success())
     traces: list[RequestTrace] = []
@@ -167,13 +155,12 @@ async def test_each_request_is_traced_by_its_endpoint_and_method_only(client, zu
     ]
 
 
-async def test_a_request_that_fails_is_traced_by_the_failures_type(url):
+async def test_a_request_that_fails_is_traced_by_the_failures_type(client):
     traces: list[RequestTrace] = []
-    async with open_client(credentials(url), timeout=5) as client:
-        with observe_requests(traces.append), local_server(ZulipServer()) as other:
-            client.base_url = f"{other}api/"
-        with observe_requests(traces.append), pytest.raises(ProviderError):
-            await delete(client)
+    with observe_requests(traces.append), local_server(ZulipServer()) as other:
+        client.base_url = f"{other}api/"
+    with observe_requests(traces.append), pytest.raises(ProviderError):
+        await delete(client)
     [trace] = traces
     assert (trace.status, trace.failure) == (None, "ConnectionError")
 
@@ -183,5 +170,5 @@ async def test_a_trace_that_cannot_be_built_is_left_out(client, zulip):
     answering(zulip, Answer(status=600, body=b'{"result": "success"}'))
     traces: list[RequestTrace] = []
     with observe_requests(traces.append):
-        assert (await delete(client))["result"] == "success"
+        assert (await delete(client)).result == "success"
     assert traces == []

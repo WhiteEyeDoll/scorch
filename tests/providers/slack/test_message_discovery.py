@@ -16,7 +16,6 @@ from tests.support.slack import (
     FIRST,
     SECOND,
     THIRD,
-    RecordedWaits,
     api_error,
     discover,
     discovery_client,
@@ -26,6 +25,7 @@ from tests.support.slack import (
     search_hit,
     search_response,
 )
+from tests.support.wire import RecordedWaits
 
 
 @pytest.fixture

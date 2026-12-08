@@ -1,161 +1,215 @@
-"""Deleting and redacting through ``ZulipProvider``: one request each, what
-each answer means, a read-back that tells gone from refused, and every check
-made before a request. Both changes run every case."""
+"""What every change does with Zulip's answer: messages, files, and reactions alike.
 
-import hashlib
-import json
-from collections.abc import AsyncGenerator, Iterator
-from datetime import UTC, datetime
+Each subject is one row of ``SUBJECTS``: the provider operation, the request
+it sends once, the read that tells after a refusal whether the item is gone,
+and the targets it must refuse before sending anything. Behaviour specific to
+one subject (the redaction's hash, the upload read again before deleting, the
+reaction's emoji) stays in that subject's own module.
+"""
+
+from typing import Any
 
 import pytest
 
-from scorch.errors import AuthenticationError, ProviderError
+from scorch.errors import AuthenticationError, ChangeKind, ProviderError
 from scorch.models import Record
-from scorch.providers.models import Message
-from scorch.providers.values import REDACTION_TEXT
-from scorch.providers.zulip.provider import ZulipProvider
-from scorch.providers.zulip.session import open_client
-from tests.support.wire import Answer, local_server
+from scorch.providers.models import File, Message, Reaction
+from tests.support.wire import Answer
 from tests.support.zulip import (
-    USER_ID,
+    ANSWERS,
+    MESSAGE,
+    ORPHAN,
+    REACTION,
+    Sent,
     ZulipServer,
-    credentials,
+    attachment,
+    attachments,
+    by_ids,
     error,
     message_row,
+    stream,
+    streams,
     success,
 )
 
-TEXT = "private message text"
-MESSAGE = Message(
-    id="42",
-    channel_id="3",
-    author_id=str(USER_ID),
-    created_at=datetime(2024, 1, 1, tzinfo=UTC),
-    deletable=True,
-    text=TEXT,
-)
-READ_BACK = "GET /api/v1/messages"
+MESSAGES = "GET /api/v1/messages"
+ATTACHMENTS = "GET /api/v1/attachments"
 
 
-class Change(Record):
-    """One change as the provider makes it, and how Zulip receives it."""
+class ReadBack(Record):
+    """The read that tells a refused item gone from one still there: its
+    answer while the item is there, and once it is gone."""
+
+    route: str
+    present: object
+    gone: object
+
+
+class Subject(Record):
+    """One kind of change, as the provider exposes it and Zulip answers it."""
 
     operation: str
+    target: Message | File | Reaction
+    # The request that makes the change, and the outcome when it succeeds.
     route: str
-    done: str
-    fallback: str
+    changed: str
+    # The fallback a refusal allows when the item is still there.
+    fallback: ChangeKind | None
+    read_back: ReadBack
+    # Targets refused before any request, as changes to ``target``, and
+    # their code.
+    malformed: tuple[dict[str, Any], ...]
+    malformed_code: str
+    # The target's field naming the user it belongs to.
+    owner: str
 
 
-DELETE = Change(
-    operation="delete_message",
-    route="DELETE /api/v1/messages/42",
-    done="deleted",
-    fallback="redact",
+_MESSAGE_READ_BACK = ReadBack(
+    route=MESSAGES, present=by_ids([message_row(11)]), gone=by_ids([])
 )
-REDACT = Change(
-    operation="redact_message",
-    route="PATCH /api/v1/messages/42",
-    done="redacted",
-    fallback="delete",
+_MALFORMED_MESSAGES = (
+    {"deletable": False},
+    {"id": "4x"},
+    {"id": "0"},
+    {"channel_id": "dm:9,"},
 )
+SUBJECTS = {
+    "message_delete": Subject(
+        operation="delete_message",
+        target=MESSAGE,
+        route="DELETE /api/v1/messages/11",
+        changed="deleted",
+        fallback="redact",
+        read_back=_MESSAGE_READ_BACK,
+        malformed=_MALFORMED_MESSAGES,
+        malformed_code="message_not_changeable",
+        owner="author_id",
+    ),
+    "message_redact": Subject(
+        operation="redact_message",
+        target=MESSAGE,
+        route="PATCH /api/v1/messages/11",
+        changed="redacted",
+        fallback="delete",
+        read_back=_MESSAGE_READ_BACK,
+        malformed=_MALFORMED_MESSAGES,
+        malformed_code="message_not_changeable",
+        owner="author_id",
+    ),
+    "file_delete": Subject(
+        operation="delete_file",
+        target=ORPHAN,
+        route="DELETE /api/v1/attachments/1",
+        changed="deleted",
+        fallback=None,
+        # The upload is listed again before it is deleted, too.
+        read_back=ReadBack(
+            route=ATTACHMENTS, present=attachments(attachment(1)), gone=attachments()
+        ),
+        malformed=({"deletable": False}, {"id": "x1"}, {"id": "01"}),
+        malformed_code="file_not_deletable",
+        owner="owner_id",
+    ),
+    "reaction_delete": Subject(
+        operation="delete_reaction",
+        target=REACTION,
+        route="DELETE /api/v1/messages/11/reactions",
+        changed="deleted",
+        fallback=None,
+        # A message gone answers BAD_REQUEST, as for any change of it.
+        read_back=_MESSAGE_READ_BACK,
+        malformed=(
+            {"emoji_id": "thumbs_up"},
+            {"emoji_id": "new_emoji:1f44d"},
+            {"message_id": "0"},
+        ),
+        malformed_code="message_not_changeable",
+        owner="user_id",
+    ),
+}
 
 
-@pytest.fixture(params=[DELETE, REDACT], ids=["delete", "redact"])
-def change(request) -> Change:
-    return request.param
+@pytest.fixture(params=list(SUBJECTS))
+def subject(request) -> Subject:
+    return SUBJECTS[request.param]
 
 
 @pytest.fixture
-def zulip() -> ZulipServer:
-    return ZulipServer()
+def zulip(subject: Subject) -> ZulipServer:
+    """Makes the change, and reads the item back as still there."""
+    return ZulipServer(
+        {
+            "GET /api/v1/streams": streams(stream(3, "general")),
+            subject.route: success(),
+            subject.read_back.route: subject.read_back.present,
+        }
+    )
 
 
-@pytest.fixture
-def url(zulip: ZulipServer) -> Iterator[str]:
-    with local_server(zulip) as address:
-        yield address
+def reading_back(zulip: ZulipServer, subject: Subject, found: object) -> None:
+    """Once the change is sent, the read back answers ``found``."""
+    before = zulip.answers[subject.read_back.route]
+
+    def answer(sent: Sent) -> object:
+        now = found if subject.route in zulip.routes() else before
+        return now(sent) if callable(now) else now
+
+    zulip.answers[subject.read_back.route] = answer
 
 
-@pytest.fixture
-async def provider(url: str) -> AsyncGenerator[ZulipProvider]:
-    async with open_client(credentials(url), timeout=5) as client:
-        yield ZulipProvider(client)
+async def make(provider, subject: Subject, **changes: Any) -> object:
+    target = subject.target.model_copy(update=changes)
+    return await getattr(provider, subject.operation)(target)
 
 
-async def make(provider: ZulipProvider, change: Change, message: Message = MESSAGE):
-    return await getattr(provider, change.operation)(message)
+async def test_a_change_the_server_makes_is_one_request(provider, zulip, subject):
+    assert await make(provider, subject) == subject.changed
+    assert zulip.routes().count(subject.route) == 1
+    # Its success is the confirmation: nothing is read back after it.
+    assert zulip.routes()[-1] == subject.route
 
 
-def still_there(present: bool) -> dict[str, object]:
-    return success(messages=[message_row(42)] if present else [])
-
-
-async def test_a_change_the_server_makes_is_one_request(provider, zulip, change):
-    zulip.answers[change.route] = success()
-    assert await make(provider, change) == change.done
-    assert zulip.routes().count(change.route) == 1
-    assert READ_BACK not in zulip.routes()
-
-
-async def test_a_redaction_sends_the_marker_and_what_it_replaces(provider, zulip):
-    zulip.answers[REDACT.route] = success()
-    await make(provider, REDACT)
-    [sent] = [sent for sent in zulip.sent if sent.route == REDACT.route]
-    assert sent.params == {
-        "content": REDACTION_TEXT,
-        "prev_content_sha256": hashlib.sha256(TEXT.encode()).hexdigest(),
-    }
-
-
-async def test_a_refused_change_of_a_message_gone_is_already_gone(
-    provider, zulip, change
+async def test_a_refused_change_of_an_item_gone_is_already_gone(
+    provider, zulip, subject
 ):
-    zulip.answers[change.route] = error("BAD_REQUEST")
-    zulip.answers[READ_BACK] = still_there(False)
-    assert await make(provider, change) == "already_gone"
-    [read] = [sent for sent in zulip.sent if sent.route == READ_BACK]
-    assert json.loads(read.params["message_ids"]) == [42]
+    zulip.answers[subject.route] = error("BAD_REQUEST")
+    reading_back(zulip, subject, subject.read_back.gone)
+    assert await make(provider, subject) == "already_gone"
+    assert zulip.routes()[-1] == subject.read_back.route
 
 
 @pytest.mark.parametrize(
-    "read_back",
-    [still_there(True), error("BAD_REQUEST"), Answer(status=200, body=b"x")],
-    ids=["present", "refused", "unreadable"],
+    "read_back", ["present", "refused", "unreadable", "malformed", "not-asked"]
 )
-async def test_a_refusal_of_a_message_still_there_lets_the_run_go_on(
-    provider, zulip, change, read_back
+async def test_a_refusal_of_an_item_still_there_lets_the_run_go_on(
+    provider, zulip, subject, read_back
 ):
-    zulip.answers[change.route] = error("BAD_REQUEST")
-    zulip.answers[READ_BACK] = read_back
+    # A read that cannot tell counts the item as there: an ID Zulip could not
+    # have sent, or a message it was not asked for, is no sign of one gone.
+    found = {
+        "present": subject.read_back.present,
+        "refused": error("BAD_REQUEST"),
+        "unreadable": Answer(status=200, body=b"x"),
+        "malformed": success(messages=[{"id": 0}], attachments=[{"id": 0}]),
+        "not-asked": success(messages=[message_row(12)], attachments=[{"id": 0}]),
+    }[read_back]
+    zulip.answers[subject.route] = error("BAD_REQUEST")
+    reading_back(zulip, subject, found)
     with pytest.raises(ProviderError) as caught:
-        await make(provider, change)
+        await make(provider, subject)
     refused = caught.value
     assert (refused.code, refused.outcome, refused.fallback) == (
         "change_refused",
         "refused",
-        change.fallback,
+        subject.fallback,
     )
     assert "private server text" not in str(refused)
 
 
-async def test_a_redaction_of_a_message_edited_since_the_plan_is_refused(
-    provider, zulip
-):
-    zulip.answers[REDACT.route] = error("EXPECTATION_MISMATCH")
-    with pytest.raises(ProviderError) as caught:
-        await make(provider, REDACT)
-    refused = caught.value
-    assert (refused.code, refused.outcome, refused.fallback) == (
-        "message_changed",
-        "refused",
-        None,
-    )
-
-
-async def test_refused_credentials_stop_the_run(provider, zulip, change):
-    zulip.answers[change.route] = error("UNAUTHORIZED")
+async def test_refused_credentials_stop_the_run(provider, zulip, subject):
+    zulip.answers[subject.route] = error("UNAUTHORIZED")
     with pytest.raises(AuthenticationError) as caught:
-        await make(provider, change)
+        await make(provider, subject)
     assert (caught.value.code, caught.value.outcome) == ("unauthorized", "stopped")
 
 
@@ -165,69 +219,50 @@ async def test_refused_credentials_stop_the_run(provider, zulip, change):
     ids=["unknown-code", "not-zulip"],
 )
 async def test_an_answer_scorch_does_not_know_is_uncertain(
-    provider, zulip, change, answer
+    provider, zulip, subject, answer
 ):
-    zulip.answers[change.route] = answer
+    zulip.answers[subject.route] = answer
     with pytest.raises(ProviderError) as caught:
-        await make(provider, change)
+        await make(provider, subject)
     assert caught.value.outcome == "uncertain"
-    assert zulip.routes().count(change.route) == 1
+    assert zulip.routes().count(subject.route) == 1
 
 
-@pytest.mark.parametrize(
-    ("changes", "code"),
-    [
-        ({"deletable": False}, "message_not_changeable"),
-        ({"id": "4x"}, "message_not_changeable"),
-        ({"id": "0"}, "message_not_changeable"),
-        ({"channel_id": "dm:9,"}, "message_not_changeable"),
-        ({"author_id": "10"}, "item_owner_mismatch"),
-    ],
-    ids=["not-deletable", "bad-id", "zero-id", "bad-channel", "another-author"],
-)
-async def test_a_target_scorch_could_not_have_found_is_never_sent(
-    provider, zulip, change, changes, code
+async def test_a_target_scorch_could_not_have_found_is_never_read_or_sent(
+    provider, zulip, subject
 ):
-    target = MESSAGE.model_copy(update=changes)
-    with pytest.raises(ProviderError) as caught:
-        await make(provider, change, target)
-    assert caught.value.code == code
-    assert change.route not in zulip.routes()
+    opened = len(zulip.sent)
+    for changes in subject.malformed:
+        with pytest.raises(ProviderError) as caught:
+            await make(provider, subject, **changes)
+        assert caught.value.code == subject.malformed_code
+    assert zulip.routes()[opened:] == []
 
 
-async def test_a_direct_message_is_changed_like_a_channels(provider, zulip, change):
-    zulip.answers[change.route] = success()
-    target = MESSAGE.model_copy(update={"channel_id": "dm:9,10"})
-    assert await make(provider, change, target) == change.done
-
-
-async def test_the_account_a_read_bound_is_the_one_changes_must_belong_to(
-    provider, zulip, change
+async def test_another_users_item_is_refused_before_any_change(
+    provider, zulip, subject
 ):
-    zulip.answers["GET /api/v1/streams"] = success(
-        streams=[
-            {
-                "stream_id": 3,
-                "name": "general",
-                "invite_only": False,
-                "is_archived": False,
-            }
-        ]
-    )
-    zulip.answers[change.route] = success()
-    await provider.resolve_channels(["general"])
-    asked = zulip.routes().count("GET /api/v1/users/me")
-    assert await make(provider, change) == change.done
-    # The bound account answers; nothing is asked again.
-    assert zulip.routes().count("GET /api/v1/users/me") == asked
-
-
-async def test_a_message_past_the_deletion_limit_can_still_be_redacted(provider, zulip):
-    # The organisation lets the user edit it, but not delete it any more.
-    past = MESSAGE.model_copy(update={"deletable": False, "editable": True})
-    zulip.answers[REDACT.route] = success()
-    assert await make(provider, REDACT, past) == "redacted"
     with pytest.raises(ProviderError) as caught:
-        await make(provider, DELETE, past)
-    assert caught.value.code == "message_not_changeable"
-    assert DELETE.route not in zulip.routes()
+        await make(provider, subject, **{subject.owner: "10"})
+    assert caught.value.code == "item_owner_mismatch"
+    # Only who the account is was asked.
+    assert set(zulip.routes()) <= set(ANSWERS)
+
+
+@pytest.mark.parametrize("first", ["resolution", "identity"])
+async def test_the_account_bound_first_is_the_one_changes_must_belong_to(
+    provider, zulip, subject, first
+):
+    if first == "resolution":
+        await provider.resolve_channels(["general"])
+    else:
+        await provider.get_identity()
+    asked = len(zulip.sent)
+    assert await make(provider, subject) == subject.changed
+    # The bound account answers; who the account is is not asked again.
+    assert not set(zulip.routes()[asked:]) & set(ANSWERS)
+
+
+@pytest.mark.parametrize("subject", ["message_delete", "message_redact"], indirect=True)
+async def test_a_direct_message_is_changed_like_a_channels(provider, subject):
+    assert await make(provider, subject, channel_id="dm:9,10") == subject.changed

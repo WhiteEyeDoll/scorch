@@ -80,6 +80,22 @@ def no_scorch_variables() -> Iterator[None]:
         yield
 
 
+@pytest.fixture(autouse=True)
+def no_proxy_variables() -> Iterator[None]:
+    """Keep the developer's proxy settings out of every test.
+
+    The local-server tests talk to loopback addresses, which a proxy the
+    environment names would otherwise be asked to reach; a test of proxies
+    sets its own. A private MonkeyPatch keeps this out of the shared
+    fixture's teardown order, like the terminal fixture above.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+            patch.delenv(name, raising=False)
+            patch.delenv(name.lower(), raising=False)
+        yield
+
+
 def _never(reason: str) -> Callable[..., Never]:
     def forbidden(*args: object, **kwargs: object) -> Never:
         pytest.fail(reason)

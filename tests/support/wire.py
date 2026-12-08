@@ -1,11 +1,13 @@
 """A local HTTP server every provider's real SDK can talk to, with a neutral
-view of each request and answer, for the rules every provider keeps.
+view of each request and answer, for the rules every provider keeps; JSON
+answers; and a wait that records its delays instead of sleeping.
 
 It runs the standard library's threaded server, so the shared suites import
 no provider's transport. A provider's harness, in its own support module,
 answers its own requests (``ChangeCase``, ``ShareCase`` in builtins.py).
 """
 
+import json
 import threading
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
@@ -36,6 +38,25 @@ class Answer(Record):
 
 
 type Respond = Callable[[Request], Answer]
+
+
+def json_answer(body: object, status: int = 200, **headers: str) -> Answer:
+    """``body`` as a JSON answer, with ``headers`` beside its content type."""
+    return Answer(
+        status=status,
+        headers={"Content-Type": "application/json", **headers},
+        body=json.dumps(body).encode(),
+    )
+
+
+class RecordedWaits:
+    """A wait that returns at once and records each delay it was asked for."""
+
+    def __init__(self) -> None:
+        self.delays: list[float] = []
+
+    async def __call__(self, delay: float) -> None:
+        self.delays.append(delay)
 
 
 def _handler(respond: Respond) -> type[BaseHTTPRequestHandler]:

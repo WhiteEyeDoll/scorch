@@ -44,12 +44,6 @@ class Writes:
         return self.case.respond(request)
 
 
-@pytest.fixture(autouse=True)
-def no_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
-        monkeypatch.delenv(name, raising=False)
-
-
 async def _change(name: str, writes: Writes) -> object:
     with local_server(writes) as url:
         async with profile(name).open_at(url) as provider:

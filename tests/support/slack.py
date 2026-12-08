@@ -5,7 +5,6 @@ sees what it would; a ``*_body`` builder gives local-server tests the same
 JSON. Bodies are deliberately untyped: tests also send what Slack never should.
 """
 
-import json
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -40,7 +39,7 @@ from scorch.providers.slack.session import open_client
 from scorch.providers.values import REDACTION_TEXT
 from tests.support.builtins import ChangeCase, ProviderProfile, ShareCase
 from tests.support.secrets import COOKIE, REFRESH_TOKEN, ROTATING_TOKEN, TOKEN
-from tests.support.wire import Answer, Request
+from tests.support.wire import Answer, RecordedWaits, Request, json_answer
 
 FIRST = "1700000000.000001"
 SECOND = "1700000000.000002"
@@ -461,16 +460,6 @@ def rotated_access_body() -> dict[str, Any]:
     }
 
 
-class RecordedWaits:
-    """A wait that returns at once and records each delay it was asked for."""
-
-    def __init__(self) -> None:
-        self.delays: list[float] = []
-
-    async def __call__(self, delay: float) -> None:
-        self.delays.append(delay)
-
-
 class ObserverAbortError(Exception):
     """A library caller's own exception, raised from its discovery callback."""
 
@@ -536,14 +525,6 @@ _WRITES = frozenset(
 )
 
 
-def _json(body: Mapping[str, object], status: int = 200, **headers: str) -> Answer:
-    return Answer(
-        status=status,
-        headers={"Content-Type": "application/json", **headers},
-        body=json.dumps(body).encode(),
-    )
-
-
 def _path(request: Request) -> str:
     return request.path.split("?", 1)[0]
 
@@ -552,7 +533,7 @@ def _respond(
     answers: Mapping[str, Mapping[str, object]],
 ) -> Callable[[Request], Answer]:
     def respond(request: Request) -> Answer:
-        return _json(answers[_path(request)])
+        return json_answer(answers[_path(request)])
 
     return respond
 
@@ -575,7 +556,7 @@ def _case(
         capability=capability,
         respond=_respond(answers),
         is_write=lambda request: _path(request) in _WRITES,
-        rate_limited=_json(
+        rate_limited=json_answer(
             {"ok": False, "error": "ratelimited"}, 429, **{"Retry-After": "0"}
         ),
         change=change,

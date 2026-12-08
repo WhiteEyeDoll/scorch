@@ -1,5 +1,6 @@
 """The signed-in account: its organisation's UUID, a bot refused, a server
-older than Zulip Server 13.0 refused, and register's event queue deleted."""
+older than Zulip Server 13.0 refused, register's event queue deleted, and the
+provider's identity the same."""
 
 import json
 
@@ -9,7 +10,7 @@ import requests
 from scorch.errors import ProviderError
 from scorch.providers.models import Identity
 from scorch.providers.zulip.errors import refusal, transport_failure
-from scorch.providers.zulip.identity import MINIMUM_FEATURE_LEVEL, get_identity
+from scorch.providers.zulip.identity import MINIMUM_FEATURE_LEVEL, read_account
 from scorch.providers.zulip.session import open_client
 from tests.support.wire import local_server
 from tests.support.zulip import (
@@ -26,7 +27,7 @@ from tests.support.zulip import (
 async def identity_of(server: ZulipServer) -> Identity:
     with local_server(server) as url:
         async with open_client(credentials(url), timeout=5) as client:
-            return await get_identity(client)
+            return (await read_account(client)).identity
 
 
 async def test_the_account_and_its_organisation_by_their_ids():
@@ -139,3 +140,8 @@ def test_zulip_codes_are_reported_lowercased_and_never_as_text():
     assert refusal("BAD_REQUEST").code == "bad_request"
     assert refusal("not a code!").code == "unknown_error"
     assert refusal(None).code == "unknown_error"
+
+
+async def test_the_identity_is_the_signed_in_account(provider):
+    identity = await provider.get_identity()
+    assert (identity.user_id, identity.workspace) == ("9", "Scorch Test")

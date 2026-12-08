@@ -21,7 +21,7 @@ from scorch.providers.models import (
 from scorch.providers.zulip.provider import ZulipProvider
 from scorch.providers.zulip.session import ZulipClient, ZulipCredentials, open_client
 from tests.support.builtins import ChangeCase, ProviderProfile, ShareCase
-from tests.support.wire import Answer, Request
+from tests.support.wire import Answer, Request, json_answer
 
 API_KEY = "zulip-test-api-key-0123456789abcd"
 EMAIL = "me@example.test"
@@ -30,14 +30,6 @@ USER_ID = 9
 # When the test messages were sent: 2023-11-14 22:13:20 UTC, plus their ID
 # in seconds.
 SENT = 1700000000
-
-
-def json_answer(body: object, status: int = 200, **headers: str) -> Answer:
-    return Answer(
-        status=status,
-        headers={"Content-Type": "application/json", **headers},
-        body=json.dumps(body).encode(),
-    )
 
 
 def success(**fields: object) -> dict[str, object]:
@@ -151,16 +143,6 @@ def credentials(url: str, *, ca_file: Path | None = None) -> ZulipCredentials:
     return ZulipCredentials(
         site=url.rstrip("/"), email=EMAIL, api_key=API_KEY, ca_file=ca_file
     )
-
-
-class RecordedWaits:
-    """Records the delays a client was asked to wait, and waits none."""
-
-    def __init__(self) -> None:
-        self.delays: list[float] = []
-
-    async def __call__(self, delay: float) -> None:
-        self.delays.append(delay)
 
 
 def stream(
@@ -322,12 +304,32 @@ def by_ids(rows: list[dict[str, object]]) -> object:
     return answer
 
 
+# An organisation to resolve channels in: general (3), Project-One (4), the
+# private project-two (5), and the archived project-old (7); three users, the
+# test user 9 among them; and the test user's direct messages with 10 and with
+# 8 and 10, read two to a page.
+ORGANISATION: Mapping[str, object] = {
+    "GET /api/v1/streams": streams(
+        stream(3, "general"),
+        stream(4, "Project-One"),
+        stream(5, "project-two", private=True),
+        stream(7, "project-old", archived=True),
+    ),
+    "GET /api/v1/users": members({8: "Test Owner", 9: "Test Me", 10: "Test Other"}),
+    "GET /api/v1/messages": pages(
+        [dm_row(11, 9, 10), dm_row(12, 8, 9, 10), dm_row(13, 9, 10)], size=2
+    ),
+}
+
+
 # What the shared suites need to know about Zulip; see tests/support/builtins.py.
 # The rules every provider keeps, checked against a local server
 # (tests/providers/test_provider_rules.py): the answers to Zulip's requests.
 _ME = Identity(user_id=str(USER_ID), workspace_id=REALM_UUID)
 _SENT_AT = datetime.fromtimestamp(SENT, UTC)
-_MESSAGE = Message(
+# The test user's message 11 in general, and their upload 1, linked nowhere:
+# targets of the change tests too (tests/providers/zulip/test_changes.py).
+MESSAGE = Message(
     id="11",
     channel_id="3",
     author_id=str(USER_ID),
@@ -335,12 +337,12 @@ _MESSAGE = Message(
     deletable=True,
     text="private message text",
 )
-_ORPHAN = File(
+ORPHAN = File(
     id="1", owner_id=str(USER_ID), created_at=_SENT_AT, channel_ids=(), deletable=True
 )
 _HELD = ShareMessage(channel_id="3", message_id="11", author_id=str(USER_ID))
 _SHARE = FileShare(
-    file=_ORPHAN.model_copy(
+    file=ORPHAN.model_copy(
         update={
             "channel_ids": ("3", "4"),
             "share_messages": (
@@ -417,19 +419,19 @@ PROFILE = ProviderProfile(
     changes=(
         _case(
             "message_delete",
-            lambda p: p.delete_message(_MESSAGE),
+            lambda p: p.delete_message(MESSAGE),
             "deleted",
             write="DELETE /api/v1/messages/11",
         ),
         _case(
             "message_redact",
-            lambda p: p.redact_message(_MESSAGE),
+            lambda p: p.redact_message(MESSAGE),
             "redacted",
             write="PATCH /api/v1/messages/11",
         ),
         _case(
             "file_delete",
-            lambda p: p.delete_file(_ORPHAN),
+            lambda p: p.delete_file(ORPHAN),
             "deleted",
             write="DELETE /api/v1/attachments/1",
         ),

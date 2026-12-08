@@ -27,11 +27,12 @@ from integration.support import LiveRun
 from integration.zulip.server import credentials_of, default_state_dir, load_state
 from scorch.cli.authentication import check_identity, prepare_sign_in
 from scorch.cli.config import config_file, load_config, select_workspace
-from scorch.errors import ChatError
-from scorch.models import Record
+from scorch.errors import ChatError, ProviderError
+from scorch.models import Array, Record
 from scorch.providers.models import Channel, Identity
-from scorch.providers.zulip.boundary import Method, call
-from scorch.providers.zulip.identity import get_identity
+from scorch.providers.zulip.boundary import Method, read
+from scorch.providers.zulip.identity import read_account
+from scorch.providers.zulip.payloads import Reply, ZulipPayload
 from scorch.providers.zulip.registration import validate_credentials
 from scorch.providers.zulip.session import ZulipClient, open_client
 
@@ -50,6 +51,42 @@ class Upload(Record):
 
     url: str
     id: int
+
+
+class _Posted(ZulipPayload):
+    """A message the suite sent."""
+
+    id: int
+
+
+class _Created(ZulipPayload):
+    """A channel the suite made."""
+
+    stream_id: int
+
+
+class _Read(ZulipPayload):
+    """Messages read by ID, as the tests look at them."""
+
+    messages: Array[dict[str, Any]]
+
+
+class _Linked(ZulipPayload):
+    """One upload: where it is stored, and the messages that link it."""
+
+    id: int
+    path_id: str
+    message_ids: Array[int]
+
+
+class _Uploads(ZulipPayload):
+    """Every upload of the user's."""
+
+    attachments: Array[_Linked]
+
+
+async def _identity(client: ZulipClient) -> Identity:
+    return (await read_account(client)).identity
 
 
 # Opens a client for credentials, waiting ``timeout`` seconds per request.
@@ -131,35 +168,37 @@ class ZulipTarget:
         return asyncio.run(go())
 
     def _identity(self, who: Person) -> Identity:
-        return self._as(who, get_identity)
+        return self._as(who, _identity)
 
     async def _identity_of(self, credentials: Mapping[str, str]) -> Identity:
         async with self._connect(credentials, self._timeout) as client:
-            return await get_identity(client)
+            return await _identity(client)
 
     @property
     def members(self) -> list[int]:
         """The people the run's channels hold: ``me``, and ``other`` if any."""
         return [self.user_id] + ([] if self.other_id is None else [self.other_id])
 
-    def request(
+    def request[Model: ZulipPayload](
         self,
         who: Person,
         endpoint: str,
+        model: type[Model],
         *,
         method: Method = "GET",
         params: Mapping[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """One request as ``who``, which must succeed."""
-        answer = self._as(
-            who,
-            lambda client: call(
-                client, endpoint, method=method, params=dict(params or {})
-            ),
-        )
-        if answer.get("result") != "success":
-            raise SeedError(f"{method} {endpoint} answered {answer.get('code')}.")
-        return answer
+    ) -> Model:
+        """One request as ``who``, which must succeed, its answer read as
+        ``model``."""
+        try:
+            return self._as(
+                who,
+                lambda client: read(
+                    client, endpoint, model, method=method, params=params
+                ),
+            )
+        except ProviderError as error:
+            raise SeedError(f"{method} {endpoint} failed: {error.code}.") from None
 
     def cli(self, *args: str) -> CliRun:
         """Run the CLI in JSON mode against the tested alias."""
@@ -173,6 +212,7 @@ class ZulipTarget:
         self.request(
             "me",
             "users/me/subscriptions",
+            Reply,
             method="POST",
             params={
                 "subscriptions": json.dumps([{"name": name}]),
@@ -180,8 +220,9 @@ class ZulipTarget:
                 "invite_only": json.dumps(private),
             },
         )
-        found = self.request("me", "get_stream_id", params={"stream": name})
-        channel_id = int(found["stream_id"])
+        channel_id = self.request(
+            "me", "get_stream_id", _Created, params={"stream": name}
+        ).stream_id
         self.created[channel_id] = name
         return Channel(id=str(channel_id), name=name)
 
@@ -194,7 +235,9 @@ class ZulipTarget:
                     # A failed archive leaves a disposable channel; the rest
                     # are still archived before the lock is released.
                     try:
-                        self.request(archiver, f"streams/{channel_id}", method="DELETE")
+                        self.request(
+                            archiver, f"streams/{channel_id}", Reply, method="DELETE"
+                        )
                     except SeedError:
                         left.append(name)
             if left:
@@ -211,9 +254,10 @@ class ZulipTarget:
 
     def send(self, who: Person, channel: Channel, content: str) -> int:
         """Post ``content`` in ``channel`` as ``who``; returns the message ID."""
-        sent = self.request(
+        return self.request(
             who,
             "messages",
+            _Posted,
             method="POST",
             params={
                 "type": "stream",
@@ -221,8 +265,7 @@ class ZulipTarget:
                 "topic": TOPIC,
                 "content": content,
             },
-        )
-        return int(sent["id"])
+        ).id
 
     def upload(self, who: Person, name: str) -> Upload:
         """Upload a small file as ``who``; it is shared once a message links it."""
@@ -236,19 +279,19 @@ class ZulipTarget:
         if answer.get("result") != "success":
             raise SeedError("The upload was refused.")
         url = str(answer["url"])
-        listed = self.request(who, "attachments")["attachments"]
-        [found] = [item for item in listed if url.endswith(item["path_id"])]
-        return Upload(url=url, id=int(found["id"]))
+        listed = self.request(who, "attachments", _Uploads).attachments
+        [found] = [item for item in listed if url.endswith(item.path_id)]
+        return Upload(url=url, id=found.id)
 
     def send_direct(self, who: Person, to: int, content: str) -> int:
         """Send ``content`` to user ``to`` as ``who``; returns the message ID."""
-        sent = self.request(
+        return self.request(
             who,
             "messages",
+            _Posted,
             method="POST",
             params={"type": "private", "to": json.dumps([to]), "content": content},
-        )
-        return int(sent["id"])
+        ).id
 
     @staticmethod
     def now() -> str:
@@ -261,6 +304,7 @@ class ZulipTarget:
         self.request(
             who,
             f"messages/{message_id}/reactions",
+            Reply,
             method="POST",
             params={"emoji_name": emoji},
         )
@@ -270,16 +314,17 @@ class ZulipTarget:
         found = self.request(
             "me",
             "messages",
+            _Read,
             params={
                 "message_ids": json.dumps([message_id]),
                 "apply_markdown": "false",
             },
-        )["messages"]
+        ).messages
         return found[0] if found else None
 
     def links(self, upload: Upload) -> Sequence[int] | None:
         """The messages that link ``upload`` now, or None once it is gone."""
-        for item in self.request("me", "attachments")["attachments"]:
-            if item["id"] == upload.id:
-                return tuple(item["message_ids"])
+        for item in self.request("me", "attachments", _Uploads).attachments:
+            if item.id == upload.id:
+                return item.message_ids
         return None

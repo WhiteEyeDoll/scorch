@@ -1,0 +1,52 @@
+"""One bound account: a resolution or a listing for another is refused
+before anything is listed, and a listing reads only the latest resolution's
+conversations."""
+
+import pytest
+
+from scorch.errors import ProviderError
+from scorch.providers.models import Channel, Identity
+from tests.support.zulip import (
+    ORGANISATION,
+    REALM_UUID,
+    USER_ID,
+    ZulipServer,
+    own_user,
+)
+
+ME = Identity(user_id=str(USER_ID), workspace_id=REALM_UUID)
+STREAMS = "GET /api/v1/streams"
+
+
+@pytest.fixture
+def zulip() -> ZulipServer:
+    return ZulipServer(ORGANISATION)
+
+
+async def test_another_account_is_refused_before_anything_is_listed(provider, zulip):
+    await provider.resolve_channels(["general"])
+    zulip.answers["GET /api/v1/users/me"] = own_user(user_id=10)
+    before = len(zulip.sent)
+    with pytest.raises(ProviderError, match="channel_identity_mismatch"):
+        await provider.resolve_channels(["general"])
+    assert STREAMS not in zulip.routes()[before:]
+
+
+async def test_only_the_latest_resolutions_conversations_are_listed(provider):
+    channels = await provider.resolve_channels(["general"])
+    await provider.resolve_channels(["project-old"])
+    with pytest.raises(ProviderError, match="channel_not_found"):
+        await provider.list_messages(ME, channels)
+    renamed = Channel(id="7", name="renamed", kind="public")
+    with pytest.raises(ProviderError, match="channel_not_found"):
+        await provider.list_messages(ME, [renamed])
+
+
+async def test_a_listing_for_another_account_is_refused(provider, zulip):
+    channels = await provider.resolve_channels(["general"])
+    other = Identity(user_id="10", workspace_id=REALM_UUID)
+    with pytest.raises(ProviderError, match="channel_identity_mismatch"):
+        await provider.list_messages(other, channels)
+    zulip.answers["GET /api/v1/users/me"] = own_user(user_id=10)
+    with pytest.raises(ProviderError, match="channel_identity_mismatch"):
+        await provider.list_messages(ME, channels)

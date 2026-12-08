@@ -1,23 +1,16 @@
 """Channel resolution through ``ZulipProvider``: what each form selects,
-exclusions subtracted by ID, the listings a selection needs and no others,
-literals for pins, direct message labels, and one bound account."""
-
-from collections.abc import AsyncGenerator, Iterator
+exclusions subtracted by ID, and the listings a selection needs and no
+others."""
 
 import pytest
 
 from scorch.errors import ProviderError, RefusedInputError
 from scorch.providers.models import Channel
 from scorch.providers.zulip.provider import ZulipProvider
-from scorch.providers.zulip.session import open_client
-from tests.support.wire import local_server
 from tests.support.zulip import (
+    ORGANISATION,
     ZulipServer,
-    credentials,
     dm_row,
-    members,
-    own_user,
-    pages,
     stream,
     streams,
     success,
@@ -42,32 +35,7 @@ def only(row: dict[str, object]) -> dict[str, object]:
 
 @pytest.fixture
 def zulip() -> ZulipServer:
-    return ZulipServer(
-        {
-            STREAMS: streams(
-                stream(3, "general"),
-                stream(4, "Project-One"),
-                stream(5, "project-two", private=True),
-                stream(7, "project-old", archived=True),
-            ),
-            USERS: members({8: "Test Owner", 9: "Test Me", 10: "Test Other"}),
-            MESSAGES: pages(
-                [dm_row(11, 9, 10), dm_row(12, 8, 9, 10), dm_row(13, 9, 10)], size=2
-            ),
-        }
-    )
-
-
-@pytest.fixture
-def url(zulip: ZulipServer) -> Iterator[str]:
-    with local_server(zulip) as address:
-        yield address
-
-
-@pytest.fixture
-async def provider(url: str) -> AsyncGenerator[ZulipProvider]:
-    async with open_client(credentials(url), timeout=5) as client:
-        yield ZulipProvider(client)
+    return ZulipServer(ORGANISATION)
 
 
 async def ids(provider: ZulipProvider, include: list[str], exclude=()) -> list[str]:
@@ -94,11 +62,6 @@ async def test_each_form_selects_its_conversations(
     provider, include, exclude, expected
 ):
     assert await ids(provider, include, exclude) == expected
-
-
-async def test_the_identity_is_the_signed_in_account(provider):
-    identity = await provider.get_identity()
-    assert (identity.user_id, identity.workspace) == ("9", "Scorch Test")
 
 
 async def test_a_conversation_is_typed_and_named(provider):
@@ -168,37 +131,3 @@ async def test_only_the_listings_a_selection_needs_are_read(
 ):
     await provider.resolve_channels(include)
     assert set(zulip.routes()) & {STREAMS, MESSAGES, USERS} == read
-
-
-async def test_literals_resolve_for_pins_and_dynamic_references_stay_none(provider):
-    resolved = await provider.resolve_literals(["General", "set:all", "dm:10", "x-*"])
-    assert [channel.id if channel else None for channel in resolved] == [
-        "3",
-        None,
-        "dm:9,10",
-        None,
-    ]
-    with pytest.raises(ProviderError, match="channel_not_found"):
-        await provider.resolve_literals(["random"])
-
-
-async def test_direct_messages_are_labelled_by_the_other_people(provider):
-    resolved = await provider.resolve_channels(["set:all"])
-    labels = await provider.label_channels(
-        [*resolved, Channel(id="dm:9", name="dm:9"), Channel(id="dm:9,99", name="x")]
-    )
-    assert labels == {
-        "dm:8,9,10": "Test Owner, Test Other",
-        "dm:9,10": "Test Other",
-        "dm:9": "Test Me",
-    }
-    assert await provider.label_channels([Channel(id="3", name="general")]) == {}
-
-
-async def test_another_account_is_refused_before_anything_is_listed(provider, zulip):
-    await provider.resolve_channels(["general"])
-    zulip.answers["GET /api/v1/users/me"] = own_user(user_id=10)
-    before = len(zulip.sent)
-    with pytest.raises(ProviderError, match="channel_identity_mismatch"):
-        await provider.resolve_channels(["general"])
-    assert STREAMS not in zulip.routes()[before:]

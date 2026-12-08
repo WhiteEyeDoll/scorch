@@ -16,10 +16,10 @@ from scorch.providers.zulip.registration import (
     create,
     validate_credentials,
 )
-from scorch.providers.zulip.session import ZulipCredentials, open_client
+from scorch.providers.zulip.session import ZulipCredentials
 from tests.support.protocols import PROTOCOLS, typed_as_every_protocol
 from tests.support.wire import local_server
-from tests.support.zulip import ZulipServer, credentials
+from tests.support.zulip import ZulipServer
 
 VALID = {
     "site": "https://chat.example.com",
@@ -96,12 +96,9 @@ def test_a_sign_in_asks_for_the_address_email_key_and_optional_ca_file():
     assert "refuses" not in archived.description
 
 
-async def test_the_provider_implements_every_protocol():
-    with local_server(ZulipServer()) as url:
-        async with open_client(credentials(url), timeout=5) as client:
-            provider = ZulipProvider(client)
-            views = typed_as_every_protocol(provider)
-            assert len(views) == len(PROTOCOLS)
+async def test_the_provider_implements_every_protocol(provider: ZulipProvider):
+    views = typed_as_every_protocol(provider)
+    assert len(views) == len(PROTOCOLS)
     for protocol in PROTOCOLS:
         assert conforms(provider, protocol), protocol.__name__
     assert provider.name == "zulip"

@@ -1,5 +1,5 @@
 """The conversations a selection can match: the channels the user can see,
-the direct messages in their history, and the organisation's users.
+and the direct messages in their history.
 
 Channels come from one ``GET /streams`` answer, archived ones included;
 private channels the user is not in are not among them. Direct messages have
@@ -9,12 +9,21 @@ user's own included, so one conversation always has one ID.
 """
 
 from scorch.models import Record
-from scorch.providers.models import Channel, ChannelKind
+from scorch.providers.models import Channel, ChannelKind, Limitation
 from scorch.providers.zulip.boundary import read
 from scorch.providers.zulip.errors import adapter_error
-from scorch.providers.zulip.history import read_narrow
-from scorch.providers.zulip.payloads import GroupSetting, Members, Row, Streams
+from scorch.providers.zulip.history import Term, read_narrow
+from scorch.providers.zulip.payloads import GroupSetting, Page, Row, Streams
 from scorch.providers.zulip.session import ZulipClient
+
+# Zulip stops showing the user their own messages in a private channel they
+# left (docs/providers/zulip/behaviour.md), and nothing tells such a channel
+# from one never joined.
+LEFT_CHANNELS = Limitation(
+    code="left_channels_unseen",
+    message=("Your messages in private Zulip channels you have left cannot be found"),
+    subjects=frozenset({"messages", "reactions"}),
+)
 
 _DM_PREFIX = "dm:"
 # A direct message among more participants than this is a group one.
@@ -37,6 +46,24 @@ class Conversation(Record):
 
     def channel(self) -> Channel:
         return Channel(id=self.id, name=self.name, kind=self.kind)
+
+    def where(self, user_id: int) -> Term:
+        """The narrow term for this conversation, as ``user_id`` sees it."""
+        if not self.participants:
+            return {"operator": "channel", "operand": int(self.id)}
+        others = [person for person in self.participants if person != user_id]
+        return {"operator": "dm", "operand": others or [user_id]}
+
+    def holds(self, row: Row) -> bool:
+        """Whether ``row`` is a message of this conversation."""
+        if isinstance(row.display_recipient, str):
+            return (
+                not self.participants
+                and row.type == "stream"
+                and str(row.stream_id) == self.id
+            )
+        participants = tuple(sorted({person.id for person in row.display_recipient}))
+        return row.type == "private" and participants == self.participants
 
 
 def direct_message(participants: set[int]) -> Conversation:
@@ -80,7 +107,7 @@ async def list_channels(client: ZulipClient) -> list[Conversation]:
 
 async def list_direct_messages(client: ZulipClient, user_id: int) -> list[Conversation]:
     """Every direct message in the user's history."""
-    rows = await read_narrow(client, [{"operator": "is", "operand": "dm"}], Row)
+    rows = await read_narrow(client, [{"operator": "is", "operand": "dm"}], Page[Row])
     found: dict[str, Conversation] = {}
     for row in rows:
         if row.type != "private" or isinstance(row.display_recipient, str):
@@ -91,9 +118,3 @@ async def list_direct_messages(client: ZulipClient, user_id: int) -> list[Conver
         conversation = direct_message(participants)
         found[conversation.id] = conversation
     return list(found.values())
-
-
-async def people(client: ZulipClient) -> dict[int, str]:
-    """The organisation's users by ID, with their full names."""
-    listed = await read(client, "users", Members)
-    return {member.user_id: member.full_name for member in listed.members}

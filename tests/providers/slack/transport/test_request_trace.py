@@ -13,7 +13,8 @@ from scorch.providers.slack import SlackProvider
 from scorch.providers.slack import session as slack_session
 from tests.providers.slack.transport.support import BODY, server, signed_in
 from tests.support.secrets import COOKIE, TOKEN
-from tests.support.slack import RecordedWaits, message
+from tests.support.slack import message
+from tests.support.wire import RecordedWaits
 
 
 def _fields(traces: list[RequestTrace]) -> list[tuple[object, ...]]:

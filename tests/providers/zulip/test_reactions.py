@@ -3,28 +3,22 @@ scan of each conversation, the user's own told apart by emoji type and code,
 and removed with the name, code, and type together."""
 
 import json
-from collections.abc import AsyncGenerator, Iterator
 
 import pytest
 
-from scorch.errors import AuthenticationError, ProviderError
+from scorch.errors import ProviderError
 from scorch.providers.events import DiscoveryNote, observe_discovery_notes
 from scorch.providers.models import Identity
 from scorch.providers.zulip.provider import ZulipProvider
-from scorch.providers.zulip.session import open_client
-from tests.support.wire import local_server
 from tests.support.zulip import (
     REACTION,
     REALM_UUID,
     USER_ID,
     ZulipServer,
-    by_ids,
     by_narrow,
-    credentials,
     emoji,
     error,
     members,
-    message_row,
     reacted_row,
     stream,
     streams,
@@ -59,18 +53,6 @@ def zulip() -> ZulipServer:
             REMOVE: success(),
         }
     )
-
-
-@pytest.fixture
-def url(zulip: ZulipServer) -> Iterator[str]:
-    with local_server(zulip) as address:
-        yield address
-
-
-@pytest.fixture
-async def provider(url: str) -> AsyncGenerator[ZulipProvider]:
-    async with open_client(credentials(url), timeout=5) as client:
-        yield ZulipProvider(client)
 
 
 async def listed(provider: ZulipProvider, include=("general", "random")):
@@ -131,55 +113,7 @@ async def test_a_reaction_is_removed_by_name_code_and_type(provider, zulip):
     }
 
 
-@pytest.mark.parametrize(
-    ("answer", "read_back", "outcome"),
-    [
-        (error("REACTION_DOES_NOT_EXIST"), None, "already_gone"),
-        (error("BAD_REQUEST"), [], "already_gone"),
-        (error("BAD_REQUEST"), [message_row(11)], "change_refused"),
-    ],
-    ids=["reaction-gone", "message-gone", "refused"],
-)
-async def test_what_a_refusal_means(provider, zulip, answer, read_back, outcome):
-    zulip.answers[REMOVE] = answer
-    if read_back is not None:
-        zulip.answers[MESSAGES] = by_ids(read_back)
-    if outcome == "already_gone":
-        assert await provider.delete_reaction(REACTION) == outcome
-        return
-    with pytest.raises(ProviderError) as caught:
-        await provider.delete_reaction(REACTION)
-    assert (caught.value.code, caught.value.outcome) == (outcome, "refused")
-
-
-@pytest.mark.parametrize(
-    ("answer", "kind", "outcome"),
-    [
-        (error("UNAUTHORIZED"), AuthenticationError, "stopped"),
-        (error("SOMETHING_NEW"), ProviderError, "uncertain"),
-    ],
-)
-async def test_other_answers_stop_the_run(provider, zulip, answer, kind, outcome):
-    zulip.answers[REMOVE] = answer
-    with pytest.raises(kind) as caught:
-        await provider.delete_reaction(REACTION)
-    assert caught.value.outcome == outcome
-
-
-@pytest.mark.parametrize(
-    ("changes", "code"),
-    [
-        ({"emoji_id": "thumbs_up"}, "message_not_changeable"),
-        ({"emoji_id": "new_emoji:1f44d"}, "message_not_changeable"),
-        ({"message_id": "0"}, "message_not_changeable"),
-        ({"user_id": "10"}, "item_owner_mismatch"),
-    ],
-    ids=["no-type", "unknown-type", "bad-message", "someone-elses"],
-)
-async def test_a_reaction_scorch_could_not_have_found_is_never_sent(
-    provider, zulip, changes, code
-):
-    with pytest.raises(ProviderError) as caught:
-        await provider.delete_reaction(REACTION.model_copy(update=changes))
-    assert caught.value.code == code
-    assert REMOVE not in zulip.routes()
+async def test_a_reaction_already_removed_is_already_gone(provider, zulip):
+    zulip.answers[REMOVE] = error("REACTION_DOES_NOT_EXIST")
+    assert await provider.delete_reaction(REACTION) == "already_gone"
+    assert MESSAGES not in zulip.routes()

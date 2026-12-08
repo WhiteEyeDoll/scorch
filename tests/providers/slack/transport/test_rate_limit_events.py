@@ -8,8 +8,8 @@ from scorch.providers.events import observe_rate_limits
 from scorch.providers.slack import SlackProvider
 from scorch.providers.slack import session as slack_session
 from tests.providers.slack.transport.support import server
-from tests.support.slack import RecordedWaits
 from tests.support.slack import message as slack_message
+from tests.support.wire import RecordedWaits
 
 
 async def test_notifications_surround_actual_wait_before_retry(monkeypatch):

@@ -12,7 +12,7 @@ from scorch.providers.events import observe_rate_limits
 from scorch.providers.slack import session as slack_session
 from tests.providers.slack.transport.support import BODY, CLIENT_TIMEOUT, server
 from tests.support.secrets import AUTHORIZATION_CODE, REFRESH_TOKEN
-from tests.support.slack import RecordedWaits
+from tests.support.wire import RecordedWaits
 
 
 @pytest.fixture

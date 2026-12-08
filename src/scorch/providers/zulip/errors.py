@@ -1,5 +1,6 @@
 """Every ``ProviderError`` Zulip's provider reports: its code and its message,
-and how a failed request is described.
+how a failed request is described, and how Zulip's answer to each change is
+judged (``MUTATIONS``).
 
 Scorch's own codes are ``AdapterCode``: the codes every provider shares
 (``CommonCode``) and Zulip's own (``ZulipOnlyCode``), each with one message in
@@ -14,6 +15,7 @@ from typing import Literal
 
 import requests
 import zulip
+from pydantic import Field
 
 from scorch.errors import (
     ChangeKind,
@@ -23,6 +25,7 @@ from scorch.errors import (
     FailureOutcome,
     ProviderError,
 )
+from scorch.models import ReadOnlyMap, Record, empty_map
 
 # Zulip's refusals of the credentials themselves, lowercased.
 _AUTHENTICATION = frozenset(
@@ -124,6 +127,56 @@ _MEANINGS: Mapping[str, FailureMeaning] = MappingProxyType(
 
 _WORDING = ErrorWording(
     messages=MESSAGES, meanings=_MEANINGS, authentication=_AUTHENTICATION
+)
+
+# One of the changes Scorch makes, as Zulip's answers to it are judged.
+type Mutation = Literal[
+    "delete", "edit", "file_delete", "share_remove", "reaction_remove"
+]
+
+# Zulip refuses alike an item that is gone and one the user may not change,
+# and tells them apart only in its translated words, which Scorch never reads
+# (docs/providers/zulip/behaviour.md).
+_AMBIGUOUS = frozenset({"BAD_REQUEST"})
+# The message was edited since it was read: Zulip refuses an edit whose
+# ``prev_content_sha256`` no longer matches.
+_EDITED: Mapping[str, AdapterCode] = MappingProxyType(
+    {"EXPECTATION_MISMATCH": "message_changed"}
+)
+
+
+class MutationRules(Record):
+    """How Zulip's answers to one change are judged, by Zulip's own codes.
+
+    A success is the change made; a refusal of the credentials stops the
+    run; any code not named here leaves the change uncertain.
+    """
+
+    # Refusals that mean the item was already gone.
+    gone: frozenset[str] = frozenset()
+    # Refusals that left the item unchanged, each reported as Scorch's code;
+    # the run continues, without a fallback.
+    denials: ReadOnlyMap[str, AdapterCode] = Field(default_factory=empty_map)
+    # Refusals that do not say whether the item is gone: it is read back,
+    # and one still there was refused (``change_refused``).
+    ambiguous: frozenset[str] = _AMBIGUOUS
+    # The fallback such a refusal of an item still there permits.
+    fallback: ChangeKind | None = None
+
+
+MUTATIONS: Mapping[Mutation, MutationRules] = MappingProxyType(
+    {
+        "delete": MutationRules(denials=_EDITED, fallback="redact"),
+        "edit": MutationRules(denials=_EDITED, fallback="delete"),
+        "file_delete": MutationRules(),
+        # The upload stays linked there; no other change takes it out.
+        "share_remove": MutationRules(denials=_EDITED),
+        # Removing a reaction that is gone; on a message that is gone, Zulip
+        # answers as for any change of the message.
+        "reaction_remove": MutationRules(
+            gone=frozenset({"REACTION_DOES_NOT_EXIST"}), denials=_EDITED
+        ),
+    }
 )
 
 

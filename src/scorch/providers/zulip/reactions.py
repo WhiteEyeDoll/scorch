@@ -22,15 +22,14 @@ from scorch.providers.events import (
     notify_discovery_progress,
 )
 from scorch.providers.models import NO_HINTS, DateHints, DeleteOutcome, Reaction
-from scorch.providers.zulip.boundary import call
+from scorch.providers.zulip.boundary import call, settle
 from scorch.providers.zulip.catalog import Conversation
-from scorch.providers.zulip.changes import settled
 from scorch.providers.zulip.errors import adapter_error
-from scorch.providers.zulip.history import read_narrow
-from scorch.providers.zulip.messages import held_in, where, within
-from scorch.providers.zulip.payloads import ReactedRow
+from scorch.providers.zulip.history import message_gone, read_narrow
+from scorch.providers.zulip.payloads import Page, ReactedRow
 from scorch.providers.zulip.session import ZulipClient
-from scorch.providers.zulip.validation import ID, AccountUser
+from scorch.providers.zulip.times import within
+from scorch.providers.zulip.validation import ID, AccountUser, check_owner
 
 # The kinds of emoji Zulip reacts with: Unicode, the organisation's own, and
 # Zulip's extra ones.
@@ -45,7 +44,7 @@ def _reactions(
     row: ReactedRow, conversation: Conversation, user_id: int
 ) -> list[Reaction]:
     """The user's reactions on ``row``, a message of ``conversation``."""
-    if not held_in(row, conversation):
+    if not conversation.holds(row):
         raise adapter_error("invalid_response")
     sent = datetime.fromtimestamp(row.timestamp, UTC)
     found: list[Reaction] = []
@@ -76,7 +75,7 @@ async def list_reactions(
     hints: DateHints = NO_HINTS,
 ) -> list[Reaction]:
     """The user's reactions on messages of ``conversations``, scanned."""
-    start, stop = within(hints)
+    window = within(hints)
     found: list[Reaction] = []
     for done, conversation in enumerate(conversations, start=1):
         notify_discovery_note(
@@ -84,10 +83,12 @@ async def list_reactions(
         )
         rows = await read_narrow(
             client,
-            [{"operator": "has", "operand": "reaction"}, where(conversation, user_id)],
-            ReactedRow,
-            start=start,
-            stop=stop,
+            [
+                {"operator": "has", "operand": "reaction"},
+                conversation.where(user_id),
+            ],
+            Page[ReactedRow],
+            window=window,
         )
         for row in rows:
             found.extend(_reactions(row, conversation, user_id))
@@ -114,8 +115,7 @@ async def delete_reaction(
     reaction_type, emoji_code = _emoji(reaction)
     if not ID.fullmatch(reaction.message_id):
         raise adapter_error("message_not_changeable")
-    if reaction.user_id != await account_user():
-        raise adapter_error("item_owner_mismatch")
+    await check_owner(reaction.user_id, account_user)
     message_id = int(reaction.message_id)
     answer = await call(
         client,
@@ -128,8 +128,7 @@ async def delete_reaction(
         },
         outcome="uncertain",
     )
-    if answer.get("code") == "REACTION_DOES_NOT_EXIST":
-        return "already_gone"
-    # A message gone answers BAD_REQUEST, as for any change of it.
-    gone = await settled(client, answer, message_id=message_id, fallback=None)
-    return "already_gone" if gone else "deleted"
+    applied = await settle(
+        answer, "reaction_remove", gone=lambda: message_gone(client, message_id)
+    )
+    return "already_gone" if applied == "gone" else "deleted"

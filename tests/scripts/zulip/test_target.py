@@ -267,7 +267,7 @@ def test_reads_back_what_remains(target: ZulipTarget, zulip: ZulipServer):
 
 def test_a_refused_set_up_stops_the_test(target: ZulipTarget, zulip: ZulipServer):
     zulip.answers["POST /api/v1/messages/77/reactions"] = error("BAD_REQUEST")
-    with pytest.raises(SeedError, match="BAD_REQUEST"):
+    with pytest.raises(SeedError, match="bad_request"):
         target.react("me", 77, "tada")
     zulip.answers["POST /api/v1/user_uploads"] = error("BAD_REQUEST")
     with pytest.raises(SeedError, match="upload"):

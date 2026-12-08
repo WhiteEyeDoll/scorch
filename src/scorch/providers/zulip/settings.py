@@ -1,9 +1,10 @@
 """Who may delete and edit the user's messages, and until when: the
 organisation's settings, each channel's, and the user's groups.
 
-Read once per discovery from ``POST /register``; ``groups`` says whom each
-group setting includes. Being allowed to delete anyone's messages lifts the time
-limit, as it does on the server (docs/providers/zulip/behaviour.md).
+Read from the ``POST /register`` answer that verifies the account, once per
+listing; ``groups`` says whom each group setting includes. Being allowed to
+delete anyone's messages lifts the time limit, as it does on the server
+(docs/providers/zulip/behaviour.md).
 """
 
 from datetime import datetime, timedelta
@@ -12,9 +13,7 @@ from scorch.models import Record
 from scorch.providers.models import Ineligibility
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.groups import includes, member_groups
-from scorch.providers.zulip.identity import registered
-from scorch.providers.zulip.payloads import GroupSetting, RealmSettings
-from scorch.providers.zulip.session import ZulipClient
+from scorch.providers.zulip.payloads import GroupSetting, Realm
 
 ARCHIVED = Ineligibility(
     code="archived_channel",
@@ -60,6 +59,12 @@ class Permissions(Record):
     def _includes(self, setting: GroupSetting | None) -> bool:
         return includes(self.user_id, self.groups, setting)
 
+    @property
+    def deletes_any(self) -> bool:
+        """Whether the organisation lets the user delete anyone's messages;
+        a channel's own setting may let them in that channel too."""
+        return self._includes(self.delete_any)
+
     def deletion(
         self, conversation: Conversation, *, sent: datetime, now: datetime
     ) -> Ineligibility | None:
@@ -67,7 +72,7 @@ class Permissions(Record):
         ``conversation``, or None when they can."""
         if conversation.archived:
             return ARCHIVED
-        if self._includes(self.delete_any) or self._includes(conversation.delete_any):
+        if self.deletes_any or self._includes(conversation.delete_any):
             return None
         if not (
             self._includes(self.delete_own) or self._includes(conversation.delete_own)
@@ -89,14 +94,14 @@ class Permissions(Record):
         return limit is None or now - sent < timedelta(seconds=limit)
 
 
-async def read_permissions(client: ZulipClient, user_id: int) -> Permissions:
-    settings = await registered(client, RealmSettings, ["realm", "realm_user_groups"])
+def permissions_in(realm: Realm, user_id: int) -> Permissions:
+    """What the organisation ``realm`` lets the user ``user_id`` do."""
     return Permissions(
         user_id=user_id,
-        groups=member_groups(user_id, settings.realm_user_groups),
-        delete_own=settings.realm_can_delete_own_message_group,
-        delete_any=settings.realm_can_delete_any_message_group,
-        delete_limit=settings.realm_message_content_delete_limit_seconds,
-        editing=settings.realm_allow_message_editing,
-        edit_limit=settings.realm_message_content_edit_limit_seconds,
+        groups=member_groups(user_id, realm.realm_user_groups),
+        delete_own=realm.realm_can_delete_own_message_group,
+        delete_any=realm.realm_can_delete_any_message_group,
+        delete_limit=realm.realm_message_content_delete_limit_seconds,
+        editing=realm.realm_allow_message_editing,
+        edit_limit=realm.realm_message_content_edit_limit_seconds,
     )

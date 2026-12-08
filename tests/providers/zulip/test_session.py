@@ -38,8 +38,6 @@ def planted_configuration(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pa
     monkeypatch.setenv("ZULIP_ALLOW_INSECURE", "true")
     monkeypatch.setenv("ZULIP_CERT_BUNDLE", str(tmp_path / "planted-bundle.pem"))
     monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(tmp_path / "planted-bundle.pem"))
-    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
-        monkeypatch.delenv(name, raising=False)
     return tmp_path
 
 

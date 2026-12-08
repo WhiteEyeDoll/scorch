@@ -2,7 +2,6 @@
 inclusion's matches, minus every exclusion's, by ID."""
 
 from collections.abc import Sequence
-from fnmatch import fnmatchcase
 
 from pydantic import Field
 
@@ -15,13 +14,13 @@ from scorch.providers.zulip.catalog import (
     direct_message,
     list_channels,
     list_direct_messages,
-    people,
 )
 from scorch.providers.zulip.errors import adapter_error
+from scorch.providers.zulip.people import people
 from scorch.providers.zulip.selectors import (
+    CHANNEL_KINDS,
     ChannelSelection,
     Selector,
-    parse_selection,
 )
 from scorch.providers.zulip.session import ZulipClient
 
@@ -55,8 +54,7 @@ def _named(selector: Selector, catalog: Catalog) -> set[str]:
     found = {
         conversation.id
         for conversation in catalog.conversations.values()
-        if conversation.kind in {"public", "private"}
-        and conversation.name.casefold() == wanted
+        if conversation.kind in CHANNEL_KINDS and conversation.name.casefold() == wanted
     }
     if len(found) > 1:
         raise adapter_error("ambiguous_channel")
@@ -65,17 +63,11 @@ def _named(selector: Selector, catalog: Catalog) -> set[str]:
 
 def _matches(selector: Selector, catalog: Catalog) -> set[str]:
     """The IDs ``selector`` names; a literal that names nothing fails."""
-    if selector.kind in {"set", "pattern"}:
-        pattern = selector.value.casefold()
+    if selector.broad:
         return {
             conversation.id
             for conversation in catalog.conversations.values()
-            if conversation.kind in selector.kinds
-            and (not selector.archived_only or conversation.archived)
-            and (
-                selector.kind == "set"
-                or fnmatchcase(conversation.name.casefold(), pattern)
-            )
+            if selector.matches(conversation)
         }
     if selector.kind == "name":
         found = _named(selector, catalog)
@@ -135,18 +127,21 @@ async def resolve_exclusions(
 
 
 async def resolve_literals(
-    client: ZulipClient, references: Sequence[str], *, user_id: int
+    client: ZulipClient, selectors: Sequence[Selector], *, user_id: int
 ) -> list[Channel | None]:
-    """The one conversation each literal names, None for a set or pattern.
+    """The one conversation each literal names, None for a set or pattern,
+    in order, one for each selector.
 
     Only which conversation a reference names: none of the final scope's
     rules apply. A literal that names none, or several, fails the whole call.
     """
-    selection = parse_selection(list(references), [])
-    catalog = await _catalog(client, selection, user_id)
+    literals = tuple(selector for selector in selectors if not selector.broad)
+    catalog = await _catalog(
+        client, ChannelSelection(included=literals, excluded=()), user_id
+    )
     resolved: list[Channel | None] = []
-    for selector in selection.included:
-        if selector.kind in {"set", "pattern"}:
+    for selector in selectors:
+        if selector.broad:
             resolved.append(None)
             continue
         (channel_id,) = _matches(selector, catalog)

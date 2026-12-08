@@ -14,13 +14,13 @@ from tests.support.slack import (
     FIRST,
     IDENTITY,
     SECOND,
-    RecordedWaits,
     auth_test_body,
     conversation_row,
     history_row,
     search_body,
     search_hit,
 )
+from tests.support.wire import RecordedWaits
 
 CHANNEL_INFO = {"ok": True, "channel": conversation_row("C123")}
 

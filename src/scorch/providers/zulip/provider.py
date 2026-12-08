@@ -3,6 +3,7 @@ one account."""
 
 from collections.abc import Sequence
 
+from scorch.models import Record
 from scorch.providers.models import (
     NO_HINTS,
     Channel,
@@ -23,72 +24,50 @@ from scorch.providers.models import (
 )
 from scorch.providers.resolution import AccountBinding
 from scorch.providers.zulip import (
-    changes,
+    catalog,
     channel_resolution,
     file_shares,
     files,
+    message_discovery,
     messages,
     reactions,
 )
-from scorch.providers.zulip.catalog import Conversation, participants_of, people
+from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.errors import adapter_error
-from scorch.providers.zulip.identity import get_identity
-from scorch.providers.zulip.selectors import parse_exclusions, parse_selection
+from scorch.providers.zulip.identity import Account, read_account
+from scorch.providers.zulip.people import channel_labels
+from scorch.providers.zulip.selectors import (
+    parse_exclusions,
+    parse_references,
+    parse_selection,
+)
 from scorch.providers.zulip.session import ZulipClient
-from scorch.providers.zulip.settings import read_permissions
-
-# Zulip stops showing the user their own messages in a private channel they
-# left (docs/providers/zulip/behaviour.md), and nothing tells such a channel
-# from one never joined.
-LEFT_CHANNELS = Limitation(
-    code="left_channels_unseen",
-    message=("Your messages in private Zulip channels you have left cannot be found"),
-    subjects=frozenset({"messages", "reactions"}),
-)
 
 
-RESTORABLE = Limitation(
-    code="deleted_messages_restorable",
-    message="Zulip server administrators can restore deleted messages for 30 days",
-    subjects=frozenset({"messages"}),
-)
-EDIT_HISTORY = Limitation(
-    code="edit_history_kept",
-    message=(
-        "Redacting keeps the original text in Zulip's edit history, which other "
-        "members can read"
-    ),
-    subjects=frozenset({"messages"}),
-)
-UPLOADS_FOLLOW = Limitation(
-    code="uploads_follow_messages",
-    message=(
-        "Deleting the last message that links to an upload deletes the upload too"
-    ),
-    subjects=frozenset({"messages"}),
-)
-# Once an upload was linked in a public channel, Zulip keeps it open to every
-# member, even after the link is edited out or its message deleted
-# (docs/providers/zulip/behaviour.md); only deleting the upload ends that.
-PUBLIC_UPLOADS_STAY_OPEN = Limitation(
-    code="public_uploads_stay_open",
-    message=(
-        "Zulip keeps an upload open to every member once it was linked in a "
-        "public channel; taking it out of a channel removes the link, not that "
-        "access"
-    ),
-    subjects=frozenset({"files"}),
-    at_confirmation=True,
-    condition="taken_out",
-)
+class _Listing(Record):
+    """A listing's account, verified as the one the credentials act as now,
+    and the conversations it reads."""
+
+    account: Account
+    conversations: tuple[Conversation, ...]
 
 
 class ZulipProvider:
     """Zulip's provider over a configured SDK client, which it never closes.
 
-    It binds to the account of its first resolution and refuses any other
-    before reading, so channels resolved for one account never serve another.
+    It binds to the account of its first resolution or identity, and refuses
+    any other before reading, so channels resolved for one account never
+    serve another.
     """
+
+    name: ProviderName = "zulip"
+    limitations: tuple[Limitation, ...] = (
+        catalog.LEFT_CHANNELS,
+        messages.RESTORABLE,
+        messages.EDIT_HISTORY,
+        messages.UPLOADS_FOLLOW,
+        file_shares.PUBLIC_UPLOADS_STAY_OPEN,
+    )
 
     def __init__(self, client: ZulipClient) -> None:
         self._client = client
@@ -98,22 +77,20 @@ class ZulipProvider:
             lambda: adapter_error("channel_identity_mismatch")
         )
 
-    @property
-    def name(self) -> ProviderName:
-        return "zulip"
-
-    @property
-    def limitations(self) -> tuple[Limitation, ...]:
-        return (
-            LEFT_CHANNELS,
-            RESTORABLE,
-            EDIT_HISTORY,
-            UPLOADS_FOLLOW,
-            PUBLIC_UPLOADS_STAY_OPEN,
-        )
-
     async def get_identity(self) -> Identity:
-        return await get_identity(self._client)
+        identity = (await read_account(self._client)).identity
+        # The account a change must belong to, when no read has bound one;
+        # the engine asks for it right before the first change.
+        if self._binding.account is None:
+            self._binding.bind(identity)
+        return identity
+
+    async def _bound_account(self) -> Account:
+        """The account the credentials act as now, which must be the bound
+        one."""
+        account = await read_account(self._client)
+        self._binding.check(account.identity)
+        return account
 
     async def resolve_channels(
         self,
@@ -122,7 +99,7 @@ class ZulipProvider:
         exclude: Sequence[ChannelReference] = (),
     ) -> list[Channel]:
         selection = parse_selection(include, exclude)
-        verified = self._binding.check(await get_identity(self._client))
+        verified = (await self._bound_account()).identity
         # An earlier resolution's, or a failed one's, never serve a listing.
         self._conversations = {}
         resolved = await channel_resolution.resolve_channels(
@@ -136,7 +113,7 @@ class ZulipProvider:
 
     async def _listing(
         self, identity: Identity, channels: Sequence[Channel]
-    ) -> list[Conversation]:
+    ) -> _Listing:
         """The channels as the latest resolution returned them, for the
         account the credentials act as now, which must be ``identity``."""
         conversations = []
@@ -145,11 +122,11 @@ class ZulipProvider:
             if conversation is None or conversation.channel() != channel:
                 raise adapter_error("channel_not_found")
             conversations.append(conversation)
-        verified = self._binding.check(await get_identity(self._client))
-        if not identity.same_account(verified):
+        account = await self._bound_account()
+        if not identity.same_account(account.identity):
             raise adapter_error("channel_identity_mismatch")
-        self._binding.bind(verified)
-        return conversations
+        self._binding.bind(account.identity)
+        return _Listing(account=account, conversations=tuple(conversations))
 
     async def list_messages(
         self,
@@ -158,27 +135,31 @@ class ZulipProvider:
         *,
         hints: DateHints = NO_HINTS,
     ) -> list[Message]:
-        conversations = await self._listing(identity, channels)
-        permissions = await read_permissions(self._client, int(identity.user_id))
-        return await messages.list_messages(
-            self._client, conversations, permissions=permissions, hints=hints
+        listing = await self._listing(identity, channels)
+        # The settings come with the account the listing verified: one
+        # register answer for both.
+        return await message_discovery.list_messages(
+            self._client,
+            listing.conversations,
+            permissions=listing.account.permissions,
+            hints=hints,
         )
 
     async def _account_user(self) -> str:
         """The user a change's target must belong to: the bound account's,
-        binding it when no read has yet."""
+        binding it when nothing has yet, as on a direct call."""
         bound = self._binding.account
         if bound is None:
-            bound = self._binding.bind(await get_identity(self._client))
+            bound = self._binding.bind((await read_account(self._client)).identity)
         return bound.user_id
 
     async def delete_message(self, message: Message) -> DeleteOutcome:
-        return await changes.delete_message(
+        return await messages.delete_message(
             self._client, message, account_user=self._account_user
         )
 
     async def redact_message(self, message: Message) -> RedactionOutcome:
-        return await changes.redact_message(
+        return await messages.redact_message(
             self._client, message, account_user=self._account_user
         )
 
@@ -192,10 +173,10 @@ class ZulipProvider:
     ) -> list[File]:
         # Uploads have no date filter; the engine filters by date exactly.
         del hints
-        conversations = await self._listing(identity, channels)
+        listing = await self._listing(identity, channels)
         return await files.list_files(
             self._client,
-            conversations,
+            listing.conversations,
             user_id=int(identity.user_id),
             files_scope=files_scope,
         )
@@ -210,9 +191,12 @@ class ZulipProvider:
     ) -> list[Reaction]:
         # Zulip has no index of a user's reactions: every listing scans.
         del scan
-        conversations = await self._listing(identity, channels)
+        listing = await self._listing(identity, channels)
         return await reactions.list_reactions(
-            self._client, conversations, user_id=int(identity.user_id), hints=hints
+            self._client,
+            listing.conversations,
+            user_id=int(identity.user_id),
+            hints=hints,
         )
 
     async def delete_reaction(self, reaction: Reaction) -> DeleteOutcome:
@@ -234,7 +218,7 @@ class ZulipProvider:
         self, exclude: Sequence[ChannelReference]
     ) -> list[Channel]:
         selection = parse_exclusions(exclude)
-        verified = self._binding.check(await get_identity(self._client))
+        verified = (await self._bound_account()).identity
         excluded = await channel_resolution.resolve_exclusions(
             self._client, selection, user_id=int(verified.user_id)
         )
@@ -243,30 +227,21 @@ class ZulipProvider:
     async def resolve_literals(
         self, references: Sequence[ChannelReference]
     ) -> list[Channel | None]:
-        parse_selection(references, [])
-        verified = self._binding.check(await get_identity(self._client))
+        selectors = parse_references(references)
+        if all(selector.broad for selector in selectors):
+            # Sets and patterns name no one conversation: nothing to read.
+            return [None] * len(selectors)
+        verified = (await self._bound_account()).identity
         return await channel_resolution.resolve_literals(
-            self._client, references, user_id=int(verified.user_id)
+            self._client, selectors, user_id=int(verified.user_id)
         )
 
     async def label_channels(self, channels: Sequence[Channel]) -> dict[OpaqueId, str]:
-        """The other participants' names for each direct message among
-        ``channels``, or the user's own for a message to themselves."""
-        direct = {
-            channel.id: participants
-            for channel in channels
-            if (participants := participants_of(channel.id)) is not None
-        }
-        if not direct:
-            return {}
-        names = await people(self._client)
+        """Labels for the direct messages among ``channels``; see
+        ``people.channel_labels``."""
         bound = self._binding.account
-        own = int(bound.user_id) if bound is not None else None
-        labels: dict[OpaqueId, str] = {}
-        for channel_id, participants in direct.items():
-            others = [user_id for user_id in participants if user_id != own] or list(
-                participants
-            )
-            if all(user_id in names for user_id in others):
-                labels[channel_id] = ", ".join(names[user_id] for user_id in others)
-        return labels
+        return await channel_labels(
+            self._client,
+            channels,
+            me=int(bound.user_id) if bound is not None else None,
+        )

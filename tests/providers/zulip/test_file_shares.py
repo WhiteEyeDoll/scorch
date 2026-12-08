@@ -4,7 +4,6 @@ message is deleted when it holds nothing else; and resolving exclusions on
 their own."""
 
 import hashlib
-from collections.abc import AsyncGenerator, Iterator
 from datetime import UTC, datetime
 
 import pytest
@@ -12,9 +11,6 @@ import pytest
 from scorch.errors import ProviderError
 from scorch.providers.models import File, FileShare, ShareMessage
 from scorch.providers.zulip.file_shares import without_links
-from scorch.providers.zulip.provider import ZulipProvider
-from scorch.providers.zulip.session import open_client
-from tests.support.wire import local_server
 from tests.support.zulip import (
     SENT,
     USER_ID,
@@ -22,7 +18,6 @@ from tests.support.zulip import (
     attachment,
     attachments,
     by_ids,
-    credentials,
     error,
     members,
     message_row,
@@ -71,18 +66,6 @@ def zulip() -> ZulipServer:
             DELETE: success(),
         }
     )
-
-
-@pytest.fixture
-def url(zulip: ZulipServer) -> Iterator[str]:
-    with local_server(zulip) as address:
-        yield address
-
-
-@pytest.fixture
-async def provider(url: str) -> AsyncGenerator[ZulipProvider]:
-    async with open_client(credentials(url), timeout=5) as client:
-        yield ZulipProvider(client)
 
 
 @pytest.mark.parametrize(

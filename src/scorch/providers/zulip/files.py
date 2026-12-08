@@ -14,23 +14,21 @@ from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
-from pydantic import ValidationError
-
-from scorch.errors import ProviderError
 from scorch.models import Record
 from scorch.providers.models import DeleteOutcome, File, FileScope, ShareMessage
-from scorch.providers.zulip.boundary import call, read
+from scorch.providers.zulip.boundary import call, read, settle
 from scorch.providers.zulip.catalog import Conversation, direct_message
-from scorch.providers.zulip.errors import adapter_error, is_authentication, refusal
+from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.history import by_ids
 from scorch.providers.zulip.payloads import (
     Attachment,
     Attachments,
+    Fetched,
     MessageRow,
     Row,
 )
 from scorch.providers.zulip.session import ZulipClient
-from scorch.providers.zulip.validation import AccountUser
+from scorch.providers.zulip.validation import AccountUser, check_owner
 
 # Messages one read back asks for.
 _BATCH = 100
@@ -71,15 +69,9 @@ async def _shares(client: ZulipClient, message_ids: Sequence[int]) -> Shares:
     shares: list[ShareMessage] = []
     seen: set[int] = set()
     for start in range(0, len(message_ids), _BATCH):
-        batch = list(message_ids[start : start + _BATCH])
-        fetched = await by_ids(client, batch)
-        try:
-            rows = [MessageRow.model_validate(message) for message in fetched.messages]
-        except ValidationError:
-            raise adapter_error("invalid_response") from None
-        for row in rows:
-            if row.id not in batch:
-                raise adapter_error("invalid_response")
+        for row in await by_ids(
+            client, message_ids[start : start + _BATCH], Fetched[MessageRow]
+        ):
             seen.add(row.id)
             shares.append(
                 ShareMessage(
@@ -172,10 +164,9 @@ async def delete_file(
 ) -> DeleteOutcome:
     """Delete one upload, after reading it again right before."""
     check_file(file)
-    user = await account_user()
-    if file.owner_id != user:
-        raise adapter_error("item_owner_mismatch")
-    upload = await current_upload(client, file, int(user))
+    await check_owner(file.owner_id, account_user)
+    user_id = int(file.owner_id)
+    upload = await current_upload(client, file, user_id)
     if upload is None:
         return "already_gone"
     current = upload.file
@@ -187,26 +178,13 @@ async def delete_file(
     answer = await call(
         client, f"attachments/{file.id}", method="DELETE", outcome="uncertain"
     )
-    return await _outcome(client, answer, file=file, user_id=int(user))
+    applied = await settle(
+        answer,
+        "file_delete",
+        gone=lambda: _upload_gone(client, file, user_id),
+    )
+    return "already_gone" if applied == "gone" else "deleted"
 
 
-async def _outcome(
-    client: ZulipClient, answer: dict[str, object], *, file: File, user_id: int
-) -> DeleteOutcome:
-    code = answer.get("code")
-    if answer.get("result") == "success":
-        return "deleted"
-    if is_authentication(code):
-        raise refusal(code)
-    if code != "BAD_REQUEST":
-        # No code Scorch knows is no evidence that nothing changed.
-        raise refusal(code, outcome="uncertain")
-    # A refusal changed nothing: the upload is gone, or still there. A read
-    # that cannot tell counts it as there.
-    try:
-        gone = await current_upload(client, file, user_id) is None
-    except ProviderError:
-        gone = False
-    if gone:
-        return "already_gone"
-    raise adapter_error("change_refused", outcome="refused")
+async def _upload_gone(client: ZulipClient, file: File, user_id: int) -> bool:
+    return await current_upload(client, file, user_id) is None

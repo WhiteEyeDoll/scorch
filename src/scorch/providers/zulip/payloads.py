@@ -1,60 +1,87 @@
-"""Models of the Zulip answers the provider reads: only the fields it uses."""
+"""Models of the Zulip answers the provider reads: only the fields it uses.
 
-from pydantic import JsonValue
+Every ID in them is a ``ZulipId``, so an answer naming an ID Zulip could not
+have sent, such as 0, is invalid.
+"""
+
+from typing import Annotated, Literal
+
+from pydantic import BeforeValidator, Field, JsonValue
 
 from scorch.models import Array, Payload
+from scorch.providers.zulip.validation import ZulipId
 
 
 class ZulipPayload(Payload):
     """A record of a Zulip answer: the fields Scorch reads, strictly typed."""
 
 
+# Whether Zulip did what a request asked.
+type Result = Literal["success", "error"]
+
+
+def _code(value: object) -> object:
+    # A code that is not a string names nothing Scorch knows: none.
+    return value if isinstance(value, str) else None
+
+
+class Reply(ZulipPayload):
+    """What every Zulip answer holds: its result, an error's code, and the
+    wait a rate limit asks for, in seconds, as sent."""
+
+    result: Result
+    code: Annotated[str | None, BeforeValidator(_code)] = None
+    # Any value: the boundary waits only for a number it accepts.
+    retry_after: JsonValue = Field(default=None, alias="retry-after")
+
+
 class OwnUser(ZulipPayload):
     """``GET /users/me``: the signed-in account."""
 
-    user_id: int
+    user_id: ZulipId
     is_bot: bool
     full_name: str
     # The account's own login email; Zulip may show others a placeholder.
     delivery_email: str | None = None
 
 
-class Queued(ZulipPayload):
-    """An answer of ``POST /register``, which opens an event queue."""
-
-    queue_id: str | None = None
-
-
 class AnonymousGroup(ZulipPayload):
     """A group setting that names its members instead of a user group."""
 
-    direct_members: Array[int]
-    direct_subgroups: Array[int]
+    direct_members: Array[ZulipId]
+    direct_subgroups: Array[ZulipId]
 
 
 # Who a permission is for: a user group's ID, or the members it names.
-type GroupSetting = int | AnonymousGroup
+type GroupSetting = ZulipId | AnonymousGroup
 
 
 class UserGroup(ZulipPayload):
     """One user group: its direct members, and the groups whose members it
     includes too."""
 
-    id: int
-    members: Array[int]
-    direct_subgroup_ids: Array[int]
+    id: ZulipId
+    members: Array[ZulipId]
+    direct_subgroup_ids: Array[ZulipId]
 
 
-class Registered(Queued):
+class Realm(ZulipPayload):
     """``POST /register``: the organisation, from the server's feature level
-    on, and who may delete anyone's messages. ``realm_uuid`` arrived with
-    Zulip Server 12.0, so a server older than that has none; the provider
-    refuses one older than 13.0 anyway."""
+    on, who may delete and edit messages, and until when, with the user
+    groups those settings name; a time limit of None is none. It opens an
+    event queue, ``queue_id``. ``realm_uuid`` arrived with Zulip Server 12.0,
+    so a server older than that has none; the provider refuses one older
+    than 13.0 anyway."""
 
+    queue_id: str | None = None
     zulip_feature_level: int
     realm_name: str
     realm_uuid: str | None = None
+    realm_can_delete_own_message_group: GroupSetting
     realm_can_delete_any_message_group: GroupSetting
+    realm_message_content_delete_limit_seconds: int | None
+    realm_allow_message_editing: bool
+    realm_message_content_edit_limit_seconds: int | None
     realm_user_groups: Array[UserGroup]
 
 
@@ -62,7 +89,7 @@ class Stream(ZulipPayload):
     """One channel of ``GET /streams``, with who may delete messages there,
     beside the organisation's settings."""
 
-    stream_id: int
+    stream_id: ZulipId
     name: str
     # A private channel.
     invite_only: bool
@@ -80,7 +107,7 @@ class Streams(ZulipPayload):
 class Member(ZulipPayload):
     """One user of ``GET /users``."""
 
-    user_id: int
+    user_id: ZulipId
     full_name: str
 
 
@@ -93,25 +120,30 @@ class Members(ZulipPayload):
 class Recipient(ZulipPayload):
     """One participant of a direct message."""
 
-    id: int
+    id: ZulipId
 
 
-class Row(ZulipPayload):
+class Identified(ZulipPayload):
+    """One message of ``GET /messages``, by its ID alone."""
+
+    id: ZulipId
+
+
+class Row(Identified):
     """One message of ``GET /messages``: what every listing reads. A channel
     message names its channel; a direct message lists its participants."""
 
-    id: int
     type: str
     # When it was sent, in seconds since the epoch.
     timestamp: int
-    stream_id: int | None = None
+    stream_id: ZulipId | None = None
     display_recipient: Array[Recipient] | str
 
 
 class MessageRow(Row):
     """A message as discovery reads it: its sender and its raw content."""
 
-    sender_id: int
+    sender_id: ZulipId
     content: str
 
 
@@ -122,7 +154,7 @@ class ReactionRow(ZulipPayload):
     emoji_name: str
     emoji_code: str
     reaction_type: str
-    user_id: int
+    user_id: ZulipId
 
 
 class ReactedRow(MessageRow):
@@ -131,44 +163,32 @@ class ReactedRow(MessageRow):
     reactions: Array[ReactionRow]
 
 
-class RealmSettings(Queued):
-    """``POST /register``: who may delete and edit messages, and until when;
-    a time limit of None is none."""
+class Fetched[Item: Identified](ZulipPayload):
+    """``GET /messages`` by ID: the messages that exist and the user can
+    see, each read as ``Item``."""
 
-    realm_can_delete_own_message_group: GroupSetting
-    realm_can_delete_any_message_group: GroupSetting
-    realm_message_content_delete_limit_seconds: int | None
-    realm_allow_message_editing: bool
-    realm_message_content_edit_limit_seconds: int | None
-    realm_user_groups: Array[UserGroup]
+    messages: Array[Item]
 
 
-class Page(ZulipPayload):
-    """One page of ``GET /messages``; its messages are parsed into the rows
-    the reader asked for."""
+class Page[Item: Identified](ZulipPayload):
+    """One page of a narrow of ``GET /messages``, each message read as
+    ``Item``."""
 
-    messages: Array[dict[str, JsonValue]]
+    messages: Array[Item]
     found_newest: bool
     history_limited: bool = False
-
-
-class Fetched(ZulipPayload):
-    """``GET /messages`` by ID: the messages that exist and the user can see,
-    parsed into rows by the reader."""
-
-    messages: Array[dict[str, JsonValue]]
 
 
 class Attachment(ZulipPayload):
     """One upload of ``GET /attachments``, with every message that links it."""
 
-    id: int
+    id: ZulipId
     name: str
     size: int
     # When it was uploaded, in seconds since the epoch; Zulip's reference
     # says milliseconds, which a value this large would be.
     create_time: int
-    message_ids: Array[int]
+    message_ids: Array[ZulipId]
     # Where it is stored: the part of its address after ``/user_uploads/``,
     # which every link to it holds.
     path_id: str

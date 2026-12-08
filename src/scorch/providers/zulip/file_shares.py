@@ -13,17 +13,29 @@ happens here: the upload is also shared elsewhere.
 import hashlib
 import re
 
-from pydantic import ValidationError
-
-from scorch.providers.models import FileShare, RemovalOutcome
-from scorch.providers.zulip.boundary import call
-from scorch.providers.zulip.changes import settled
+from scorch.providers.models import FileShare, Limitation, RemovalOutcome
+from scorch.providers.zulip.boundary import call, settle
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.files import check_file, current_upload
-from scorch.providers.zulip.history import by_ids
-from scorch.providers.zulip.payloads import MessageRow
+from scorch.providers.zulip.history import by_ids, message_gone
+from scorch.providers.zulip.payloads import Fetched, MessageRow
 from scorch.providers.zulip.session import ZulipClient
-from scorch.providers.zulip.validation import ID, AccountUser
+from scorch.providers.zulip.validation import ID, AccountUser, check_owner
+
+# Once an upload was linked in a public channel, Zulip keeps it open to every
+# member, even after the link is edited out or its message deleted
+# (docs/providers/zulip/behaviour.md); only deleting the upload ends that.
+PUBLIC_UPLOADS_STAY_OPEN = Limitation(
+    code="public_uploads_stay_open",
+    message=(
+        "Zulip keeps an upload open to every member once it was linked in a "
+        "public channel; taking it out of a channel removes the link, not that "
+        "access"
+    ),
+    subjects=frozenset({"files"}),
+    at_confirmation=True,
+    condition="taken_out",
+)
 
 # A link to an upload, as Zulip writes one: in Markdown, an image or not,
 # with the server's address or without; or a bare address, which Zulip links
@@ -44,17 +56,6 @@ def without_links(content: str, path_id: str) -> str | None:
     return kept.strip()
 
 
-async def _message(client: ZulipClient, message_id: int) -> MessageRow | None:
-    fetched = await by_ids(client, [message_id])
-    for row in fetched.messages:
-        if row.get("id") == message_id:
-            try:
-                return MessageRow.model_validate(row)
-            except ValidationError:
-                raise adapter_error("invalid_response") from None
-    return None
-
-
 async def remove_file_share(
     client: ZulipClient, share: FileShare, *, account_user: AccountUser
 ) -> RemovalOutcome:
@@ -64,10 +65,9 @@ async def remove_file_share(
     check_file(file)
     if not ID.fullmatch(held.message_id):
         raise adapter_error("message_not_changeable")
-    user = await account_user()
-    if user != file.owner_id or user != held.author_id:
-        raise adapter_error("item_owner_mismatch")
-    upload = await current_upload(client, file, int(user))
+    await check_owner(file.owner_id, account_user)
+    await check_owner(held.author_id, account_user)
+    upload = await current_upload(client, file, int(file.owner_id))
     linked = upload is not None and any(
         (message.channel_id, message.message_id) == (held.channel_id, held.message_id)
         for message in upload.file.share_messages
@@ -76,11 +76,11 @@ async def remove_file_share(
         # Gone, or no longer linked by that message: already out of there.
         return "already_gone"
     message_id = int(held.message_id)
-    message = await _message(client, message_id)
-    if message is None:
+    found = await by_ids(client, [message_id], Fetched[MessageRow])
+    if not found:
         return "already_gone"
-    if str(message.sender_id) != user:
-        raise adapter_error("item_owner_mismatch")
+    message = found[0]
+    await check_owner(str(message.sender_id), account_user)
     content = without_links(message.content, upload.attachment.path_id)
     if content is None:
         raise adapter_error("share_not_removable", outcome="refused")
@@ -102,5 +102,7 @@ async def remove_file_share(
         answer = await call(
             client, f"messages/{message_id}", method="DELETE", outcome="uncertain"
         )
-    gone = await settled(client, answer, message_id=message_id, fallback=None)
-    return "already_gone" if gone else "removed"
+    applied = await settle(
+        answer, "share_remove", gone=lambda: message_gone(client, message_id)
+    )
+    return "already_gone" if applied == "gone" else "removed"

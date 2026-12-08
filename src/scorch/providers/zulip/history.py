@@ -8,15 +8,13 @@ hides stops the read rather than return what only looks complete.
 
 import json
 from collections.abc import Sequence
-from datetime import datetime
 from typing import Any
-
-from pydantic import ValidationError
 
 from scorch.providers.zulip.boundary import read
 from scorch.providers.zulip.errors import adapter_error
-from scorch.providers.zulip.payloads import Fetched, Page, Row
+from scorch.providers.zulip.payloads import Fetched, Identified, Page, Row
 from scorch.providers.zulip.session import ZulipClient
+from scorch.providers.zulip.times import WHOLE, ReadWindow
 
 # Messages a page asks for; the server allows 5000, and recommends 1000.
 PAGE_SIZE = 1000
@@ -30,14 +28,12 @@ type Term = dict[str, Any]
 async def read_narrow[Item: Row](
     client: ZulipClient,
     narrow: Sequence[Term],
-    row: type[Item],
+    page: type[Page[Item]],
     *,
-    start: datetime | None = None,
-    stop: datetime | None = None,
+    window: ReadWindow = WHOLE,
 ) -> list[Item]:
-    """The messages of ``narrow``, oldest first: from ``start``, or the
-    oldest, to the newest, or no further than the first page that reaches
-    ``stop``. Messages past ``stop`` may be among them."""
+    """The messages of ``narrow`` within ``window``, oldest first, each read
+    as ``page`` reads its rows."""
     found: list[Item] = []
     request: dict[str, Any] = {
         "narrow": json.dumps(list(narrow)),
@@ -46,16 +42,13 @@ async def read_narrow[Item: Row](
         "num_after": PAGE_SIZE,
         "apply_markdown": "false",
     }
-    if start is not None:
-        request |= {"anchor": "date", "anchor_date": start.isoformat()}
+    if window.start is not None:
+        request |= {"anchor": "date", "anchor_date": window.start.isoformat()}
     for _ in range(PAGE_LIMIT):
-        page = await read(client, "messages", Page, params=request)
-        if page.history_limited:
+        answer = await read(client, "messages", page, params=request)
+        if answer.history_limited:
             raise adapter_error("incomplete_listing")
-        try:
-            rows = [row.model_validate(message) for message in page.messages]
-        except ValidationError:
-            raise adapter_error("invalid_response") from None
+        rows = answer.messages
         last = found[-1].id if found else None
         ids = [item.id for item in rows]
         if any(
@@ -64,7 +57,8 @@ async def read_narrow[Item: Row](
         ):
             raise adapter_error("invalid_pagination")
         found.extend(rows)
-        if page.found_newest or (
+        stop = window.stop
+        if answer.found_newest or (
             stop is not None and rows and rows[-1].timestamp >= stop.timestamp()
         ):
             return found
@@ -75,15 +69,28 @@ async def read_narrow[Item: Row](
     raise adapter_error("pagination_limit")
 
 
-async def by_ids(client: ZulipClient, message_ids: Sequence[int]) -> Fetched:
-    """The messages among ``message_ids`` the user can see, in their raw
-    content; Zulip leaves out the others, gone or hidden alike."""
-    return await read(
+async def by_ids[Item: Identified](
+    client: ZulipClient, message_ids: Sequence[int], fetched: type[Fetched[Item]]
+) -> tuple[Item, ...]:
+    """The messages among ``message_ids`` the user can see, each read as
+    ``fetched`` reads its rows, in their raw content; Zulip leaves out the
+    others, gone or hidden alike. A message not asked for makes the answer
+    invalid."""
+    answer = await read(
         client,
         "messages",
-        Fetched,
+        fetched,
         params={
             "message_ids": json.dumps(list(message_ids)),
             "apply_markdown": "false",
         },
     )
+    if not {message.id for message in answer.messages} <= set(message_ids):
+        raise adapter_error("invalid_response")
+    return answer.messages
+
+
+async def message_gone(client: ZulipClient, message_id: int) -> bool:
+    """Whether a read by ID leaves the message out: it is gone, or hidden
+    from the user."""
+    return not await by_ids(client, [message_id], Fetched[Identified])

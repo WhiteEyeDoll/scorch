@@ -261,3 +261,19 @@ async def test_exclusions_are_resolved_alone_and_may_match_nothing(provider, zul
     excluded = await provider.resolve_exclusions(["random", "nothing-*"])
     assert [channel.id for channel in excluded] == ["id:4"]
     assert await provider.resolve_exclusions([]) == []
+
+
+async def test_a_share_is_judged_from_a_fresh_listing_after_a_deletion(provider, zulip):
+    # A deletion just listed the uploads, with message 11 linking upload 1.
+    zulip.answers["GET /api/v1/attachments"] = attachments(
+        attachment(1, 11, 12), attachment(2)
+    )
+    zulip.answers["DELETE /api/v1/attachments/2"] = success()
+    orphan = SHARE.file.model_copy(
+        update={"id": "2", "channel_ids": (), "share_messages": ()}
+    )
+    assert await provider.delete_file(orphan) == "deleted"
+    # Then the link was edited out of message 11.
+    zulip.answers["GET /api/v1/attachments"] = attachments(attachment(1, 12))
+    assert await provider.remove_file_share(SHARE) == "already_gone"
+    assert EDIT not in zulip.routes()

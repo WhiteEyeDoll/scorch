@@ -1,6 +1,7 @@
 """One bound account: a resolution or a listing for another is refused
-before anything is listed, and a listing reads only the latest resolution's
-conversations."""
+before anything is listed, every check asks who the credentials act as while
+the organisation is read once, and a listing reads only the latest
+resolution's conversations."""
 
 import pytest
 
@@ -52,3 +53,20 @@ async def test_a_listing_for_another_account_is_refused(provider, zulip):
     zulip.answers["GET /api/v1/users/me"] = own_user(user_id=10)
     with pytest.raises(ProviderError, match="channel_identity_mismatch"):
         await provider.list_messages(ME, channels)
+
+
+async def test_every_check_asks_who_signs_in_and_reads_the_organisation_once(
+    provider, zulip
+):
+    await provider.resolve_channels(["general"])
+    await provider.resolve_exclusions(["general"])
+    assert (await provider.get_identity()).same_account(ME)
+    routes = zulip.routes()
+    assert [
+        routes.count(route)
+        for route in (
+            "GET /api/v1/users/me",
+            "POST /api/v1/register",
+            "DELETE /api/v1/events",
+        )
+    ] == [3, 1, 1]

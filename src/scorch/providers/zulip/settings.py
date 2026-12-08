@@ -1,8 +1,8 @@
 """Who may delete and edit the user's messages, and until when: the
 organisation's settings, each channel's, and the user's groups.
 
-Read from the ``POST /register`` answer that verifies the account, once per
-listing; ``groups`` says whom each group setting includes. Being allowed to
+Read from the ``POST /register`` answer the provider reads once, with the
+first account check; ``groups`` says whom each group setting includes. Being allowed to
 delete anyone's messages lifts the time limit, as it does on the server. An
 archived channel refuses everyone, owners included, every change of its
 messages and their reactions; only an upload can still be deleted

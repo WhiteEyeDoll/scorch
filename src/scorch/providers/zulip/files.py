@@ -8,9 +8,13 @@ conversation no plan can name. Zulip deletes the upload all the same
 (docs/providers/zulip/behaviour.md), so those messages are its hidden
 shares: the upload stays deletable, and the plan warns about them. An upload
 no message the user can see links is orphaned, hidden shares or not.
+
+Right before a deletion, ``Uploads`` judges the upload again, from a listing
+at most ``LISTING_LIFETIME`` seconds old and its linking messages read again.
 """
 
-from collections.abc import Iterable
+import time
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
@@ -115,17 +119,64 @@ async def list_uploads(
 
 
 async def current_upload(
-    client: ZulipClient, planned: File, user_id: int
+    client: ZulipClient, planned: File, listed: Iterable[Attachment]
 ) -> Upload | None:
-    """The upload as the server lists it now, or None when it is gone."""
-    for attachment in await _attachments(client):
+    """The upload as ``listed`` names it, with its linking messages read
+    now, or None when the listing does not have it."""
+    for attachment in listed:
         if str(attachment.id) == planned.id:
-            current = await _upload(client, attachment, user_id)
+            current = await _upload(client, attachment, int(planned.owner_id))
             if current.file.created_at != planned.created_at:
                 # Not the upload the plan found: nothing can be judged.
                 raise adapter_error("invalid_file")
             return current
     return None
+
+
+# How many seconds a listing of the uploads serves the deletions after it.
+LISTING_LIFETIME = 10.0
+
+
+class Uploads:
+    """The user's uploads, listed again for the changes that judge them.
+
+    ``GET /attachments`` names every upload with every message that links
+    it, in one answer as large as the user's uploads. Zulip's attachment
+    events cannot say when an upload's shares change: a link someone else
+    posts is told only to them, and a moved, edited, or deleted message to
+    no one (docs/providers/zulip/behaviour.md). So a deletion judges its
+    upload from a listing at most ``LISTING_LIFETIME`` seconds old, and
+    reads the upload's linking messages again by ID right before, which
+    places a message moved since in its new channel and counts one the user
+    can no longer see as a hidden share. Taking an upload out of a message,
+    and telling a refused change from one already gone, list it afresh.
+
+    Mutable, because it keeps the latest listing; ``clock`` gives the
+    seconds a listing's age is measured in.
+    """
+
+    def __init__(
+        self, client: ZulipClient, *, clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        self.client = client
+        self._clock = clock
+        self._listed: tuple[Attachment, ...] = ()
+        self._listed_at: float | None = None
+
+    async def fresh(self) -> tuple[Attachment, ...]:
+        """The uploads as the server lists them now."""
+        # Its age counts from before the request, the safe side.
+        started = self._clock()
+        self._listed = tuple(await _attachments(self.client))
+        self._listed_at = started
+        return self._listed
+
+    async def recent(self) -> tuple[Attachment, ...]:
+        """The uploads as listed at most ``LISTING_LIFETIME`` seconds ago."""
+        listed_at = self._listed_at
+        if listed_at is None or self._clock() - listed_at >= LISTING_LIFETIME:
+            return await self.fresh()
+        return self._listed
 
 
 def check_file(file: File) -> None:
@@ -137,13 +188,13 @@ def check_file(file: File) -> None:
 
 
 async def delete_file(
-    client: ZulipClient, file: File, *, check_owner: OwnerCheck
+    uploads: Uploads, file: File, *, check_owner: OwnerCheck
 ) -> DeleteOutcome:
-    """Delete one upload, after reading it again right before."""
+    """Delete one upload, after judging it again right before (``Uploads``)."""
     check_file(file)
     await check_owner(file.owner_id)
-    user_id = int(file.owner_id)
-    upload = await current_upload(client, file, user_id)
+    client = uploads.client
+    upload = await current_upload(client, file, await uploads.recent())
     if upload is None:
         return "already_gone"
     if upload.file.changed_since(file):
@@ -152,12 +203,11 @@ async def delete_file(
         client, f"attachments/{file.id}", method="DELETE", outcome="uncertain"
     )
     applied = await settle(
-        answer,
-        "file_delete",
-        gone=lambda: _upload_gone(client, file, user_id),
+        answer, "file_delete", gone=lambda: _upload_gone(uploads, file)
     )
     return "already_gone" if applied == "gone" else "deleted"
 
 
-async def _upload_gone(client: ZulipClient, file: File, user_id: int) -> bool:
-    return await current_upload(client, file, user_id) is None
+async def _upload_gone(uploads: Uploads, file: File) -> bool:
+    listed = await uploads.fresh()
+    return await current_upload(uploads.client, file, listed) is None

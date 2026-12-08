@@ -37,7 +37,7 @@ from scorch.providers.zulip.boundary import RATE_LIMITED, read
 from scorch.providers.zulip.catalog import channel_id
 from scorch.providers.zulip.channel_resolution import resolve_literals
 from scorch.providers.zulip.errors import adapter_error, refusal
-from scorch.providers.zulip.identity import read_account
+from scorch.providers.zulip.identity import AccountReader
 from scorch.providers.zulip.payloads import (
     Attachments,
     OwnUser,
@@ -167,7 +167,7 @@ class ZulipSeeder:
     @classmethod
     async def open(cls, client: ZulipClient) -> ZulipSeeder:
         """A seeder posting as the account ``client`` signs in as."""
-        account = await read_account(client)
+        account = await AccountReader(client).read()
         own = await read(client, "users/me", OwnUser)
         if str(own.user_id) != account.identity.user_id:
             raise SeedError("Zulip named two accounts for one sign-in.")

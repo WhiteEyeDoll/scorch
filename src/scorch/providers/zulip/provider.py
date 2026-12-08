@@ -33,7 +33,7 @@ from scorch.providers.zulip import (
 )
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.errors import adapter_error
-from scorch.providers.zulip.identity import Account, read_account
+from scorch.providers.zulip.identity import Account, AccountReader
 from scorch.providers.zulip.people import participant_names
 from scorch.providers.zulip.selectors import (
     parse_exclusions,
@@ -62,14 +62,16 @@ class ZulipProvider:
 
     def __init__(self, client: ZulipClient) -> None:
         self._client = client
+        self._accounts = AccountReader(client)
+        self._uploads = files.Uploads(client)
         self._resolution = Resolution[Account, Conversation](
-            read_account=lambda: read_account(client),
+            read_account=self._accounts.read,
             identity_of=lambda account: account.identity,
             refused=adapter_error,
         )
 
     async def get_identity(self) -> Identity:
-        return self._resolution.adopt((await read_account(self._client)).identity)
+        return self._resolution.adopt((await self._accounts.read()).identity)
 
     async def resolve_channels(
         self,
@@ -92,8 +94,7 @@ class ZulipProvider:
         bounds: TimeBounds = ALL_DATES,
     ) -> list[Message]:
         listing = await self._resolution.listing(identity, channels)
-        # The settings come with the account the listing verified: one
-        # register answer for both.
+        # The settings come with the account the listing verified.
         return await message_discovery.list_messages(
             self._client,
             listing.conversations,
@@ -160,12 +161,12 @@ class ZulipProvider:
 
     async def delete_file(self, file: File) -> DeleteOutcome:
         return await files.delete_file(
-            self._client, file, check_owner=self._resolution.check_owner
+            self._uploads, file, check_owner=self._resolution.check_owner
         )
 
     async def remove_file_share(self, share: FileShare) -> RemovalOutcome:
         return await file_shares.remove_file_share(
-            self._client, share, check_owner=self._resolution.check_owner
+            self._uploads, share, check_owner=self._resolution.check_owner
         )
 
     async def resolve_exclusions(

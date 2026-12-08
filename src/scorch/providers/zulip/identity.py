@@ -21,14 +21,14 @@ MINIMUM_FEATURE_LEVEL = 517
 
 
 class Account(Record):
-    """The signed-in account, read once: who it is, and what the
+    """The signed-in account as one read found it: who it is, and what the
     organisation lets it do with its messages."""
 
     identity: Identity
     permissions: Permissions
 
 
-async def _realm(client: ZulipClient) -> Realm:
+async def _organisation(client: ZulipClient) -> Realm:
     """``POST /register``'s organisation, the only answer that names its UUID
     and its settings. It opens an event queue even without events, which is
     deleted at once."""
@@ -55,28 +55,46 @@ async def _realm(client: ZulipClient) -> Realm:
     return realm
 
 
-async def read_account(client: ZulipClient) -> Account:
-    """The account, refused when it is a bot, and the organisation, refused
-    on a server older than the minimum."""
-    own = await read(client, "users/me", OwnUser)
-    if own.is_bot:
-        raise adapter_error("bot_unsupported")
-    realm = await _realm(client)
-    if realm.zulip_feature_level < MINIMUM_FEATURE_LEVEL:
-        raise adapter_error("server_too_old")
-    if not realm.realm_uuid:
-        raise adapter_error("invalid_response")
-    permissions = permissions_in(realm, own.user_id)
-    return Account(
-        identity=Identity(
-            user_id=str(own.user_id),
-            workspace_id=realm.realm_uuid,
-            user=own.delivery_email or own.full_name,
-            workspace=realm.realm_name,
-            # Granted by the organisation, or unknown: a channel's own setting
-            # may let the account delete anyone's messages there, and which
-            # channels a run covers is not known yet.
-            may_delete_others=True if permissions.deletes_any else None,
-        ),
-        permissions=permissions,
-    )
+class AccountReader:
+    """Reads the signed-in account each time it is asked, and its
+    organisation once.
+
+    Every read asks ``GET /users/me`` who the credentials act as, so each
+    identity check compares the user as the server names it now. The
+    organisation is the one the client's site serves, which the client
+    never changes, so its ID, version, settings, and groups are read once
+    and kept: each ``register`` costs a request and an event queue to
+    delete. A failed read keeps nothing.
+    """
+
+    def __init__(self, client: ZulipClient) -> None:
+        self._client = client
+        self._organisation: Realm | None = None
+
+    async def read(self) -> Account:
+        """The account, refused when it is a bot, and the organisation,
+        refused on a server older than the minimum."""
+        own = await read(self._client, "users/me", OwnUser)
+        if own.is_bot:
+            raise adapter_error("bot_unsupported")
+        if self._organisation is None:
+            self._organisation = await _organisation(self._client)
+        realm = self._organisation
+        if realm.zulip_feature_level < MINIMUM_FEATURE_LEVEL:
+            raise adapter_error("server_too_old")
+        if not realm.realm_uuid:
+            raise adapter_error("invalid_response")
+        permissions = permissions_in(realm, own.user_id)
+        return Account(
+            identity=Identity(
+                user_id=str(own.user_id),
+                workspace_id=realm.realm_uuid,
+                user=own.delivery_email or own.full_name,
+                workspace=realm.realm_name,
+                # Granted by the organisation, or unknown: a channel's own
+                # setting may let the account delete anyone's messages
+                # there, and which channels a run covers is not known yet.
+                may_delete_others=True if permissions.deletes_any else None,
+            ),
+            permissions=permissions,
+        )

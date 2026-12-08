@@ -10,7 +10,7 @@ import requests
 from scorch.errors import ProviderError
 from scorch.providers.models import Identity
 from scorch.providers.zulip.errors import refusal, transport_failure
-from scorch.providers.zulip.identity import MINIMUM_FEATURE_LEVEL, read_account
+from scorch.providers.zulip.identity import MINIMUM_FEATURE_LEVEL, AccountReader
 from scorch.providers.zulip.session import open_client
 from tests.support.wire import local_server
 from tests.support.zulip import (
@@ -27,7 +27,7 @@ from tests.support.zulip import (
 async def identity_of(server: ZulipServer) -> Identity:
     with local_server(server) as url:
         async with open_client(credentials(url), timeout=5) as client:
-            return (await read_account(client)).identity
+            return (await AccountReader(client).read()).identity
 
 
 async def test_the_account_and_its_organisation_by_their_ids():

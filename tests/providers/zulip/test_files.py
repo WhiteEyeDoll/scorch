@@ -9,6 +9,7 @@ import pytest
 
 from scorch.errors import ProviderError
 from scorch.providers.models import File, Identity
+from scorch.providers.zulip.files import LISTING_LIFETIME, Uploads
 from scorch.providers.zulip.provider import ZulipProvider
 from tests.support.zulip import (
     REALM_UUID,
@@ -18,6 +19,7 @@ from tests.support.zulip import (
     attachment,
     attachments,
     by_ids,
+    error,
     members,
     message_row,
     stream,
@@ -219,3 +221,62 @@ async def test_another_upload_under_the_same_id_stops_the_run(provider, zulip):
     with pytest.raises(ProviderError) as caught:
         await provider.delete_file(file)
     assert (caught.value.code, caught.value.outcome) == ("invalid_file", "stopped")
+
+
+async def planned_pair(provider: ZulipProvider, zulip: ZulipServer) -> list[File]:
+    """Uploads 1 and 4 as planned, with the server ready to delete both."""
+    files = [f for f in await listed(provider, ["general"]) if f.id in {"1", "4"}]
+    zulip.answers[DELETE] = success()
+    zulip.answers["DELETE /api/v1/attachments/4"] = success()
+    return files
+
+
+async def test_deletions_close_together_share_a_listing_but_not_message_reads(
+    provider, zulip
+):
+    first, second = await planned_pair(provider, zulip)
+    before = len(zulip.sent)
+    assert [await provider.delete_file(f) for f in (first, second)] == [
+        "deleted",
+        "deleted",
+    ]
+    routes = zulip.routes()[before:]
+    assert (routes.count(ATTACHMENTS), routes.count(MESSAGES)) == (1, 2)
+
+
+@pytest.mark.parametrize(
+    "linking_now",
+    [[message_row(11, stream_id=4)], []],
+    ids=["moved-to-another-channel", "no-longer-visible"],
+)
+async def test_linking_messages_are_read_again_right_before_each_deletion(
+    provider, zulip, linking_now
+):
+    first, second = await planned_pair(provider, zulip)
+    await provider.delete_file(first)
+    # The listing is still recent; message 11, which links upload 4, is not
+    # where it was.
+    zulip.answers[MESSAGES] = by_ids(linking_now)
+    with pytest.raises(ProviderError) as caught:
+        await provider.delete_file(second)
+    assert caught.value.code == "file_changed"
+    assert "DELETE /api/v1/attachments/4" not in zulip.routes()
+
+
+async def test_a_refused_deletion_is_judged_from_a_fresh_listing(provider, zulip):
+    first, second = await planned_pair(provider, zulip)
+    await provider.delete_file(first)
+    # Upload 4 went after the recent listing, so the deletion is refused.
+    zulip.answers[ATTACHMENTS] = attachments(attachment(1, 11))
+    zulip.answers["DELETE /api/v1/attachments/4"] = error("BAD_REQUEST")
+    assert await provider.delete_file(second) == "already_gone"
+
+
+async def test_a_listing_serves_deletions_for_its_lifetime_only(client, zulip):
+    now = [0.0]
+    uploads = Uploads(client, clock=lambda: now[0])
+    for seconds in (0.0, LISTING_LIFETIME - 0.1, LISTING_LIFETIME, 15.0):
+        now[0] = seconds
+        await uploads.recent()
+    # Listed at 0 and at 10 seconds, which serves 15 too.
+    assert zulip.routes().count(ATTACHMENTS) == 2

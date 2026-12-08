@@ -29,7 +29,7 @@ from scorch.models import Array, Record
 from scorch.providers.models import Channel, Identity
 from scorch.providers.zulip import catalog
 from scorch.providers.zulip.boundary import Method, read
-from scorch.providers.zulip.identity import read_account
+from scorch.providers.zulip.identity import AccountReader
 from scorch.providers.zulip.payloads import Reply, ZulipPayload
 from scorch.providers.zulip.registration import validate_credentials
 from scorch.providers.zulip.session import ZulipClient, open_client
@@ -107,7 +107,7 @@ class ZulipTarget(LiveTarget[ZulipClient]):
 
     @staticmethod
     async def read_identity(client: ZulipClient) -> Identity:
-        return (await read_account(client)).identity
+        return (await AccountReader(client).read()).identity
 
     def _started(self, sign_in: SignIn) -> None:
         self._credentials: dict[Person, Mapping[str, str]] = {"me": sign_in.credentials}

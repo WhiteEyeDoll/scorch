@@ -144,15 +144,6 @@ async def test_a_row_outside_the_narrow_stops_discovery(provider, zulip, row):
     assert caught.value.code == "invalid_message"
 
 
-async def test_a_listing_registers_once_for_the_account_and_its_settings(
-    provider, zulip
-):
-    channels = await provider.resolve_channels(["general"])
-    before = len(zulip.sent)
-    await provider.list_messages(ME, channels)
-    assert zulip.routes()[before:].count("POST /api/v1/register") == 1
-
-
 async def test_each_conversation_read_is_reported_as_progress(provider):
     events: list[DiscoveryProgress] = []
     with observe_discovery_progress(events.append):

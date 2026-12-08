@@ -27,10 +27,9 @@ from scorch.providers.resolution import OwnerCheck
 from scorch.providers.zulip.boundary import call, settle
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.errors import adapter_error
-from scorch.providers.zulip.files import Upload, check_file, current_upload
+from scorch.providers.zulip.files import Upload, Uploads, check_file, current_upload
 from scorch.providers.zulip.history import message_gone
 from scorch.providers.zulip.payloads import MessageRow
-from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.settings import Permissions
 from scorch.providers.zulip.validation import require_conversation, require_id
 
@@ -123,7 +122,7 @@ async def mark_removable(
 
 
 async def remove_file_share(
-    client: ZulipClient, share: FileShare, *, check_owner: OwnerCheck
+    uploads: Uploads, share: FileShare, *, check_owner: OwnerCheck
 ) -> RemovalOutcome:
     """Take ``share``'s upload out of its conversation, after reading the
     upload and the message again right before; a share the listing found
@@ -136,7 +135,8 @@ async def remove_file_share(
         raise adapter_error("share_not_removable")
     await check_owner(file.owner_id)
     await check_owner(held.author_id)
-    upload = await current_upload(client, file, int(file.owner_id))
+    client = uploads.client
+    upload = await current_upload(client, file, await uploads.fresh())
     linked = upload is not None and any(
         (message.channel_id, message.message_id) == (held.channel_id, held.message_id)
         for message in upload.file.share_messages

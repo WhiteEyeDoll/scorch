@@ -50,11 +50,13 @@ def emit(
     output_format: OutputFormat,
     *,
     verbose: bool = False,
+    paging: bool = False,
 ) -> None:
     """Print a command's result: JSON, or the view of its kind of report.
 
-    ``verbose`` lists a cleanup report's items and failures in the table view;
-    the JSON document holds what the report holds.
+    ``verbose`` lists a cleanup report's items and failures in the table view,
+    and ``paging`` lets a long plan's tables be shown in the pager; the JSON
+    document holds what the report holds.
     """
     if output_format == "json":
         emit_json(report)
@@ -62,7 +64,7 @@ def emit(
     console = consoles.console
     match report:
         case CleanupReport():
-            render_cleanup(report, console, verbose=verbose)
+            render_cleanup(report, console, verbose=verbose, paging=paging)
         case SetupReport():
             render_setup(report, console)
         case PinReport():

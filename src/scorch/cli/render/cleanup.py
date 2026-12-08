@@ -167,10 +167,10 @@ def _heading(report: CleanupReport, result: CleanupResult) -> Text:
 
 
 def _render_plan_only(
-    report: CleanupReport, console: Console, *, verbose: bool
+    report: CleanupReport, console: Console, *, verbose: bool, paging: bool
 ) -> None:
     """A preview, or a change that found nothing to change."""
-    render_plan(report, console, verbose=verbose)
+    render_plan(report, console, verbose=verbose, paging=paging)
     if report.mode == "apply" and not report.eligible:
         plural = subject_named(report.subject).plural
         console.print()
@@ -182,14 +182,17 @@ def _render_plan_only(
     _duration(report, console)
 
 
-def render_cleanup(report: CleanupReport, console: Console, *, verbose: bool) -> None:
+def render_cleanup(
+    report: CleanupReport, console: Console, *, verbose: bool, paging: bool = False
+) -> None:
     """A preview's plan, or a run's result; ``verbose`` adds items and failures.
 
     A result's warnings come after its counts, and the time taken after them.
+    With ``paging``, a plan's long tables may be shown in the pager.
     """
     result = report.result
     if result is None:
-        _render_plan_only(report, console, verbose=verbose)
+        _render_plan_only(report, console, verbose=verbose, paging=paging)
         return
     console.print()
     console.rule(_heading(report, result), style=palette().border, align="left")

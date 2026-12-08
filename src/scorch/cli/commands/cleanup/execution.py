@@ -26,7 +26,7 @@ from scorch.cli.codes import CliError
 from scorch.cli.commands.cleanup.request import CleanupOptions
 from scorch.cli.console import read_confirmation, terminations_cancel
 from scorch.cli.failures import trace_if_unexpected
-from scorch.cli.invocation import OutputFormat
+from scorch.cli.invocation import CliOptions
 from scorch.cli.progress import (
     ChangeDisplay,
     LiveNotes,
@@ -52,12 +52,13 @@ class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
         prepared: PreparedRun,
         *,
         options: CleanupOptions,
-        output_format: OutputFormat,
+        invocation: CliOptions,
     ) -> None:
         self.subject = subject
         self.prepared = prepared
         self.options = options
-        self._machine = output_format == "json"
+        self._machine = invocation.output_format == "json"
+        self._paging = invocation.paging
 
     def report(self, discovery: Discovery[PlanT]) -> CleanupReport:
         """The report of the plan ``discovery`` found."""
@@ -119,7 +120,9 @@ class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
                 code="plan_too_large",
             )
         if not self._machine:
-            render_plan(report, console, verbose=options.verbose)
+            # Ctrl-C at the pause before the pager, or in the pager, raises
+            # KeyboardInterrupt here, which cancels the run before any change.
+            render_plan(report, console, verbose=options.verbose, paging=self._paging)
         if not options.skip_confirmation:
             # require_confirmable has made sure a terminal can answer. Only the
             # exact word confirms; anything else, or Ctrl-C, cancels.

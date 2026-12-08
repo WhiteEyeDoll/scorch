@@ -14,6 +14,7 @@ from typer._click.exceptions import (
     UsageError,
 )
 from typer._click.formatting import HelpFormatter
+from typer._click.termui import getchar
 
 __all__ = [
     "BadOptionUsage",
@@ -26,4 +27,5 @@ __all__ = [
     "Parameter",
     "ParameterSource",
     "UsageError",
+    "getchar",
 ]

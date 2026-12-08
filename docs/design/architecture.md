@@ -66,6 +66,7 @@ Inside the CLI:
 | `debug.py` | The `--debug` trace: Scorch's own events and where an unexpected error happened, never what anyone wrote |
 | `reports.py`, `output.py`, `render/` | The report models and their builders, the one place a result is printed, and the table views: `render/widgets.py` holds the cells, panels, and tables they are built from, and `render/items.py` how each kind of item is shown |
 | `console.py`, `progress.py`, `theme.py` | The two consoles and prompts, saying that a command waits for the configuration directory's lock, the progress lines of a run's stages, discovery, and changes, discovery's live notes, and the colours |
+| `pager.py` | Offering a plan's tables taller than the screen in `$PAGER`, after a pause that only chooses whether to look |
 | `wording.py` | Wording messages share: clauses made sentences, and counts with their nouns |
 | `provider_help.py` | Where command help points for what differs by provider, and the usage examples it shows |
 | `release.py` | The release names `--version` shows |

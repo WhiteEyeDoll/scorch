@@ -2,12 +2,14 @@
 
 from collections.abc import Mapping
 from datetime import datetime
+from functools import partial
 from types import MappingProxyType
 
 from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from scorch.cli.pager import show_tables
 from scorch.cli.render.items import item_rows
 from scorch.cli.render.widgets import (
     account_grid,
@@ -436,9 +438,34 @@ def _render_items(report: CleanupReport, console: Console) -> None:
     print_table(console, item_rows(report, names), lines=True)
 
 
-def render_plan(report: CleanupReport, console: Console, *, verbose: bool) -> None:
-    """Plan panel and channel list; ``verbose`` adds the item list with content."""
-    render_plan_panel(report, console)
+def _render_tables(report: CleanupReport, console: Console, *, verbose: bool) -> None:
+    """The channel table; ``verbose`` adds the item list with content."""
     _render_channels(report, console)
     if verbose:
         _render_items(report, console)
+
+
+def _listed(report: CleanupReport, *, verbose: bool) -> str:
+    """What the tables list: ``12 channels and 340 messages``."""
+    listed = counted(
+        sum(1 for channel in report.channels if channel.count), "channel", "channels"
+    )
+    if verbose:
+        subject = subject_named(report.subject)
+        listed += f" and {counted(report.eligible, subject.singular, subject.plural)}"
+    return f"{listed} to list"
+
+
+def render_plan(
+    report: CleanupReport, console: Console, *, verbose: bool, paging: bool = False
+) -> None:
+    """Plan panel and channel list; ``verbose`` adds the item list with
+    content. With ``paging``, tables taller than a terminal's screen are
+    offered in the pager (``show_tables``)."""
+    render_plan_panel(report, console)
+    show_tables(
+        console,
+        partial(_render_tables, report, verbose=verbose),
+        summary=_listed(report, verbose=verbose),
+        paging=paging,
+    )

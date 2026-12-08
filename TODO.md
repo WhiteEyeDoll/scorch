@@ -81,9 +81,9 @@ Open questions:
 `--debug` traces each request and where an unexpected error happened. The trace could also say why a run takes the path it does, so a slow or surprising run explains itself without reading the code:
 
 - The provider's own error code beside a request that the service refused with HTTP 200, such as Slack's `missing_scope` or `not_in_channel` in an `"ok": false` answer. A provider's adapter reads that code where it turns the answer into an error (Slack's in `providers/slack/boundary.py`), so it would come from there, not from the HTTP layer, which never reads a body.
-- Discovery decisions: one search across every selected channel or one per channel, and why (for example "3 pages for 2 channels"); candidates found and confirmed per step, as counts; a fallback from the reaction index to a history scan; the permission evidence a channel listing carried for sets and patterns.
+- Discovery decisions: why a provider chose one search across every selected channel or one per channel (for example "3 pages for 2 channels"); candidates found and confirmed per step, as counts; the permission evidence a channel listing carried for sets and patterns. Done: the trace names each discovery step as it starts, by what it counts (pages of one listing across every channel, or channels), the scope as counts, and the kind of each discovery note, a fallback to a reaction scan among them.
 - How each refused change was classified: a definitive refusal that continues, a stop, a refusal that permits the fallback, or an outcome that is unknown, by code and never by item.
-- Phase timings: sign-in, channel resolution, each discovery step, confirmation wait, and the changes.
+- Done: phase timings. The trace names each stage a run reaches with its time, and `--verbose` ends a table run with the time each phase took.
 
 Each would be a new provider-neutral event in `providers/events.py`, carrying counts, codes, and kinds only, never IDs, names, or content, with the same privacy tests as the request trace. Like the request trace, an event a provider sends after a change was sent must drop its observer's failure.
 
@@ -147,6 +147,7 @@ What holds for both:
 - Privacy. Message text and file names appear in the plan's views only, never in the framework's logs or developer consoles, saved state, or anything the app writes, with a test as the CLI has.
 - Cancellation. Ctrl-C, a Cancel button, or closing the window cancels the run's task, so known outcomes are kept and nothing is replayed ([safety contract 7](AGENTS.md#safety-contracts)); Textual's default Ctrl-C binding quits, so it becomes cancel the run, then confirm quitting.
 - Scripting stays the CLI's. Both front ends are for people; JSON output and exit statuses remain the CLI's contract.
+- Concurrent runs, one per workspace alias, such as a window per workspace. Refuse a second run on an alias that is already running, before it signs in. The configuration directory's lock is reentrant per process (`directory_lock` counts its holders by path, not by thread), so runs on worker threads in one process would not exclude each other: guard it per thread, or run every run on one shared event loop. Each run keeps its own confirmation, with its own plan and typed word, and its own cancel, which ends that run only. Runs on one workspace's credentials share its rate limits, so their waits add up; show progress per run, and combined only as a sum of the runs' own counts.
 - Python 3.14. Check that the chosen framework's current release supports it before starting.
 
 ## Checking what Slack's provider assumes

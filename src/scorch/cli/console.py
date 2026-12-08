@@ -11,6 +11,8 @@ from io import TextIOWrapper
 import typer
 from rich.console import Console
 
+from scorch.cli._click import getchar
+
 
 # The two consoles every command writes to: results on standard output,
 # everything said on the way on standard error. Modules look them up here
@@ -148,7 +150,7 @@ def read_answer(label: str, *, default: str = "", secret: bool = False) -> str:
     if default and not secret:
         # Display an escaped copy while Enter still returns the original value.
         shown = f"{shown} [{escape_controls(default)}]"
-    with _interruptible(terminations=False), redirect_stdout(error_console.file):
+    with interruptible(terminations=False), redirect_stdout(error_console.file):
         return typer.prompt(
             shown, default=default, show_default=False, hide_input=secret, err=True
         )
@@ -198,7 +200,7 @@ def terminations_cancel() -> Generator[None]:
 
 
 @contextmanager
-def _interruptible(*, terminations: bool) -> Generator[None]:
+def interruptible(*, terminations: bool) -> Generator[None]:
     """Let Ctrl-C, and with ``terminations`` a termination too, interrupt a
     blocking prompt, even inside ``asyncio.run``.
 
@@ -226,7 +228,7 @@ def _interruptible(*, terminations: bool) -> Generator[None]:
 def read_confirmation(label: str) -> str:
     """A confirmation answer; Ctrl-C or end of input counts as no answer."""
     try:
-        with _interruptible(terminations=True):
+        with interruptible(terminations=True):
             return read_answer(label)
     # Cancellation boundary, deliberately not failures.CANCELLATIONS: the
     # prompt blocks without awaiting, so a task's cancellation cannot reach
@@ -238,3 +240,21 @@ def read_confirmation(label: str) -> str:
 def interactive() -> bool:
     """Whether standard input is a terminal that can answer a prompt."""
     return sys.stdin.isatty()
+
+
+def live_terminal(console: Console) -> bool:
+    """Whether ``console`` draws on a terminal that can move its cursor, as
+    a progress line or a pager needs."""
+    # FORCE_COLOR may make Rich report a pipe as a terminal. It must not
+    # authorize cursor controls or live refreshes on redirected output.
+    return (
+        console.file.isatty() and console.is_terminal and not console.is_dumb_terminal
+    )
+
+
+def read_key() -> str:
+    """One key from the terminal, not echoed; Ctrl-C raises
+    ``KeyboardInterrupt`` at once, also inside an event loop, and a
+    termination does too."""
+    with interruptible(terminations=True):
+        return getchar()

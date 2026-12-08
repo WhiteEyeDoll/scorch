@@ -459,6 +459,13 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             show_default=False,
         ),
     ] = False,
+    no_pager: Annotated[
+        bool,
+        typer.Option(
+            "--no-pager",
+            help="Print a long plan straight through instead of offering the pager.",
+        ),
+    ] = False,
     debug: Annotated[
         bool,
         typer.Option(
@@ -496,6 +503,7 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
         timeout=timeout,
         output_format=resolve_output_format(output_format),
         theme=theme,
+        paging=not no_pager,
     )
     if ctx.invoked_subcommand is None:
         raise MissingCommandError("Missing command.", ctx)

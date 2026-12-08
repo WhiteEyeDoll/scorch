@@ -25,7 +25,7 @@ from rich.text import Text
 from scorch.application.events import RunStage, StageReached, observe_stages
 from scorch.cleanup import CleanupProgress
 from scorch.cleanup.models import CleanupProgressStatus
-from scorch.cli.console import escape_controls
+from scorch.cli.console import escape_controls, live_terminal
 from scorch.cli.debug import running_trace
 from scorch.cli.render.items import item_text
 from scorch.cli.render.widgets import (
@@ -143,14 +143,6 @@ class _ElapsedColumn(TimeElapsedColumn):
         return text
 
 
-def _interactive(console: Console) -> bool:
-    # FORCE_COLOR may make Rich report a pipe as a terminal. It must not
-    # authorize cursor controls or live refreshes on redirected output.
-    return (
-        console.file.isatty() and console.is_terminal and not console.is_dumb_terminal
-    )
-
-
 _MINUTE = 60
 
 
@@ -199,7 +191,7 @@ class _Display(Progress):
         # the invocation's palette (a context variable), so every frame is
         # drawn in the palette the display was made in.
         self._palette = palette()
-        interactive = _interactive(console)
+        interactive = live_terminal(console)
         super().__init__(
             label,
             BarColumn(

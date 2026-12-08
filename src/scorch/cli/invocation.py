@@ -41,6 +41,8 @@ class CliOptions(Record):
     output_format: OutputFormat = "table"
     # --theme or SCORCH_THEME; None when neither was given.
     theme: ThemeMode | None = None
+    # Whether a long plan may be shown in the pager; --no-pager turns it off.
+    paging: bool = True
 
     def request_timeout(self) -> float:
         """Seconds to wait for one request: the root --timeout, else

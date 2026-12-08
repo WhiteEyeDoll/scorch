@@ -97,7 +97,12 @@ def _print(
     status to say it.
     """
     try:
-        emit(report, invocation.output_format, verbose=options.verbose)
+        emit(
+            report,
+            invocation.output_format,
+            verbose=options.verbose,
+            paging=invocation.paging,
+        )
         if invocation.output_format == "table" and options.change_command:
             render_change_command(report, options.change_command, consoles.console)
     except OSError:
@@ -137,9 +142,7 @@ def run_cleanup_command[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
             activity,
             lambda: _prepared(invocation, subject, options, bounds=bounds),
         )
-        run = CommandRun(
-            subject, prepared, options=options, output_format=invocation.output_format
-        )
+        run = CommandRun(subject, prepared, options=options, invocation=invocation)
         report = guarded(
             invocation,
             activity,

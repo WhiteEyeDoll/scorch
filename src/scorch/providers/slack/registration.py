@@ -3,10 +3,7 @@
 from collections.abc import AsyncGenerator, Awaitable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
-from pydantic import Field
-
 from scorch.errors import ChatError, RefusedInputError
-from scorch.models import Record
 from scorch.providers.base import ChatProvider
 from scorch.providers.registration import Registration
 from scorch.providers.sign_in import (
@@ -19,7 +16,7 @@ from scorch.providers.slack import oauth
 from scorch.providers.slack.errors import adapter_error, transport_failure
 from scorch.providers.slack.provider import SlackProvider
 from scorch.providers.slack.selector_help import SELECTOR_HELP
-from scorch.providers.slack.session import open_client
+from scorch.providers.slack.session import SlackCredentials, open_client
 from scorch.values import has_controls
 
 
@@ -33,17 +30,9 @@ async def _sanitized[T](operation: Awaitable[T]) -> T:
         raise transport_failure(error) from None
 
 
-class SessionCredentials(Record):
-    """What a Slack session sends: the token, and the ``d`` cookie a browser
-    token needs, None when there is none; both kept out of the repr."""
-
-    token: str = Field(repr=False)
-    cookie: str | None = Field(default=None, repr=False)
-
-
 @asynccontextmanager
 async def _open(
-    credentials: SessionCredentials, timeout: float
+    credentials: SlackCredentials, timeout: float
 ) -> AsyncGenerator[ChatProvider]:
     session = open_client(credentials.token, cookie=credentials.cookie, timeout=timeout)
     client = await _sanitized(session.__aenter__())
@@ -55,7 +44,7 @@ async def _open(
         await _sanitized(session.__aexit__(None, None, None))
 
 
-def validate_credentials(credentials: Mapping[str, str]) -> SessionCredentials:
+def validate_credentials(credentials: Mapping[str, str]) -> SlackCredentials:
     """The token and the ``d`` cookie the saved credentials hold, checked."""
     token = credentials.get("token")
     if not isinstance(token, str) or has_controls(token):
@@ -78,7 +67,7 @@ def validate_credentials(credentials: Mapping[str, str]) -> SessionCredentials:
     # user's own messages; auth.test refuses one without this prefix.
     if token.startswith("xoxb-"):
         raise adapter_error("bot_token_unsupported")
-    return SessionCredentials(token=token, cookie=cookie)
+    return SlackCredentials(token=token, cookie=cookie)
 
 
 def create(

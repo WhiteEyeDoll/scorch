@@ -14,7 +14,7 @@ from http import HTTPStatus
 from types import SimpleNamespace
 
 import aiohttp
-from pydantic import TypeAdapter, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError
 from slack_sdk.http_retry.async_handler import AsyncRetryHandler
 from slack_sdk.http_retry.request import HttpRequest
 from slack_sdk.http_retry.response import HttpResponse
@@ -22,6 +22,7 @@ from slack_sdk.http_retry.state import RetryState
 from slack_sdk.web.async_client import AsyncWebClient
 from yarl import URL
 
+from scorch.models import Record
 from scorch.providers.events import (
     ExceptionName,
     RateLimitWait,
@@ -243,6 +244,15 @@ async def _trace_exception(
     # an ambiguous Retry-After), is not traced twice.
     if not context.traced:
         _record_trace(context, params.url, failure=_failure_name(params.exception))
+
+
+class SlackCredentials(Record):
+    """What a Slack session sends: the token, and the ``d`` cookie a browser
+    token needs, None when there is none; both kept out of the repr. Checked
+    where they are entered (registration)."""
+
+    token: str = Field(repr=False)
+    cookie: str | None = Field(default=None, repr=False)
 
 
 @asynccontextmanager

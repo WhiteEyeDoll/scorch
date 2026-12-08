@@ -41,9 +41,14 @@ class CliOptions(Record):
     # --theme or SCORCH_THEME; None when neither was given.
     theme: ThemeMode | None = None
 
-    def request_timeout(self, selection: WorkspaceSelection) -> float:
-        """This run's request timeout: the root --timeout, else the saved one."""
-        return selection.request_timeout if self.timeout is None else self.timeout
+    def request_timeout(self) -> float:
+        """Seconds to wait for one request: the root --timeout, else
+        config.yaml's ``timeout``, else the default."""
+        if self.timeout is not None:
+            return self.timeout
+        return load_config(
+            config_file(self.config_dir), missing_ok=True
+        ).request_timeout
 
     def given_palette(self) -> Palette:
         """The palette --theme or SCORCH_THEME chooses, else ``auto``'s, without

@@ -241,7 +241,7 @@ def _pin(invocation: CliOptions, *, skip_confirmation: bool) -> PinReport:
     _require_lists(selection.settings, existing)
     # pin is how stale pins are repaired, so it binds only the account.
     provider_context = signed_in_provider_context(
-        selection, invocation.config_dir, invocation.request_timeout(selection)
+        selection, invocation.config_dir, invocation.request_timeout()
     )
     resolution = asyncio.run(
         _resolve(

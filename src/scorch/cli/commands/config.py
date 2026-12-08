@@ -267,7 +267,6 @@ def _commit(
             provider=selection.provider,
             workspace=selection.workspace,
             settings=settings,
-            timeout=saved.timeout,
         ),
         status="configured",
         credential_store=store,

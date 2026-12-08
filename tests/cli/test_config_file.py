@@ -119,8 +119,6 @@ def test_the_request_timeout_is_saved_once_for_every_workspace(tmp_path):
     path = tmp_path / "config.yaml"
     config = document()
     assert config.timeout == 10.0
-    for name in ("work", "personal"):
-        assert select_workspace(config, name).request_timeout == 10.0
     save_config(path, config)
     saved = yaml.safe_load(path.read_text())
     assert saved["timeout"] == 10.0
@@ -193,10 +191,8 @@ def test_upsert_preserves_every_other_workspace_without_mutating_original():
     changed = upsert_workspace(original, FAKE, "work", settings=settings)
     assert select_workspace(original, "work").settings.include == ("room/general",)
     assert select_workspace(changed, "work").settings == settings
-    # The shared timeout is kept unless a new one is given.
+    # The shared timeout is kept.
     assert changed.timeout == original.timeout == 10.0
-    retimed = upsert_workspace(original, FAKE, "work", settings=settings, timeout=12)
-    assert retimed.timeout == 12.0
     assert select_workspace(changed, "personal") == select_workspace(
         original, "personal"
     )

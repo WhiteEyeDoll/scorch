@@ -39,14 +39,14 @@ from scorch.cli.progress import (
     discovery_label,
     discovery_shown,
 )
-from scorch.cli.render.plan import confirmation_warnings, render_plan
+from scorch.cli.render.plan import confirmation_prompt, render_plan
 from scorch.cli.reports import (
     CleanupReport,
     PlanContext,
     plan_report,
     readable_labels,
 )
-from scorch.cli.subjects import CleanupSubject, Subject, with_limitations
+from scorch.cli.subjects import CleanupSubject, Subject
 from scorch.cli.theme import palette
 from scorch.errors import ChatError
 from scorch.providers.base import ChatProvider
@@ -158,9 +158,7 @@ def _authorize(subject: Subject, request: RunRequest, report: CleanupReport) -> 
         # exact word confirms; anything else, or Ctrl-C, cancels.
         console.print()
         words = subject.words(options.own.action)
-        prompt = with_limitations(
-            words.confirmation(report.configuration), confirmation_warnings(report)
-        )
+        prompt = confirmation_prompt(report, words.confirmation(report.configuration))
         if read_confirmation(prompt) != words.confirm:
             console.print()
             raise typer.Abort

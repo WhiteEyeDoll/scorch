@@ -93,7 +93,7 @@ class ZulipTarget:
         config = load_config(config_file(self.config_dir))
         selection = select_workspace(config, run.alias)
         directory.reset(self.config_dir, selection)
-        self._timeout = selection.request_timeout
+        self._timeout = config.request_timeout
         sign_in = asyncio.run(
             prepare_sign_in(selection, self.config_dir, self._timeout)
         )

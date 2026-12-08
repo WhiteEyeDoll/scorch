@@ -179,12 +179,11 @@ async def seed(
     """Preview the request, or create it after ``confirm`` and record a manifest."""
     with observe_rate_limits(_report_rate_limit):
         directory = request.config_dir
-        selection = select_workspace(
-            load_config(config_file(directory)), request.workspace
-        )
+        config = load_config(config_file(directory))
+        selection = select_workspace(config, request.workspace)
         if selection.provider != "slack":
             raise ConfigError("The workspace is not a Slack workspace.")
-        timeout = selection.request_timeout
+        timeout = config.request_timeout
         sign_in = await prepare_sign_in(selection, directory, timeout)
         async with connect(sign_in.credentials, timeout) as client:
             identity = await get_identity(client)

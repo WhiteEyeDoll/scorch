@@ -111,11 +111,10 @@ class Flow:
 @pytest.fixture
 def flow(tmp_path: Path, isolated_registry: None) -> Flow:
     config = upsert_workspace(
-        ScorchConfig(),
+        ScorchConfig(timeout=9),
         FAKE,
         "work",
         settings=WorkspaceConfig(include=("general",)),
-        timeout=9,
     )
     config = upsert_workspace(
         config, FAKE, "personal", settings=WorkspaceConfig(include=("personal",))
@@ -271,7 +270,12 @@ async def test_refresh_keeps_settings_changed_meanwhile(flow: Flow):
         changed = WorkspaceConfig(include=("updated",))
         save_config(
             path,
-            upsert_workspace(config, FAKE, "work", settings=changed, timeout=42),
+            upsert_workspace(
+                config.model_copy(update={"timeout": 42.0}),
+                FAKE,
+                "work",
+                settings=changed,
+            ),
         )
 
     flow.renewal.on_refresh = change_scope

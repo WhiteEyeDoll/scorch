@@ -6,7 +6,7 @@ plan report, the renderer, and the progress line read the same record, so a
 subject cannot be worded one way in its prompt and another in its result.
 """
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable
 from typing import Literal, Protocol
 
 from scorch.cleanup import (
@@ -74,12 +74,6 @@ class ActionWords(Record):
         """The prompt for ``workspace``, such as ``Type DELETE to permanently
         delete these files in slack/work``."""
         return f"Type {self.confirm} to {self.prompt.format(workspace=workspace)}"
-
-
-def with_limitations(text: str, limitations: Sequence[str]) -> str:
-    """``text``, then each limitation the provider asked to repeat where the
-    change is confirmed, in its own words."""
-    return ". ".join([text, *limitations])
 
 
 class SubjectOptions(Record):

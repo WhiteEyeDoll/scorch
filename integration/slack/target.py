@@ -179,7 +179,7 @@ class SlackTarget:
             else select_workspace(config, run.setup_alias)
         )
         directory.reset(self.config_dir, self._selection)
-        self._timeout = self._selection.request_timeout
+        self._timeout = config.request_timeout
         # Renew a due token in place, as any command would.
         sign_in = asyncio.run(
             prepare_sign_in(self._selection, self.config_dir, self._timeout)

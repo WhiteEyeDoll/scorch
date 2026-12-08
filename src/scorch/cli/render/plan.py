@@ -192,7 +192,7 @@ def _file_notes(report: CleanupReport) -> list[str]:
             "where someone else's message holds it, or one Scorch cannot edit, "
             "such as a link preview"
         )
-    notes.extend(confirmation_warnings(report, limitations=False))
+    notes.extend(_confirmation_warnings(report, limitations=False))
     return notes
 
 
@@ -219,7 +219,7 @@ def _hidden_shares_note(count: int) -> str:
     )
 
 
-def confirmation_warnings(
+def _confirmation_warnings(
     report: CleanupReport, *, limitations: bool = True
 ) -> tuple[str, ...]:
     """What the prompt that confirms the change repeats from the plan: that
@@ -239,6 +239,13 @@ def confirmation_warnings(
     if limitations:
         warnings.extend(report.at_confirmation)
     return tuple(warnings)
+
+
+def confirmation_prompt(report: CleanupReport, request: str) -> str:
+    """``request``, such as ``Type DELETE to ...``, then each warning the
+    plan repeats where the change is confirmed, the provider's limitations
+    in their own words."""
+    return ". ".join([request, *_confirmation_warnings(report)])
 
 
 def _ineligible_note(report: CleanupReport, subject: Subject) -> str:

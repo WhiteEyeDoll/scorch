@@ -60,7 +60,7 @@ def prepare(
             "Explicit inclusions are required; run 'scorch config' for this "
             f"workspace{subject.scope_hint}."
         )
-    timeout = invocation.request_timeout(selection)
+    timeout = invocation.request_timeout()
     provider_context = signed_in_provider_context(
         selection, invocation.config_dir, timeout, pinned_workspace=applied.workspace_id
     )

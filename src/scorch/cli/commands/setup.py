@@ -87,7 +87,6 @@ def choose_workspace(
             provider=chosen,
             workspace=workspace,
             settings=WorkspaceConfig(),
-            timeout=config.timeout,
         )
     except ValidationError:
         raise ConfigError(INVALID_WORKSPACE) from None

@@ -31,7 +31,6 @@ SELECTION = WorkspaceSelection(
     provider=FAKE,
     workspace="work",
     settings=WorkspaceConfig(include=("room/general",)),
-    timeout=30.0,
 )
 
 

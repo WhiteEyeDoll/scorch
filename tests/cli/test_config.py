@@ -5,7 +5,6 @@ from scorch.cli.config import (
     WorkspaceConfig,
     load_config,
     save_config,
-    select_workspace,
     upsert_workspace,
 )
 from scorch.cli.credentials import credentials_path
@@ -105,9 +104,7 @@ def test_the_shared_timeout_applies_to_every_workspace(cli, served):
     seed_workspace(cli.config_dir, multiple=True)
     result = cli.run("config", "set", "timeout", "21", workspace=None)
     assert result.exit_code == 0, result.output
-    config = load_config(cli.config_file)
-    for workspace in ("personal", "archive"):
-        assert select_workspace(config, workspace).request_timeout == 21
+    assert load_config(cli.config_file).timeout == 21
     # A workspace's own report holds its own settings only.
     shown = cli.run("config", "show", workspace="personal", output_format="json")
     assert "timeout" not in json_output(shown)

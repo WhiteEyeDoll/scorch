@@ -78,11 +78,10 @@ def replace_config_with_workspace(
     """Write a config.yaml that holds one workspace's inclusions alone, and
     the ``theme`` when one is given."""
     config = upsert_workspace(
-        ScorchConfig(theme=theme),
+        ScorchConfig(theme=theme, timeout=timeout),
         provider,
         workspace,
         settings=WorkspaceConfig(include=include),
-        timeout=timeout,
     )
     save_config(config_file(directory), config)
 
@@ -93,14 +92,13 @@ def seeded_config(
     """The config.yaml ``seed_workspace`` writes: the fake's ``work`` workspace,
     and with ``multiple`` its ``personal`` one and an uninstalled provider's."""
     config = upsert_workspace(
-        ScorchConfig(),
+        ScorchConfig(timeout=14.0),
         FAKE,
         "work",
         settings=WorkspaceConfig(
             include=tuple(include) if include is not None else ("old-channel",),
             exclude=exclude,
         ),
-        timeout=14.0,
     )
     if multiple:
         config = upsert_workspace(

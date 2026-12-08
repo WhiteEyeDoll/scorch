@@ -147,20 +147,18 @@ class ScorchConfig(ConfigModel):
         AfterValidator(_one_provider_per_alias),
     ] = Field(default_factory=empty_map)
 
-
-class WorkspaceSelection(Record):
-    """The workspace a command works on, with what the file says for it:
-    its own settings, and the saved request timeout every workspace shares."""
-
-    provider: ProviderName
-    workspace: WorkspaceAlias
-    settings: WorkspaceConfig
-    timeout: Timeout | None = None
-
     @property
     def request_timeout(self) -> float:
         """Seconds to wait for one request: the saved timeout or the default."""
         return DEFAULT_TIMEOUT if self.timeout is None else self.timeout
+
+
+class WorkspaceSelection(Record):
+    """The workspace a command works on, with its own saved settings."""
+
+    provider: ProviderName
+    workspace: WorkspaceAlias
+    settings: WorkspaceConfig
 
 
 class WorkspaceFile[RecordT: ConfigModel](ConfigModel):
@@ -543,7 +541,6 @@ def matching_workspaces(
             provider=provider_name,
             workspace=name,
             settings=settings,
-            timeout=config.timeout,
         )
         for provider_name, provider_config in config.providers.items()
         for name, settings in provider_config.workspaces.items()
@@ -594,10 +591,8 @@ def upsert_workspace(
     workspace: WorkspaceAlias,
     *,
     settings: WorkspaceConfig,
-    timeout: Timeout | None = None,
 ) -> ScorchConfig:
-    """``config`` with one workspace's settings added or replaced, and the
-    shared request ``timeout`` replaced when one is given."""
+    """``config`` with one workspace's settings added or replaced."""
     saved = config.providers.get(provider)
     workspaces = {} if saved is None else dict(saved.workspaces)
     workspaces[workspace] = settings
@@ -605,7 +600,7 @@ def upsert_workspace(
         return ScorchConfig(
             version=config.version,
             default=config.default,
-            timeout=config.timeout if timeout is None else timeout,
+            timeout=config.timeout,
             theme=config.theme,
             providers={
                 **config.providers,

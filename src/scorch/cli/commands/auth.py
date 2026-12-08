@@ -226,7 +226,7 @@ def _check_saved(invocation: CliOptions) -> Verified:
     method = saved_method(selection, sign_in)
     if method is not None and isinstance(method.flow, EnteredValues):
         _require_fields(method.flow.fields, sign_in.credentials)
-    timeout = invocation.request_timeout(selection)
+    timeout = invocation.request_timeout()
     try:
         identity = asyncio.run(
             live_identity(selection.provider, sign_in.credentials, timeout)
@@ -425,7 +425,7 @@ def _sign_in_and_save(invocation: CliOptions, request: SignInRequest) -> Verifie
     if isinstance(flow, BrowserApproval):
         # Someone must approve, in a browser here or by pasting its address.
         _check_can_ask(invocation)
-    timeout = invocation.request_timeout(selection)
+    timeout = invocation.request_timeout()
     grant = _grant(
         registered, method, values, pasted=request.no_browser, timeout=timeout
     )

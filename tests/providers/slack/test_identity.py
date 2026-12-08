@@ -45,6 +45,37 @@ async def test_missing_email_scope_keeps_verified_ids_and_workspace_name():
     assert identity.user is None
     assert identity.user_id == "U123"
     assert identity.workspace == "team"
+    # Without users.info, the account's role is unknown too.
+    assert identity.may_delete_others is None
+
+
+@pytest.mark.parametrize(
+    ("roles", "may_delete_others"),
+    [
+        ({"is_admin": True, "is_owner": False}, True),
+        ({"is_admin": False, "is_owner": True}, True),
+        ({"is_admin": False, "is_owner": False}, False),
+        ({"is_admin": False}, False),
+        ({}, None),
+    ],
+)
+async def test_an_admin_or_owner_may_delete_others_messages(roles, may_delete_others):
+    client = mock_client()
+    client.users_info.return_value = sdk_response(
+        {"ok": True, "user": {"id": "U123", "profile": {}, **roles}}
+    )
+    assert (await get_identity(client)).may_delete_others is may_delete_others
+
+
+@pytest.mark.parametrize("flag", ["yes", 1, None])
+async def test_a_malformed_role_is_a_malformed_identity(flag):
+    client = mock_client()
+    client.users_info.return_value = sdk_response(
+        {"ok": True, "user": {"id": "U123", "is_admin": flag}}
+    )
+    with pytest.raises(ProviderError) as caught:
+        await get_identity(client)
+    assert caught.value.code == "invalid_identity"
 
 
 @pytest.mark.parametrize(

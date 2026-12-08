@@ -239,7 +239,7 @@ Scorch normally reads the service's index of your reactions. Where the provider 
 
 Every cleanup command first shows a plan in four parts:
 
-- **Who and where:** the local configuration alias, and the workspace and user the service reports, with their IDs. When a name or email is not available, the ID is shown instead.
+- **Who and where:** the local configuration alias, and the workspace and user the service reports, with their IDs. When a name or email is not available, the ID is shown instead. When the service lets the account delete what other people wrote, as it does for administrators, the notes say so, and the confirmation prompt repeats it: Scorch still changes only what the service reports as yours, but the service would not refuse a mistake.
 - **What you asked for:** the date limits, the inclusions, and the exclusions. Entries without a pin come first, in the order they were given, then pinned channels, shown as `reference · ID`.
 - **What was found:** how many items qualify, the dates they span, the total size for files, and notes such as how many of your messages were not eligible, or that no pins are saved for this workspace.
 - **What will happen:** shown only before a change. It names the action, and for redaction it adds the marker text and the warning that redaction is not erasure.
@@ -321,7 +321,7 @@ Reports contain metadata even without `--verbose`: plan reports hold account, ch
 | `credential_store`      | The chosen store, `auto`, `keychain`, or `file`; `credentials` says where they actually are                                                  |
 | `directory`             | The configuration directory as an absolute path; it holds `config.yaml`, `pins.yaml`, and `credentials.yaml` when one is used              |
 | `credentials`           | `auth`, `auth --check`, and `config set credential-store` only: `location` where they are saved, `keychain` or `file`, or null when not signed in; `keychain` names the OS keychain when known |
-| `identity`              | The verified account: `user_id`, `workspace_id`, `user`, and `workspace`; `auth` and `auth --check` only             |
+| `identity`              | The verified account: `user_id`, `workspace_id`, `user`, `workspace`, and `may_delete_others` when the provider can tell; `auth` and `auth --check` only             |
 | `warning`               | `code` and `message` of something you must act on; `config` reports `credentials_unavailable` when it could not read the previous store |
 | `dropped_pins`          | `config` only, when nonzero: how many pins it removed together with the entries they pinned                                               |
 | `removed_exclusions`    | `config` only, when any: the saved exclusions this change removed, exactly as they were saved |
@@ -366,7 +366,7 @@ Like setup reports, it comes from local files alone: `auth --check` verifies tha
 
 ### Pin reports
 
-`pin` prints `provider`, `workspace`, `status` (`pinned`, `previewed`, or `unchanged`), `identity` (`user_id`, `workspace_id`, `user`, `workspace`), `pins`, and `renamed` when any pinned channel's saved name is out of date. Each entry in `pins` has `list` (`include` or `exclude`), `reference`, `result` (`pinned`, `unchanged`, `dynamic`, or `dropped`), `id` except for dynamic entries, and `name` (the current name, never stored) for entries the provider resolved. `renamed` lists the entries whose `reference` is neither their `id` nor their `name`, with `list`, `reference`, `id`, and the current `name`, as in a cleanup report.
+`pin` prints `provider`, `workspace`, `status` (`pinned`, `previewed`, or `unchanged`), `identity` (`user_id`, `workspace_id`, `user`, `workspace`, and `may_delete_others` when the provider can tell), `pins`, and `renamed` when any pinned channel's saved name is out of date. Each entry in `pins` has `list` (`include` or `exclude`), `reference`, `result` (`pinned`, `unchanged`, `dynamic`, or `dropped`), `id` except for dynamic entries, and `name` (the current name, never stored) for entries the provider resolved. `renamed` lists the entries whose `reference` is neither their `id` nor their `name`, with `list`, `reference`, `id`, and the current `name`, as in a cleanup report.
 
 ### Plan reports
 
@@ -395,6 +395,7 @@ Every preview and run of `messages`, `files`, and `reactions` prints one plan ob
 | `subject`                                              | `messages`, `files`, or `reactions`                                                                                                                             |
 | `provider`                                             | The provider                                                                                                                                                    |
 | `identity`                                             | The signed-in account by ID: `user_id` and `workspace_id`                                                                                                      |
+| `may_delete_others`                                    | Messages and files, when `true`: the service lets this account delete what other people wrote, as it does for a workspace's administrators. Scorch still changes only what the service reports as yours, but the service would not refuse a mistake; the plan's notes and the confirmation prompt say so |
 | `renamed`                                              | Pinned channels in scope whose saved reference no longer names them: `list` and `id`; the table names them. Present only when there are any                   |
 | `unpinned`                                             | `true` when the provider supports pins and names were looked up as written: `pin` has never recorded this workspace, an entry was saved after `pin` ran, or `--include` was given. The table names them; JSON does not |
 | `channels`                                             | The channels the run covers after exclusions, by `id`, with the `count` of qualifying items and, when known, `kind` (`public`, `private`, `direct`, `group_direct`) |

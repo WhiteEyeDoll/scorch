@@ -34,7 +34,7 @@ from tests.support.cli_harness import Terminal, assert_error, json_output
 from tests.support.fake import FAKE
 from tests.support.items import LABELLED_ME
 from tests.support.providers import cancel_in_flight
-from tests.support.reports import failure_reasons
+from tests.support.reports import failure_reasons, unwrapped
 from tests.support.secrets import (
     COOKIE,
     MESSAGE_TEXT,
@@ -667,3 +667,39 @@ def test_the_confirmed_plan_is_applied_without_discovering_again(
     assert not any(
         call.operation.startswith("list_") for call in provider.log[first_change:]
     )
+
+
+# What the plan and the prompt say of an account that may delete others' items.
+_OTHERS = "This account may delete what other people wrote"
+
+
+@every_command
+@pytest.mark.parametrize("may_delete_others", [True, False, None])
+def test_an_account_that_may_delete_others_items_is_warned_about(
+    *,
+    workspace_cli,
+    terminal: Terminal,
+    provider,
+    items,
+    command: CommandSubject,
+    may_delete_others,
+):
+    provider.identity = LABELLED_ME.model_copy(
+        update={"may_delete_others": may_delete_others}
+    )
+    # Removing a reaction takes only the account's own, whatever its rights.
+    warned = may_delete_others is True and command.name != "reactions"
+    preview = workspace_cli.run(*command.line(), output_format="json")
+    assert preview.exit_code == 0, preview.output
+    assert json_output(preview).get("may_delete_others", False) is warned
+    terminal.stdin = True
+    result = workspace_cli.run(
+        command.name, command.change, input="no\n", terminal_width=200
+    )
+    plan, _, prompt = result.stderr.partition(f"Type {command.confirm}")
+    # In the plan's notes, and again where the change is confirmed.
+    assert (_OTHERS in unwrapped(plan), _OTHERS in unwrapped(prompt)) == (
+        warned,
+        warned,
+    )
+    assert provider.changes == []

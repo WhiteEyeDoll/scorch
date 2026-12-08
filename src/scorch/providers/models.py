@@ -12,7 +12,7 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 
 from scorch.errors import SafeCode
-from scorch.models import Record, StringMap
+from scorch.models import OMIT_NONE, Record, StringMap
 from scorch.values import DisplayText, has_controls, unique
 
 # A provider's registered name: also the key of its settings and records.
@@ -96,6 +96,11 @@ class Identity(Record):
     # Display labels for reports; None when the provider did not say.
     user: str | None = None
     workspace: str | None = None
+    # Whether the service lets this account delete what other people wrote,
+    # as it does for a workspace's administrators; None when the provider
+    # cannot tell. Scorch still changes only the account's own items, but
+    # the service would not refuse a mistake.
+    may_delete_others: Annotated[bool | None, OMIT_NONE] = None
 
     def same_account(self, other: Identity) -> bool:
         """Whether ``other`` is the same user in the same workspace.

@@ -25,16 +25,6 @@ class Queued(ZulipPayload):
     queue_id: str | None = None
 
 
-class Registered(Queued):
-    """``POST /register``: the organisation, from the server's feature level
-    on. ``realm_uuid`` arrived with Zulip Server 12.0, so a server older than
-    that has none; the provider refuses one older than 13.0 anyway."""
-
-    zulip_feature_level: int
-    realm_name: str
-    realm_uuid: str | None = None
-
-
 class AnonymousGroup(ZulipPayload):
     """A group setting that names its members instead of a user group."""
 
@@ -44,6 +34,28 @@ class AnonymousGroup(ZulipPayload):
 
 # Who a permission is for: a user group's ID, or the members it names.
 type GroupSetting = int | AnonymousGroup
+
+
+class UserGroup(ZulipPayload):
+    """One user group: its direct members, and the groups whose members it
+    includes too."""
+
+    id: int
+    members: Array[int]
+    direct_subgroup_ids: Array[int]
+
+
+class Registered(Queued):
+    """``POST /register``: the organisation, from the server's feature level
+    on, and who may delete anyone's messages. ``realm_uuid`` arrived with
+    Zulip Server 12.0, so a server older than that has none; the provider
+    refuses one older than 13.0 anyway."""
+
+    zulip_feature_level: int
+    realm_name: str
+    realm_uuid: str | None = None
+    realm_can_delete_any_message_group: GroupSetting
+    realm_user_groups: Array[UserGroup]
 
 
 class Stream(ZulipPayload):
@@ -117,15 +129,6 @@ class ReactedRow(MessageRow):
     """A message as a reaction scan reads it, with everyone's reactions."""
 
     reactions: Array[ReactionRow]
-
-
-class UserGroup(ZulipPayload):
-    """One user group: its direct members, and the groups whose members it
-    includes too."""
-
-    id: int
-    members: Array[int]
-    direct_subgroup_ids: Array[int]
 
 
 class RealmSettings(Queued):

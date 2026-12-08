@@ -24,6 +24,8 @@ How the Slack provider implements the shared contracts in the [architecture](../
 
 An application can instead hand its own client to `SlackProvider`. It then owns the client's settings and teardown, and Scorch's session safeguards do not apply.
 
+The identity comes from `auth.test`, which binds it, and `users.info`, read once per session, which labels it: the account's email, and whether it is a workspace admin or owner (`is_admin`, `is_owner`), whom Slack lets delete other members' messages. Without the `users:read` scope both stay unknown.
+
 ## Channel resolution
 
 - `selectors.py` parses both lists before any request into literal names and IDs, sets, and `*` patterns.

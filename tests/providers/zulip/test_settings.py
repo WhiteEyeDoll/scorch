@@ -7,12 +7,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from scorch.providers.zulip.catalog import Conversation
+from scorch.providers.zulip.groups import member_groups
 from scorch.providers.zulip.payloads import AnonymousGroup, UserGroup
 from scorch.providers.zulip.settings import (
     ARCHIVED,
     NOT_PERMITTED,
     Permissions,
-    member_groups,
     past_limit,
 )
 

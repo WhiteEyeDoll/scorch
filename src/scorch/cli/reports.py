@@ -404,6 +404,9 @@ class CleanupReport(Record):
     # The local alias, as typed; the table shows it.
     workspace: Annotated[WorkspaceAlias | None, _TABLE_ONLY] = None
     identity: Annotated[Identity, PlainSerializer(_account_ids, return_type=AccountIds)]
+    # The service lets this account delete what others wrote, where the
+    # subject's changes could reach it.
+    may_delete_others: Annotated[bool, OMIT_FALSY] = False
     # What was asked for, as typed; the table shows it, and JSON records the
     # resolved channels by ID instead.
     include: Annotated[tuple[ChannelReference, ...] | None, _TABLE_ONLY] = None
@@ -502,6 +505,7 @@ class Findings(Record):
     shared_beyond: int = 0
     held_by_others: int = 0
     hidden_shares: int = 0
+    may_delete_others: bool = False
     scanned: bool = False
     history_limited: bool = False
     total_size: int = 0
@@ -547,6 +551,7 @@ def message_findings(plan: MessagePlan, *, verbose: bool) -> Findings:
         item_channel_ids=tuple(message.channel_id for message in plan.messages),
         created_times=tuple(message.created_at for message in plan.messages),
         action=plan.action,
+        may_delete_others=plan.identity.may_delete_others is True,
         not_editable=plan.not_editable,
         stale_candidates=plan.stale_candidates,
         history_limited=plan.history_limited,
@@ -603,6 +608,7 @@ def file_findings(plan: FilePlan, *, verbose: bool) -> Findings:
             *(share.created_at for share in plan.shares),
         ),
         files_scope=plan.files_scope,
+        may_delete_others=plan.identity.may_delete_others is True,
         shared_elsewhere=plan.shared_elsewhere,
         # Orphaned files are shared nowhere, so nothing reaches beyond.
         file_reach=None if plan.files_scope == "orphaned" else plan.file_reach,
@@ -622,7 +628,11 @@ def file_findings(plan: FilePlan, *, verbose: bool) -> Findings:
 
 
 def reaction_findings(plan: ReactionPlan, *, verbose: bool) -> Findings:
-    """Reactions are listed, with the reacted text, only in verbose reports."""
+    """Reactions are listed, with the reacted text, only in verbose reports.
+
+    A reaction plan never warns that the account may delete others' items:
+    removing a reaction takes only the account's own, whatever its rights.
+    """
     return Findings(
         item_channel_ids=tuple(reaction.channel_id for reaction in plan.reactions),
         created_times=tuple(reaction.created_at for reaction in plan.reactions),
@@ -729,6 +739,7 @@ def plan_report(
         provider=plan.provider,
         workspace=context.workspace,
         identity=plan.identity,
+        may_delete_others=findings.may_delete_others,
         include=context.include,
         exclude=context.exclude or None,
         files_scope=findings.files_scope,

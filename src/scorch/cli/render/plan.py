@@ -138,10 +138,19 @@ def _pin_notes(report: CleanupReport) -> list[str]:
     return notes
 
 
+# Said in the plan and again where the change is confirmed.
+_MAY_DELETE_OTHERS = (
+    "This account may delete what other people wrote. Scorch changes only "
+    "what the service reports as yours, but the service would not refuse a "
+    "mistake"
+)
+
+
 def _notes(report: CleanupReport, subject: Subject) -> list[str]:
     """What the plan leaves out or cannot check, one note per line."""
     # Every note is escaped when printed.
-    notes = _pin_notes(report)
+    notes = [_MAY_DELETE_OTHERS] if report.may_delete_others else []
+    notes.extend(_pin_notes(report))
     if report.ineligible:
         notes.append(_ineligible_note(report, subject))
     notes.extend(_file_notes(report))
@@ -212,11 +221,12 @@ def _hidden_shares_note(count: int) -> str:
 def confirmation_warnings(
     report: CleanupReport, *, limitations: bool = True
 ) -> tuple[str, ...]:
-    """What the prompt that confirms the change repeats from the plan: where
-    a file plan reaches beyond the chosen channels, and what it leaves
-    there, then the provider's limitations marked for it, unless
-    ``limitations`` is false."""
-    warnings = [
+    """What the prompt that confirms the change repeats from the plan: that
+    the account may delete what others wrote, where a file plan reaches
+    beyond the chosen channels, and what it leaves there, then the provider's
+    limitations marked for it, unless ``limitations`` is false."""
+    warnings = [_MAY_DELETE_OTHERS] if report.may_delete_others else []
+    warnings += [
         note(count)
         for note, count in (
             (_beyond_note, report.shared_beyond),

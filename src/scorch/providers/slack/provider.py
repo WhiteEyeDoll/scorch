@@ -35,7 +35,7 @@ from scorch.providers.slack.channel_resolution import (
     resolve_literals,
 )
 from scorch.providers.slack.errors import adapter_error
-from scorch.providers.slack.identity import Emails, account_ids, get_identity
+from scorch.providers.slack.identity import Accounts, account_ids, get_identity
 from scorch.providers.slack.message_discovery import discover_messages
 from scorch.providers.slack.payloads import UserId
 from scorch.providers.slack.people import channel_labels
@@ -91,10 +91,10 @@ class SlackProvider:
         )
         self._conversations: dict[str, Conversation] = {}
         # Each account's email, looked up once for this provider's session.
-        self._emails: Emails = {}
+        self._accounts: Accounts = {}
 
     async def get_identity(self) -> Identity:
-        identity = await get_identity(self._client, self._emails)
+        identity = await get_identity(self._client, self._accounts)
         # The account a change must belong to, when no read has bound one;
         # the engine asks for it right before the first change.
         if self._binding.account is None:

@@ -75,7 +75,7 @@ The plan is an immutable snapshot:
 | Field                       | Contents                                                                                                                         |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `provider`                  | The registered provider name                                                                                                     |
-| `identity`                  | `Identity(user_id, workspace_id, user, workspace)`; the IDs bind the plan, the labels are for display; `same_account(other)` compares the IDs |
+| `identity`                  | `Identity(user_id, workspace_id, user, workspace, may_delete_others)`; the IDs bind the plan, the labels are for display; `may_delete_others` says whether the service lets the account delete what other people wrote, `None` when the provider cannot tell, and changes nothing Scorch does; `same_account(other)` compares the IDs |
 | `channels`                  | The final `Channel(id, name, kind)` objects. `kind` (`public`, `private`, `direct`, `group_direct`, or `None`) is display-only |
 | `messages`                  | `Message(id, channel_id, author_id, created_at, deletable, editable, text)` objects, with UTC timestamps                         |
 | `bounds`                    | The `TimeBounds` used                                                                                                            |

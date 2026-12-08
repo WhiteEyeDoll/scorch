@@ -1,9 +1,8 @@
 """Who may delete and edit the user's messages, and until when: the
 organisation's settings, each channel's, and the user's groups.
 
-Read once per discovery from ``POST /register``. A group setting is a user
-group's ID or an inline group of members and subgroups; a group includes its
-subgroups' members. Being allowed to delete anyone's messages lifts the time
+Read once per discovery from ``POST /register``; ``groups`` says whom each
+group setting includes. Being allowed to delete anyone's messages lifts the time
 limit, as it does on the server (docs/providers/zulip/behaviour.md).
 """
 
@@ -12,13 +11,9 @@ from datetime import datetime, timedelta
 from scorch.models import Record
 from scorch.providers.models import Ineligibility
 from scorch.providers.zulip.catalog import Conversation
+from scorch.providers.zulip.groups import includes, member_groups
 from scorch.providers.zulip.identity import registered
-from scorch.providers.zulip.payloads import (
-    AnonymousGroup,
-    GroupSetting,
-    RealmSettings,
-    UserGroup,
-)
+from scorch.providers.zulip.payloads import GroupSetting, RealmSettings
 from scorch.providers.zulip.session import ZulipClient
 
 ARCHIVED = Ineligibility(
@@ -50,19 +45,6 @@ def past_limit(seconds: int) -> Ineligibility:
     )
 
 
-def member_groups(user_id: int, groups: tuple[UserGroup, ...]) -> frozenset[int]:
-    """Every group the user is in, directly or through a subgroup."""
-    found = {group.id for group in groups if user_id in group.members}
-    grew = True
-    while grew:
-        grew = False
-        for group in groups:
-            if group.id not in found and found & set(group.direct_subgroup_ids):
-                found.add(group.id)
-                grew = True
-    return frozenset(found)
-
-
 class Permissions(Record):
     """What the user may do with their own messages."""
 
@@ -76,13 +58,7 @@ class Permissions(Record):
     edit_limit: int | None
 
     def _includes(self, setting: GroupSetting | None) -> bool:
-        if setting is None:
-            return False
-        if isinstance(setting, AnonymousGroup):
-            return self.user_id in setting.direct_members or bool(
-                self.groups & set(setting.direct_subgroups)
-            )
-        return setting in self.groups
+        return includes(self.user_id, self.groups, setting)
 
     def deletion(
         self, conversation: Conversation, *, sent: datetime, now: datetime

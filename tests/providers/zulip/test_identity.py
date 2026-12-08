@@ -32,13 +32,46 @@ async def identity_of(server: ZulipServer) -> Identity:
 async def test_the_account_and_its_organisation_by_their_ids():
     server = ZulipServer()
     assert await identity_of(server) == Identity(
-        user_id="9", workspace_id=REALM_UUID, user=EMAIL, workspace="Scorch Test"
+        user_id="9",
+        workspace_id=REALM_UUID,
+        user=EMAIL,
+        workspace="Scorch Test",
+        may_delete_others=False,
     )
     [register] = [sent for sent in server.sent if sent.route == "POST /api/v1/register"]
     assert json.loads(register.params["event_types"]) == []
-    assert json.loads(register.params["fetch_event_types"]) == ["realm"]
+    assert json.loads(register.params["fetch_event_types"]) == [
+        "realm",
+        "realm_user_groups",
+    ]
     [dropped] = [sent for sent in server.sent if sent.route == "DELETE /api/v1/events"]
     assert dropped.params == {"queue_id": "queue-1"}
+
+
+@pytest.mark.parametrize(
+    ("setting", "may_delete_others"),
+    [
+        # The default, administrators: the test user is a full member.
+        (11, False),
+        # Full members, whom the test user is among.
+        (13, True),
+        # Named directly, or through a subgroup, in an inline group.
+        ({"direct_members": [9], "direct_subgroups": []}, True),
+        ({"direct_members": [], "direct_subgroups": [14]}, True),
+        ({"direct_members": [8], "direct_subgroups": [10]}, False),
+    ],
+)
+async def test_the_account_may_delete_others_messages_as_the_organisation_says(
+    setting, may_delete_others
+):
+    server = ZulipServer(
+        {
+            "POST /api/v1/register": registered(
+                realm_can_delete_any_message_group=setting
+            )
+        }
+    )
+    assert (await identity_of(server)).may_delete_others is may_delete_others
 
 
 async def test_the_label_falls_back_to_the_name_without_an_own_email():

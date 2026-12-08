@@ -120,14 +120,9 @@ Slack's provider judges a change uncertain unless Slack's answer proves it was r
 
 Either changes how outcomes are classified, so each needs the maintainer's decision first.
 
-## Warning when the account can delete other people's messages
+## Rights to delete others' messages in one channel
 
-A service may let an administrator's credentials delete what other people wrote, as Slack does for a workspace's admins and owners. For an ordinary member the service refuses such a change itself; for an administrator, confirming every candidate as the person's own is the only thing between a wrong search hit and someone else's message. Scorch should say so before it changes anything:
-
-- A provider reports the fact with the identity it verifies, such as Slack's `is_admin` and `is_owner` from `users.info`; it stays unknown where the service does not say, and the engine and the CLI never ask a service themselves.
-- The plan and the `DELETE` prompt then carry a warning, and the JSON report a field, in the way a provider's limitations are stated today. A run without a terminal is not stopped by it.
-- Open questions: whether a browser session and a Slack app report the role alike; whether workspace settings that let members delete others' messages exist and can be read; and whether an administrator should confirm once more or only be warned.
-- Any later choice to skip confirming candidates for ordinary members depends on this fact, and must never apply to an account that has, or may have, these rights.
+A plan warns when the account may delete what other people wrote, from what the provider says of the account as a whole. Zulip can also grant that right in one channel (`can_delete_any_message_group` on a channel), which the identity does not report, and Slack may have workspace settings that let members delete others' messages. Read such rights per selected channel during discovery, warn only for the channels where they apply, and settle whether an administrator should confirm once more or only be warned.
 
 ## Slack app tokens Scorch refuses or outlives
 

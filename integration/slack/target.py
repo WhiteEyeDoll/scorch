@@ -9,21 +9,21 @@ remains; ``integration.target`` holds the run's directory and runs the CLI.
 import asyncio
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from contextlib import AbstractAsyncContextManager, suppress
+from contextlib import suppress
 from pathlib import Path
 
 from pydantic import JsonValue, StrictBool, StrictStr
 from slack_sdk.web.async_client import AsyncWebClient
 
-from integration.slack.seeding import (
+from integration.seeding import (
     ChannelCount,
     Manifest,
     ManifestData,
     SeedPlan,
-    SlackSeeder,
-    Upload,
+    planned,
     post_items,
 )
+from integration.slack.seeding import SlackSeeder, Upload, connect
 from integration.support import LiveRun
 from integration.target import Connect, LiveTarget
 from scorch.application.authentication import prepare_sign_in
@@ -53,16 +53,6 @@ from scorch.providers.slack.payloads import (
     SlackTimestamp,
     UserId,
 )
-from scorch.providers.slack.registration import validate_credentials
-from scorch.providers.slack.session import open_client
-
-
-def connect(
-    credentials: Mapping[str, str], timeout: float
-) -> AbstractAsyncContextManager[AsyncWebClient]:
-    """The SDK client for saved credentials, opened as Scorch opens its own."""
-    return open_client(validate_credentials(credentials), timeout=timeout)
-
 
 # Definitive conversations.rename refusals that leave the channel unchanged.
 _RENAME_REFUSALS = frozenset(
@@ -343,14 +333,12 @@ class SlackTarget(LiveTarget[AsyncWebClient]):
             path = Path(".cache/integration") / f"{self.tag}-{channel_id}.json"
             manifest = Manifest(
                 path,
-                ManifestData(
+                planned(
+                    seeder,
+                    channels,
+                    plan,
                     batch=f"scorch-it-{self.tag}",
-                    workspace=self.alias,
-                    team_id=identity.workspace_id,
-                    user_id=identity.user_id,
-                    channels=tuple(channels),
-                    plan=plan,
-                    requested=plan.total(channels),
+                    selection=self._selection,
                 ),
             )
             await post_items(seeder, manifest)

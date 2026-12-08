@@ -5,7 +5,6 @@ import base64
 import json
 import os
 from collections.abc import Iterator
-from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 
 import pytest
@@ -23,7 +22,6 @@ from scorch.application.config import (
 )
 from scorch.application.credentials import credentials_path
 from scorch.providers.models import Identity
-from scorch.providers.zulip.session import ZulipClient, ZulipCredentials, open_client
 from tests.support.wire import local_server
 from tests.support.zulip import (
     REALM_UUID,
@@ -33,6 +31,8 @@ from tests.support.zulip import (
     own_user,
     success,
 )
+
+from .support import connect
 
 USERS = {"me": USER_ID, "other": 10, "owner": 8}
 
@@ -103,24 +103,11 @@ def _me(credentials) -> Identity:
     return Identity(user_id=str(USER_ID), workspace_id=REALM_UUID)
 
 
-def _connect(credentials, timeout) -> AbstractAsyncContextManager[ZulipClient]:
-    # The scripted server speaks plain HTTP, which the provider's check of
-    # the address refuses.
-    return open_client(
-        ZulipCredentials(
-            site=credentials["site"],
-            email=credentials["email"],
-            api_key=credentials["api_key"],
-        ),
-        timeout=timeout,
-    )
-
-
 def _target(suite: Path, state_dir: Path, *, keep: bool = False) -> ZulipTarget:
     return ZulipTarget(
         LiveRun(alias="local", tag="t1", config_dir=suite, keep=keep),
         state_dir=state_dir,
-        connect=_connect,
+        connect=connect,
     )
 
 

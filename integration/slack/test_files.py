@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
-from integration.slack.seeding import SeedPlan
+from integration.seeding import SeedPlan
 from integration.slack.target import SlackTarget
 from integration.support import eventually
 from scorch.errors import ProviderError

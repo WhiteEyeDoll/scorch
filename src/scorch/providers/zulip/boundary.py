@@ -40,7 +40,7 @@ type Method = Literal["GET", "POST", "PATCH", "DELETE"]
 # How a change ended: the server made it, or the item was already gone.
 type Applied = Literal["changed", "gone"]
 
-_RATE_LIMITED = "RATE_LIMIT_HIT"
+RATE_LIMITED = "RATE_LIMIT_HIT"
 
 
 def _operation(endpoint: str, method: Method) -> str:
@@ -133,7 +133,7 @@ async def _answered(
             client, endpoint, method=method, params=params, outcome=outcome
         )
         answer = _parsed(Reply, body, outcome=outcome)
-        if answer.code != _RATE_LIMITED:
+        if answer.code != RATE_LIMITED:
             return body
         delay = RATE_LIMITS.seconds(answer.retry_after)
         if delay is None or waited == RATE_LIMITS.waits:

@@ -32,7 +32,7 @@ uv build --no-sources
 uv run python scripts/check_install.py dist/*.whl dist/*.tar.gz
 ```
 
-Ruff and ty take no directories: they check every Python file Git does not ignore, and `ruff format` also formats the Python examples in Markdown documents. pylint finds no files itself, so it is handed the same ones; it runs only its `duplicate-code` check, because ruff has none, and the [coding conventions](conventions.md#enforcement) say what it compares. codespell is handed every file Git does not ignore, documents, SVG images, and dotfiles such as `.gitignore` included, and skips only the generated lockfile `[tool.codespell]` lists; the helper refuses to run pylint or codespell with an empty file list, which would let them pass without checking anything; a deliberate misspelling in a test, such as a field name that must be refused, carries an inline `codespell:ignore WORD`. `pyproject.toml` selects whole rule families rather than ruff's default set or rules picked one by one, so rules a ruff upgrade adds to a family apply too and are dealt with when they report something. Each rule it leaves out is in its `ignore` list with the reason, or, when only tests, the live suite, or the scripts need it left out, in a per-file exemption for that code; `src` has none. Each family and rule carries a short description. Beyond PEP 8 (pycodestyle and pep8-naming) and import order at 88 columns, the families cover bug patterns, blind `except`, naive datetimes, commented-out code, simplifications, performance, async code, exceptions, pytest usage, security, and typing imports, plus the banned types and the complexity and argument limits of the [coding conventions](conventions.md#enforcement). Coverage counts statements and branches in `src/scorch`, `scripts`, and the live suite's library modules and commands (`integration/directory.py`, `cli.py`, and `target.py`, Slack's `integration/slack/target.py`, `seeding.py`, and `create_test_data.py`, and Zulip's `integration/zulip/server.py` and `target.py`), including Python subprocesses, and must stay at or above **95%**. Plain `uv run pytest` skips coverage and is faster.
+Ruff and ty take no directories: they check every Python file Git does not ignore, and `ruff format` also formats the Python examples in Markdown documents. pylint finds no files itself, so it is handed the same ones; it runs only its `duplicate-code` check, because ruff has none, and the [coding conventions](conventions.md#enforcement) say what it compares. codespell is handed every file Git does not ignore, documents, SVG images, and dotfiles such as `.gitignore` included, and skips only the generated lockfile `[tool.codespell]` lists; the helper refuses to run pylint or codespell with an empty file list, which would let them pass without checking anything; a deliberate misspelling in a test, such as a field name that must be refused, carries an inline `codespell:ignore WORD`. `pyproject.toml` selects whole rule families rather than ruff's default set or rules picked one by one, so rules a ruff upgrade adds to a family apply too and are dealt with when they report something. Each rule it leaves out is in its `ignore` list with the reason, or, when only tests, the live suite, or the scripts need it left out, in a per-file exemption for that code; `src` has none. Each family and rule carries a short description. Beyond PEP 8 (pycodestyle and pep8-naming) and import order at 88 columns, the families cover bug patterns, blind `except`, naive datetimes, commented-out code, simplifications, performance, async code, exceptions, pytest usage, security, and typing imports, plus the banned types and the complexity and argument limits of the [coding conventions](conventions.md#enforcement). Coverage counts statements and branches in `src/scorch`, `scripts`, and the live suite's library modules and commands (`integration/directory.py`, `cli.py`, `target.py`, `seeding.py`, and `create_test_data.py`, Slack's `integration/slack/target.py` and `seeding.py`, and Zulip's `integration/zulip/server.py`, `target.py`, and `seeding.py`), including Python subprocesses, and must stay at or above **95%**. Plain `uv run pytest` skips coverage and is faster.
 
 ## Release check
 
@@ -94,15 +94,43 @@ Use a disposable workspace, or at least a disposable channel, and preview every 
 
 ### Disposable test data
 
-A provider's live suite may bring a command that creates messages, uploads, and reactions to clean up. Slack's is `integration/slack/create_test_data.py`, described in [Slack's live tests](providers/slack/live-tests.md#disposable-test-data). It runs only against the [integration tests'](#integration-tests) configuration directory, set up with `python -m scripts.integration_tests --init`, and refuses your real configuration directory and any directory not set up that way, so test data goes only to the disposable workspaces signed in there. It reads credentials through the same stores as the CLI, including token renewal.
+`integration/create_test_data.py` creates messages, replies, uploads, and reactions to clean up, in a workspace of the [integration tests'](#integration-tests) configuration directory, set up with `python -m scripts.integration_tests --init`. It refuses your real configuration directory and any directory not set up that way, so test data goes only to the disposable workspaces signed in there, and reads credentials through the same stores as the CLI, including token renewal. The alias's provider decides how each item is made: its live suite's `seeding.py`, such as Slack's `integration/slack/seeding.py`, sends the requests, and the shared `integration/seeding.py` keeps the manifest and the order of the items. What each provider's items look like is in its documents, under [providers](providers/README.md).
+
+Run it as a module from the repository root. Name each channel with a message count from 1 to 999999, by its name or ID as the provider's channel syntax writes them; sets and patterns are refused. Show the account, the resolved channels, and the plan, creating nothing:
+
+```sh
+uv run python -m integration.create_test_data --workspace sandbox testing:100 testing-private:25
+```
+
+Create ten numbered messages, one message of every shape, two replies, three uploads, and two reactions on every numbered message:
+
+```sh
+uv run python -m integration.create_test_data --workspace sandbox testing:10 --shapes --threads 2 --files 3 --reactions fire,tada --apply
+```
+
+Create without asking, in another directory set up for the integration tests:
+
+```sh
+uv run python -m integration.create_test_data --config-dir ./sandbox-config --workspace sandbox testing:100 --apply --no-confirm
+```
+
+| Option              | Creates in each channel                                                                 |
+| ------------------- | --------------------------------------------------------------------------------------- |
+| `CHANNEL:COUNT`     | `COUNT` numbered plain messages                                                         |
+| `--shapes`          | One message of each of the provider's shapes, such as formatted, long, or edited text   |
+| `--threads N`       | `N` replies to the first numbered message, where the provider places a reply            |
+| `--files N`         | `N` small text uploads, each shared with a message                                      |
+| `--reactions NAMES` | Each comma-separated emoji, by the provider's name for it, on every numbered message    |
 
 Safeguards:
 
 - It previews by default. Nothing is created without `--apply`, and without a terminal only with `--apply --no-confirm`; `--no-confirm` alone does nothing.
-- Every channel is resolved and checked before the first request, and the credentials must still sign in as the account recorded when the alias signed in.
+- Channel references and emoji names the provider does not take are refused before any request. Every channel is resolved and checked before the first request, and the credentials must still sign in as the account recorded when the alias signed in. The same channel named twice, once by name and once by ID, is refused.
 - The channels you name are where data goes, even if they are outside your cleanup channels or protected; cleanup exclusions do not apply to creating test data.
-- It never edits or deletes existing data.
+- It never edits or deletes existing data. A shape that is edited, or otherwise changed after it is posted, changes only the message it just posted.
 - Each run writes a private manifest that records every request before it is sent and what it created once the service answers, never credentials. If a run fails or is interrupted, **the request in flight may already have succeeded**: check the workspace and the manifest before running again. The command never resumes or retries on its own.
+
+The manifest goes under `.cache/test-data/`, readable only by you, or to the new file `--manifest` names; an existing file or link there is never replaced. It records the batch, the provider and alias, the account, the channels, the plan, every confirmed item with its message ID or upload ID, and the request in flight. Before each request the command saves the manifest by the same private atomic write as `config.yaml`; if a save fails, it stops. A shape that needs a second request is confirmed first and its follow-up recorded separately, with the message's ID. An answer counts as confirmed only once its save succeeded, so a pending record may describe a request that was never sent or one that succeeded: the manifest is for inspection, not a queue to replay.
 
 ## Integration tests
 

@@ -1,7 +1,7 @@
 """Messages: every seeded shape previews, redacts and deletes; archives refuse edits."""
 
 from integration.cli import CliRun
-from integration.slack.seeding import SeedPlan
+from integration.seeding import SeedPlan
 from integration.slack.target import SlackTarget
 from integration.support import eventually
 from scorch.providers.models import Channel
@@ -10,7 +10,7 @@ from scorch.providers.values import REDACTION_TEXT
 
 def test_shapes_preview_redact_and_delete(live: SlackTarget, channel: Channel):
     manifest = live.seed(channel.id, count=2, plan=SeedPlan(shapes=True, threads=2))
-    created = {item.timestamp for item in manifest.confirmed}
+    created = {item.message_id for item in manifest.confirmed}
     # Search indexes new posts within seconds, but not instantly.
     run = eventually(
         lambda: live.cli(
@@ -81,7 +81,7 @@ def test_archived_channels_refuse_edits_but_allow_deletion(
     outcome = deleted.result()
     assert outcome.deleted == 3, deleted
     assert outcome.redacted == 0, deleted
-    created = {item.timestamp for item in manifest.confirmed}
+    created = {item.message_id for item in manifest.confirmed}
     assert not any(row.ts in created for row in live.history(channel.id))
 
 
@@ -89,7 +89,7 @@ def test_discovery_survives_the_search_index_lag_after_deletions(
     live: SlackTarget, channel: Channel
 ):
     manifest = live.seed(channel.id, count=24)
-    timestamps = [item.timestamp for item in manifest.confirmed]
+    timestamps = [item.message_id for item in manifest.confirmed]
     eventually(
         lambda: live.cli(
             "messages", "delete", "--preview", "--all-dates", "--include", channel.id

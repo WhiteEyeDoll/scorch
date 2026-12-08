@@ -1,39 +1,40 @@
-"""Create disposable test data in a Slack workspace of the live suite's directory.
+"""Create disposable test data in a workspace of the live suite's directory.
 
-Run with ``uv run python -m integration.slack.create_test_data``. It previews
-by default and creates only with ``--apply`` and a confirmation. It runs only
+Run with ``uv run python -m integration.create_test_data``. It previews by
+default and creates only with ``--apply`` and a confirmation. It runs only
 against a directory marked for the live suite, whose workspaces are
-disposable, and reads credentials there as the CLI does.
-``integration.slack.seeding`` creates the data and keeps the manifest.
+disposable, and reads credentials there as the CLI does. The alias's
+provider decides how the data is made: ``SEEDING`` of
+``integration.<provider>.seeding``, such as Slack's, over
+``integration.seeding``, which keeps the manifest.
 """
 
 import asyncio
+import importlib
 import os
 import re
 import uuid
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
-from pydantic import ValidationError
 from rich.console import Console
-from slack_sdk.web.async_client import AsyncWebClient
 
 from integration.directory import AnotherRunError, claim, default_directory
-from integration.slack.seeding import (
+from integration.seeding import (
     ChannelCount,
     Manifest,
     ManifestData,
+    ProviderSeeding,
     SeededChannel,
+    Seeder,
     SeedError,
     SeedPlan,
-    SlackSeeder,
+    planned,
     post_items,
 )
-from integration.slack.target import connect
-from integration.target import Connect
 from scorch.application.authentication import check_identity, prepare_sign_in
 from scorch.application.config import (
     ConfigError,
@@ -46,11 +47,16 @@ from scorch.cli.console import escape_controls, interactive
 from scorch.errors import ChatError
 from scorch.models import Record
 from scorch.providers.events import RateLimitWait, observe_rate_limits
-from scorch.providers.models import Identity
-from scorch.providers.slack.identity import get_identity
-from scorch.providers.slack.validation import valid_channel_name
 
 console = Console(stderr=True, markup=False, highlight=False)
+
+# The seeding of the provider a name names.
+type SeedingOf = Callable[[str], ProviderSeeding[Any]]
+
+
+class InvalidRequestError(SeedError):
+    """A channel reference or emoji name the provider does not take; refused
+    before any request."""
 
 
 class SeedRequest(Record):
@@ -58,6 +64,7 @@ class SeedRequest(Record):
 
     config_dir: Path
     workspace: str | None
+    # As typed: the provider checks each reference once the alias names it.
     channels: tuple[ChannelCount, ...]
     plan: SeedPlan
     # Without it the run is a preview.
@@ -67,47 +74,68 @@ class SeedRequest(Record):
     manifest: Path | None
 
 
+def provider_seeding(provider: str) -> ProviderSeeding[Any]:
+    """``SEEDING`` of ``integration.<provider>.seeding``, as the live suite
+    finds each provider's target."""
+    return importlib.import_module(f"integration.{provider}.seeding").SEEDING
+
+
 def parse_pairs(pairs: Sequence[str]) -> tuple[ChannelCount, ...]:
-    """CHANNEL:COUNT pairs, one per channel reference, in the order given."""
-    channels: dict[str, ChannelCount] = {}
+    """CHANNEL:COUNT pairs, in the order given."""
+    channels = []
     for pair in pairs:
         reference, separator, count = pair.rpartition(":")
-        reference = reference.strip().removeprefix("#")
         if (
             not separator
-            or not valid_channel_name(reference)
+            or not reference.strip()
             or not re.fullmatch(r"[1-9][0-9]{0,5}", count)
         ):
             raise SeedError(
                 "Use CHANNEL:COUNT pairs with channel names or IDs and counts from "
                 "1 to 999999."
             )
-        if reference in channels:
-            raise SeedError(
-                "A channel was specified more than once; combine its counts into one "
-                "pair."
-            )
-        channels[reference] = ChannelCount(channel=reference, count=int(count))
+        channels.append(ChannelCount(channel=reference.strip(), count=int(count)))
     if not channels:
         raise SeedError("Provide at least one CHANNEL:COUNT pair.")
-    return tuple(channels.values())
+    return tuple(channels)
 
 
 def parse_plan(
     *, shapes: bool, threads: int, files: int, reactions: str | None
 ) -> SeedPlan:
-    names = () if reactions is None else tuple(reactions.split(","))
-    try:
-        return SeedPlan(
-            shapes=shapes,
-            threads=threads,
-            files=files,
-            reactions=tuple(dict.fromkeys(name.strip() for name in names)),
-        )
-    except ValidationError:
-        raise SeedError(
+    names = () if reactions is None else reactions.split(",")
+    return SeedPlan(
+        shapes=shapes,
+        threads=threads,
+        files=files,
+        reactions=tuple(dict.fromkeys(name.strip() for name in names)),
+    )
+
+
+def _checked(
+    request: SeedRequest, seeding: ProviderSeeding[Any]
+) -> tuple[ChannelCount, ...]:
+    """Each channel reference in the provider's one form, once the provider
+    takes it and every emoji name."""
+    channels: dict[str, ChannelCount] = {}
+    for entry in request.channels:
+        reference = seeding.channel(entry.channel)
+        if reference is None:
+            raise InvalidRequestError(
+                "Name each channel by its name or ID; sets and patterns are not "
+                "accepted."
+            )
+        if reference in channels:
+            raise InvalidRequestError(
+                "A channel was specified more than once; combine its counts into one "
+                "pair."
+            )
+        channels[reference] = ChannelCount(channel=reference, count=entry.count)
+    if not all(seeding.emoji(name) for name in request.plan.reactions):
+        raise InvalidRequestError(
             "Reactions must be comma-separated emoji names such as fire,tada."
-        ) from None
+        )
+    return tuple(channels.values())
 
 
 def _label(name: str | None, identifier: str) -> str:
@@ -116,12 +144,13 @@ def _label(name: str | None, identifier: str) -> str:
 
 def _show_plan(
     selection: WorkspaceSelection,
-    identity: Identity,
+    seeder: Seeder,
     *,
     channels: Sequence[SeededChannel],
     plan: SeedPlan,
-) -> int:
-    """Print what would be created; the number of items it comes to."""
+) -> None:
+    """Print what would be created."""
+    identity = seeder.identity
     console.print(
         f"Workspace: {_label(identity.workspace, identity.workspace_id)}\n"
         f"User: {_label(identity.user, identity.user_id)}\n"
@@ -137,10 +166,10 @@ def _show_plan(
             parts.append(f"{plan.files} files")
         if plan.reactions:
             parts.append(f"{channel.count * len(plan.reactions)} reactions")
-        console.print(f"  {channel.name} ({channel.channel_id}): {', '.join(parts)}")
-    total = plan.total(channels)
+        name = escape_controls(channel.name)
+        console.print(f"  {name} ({channel.channel_id}): {', '.join(parts)}")
+    total = plan.total(channels, shapes=seeder.shapes)
     console.print(f"Total: {total} items. Existing messages will not be modified.")
-    return total
 
 
 def _report_rate_limit(wait: RateLimitWait) -> None:
@@ -158,7 +187,7 @@ def _batch_name() -> str:
     return f"scorch-test-{stamp}-{uuid.uuid4().hex[:8]}"
 
 
-async def _create(seeder: SlackSeeder, manifest: Manifest) -> ManifestData:
+async def _create(seeder: Seeder, manifest: Manifest) -> ManifestData:
     path = manifest.path
     console.print(f"Batch: {manifest.data.batch}\nManifest: {path}")
     try:
@@ -174,10 +203,33 @@ async def _create(seeder: SlackSeeder, manifest: Manifest) -> ManifestData:
     return manifest.data
 
 
+async def _seed_with(
+    request: SeedRequest,
+    seeder: Seeder,
+    *,
+    selection: WorkspaceSelection,
+    channels: Sequence[ChannelCount],
+    confirm: Callable[[], bool],
+) -> ManifestData | None:
+    """Show the plan for ``channels``; create it after ``confirm``."""
+    seeded = await seeder.resolve(channels)
+    _show_plan(selection, seeder, channels=seeded, plan=request.plan)
+    if not request.apply:
+        console.print("Preview; nothing was created and no manifest written.")
+        return None
+    if not confirm():
+        raise SeedError("Cancelled; nothing was created.")
+    data = planned(
+        seeder, seeded, request.plan, batch=_batch_name(), selection=selection
+    )
+    path = request.manifest or Path(".cache/test-data") / f"{data.batch}.json"
+    return await _create(seeder, Manifest(path, data))
+
+
 async def seed(
     request: SeedRequest,
     *,
-    connect: Connect[AsyncWebClient],
+    seeding: SeedingOf,
     confirm: Callable[[], bool],
 ) -> ManifestData | None:
     """Preview the request, or create it after ``confirm`` and record a manifest."""
@@ -185,34 +237,20 @@ async def seed(
         directory = request.config_dir
         config = load_config(config_file(directory))
         selection = select_workspace(config, request.workspace)
-        if selection.provider != "slack":
-            raise ConfigError("The workspace is not a Slack workspace.")
+        provider = seeding(selection.provider)
+        channels = _checked(request, provider)
         timeout = config.request_timeout
         sign_in = await prepare_sign_in(selection, directory, timeout)
-        async with connect(sign_in.credentials, timeout) as client:
-            identity = await get_identity(client)
-            check_identity(sign_in.account, identity)
-            seeder = SlackSeeder(client, identity)
-            channels = await seeder.resolve(request.channels)
-            requested = _show_plan(
-                selection, identity, channels=channels, plan=request.plan
+        async with provider.connect(sign_in.credentials, timeout) as client:
+            seeder = await provider.seeder(client)
+            check_identity(sign_in.account, seeder.identity)
+            return await _seed_with(
+                request,
+                seeder,
+                selection=selection,
+                channels=channels,
+                confirm=confirm,
             )
-            if not request.apply:
-                console.print("Preview; nothing was created and no manifest written.")
-                return None
-            if not confirm():
-                raise SeedError("Cancelled; nothing was created.")
-            data = ManifestData(
-                batch=_batch_name(),
-                workspace=selection.workspace,
-                team_id=identity.workspace_id,
-                user_id=identity.user_id,
-                channels=tuple(channels),
-                plan=request.plan,
-                requested=requested,
-            )
-            path = request.manifest or Path(".cache/test-data") / f"{data.batch}.json"
-            return await _create(seeder, Manifest(path, data))
 
 
 def _confirmation(request: SeedRequest) -> Callable[[], bool]:
@@ -229,7 +267,7 @@ def _confirmation(request: SeedRequest) -> Callable[[], bool]:
     return confirm
 
 
-def run(request: SeedRequest, *, connect: Connect[AsyncWebClient]) -> int:
+def run(request: SeedRequest, *, seeding: SeedingOf) -> int:
     """Run the request in the live suite's marked directory; the exit code."""
     try:
         lock = claim(request.config_dir)
@@ -237,7 +275,10 @@ def run(request: SeedRequest, *, connect: Connect[AsyncWebClient]) -> int:
         console.print(f"Test data creation refused: {error}")
         return 2
     try:
-        asyncio.run(seed(request, connect=connect, confirm=_confirmation(request)))
+        asyncio.run(seed(request, seeding=seeding, confirm=_confirmation(request)))
+    except InvalidRequestError as error:
+        console.print(f"Test data creation refused: {error}")
+        return 2
     except ChatError as error:
         console.print(f"Test data creation failed: {error}")
         return 1
@@ -257,8 +298,8 @@ def run(request: SeedRequest, *, connect: Connect[AsyncWebClient]) -> int:
     return 0
 
 
-def command(connect: Connect[AsyncWebClient] = connect) -> typer.Typer:
-    """The command, opening its Slack client with ``connect``."""
+def command(seeding: SeedingOf = provider_seeding) -> typer.Typer:
+    """The command, opening the alias's provider through ``seeding``."""
     app = typer.Typer(
         context_settings={"help_option_names": ["-h", "--help"]},
         pretty_exceptions_enable=False,
@@ -300,12 +341,18 @@ def command(connect: Connect[AsyncWebClient] = connect) -> typer.Typer:
         threads: Annotated[
             int,
             typer.Option(
-                "--threads", min=0, help="Replies under each channel's first message."
+                "--threads",
+                min=0,
+                help="Replies to each channel's first numbered message.",
             ),
         ] = 0,
         files: Annotated[
             int,
-            typer.Option("--files", min=0, help="Small text uploads per channel."),
+            typer.Option(
+                "--files",
+                min=0,
+                help="Small text uploads per channel, each shared with a message.",
+            ),
         ] = 0,
         reactions: Annotated[
             str | None,
@@ -342,7 +389,7 @@ def command(connect: Connect[AsyncWebClient] = connect) -> typer.Typer:
             )
         except SeedError as error:
             raise typer.BadParameter(str(error)) from None
-        raise typer.Exit(run(request, connect=connect))
+        raise typer.Exit(run(request, seeding=seeding))
 
     return app
 

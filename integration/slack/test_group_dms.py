@@ -11,7 +11,7 @@ def test_group_direct_messages_are_found_and_deleted(live: SlackTarget):
     if group is None:
         pytest.skip("a group direct message needs two other members in the workspace")
     manifest = live.seed(group, count=2)
-    seeded = {item.timestamp for item in manifest.confirmed if item.kind == "message"}
+    seeded = {item.message_id for item in manifest.confirmed if item.kind == "message"}
     assert len(seeded) == 2
     # Unlike a channel, a group direct message is reused between runs, so it
     # may hold messages an interrupted run left: only this run's are required.

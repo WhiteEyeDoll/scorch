@@ -34,7 +34,7 @@ These hold for every change. Weakening one is a contract change that needs the u
 
 ## Never, unless the user asks for it explicitly
 
-- Run anything that contacts Slack with real credentials: the live suite (`python -m scripts.integration_tests`), `python -m integration.slack.create_test_data`, or a cleanup command against a real workspace. When the user authorizes one, keep to the scope they named.
+- Run anything that contacts a chat service with real credentials: the live suite (`python -m scripts.integration_tests`), `python -m integration.create_test_data`, or a cleanup command against a real workspace. When the user authorizes one, keep to the scope they named. The one exception is the disposable [local Zulip server](docs/providers/zulip/local-server.md) on this machine, which `integration/zulip/server.py` starts and removes.
 - Commit, push, create branches, tag, or publish.
 - Lower the coverage threshold, add coverage exclusions, or turn off the socket guard or warnings-as-errors.
 - Put real credentials, workspace or user IDs, message text, or machine-specific paths into source, tests, documents, or examples.

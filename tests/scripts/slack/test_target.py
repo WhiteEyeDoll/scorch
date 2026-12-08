@@ -13,7 +13,7 @@ from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
 from integration import directory
 from integration.cli import CliRun
-from integration.slack.seeding import SeedPlan
+from integration.seeding import SeedPlan
 from integration.slack.target import SlackTarget
 from integration.support import LiveRun
 from scorch.application.config import ConfigError
@@ -31,10 +31,11 @@ from scorch.cli.reports import (
 from scorch.errors import ProviderError
 from scorch.models import Record
 from scorch.providers.models import Identity
+from tests.scripts.support import suite_directory
 from tests.support.setup import write_credentials
 from tests.support.slack import sdk_response
 
-from .support import IDENTITY, FakeSlack, suite_directory
+from .support import IDENTITY, FakeSlack
 
 TESTED = "xoxp-tested"
 SETUP = "xoxp-setup"
@@ -61,7 +62,7 @@ def suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     path = suite_directory(
-        tmp_path / "scorch-integration", "tested", "setup", include="general"
+        tmp_path / "scorch-integration", "slack", "tested", "setup", include="general"
     )
     _sign_in(path, "tested", TESTED)
     _sign_in(path, "setup", SETUP, renewing=True)

@@ -71,7 +71,7 @@ Inside the CLI:
 | `release.py` | The release names `--version` shows |
 | `_click.py` | The only import of Typer's bundled Click ([why](../development.md#typers-bundled-click)) |
 
-The console entry point is `scorch.cli.main:app`, and `scorch/__main__.py` provides `python -m scorch`. The live suite's runner, `scripts/integration_tests.py`, its configuration directory, `integration/directory.py`, what every live target does to start and end a run, `integration/target.py`, and the live tests every provider runs alike serve every provider; each provider's live target, seeding, own tests, and test-data command live in its own package, such as Slack's `integration/slack/`.
+The console entry point is `scorch.cli.main:app`, and `scorch/__main__.py` provides `python -m scorch`. The live suite's runner, `scripts/integration_tests.py`, its configuration directory, `integration/directory.py`, what every live target does to start and end a run, `integration/target.py`, the live tests every provider runs alike, and the test-data command, `integration/create_test_data.py`, with the seeding every provider's shares, `integration/seeding.py`, serve every provider; each provider's live target, seeder, and own tests live in its own package, such as Slack's `integration/slack/`.
 
 Two rules cross every layer:
 

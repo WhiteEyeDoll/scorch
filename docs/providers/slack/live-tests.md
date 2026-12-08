@@ -2,7 +2,7 @@
 
 [Development guide](../../development.md#integration-tests) · [Signing in to Slack](sign-in.md) · [Test suite](../../testing.md)
 
-Slack's part of the [integration suite](../../development.md#integration-tests) is in `integration/slack/`: the Slack target (`target.py`), the seeding library (`seeding.py`), the live tests, and a command that creates test data (`create_test_data.py`). The development guide describes the shared runner, the suite's configuration directory, and how to run it.
+Slack's part of the [integration suite](../../development.md#integration-tests) is in `integration/slack/`: the Slack target (`target.py`), Slack's seeder (`seeding.py`), which also gives the test-data command its Slack items, and the live tests. The development guide describes the shared runner, the suite's configuration directory, and how to run it.
 
 Use a disposable workspace. The suite creates, edits, and deletes data there.
 
@@ -29,39 +29,17 @@ The tests every provider runs alike, such as moving credentials between stores, 
 
 ## Disposable test data
 
-`integration/slack/create_test_data.py` creates messages, threads, uploads, and reactions to clean up. It is a command over `seeding.py`, which also seeds the live tests' channels. The [development guide](../../development.md#disposable-test-data) lists the safeguards every such command keeps; this section adds Slack's details. Run it as a module from the repository root.
-
-Name each channel with a message count from 1 to 999999. Only plain names and IDs are accepted, not sets or patterns. Show the account, the resolved channels, and the plan, creating nothing:
+The [test-data command](../../development.md#disposable-test-data), `integration/create_test_data.py`, creates Slack's items for a Slack alias through `seeding.py`, which also seeds the live tests' channels. The development guide shows how to run it and lists the safeguards; this section adds Slack's details. For example, ten numbered messages, one of every shape, two thread replies, three uploads, and two reactions on every numbered message:
 
 ```sh
-uv run python -m integration.slack.create_test_data --workspace sandbox testing:100 testing-private:25
+uv run python -m integration.create_test_data --workspace sandbox testing:10 --shapes --threads 2 --files 3 --reactions fire,tada --apply
 ```
 
-Create ten numbered messages, one message of every shape, two thread replies, three uploads, and two reactions on every numbered message:
-
-```sh
-uv run python -m integration.slack.create_test_data --workspace sandbox testing:10 --shapes --threads 2 --files 3 --reactions fire,tada --apply
-```
-
-Create without asking, in another directory set up for the integration tests:
-
-```sh
-uv run python -m integration.slack.create_test_data --config-dir ./sandbox-config --workspace sandbox testing:100 --apply --no-confirm
-```
-
-| Option              | Creates in each channel                                                                                                        |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `CHANNEL:COUNT`     | `COUNT` numbered plain messages                                                                                                |
-| `--shapes`          | One message per shape: non-Latin, mrkdwn, long, emoji, mentions, link, Block Kit, attachments, edited, pinned, `me_message`   |
-| `--threads N`       | `N` replies under the first numbered message                                                                                   |
-| `--files N`         | `N` small text uploads, each shared with a message                                                                             |
-| `--reactions NAMES` | Each comma-separated emoji on every numbered message                                                                           |
-
-- Every channel must exist, be unarchived, and have you as a member. The same channel named twice, once by name and once by ID, is rejected.
-- The `edited` and `pinned` shapes change only the message they just posted. The `pinned` shape needs `pins:write`, which a Slack app made for Scorch lacks: use a browser sign-in, or the [setup app](#choose-a-setup-alias).
-- Each run writes a manifest under `.cache/test-data/`, readable only by you, or to the new file named with `--manifest`; an existing file or link there is never replaced. It records the batch, the account, the channels, the plan, every confirmed item with its timestamp or file ID, and the request in flight, never credentials. Before each request the command saves the manifest by the same private atomic write as `config.yaml`; if a save fails, it stops.
-- A shape that needs a second request (`edited`, `pinned`) is confirmed first and its follow-up recorded separately, with the message's timestamp. An upload is one item, although the SDK's upload helper makes several requests for it.
-- An answer counts as confirmed only once its save succeeded, so a pending record may describe a request that was never sent or one that succeeded: the manifest is for inspection, not a queue to replay. Apart from the SDK's bounded waits on HTTP 429, nothing is retried.
+- A channel is named by its name, with or without `#`, or its ID. It must exist, be unarchived, and have you as a member.
+- The shapes are non-Latin, mrkdwn, long, emoji, mentions, link, Block Kit, attachments, edited, pinned, and `me_message`. The `edited` and `pinned` shapes change only the message they just posted, in a follow-up recorded with the message's timestamp. The `pinned` shape needs `pins:write`, which a Slack app made for Scorch lacks: use a browser sign-in, or the [setup app](#choose-a-setup-alias).
+- Replies go in the thread of the first numbered message.
+- A message's ID in the manifest is its timestamp. An upload is one item, although the SDK's upload helper makes several requests for it.
+- Apart from the SDK's bounded waits on HTTP 429, nothing is retried.
 
 ## A Slack-app sign-in
 

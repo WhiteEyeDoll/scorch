@@ -1,1 +1,2 @@
-"""A local Zulip server for the live suite; the provider's live tests come with it."""
+"""A local Zulip server for the live suite, Zulip's target and seeder, and its
+live tests."""

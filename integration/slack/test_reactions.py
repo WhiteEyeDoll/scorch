@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
-from integration.slack.seeding import SeedPlan
+from integration.seeding import SeedPlan
 from integration.slack.target import SlackTarget
 from integration.support import eventually
 from scorch.providers.models import Channel
@@ -13,7 +13,7 @@ def test_reactions_are_found_and_removed(live: SlackTarget, channel: Channel):
     # The report names each reaction by its message; the emoji is content,
     # which JSON never holds. Two emoji on each of two messages.
     reacted = sorted(
-        item.timestamp or "" for item in manifest.confirmed if item.kind == "reaction"
+        item.message_id or "" for item in manifest.confirmed if item.kind == "reaction"
     )
     since = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
     # The JSON report lists the reactions themselves only with --verbose.

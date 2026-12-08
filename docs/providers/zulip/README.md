@@ -21,4 +21,4 @@ For people changing Scorch's Zulip provider:
 | [Provider design](design.md)          | Its modules, identity, settings, discovery, changes, uploads, and reactions         |
 | [SDK integration](sdk-integration.md) | How it uses the `zulip` package, and why                                            |
 | [Observed behaviour](behaviour.md)    | Which Zulip behaviours the classification relies on, and the basis for each         |
-| [Local server](local-server.md)       | A Zulip server in podman for development, and running the live tests against it     |
+| [Local server](local-server.md)       | A Zulip server in podman for development, running the live tests against it, and test data |

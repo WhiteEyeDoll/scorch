@@ -2,7 +2,7 @@
 
 [Development guide](../../development.md#integration-tests) · [Test suite](../../testing.md)
 
-Zulip's live tests run against a Zulip server on your own machine instead of a hosted organisation, so they need no account, no network beyond the image downloads, and leave nothing behind. `integration/zulip/server.py` starts that server, seeds it, and removes it.
+Zulip's live tests run against a Zulip server on your own machine instead of a hosted organisation, so they need no account, no network beyond the image downloads, and leave nothing behind. `integration/zulip/server.py` starts that server, seeds it, and removes it. The [test-data command](#disposable-test-data) fills its channels with messages, uploads, and reactions to clean up.
 
 ## Requirements
 
@@ -52,6 +52,25 @@ uv run python -m scripts.integration_tests --workspace sandbox --acknowledge-dis
 ```
 
 `up --port PORT` serves on another port than 8443, and `--state-dir DIR` keeps the state elsewhere than `scorch-zulip-server` in the XDG state directory (`~/.local/state` by default). `up` refuses to start while the pod exists; run `down` first. Nothing persists between runs: `down` deletes the server's data with its containers, and every `up` starts empty.
+
+## Disposable test data
+
+The [test-data command](../../development.md#disposable-test-data), `integration/create_test_data.py`, creates Zulip's items for a Zulip alias of the suite's directory, such as the one `sign-in` saves, through `integration/zulip/seeding.py`. The development guide shows how to run it and lists the safeguards; this section adds Zulip's details. It creates no channels: name one `me` is subscribed to, by its name or its ID. Preview five numbered messages, one of every shape, two replies, two uploads, and a reaction on every numbered message, then create them:
+
+```sh
+uv run python -m integration.create_test_data --workspace zulip-local general:5 --shapes --threads 2 --files 2 --reactions smile
+```
+
+```sh
+uv run python -m integration.create_test_data --workspace zulip-local general:5 --shapes --threads 2 --files 2 --reactions smile --apply
+```
+
+- A channel is named by its name, with or without `#` and in any case, or as `id:` and its ID. It must be unarchived and one you are subscribed to; direct messages, sets, and patterns are refused.
+- Zulip has topics rather than threads. Numbered messages, shapes, and uploads go to the topic `scorch test data`; `--threads N` posts the replies to a topic of their own, `scorch replies to ID`, named after the first numbered message, so a cleanup must read every topic of the channel to find them.
+- The shapes are non-Latin, Markdown, a code block, long, emoji, mentions (a silent mention of you and a link to the channel), link, spoiler, poll, edited, starred, and `/me`. `edited` is edited, within the organisation's edit limit, and `starred` is starred, Zulip's nearest to Slack's pinned, in a follow-up recorded with the message's ID.
+- An upload is shared the only way Zulip shares one, by a message that links it. One item makes the upload, sends that message, and lists your uploads to confirm the message links it; the manifest records both the upload's and the message's IDs.
+- Reactions take Zulip's emoji names, such as `smile` or `+1`.
+- Zulip's answer to a message names no author, so the account the command signed in as counts as its author. Requests wait out Zulip's rate limits as the provider does, which refuses a rate-limited request before acting on it, uploads included.
 
 ## What `up` sets up
 

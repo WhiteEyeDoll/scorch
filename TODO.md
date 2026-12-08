@@ -54,9 +54,25 @@ What the run must still do, because a file is not a plan the engine can trust:
 - Decide what the date limits mean. The file's limits were computed when it was saved: `--older-than 1y` then is not `--older-than 1y` now. Either the file's limits stand, as a narrowing only, or the run's own limits must be given and the stricter of the two wins.
 - Keep the three subjects alike: files already re-read each file before deleting it, and messages and reactions would need the same per-item reads.
 
+Deferred beyond the next release: measured, the gain is too small to build it yet.
+
+Measured live against a disposable Slack workspace with the Slack-app sign-in: 660 of the user's messages, thread replies included, and 20 uploads in 4 channels, timed after search had indexed them all. The probe ran the engine's discovery, and for the saved path the provider's own confirming reads (`_verified` for messages, `files.reread` for files) over the same items.
+
+| Path                                                   | Time            | Requests                         |
+| ------------------------------------------------------ | --------------- | -------------------------------- |
+| Messages: full discovery, first and second run         | 10.3 s / 12.5 s | 66, of which 9 `search.messages` |
+| Messages: resolving the scope only                     | 1.1 s           | 6                                |
+| Messages: resolving, then confirming the saved items   | 8.5 s           | 57                               |
+| Files: full discovery                                  | 1.9 s           | 11, of which 2 `files.list`      |
+| Files: resolving, then re-reading each saved file      | 34.5 s          | 29, of which 20 `files.info`     |
+
+- Messages: the search is a small part of the cost. The history and thread reads that confirm each item dominate, and a saved plan keeps them, so it saves seconds, not minutes, at this size.
+- Files: re-reading each saved file is much slower than one listing, so a saved plan would make file runs slower. Files would need a batched read, such as the listing filtered to the saved IDs, before this helps them.
+- Not measured: a very large history, where search pages of 100 hits at a low rate limit, and search lag with its retries, may dominate. Seeding such a history is impractical; time a read-only preview with `--debug` on a real large workspace first, and count the search requests in the trace, to see whether this is worth building.
+
 Open questions:
 
-- Cost. Re-reading items one by one is not free: for a large plan, the platform's rate limits on per-item reads may make it slower than one search. Batching by channel and time range, as discovery does, may be needed, and the gain has to be measured live before this is worth building.
+- Cost. Settled by the measurement above for histories of hundreds of messages; open for very large ones.
 - Age. Whether a file older than some limit should be refused, or only warned about, since everything in it is re-read anyway.
 - Design. The [architecture](docs/design/architecture.md#goals-and-non-goals) says plans are never saved as authorizations or resumed later. This stays true only if the file is treated as a list of candidates, never as a confirmed plan, and the design documents must say so.
 
@@ -100,6 +116,39 @@ Parts of the code are more complicated than the behaviour needs: features and fi
 - Start with the largest modules and the functions closest to the size limits, and reshape them along their [responsibilities](docs/conventions.md#component-responsibilities) until the special cases, flags, and parallel paths are gone.
 - Keep each simplification a behaviour-preserving change of its own, apart from any contract change, with every safety contract and its tests left in place.
 - Do it alongside [pruning the test suite](#pruning-the-test-suite): tests bound to internals make a refactor look riskier than it is.
+
+## Separating the application from the CLI
+
+The CLI owns more than the command line: besides options, prompts, and rendering, `cli/` holds the application every front end would need ([component responsibilities](docs/conventions.md#component-responsibilities)). The configuration, credential, and pin files (`config.py`, `credentials.py`, `pins.py`), choosing a workspace, signing in and renewing (`authentication.py`, `commands/auth.py`, `commands/setup.py`), the run itself from selection to result (`commands/cleanup/`), the report models (`reports.py`), and turning a provider's failure into a code and advice (`failures.py`) all live beside Typer, Click, and Rich. A terminal UI or a desktop GUI would have to copy them or drive the CLI as a subprocess. Move them into an application layer that the CLI is one front end of:
+
+- An application package between the CLI and the engine, holding configuration, credentials, pins, workspace selection, sign-in, and the run, that imports no Typer, Click, or Rich, enforced by an architecture test like the engine's.
+- What a front end decides is passed in rather than done inside: asking for a value or a secret, approving a sign-in in a browser, confirming a change, and showing progress become callbacks or small protocols, as the engine's progress callback is today. The CLI implements them with prompts and Rich; a TUI or GUI with its own widgets.
+- Reports and failures cross as records, which each front end renders; the CLI's table views, JSON output, exit statuses, and error codes stay the CLI's contract.
+- The library guide gains the application layer beside the engine and providers, for scripts that want saved workspaces and credentials without the CLI.
+
+Open questions:
+
+- Confirmation. [Safety contract 1](AGENTS.md#safety-contracts) requires a change subcommand without `--preview` and the change's word typed in capitals, or `--no-confirm`. A GUI needs an equivalent that is just as deliberate, such as typing the word into a dialog, and the contract must say what counts for every front end rather than for the command line only.
+- Error codes. They are the CLI's today; decide whether a GUI shows the same codes and advice or only the provider's meaning, and where the advice's wording lives when it names CLI commands.
+- Sync or async. The CLI runs each command with `asyncio.run`; a GUI has its own event loop, so the application layer's entry points should be async, with the CLI wrapping them.
+- Pace. Do it alongside [simplifying the code](#simplifying-the-code), as behaviour-preserving moves first, before any second front end exists to pull it in a direction.
+- Install weight. If it matters, make Typer and Rich an optional extra (`scorch[cli]`), so a GUI or a script that embeds the library does not pull them in. It is a packaging change, separate from the package layout.
+
+## Front ends: a TUI and a GUI
+
+Each is a package beside `scorch.cli`, such as `scorch.tui` and `scorch.gui`, built on the application layer's callbacks once [the application is separate from the CLI](#separating-the-application-from-the-cli); built before that, it would copy the CLI's sign-in, configuration, and run flows. Each is an optional extra, `scorch[tui]` and `scorch[gui]`, and the architecture rule that no library package imports a front end covers it.
+
+**TUI: [Textual](https://textual.textualize.io/).** It is built on Rich, which the CLI already uses, so today's plan and result views can be shown inside its widgets while native screens replace them, and Scorch's palette maps onto a Textual theme. It runs on asyncio, as the engine and providers do, so its workers await the application layer directly; only blocking work, such as the keychain, needs a thread worker. It works over SSH, where approving a sign-in on another device and pasting the address back carries over as it is. Textual releases often and has changed its API between versions, so pin it. Tests drive the app headlessly with `App.run_test()` and cover screens with snapshot tests. Alternatives considered: urwid (lower level, no Rich), prompt_toolkit (better suited to improving the CLI's own interactive prompts), and curses (too low level).
+
+**GUI: Qt through [PySide6](https://doc.qt.io/qtforpython-6/), with Qt Widgets.** PySide6 is LGPL, which an MIT-licensed application can depend on; PyQt is GPL or commercial, so a GUI using it would have to be GPL. Widgets cover what Scorch needs, forms with password fields for secrets, table views for plans and results, dialogs, and progress, all in Python. Qt Quick is for touch and animated interfaces and splits the UI between QML and Python. [Kirigami](https://develop.kde.org/frameworks/kirigami/) builds on Qt Quick for KDE's guidelines and Plasma, but comes from the distribution's KDE packages or a Flatpak runtime rather than pip, and is hard to ship on Windows and macOS: choose it only for a KDE- or Linux-first app distributed as a Flatpak. The engine runs on a worker thread with its own event loop; progress reaches the UI as Qt signals, and cancelling calls `loop.call_soon_threadsafe(task.cancel)`, so the engine's accounting stays exact. Sharing one loop through `QtAsyncio` would be simpler once it is mature, but a blocking call would then freeze the window. A browser sign-in opens the address with `QDesktopServices.openUrl`, and the provider's own loopback listener receives the answer. Tests use `pytest-qt`. Desktop bundles come from `pyside6-deploy`, PyInstaller, or Briefcase, and a Flatpak on Linux.
+
+What holds for both:
+
+- Confirmation. A change starts only after the user types the change's word, such as `DELETE`, in a dialog that shows the plan's summary and warnings: never on a default button or an empty Enter. The wording of [safety contract 1](AGENTS.md#safety-contracts) for front ends other than the command line is the [application layer's](#separating-the-application-from-the-cli) open question.
+- Privacy. Message text and file names appear in the plan's views only, never in the framework's logs or developer consoles, saved state, or anything the app writes, with a test as the CLI has.
+- Cancellation. Ctrl-C, a Cancel button, or closing the window cancels the run's task, so known outcomes are kept and nothing is replayed ([safety contract 7](AGENTS.md#safety-contracts)); Textual's default Ctrl-C binding quits, so it becomes cancel the run, then confirm quitting.
+- Scripting stays the CLI's. Both front ends are for people; JSON output and exit statuses remain the CLI's contract.
+- Python 3.14. Check that the chosen framework's current release supports it before starting.
 
 ## Checking what Slack's provider assumes
 

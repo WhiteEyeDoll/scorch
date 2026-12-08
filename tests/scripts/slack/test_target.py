@@ -230,7 +230,7 @@ def test_the_cli_runs_against_the_tested_alias_in_json_mode(
     target: SlackTarget, suite: Path
 ):
     # Both read only the saved configuration: no sign-in, no request.
-    shown = target.cli("config", "--show")
+    shown = target.cli("config", "show")
     assert shown.exit_code == 0, shown
     assert (shown.setup().workspace, shown.setup().directory) == ("tested", suite)
     run = target.cli("messages", "--before", "2026-01-02", "--older-than", "1d")
@@ -243,7 +243,7 @@ def test_the_developer_s_scorch_variables_never_reach_the_cli(
 ):
     # Read by every command; the CLI would refuse it.
     monkeypatch.setenv("SCORCH_TIMEOUT", "not-a-number")
-    shown = target.cli("config", "--show")
+    shown = target.cli("config", "show")
     assert shown.exit_code == 0, shown
     assert os.environ["SCORCH_TIMEOUT"] == "not-a-number"
 

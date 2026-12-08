@@ -13,7 +13,7 @@ PRIVATE_ARGUMENT = "synthetic_private_argument"
     "args",
     [
         ["--timeout", PRIVATE_ARGUMENT, "messages"],
-        ["config", "--timeout", PRIVATE_ARGUMENT],
+        ["config", "set", "timeout", PRIVATE_ARGUMENT],
         ["auth", "--check", PRIVATE_ARGUMENT],
         [PRIVATE_ARGUMENT],
         [f"--{PRIVATE_ARGUMENT}"],

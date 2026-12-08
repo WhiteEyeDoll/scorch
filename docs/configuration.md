@@ -11,7 +11,7 @@ Scorch keeps three files in one directory: `$XDG_CONFIG_HOME/scorch/` when that 
 | File               | Written by                                      | Holds                                                                  | Share it?                       |
 | ------------------ | ----------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------- |
 | `config.yaml`      | `config`; `auth` adds a new workspace        | Workspaces, their channels and exclusions, and the request timeout. No credentials. | Yes, for example in dotfiles    |
-| `credentials.yaml` | `auth`, automatic renewal, `config --credential-store` | One sign-in record per workspace: the credentials themselves, or the name of their keychain entry and the account it is for | No |
+| `credentials.yaml` | `auth`, automatic renewal, `config set credential-store` | One sign-in record per workspace: the credentials themselves, or the name of their keychain entry and the account it is for | No |
 | `pins.yaml`        | `pin`; `config` drops pins it unsaves        | Which channel ID each saved name or ID was verified as, per workspace  | No; it is specific to your account |
 
 All three are written atomically and readable only by you (`0600`), and every change to any of them holds the lock file `.lock` in the directory, so concurrent commands take turns and none writes back a file another changed meanwhile. Missing `credentials.yaml` or `pins.yaml` files are fine: a workspace without a record is simply not signed in, and a channel without a pin is looked up by name. A directory, `config.yaml`, or `pins.yaml` that other users can change, or that another user owns, is refused; see [protecting the files](#protecting-the-files).
@@ -39,7 +39,7 @@ providers:
 
 | Field              | Where             | Default | Meaning                                                                       |
 | ------------------ | ----------------- | ------- | ----------------------------------------------------------------------------- |
-| `timeout`          | Top level         | `30`    | Seconds to wait for one request to the service, for every provider and workspace. Written only when you set it with `config --timeout`; a root `--timeout` overrides it for one run. |
+| `timeout`          | Top level         | `30`    | Seconds to wait for one request to the service, for every provider and workspace. Written only when you set it with `config set timeout`; a root `--timeout` overrides it for one run. |
 | `theme`            | Top level         | `auto`  | The colours of table output: `auto`, `dark`, or `light`, as for [`--theme`](cli.md#colours), which overrides it, as `SCORCH_THEME` does. Written by hand; Scorch keeps it when it saves the file. |
 | `include`          | Each workspace    | Empty   | What to clean, as channel references: for Slack, names, IDs, sets, and patterns. |
 | `exclude`          | Each workspace    | Empty   | The channels to protect, in the same forms. They win over everything else.    |
@@ -63,18 +63,19 @@ Copying the whole directory also copies `credentials.yaml`, so the copy signs in
 
 ## Several workspaces
 
-Each alias under a provider is a separate workspace with its own channels, exclusions, and credentials; nothing is shared between them. Select one with `--provider NAME --workspace NAME` before the command, such as `--provider slack --workspace work`. When only one workspace matches, you may leave out either option or both. `scorch config --list` lists the saved workspaces and whether each is signed in. There is no "all workspaces" mode.
+Each alias under a provider is a separate workspace with its own channels, exclusions, and credentials; nothing is shared between them. Select one with `--provider NAME --workspace NAME` before the command, such as `--provider slack --workspace work`. When only one workspace matches, you may leave out either option or both. `scorch config list` lists the saved workspaces and whether each is signed in. There is no "all workspaces" mode.
 
 ## Choosing channels
 
-The saved `include` list is what the `messages`, `files`, and `reactions` commands clean by default. `config` changes both saved lists the same way: `--include` and `--exclude` add entries, `--remove-include` and `--remove-exclude` remove entries exactly as saved, and `--clear-include` and `--clear-exclude` empty a list. In one command, a list is cleared first, then entries are removed, then added. Removing an entry that is not saved fails and writes nothing, unless the same command clears that list.
+The saved `include` list is what the `messages`, `files`, and `reactions` commands clean by default. `config` changes both saved lists the same way, each named by its key: `add` adds entries, `remove` removes entries exactly as saved, `set` replaces the list, and `clear` empties it. Removing an entry that is not saved fails and writes nothing.
 
 ```sh
-scorch --workspace work config --include general --include random
-scorch --workspace work config --remove-include random
+scorch --workspace work config add include general random
+scorch --workspace work config remove include random
+scorch --workspace work config get include
 ```
 
-Interactively, `config` shows each saved list and asks for entries to add, as a comma-separated list; Enter adds none. A list given by any flag is not asked for. `config --show` prints the saved settings without asking or changing anything.
+Interactively, a bare `config` shows each saved list and asks for entries to add, as a comma-separated list; Enter adds none. `config show` prints the saved settings without asking or changing anything.
 
 For one run, `--include` on a cleanup command replaces the saved list without changing it:
 
@@ -93,14 +94,15 @@ A run must name at least one channel, and at least one channel must remain after
 | Command                            | Effect on exclusions                                                                                        |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `config` (prompt)               | Shows the saved list; typed entries are added, Enter adds none                                              |
-| `config --exclude ENTRY`        | Adds to the saved list; repeat once per entry                                                               |
-| `config --remove-exclude ENTRY` | Removes an entry exactly as saved; one that is not saved fails and writes nothing                          |
-| `config --clear-exclude`        | Removes every saved exclusion before any `--exclude` is added                                               |
+| `config add exclude ENTRY...`      | Adds to the saved list                                                                                       |
+| `config remove exclude ENTRY...`   | Removes entries exactly as saved; one that is not saved fails and writes nothing                            |
+| `config set exclude ENTRY...`      | Replaces the saved list                                                                                      |
+| `config clear exclude`             | Removes every saved exclusion                                                                                |
 | `messages --exclude ENTRY`         | Protects more channels for this run only; the saved list still applies. `files` and `reactions` take it too |
 
 An `ENTRY` is a channel reference, as in `include`: for Slack, a name, an ID, `set:NAME`, or a pattern.
 
-Only `--remove-exclude` and `--clear-exclude` remove a saved exclusion. A cleanup command cannot, and an empty answer at the prompt does not clear the list. Run a preview after changing exclusions.
+Only `config remove exclude`, `config set exclude`, and `config clear exclude` remove a saved exclusion, and each names the exclusions it removed. A cleanup command cannot, and an empty answer at the prompt does not clear the list. Run a preview after changing exclusions.
 
 ## Pinned channels
 
@@ -136,7 +138,7 @@ A saved name should be the channel's current name; a saved ID never needs changi
 - A run keeps going and adds a note, such as `Pinned channel old-name is now named new-name`, and the JSON report lists the channel under `renamed`. The channel table shows it as `new-name (pinned as old-name)`.
 - `pin` keeps the pin and prints the same request.
 
-To correct it, replace the old name with `config --remove-include old-name --include new-name` (or the `exclude` flags), then run `pin`. `config` removes the old name's pin, and until you run `pin`, the new name is looked up as written. `pin` then pins the new name to the same ID. The same applies to a name written with a prefix, such as `#general`: save it as `general`.
+To correct it, replace the old name with `config add include new-name` and `config remove include old-name` (or `exclude`), then run `pin`. `config` removes the old name's pin, and until you run `pin`, the new name is looked up as written. `pin` then pins the new name to the same ID. The same applies to a name written with a prefix, such as `#general`: save it as `general`.
 
 Runs check renamed inclusions only, because the provider reports the current names of the channels in scope. `pin` checks both lists.
 
@@ -163,17 +165,22 @@ How selections are resolved, for every provider:
 
 ## Configuring without prompts
 
-`config` asks nothing when any option changes something, such as `--include`, `--exclude`, `--timeout`, or `--credential-store`; only a bare `config` prompts, and not in JSON output mode. A new workspace then needs `--provider`, `--workspace`, and at least one `--include`:
+Each `config` subcommand changes one setting and asks nothing; only a bare `config` prompts, and not in JSON output mode. A workspace's own settings name it; a new workspace needs `--provider` and `--workspace`, and its first change must add an inclusion:
 
 ```sh
-scorch --provider slack --workspace work config \
-  --include set:public_channels --include 'project-*' \
-  --exclude protected --exclude 'archive-*' --timeout 45
+scorch --provider slack --workspace work config add include set:public_channels 'project-*'
+scorch --workspace work config add exclude protected 'archive-*'
 ```
 
-`--timeout` saves the request timeout every workspace shares, not only this one's.
+Each change keeps every setting it does not name. To replace a list, `config set include general` replaces the inclusions in one step; a workspace must keep at least one inclusion. `config get` prints one setting for a script to read, such as `config get exclude`, one entry per line.
 
-Leaving out a list's flags keeps that saved list. To replace a list, clear it and add the new entries in one command, for example `--clear-include --include general`. A workspace must keep at least one inclusion.
+The request timeout is shared by every workspace, so it takes no workspace, and `--provider` or `--workspace` with it is refused:
+
+```sh
+scorch config set timeout 45
+scorch config get timeout
+scorch config unset timeout
+```
 
 ## Credential storage
 
@@ -190,8 +197,8 @@ Keychain backends that store credentials in plain files, such as `keyrings.alt`,
 To move credentials between the stores, or to decide before the first sign-in, name the store. `auto` moves saved credentials to the store it picks on this machine, the keychain when one is available, and saves that store; it stays `auto` only while nothing is saved. A workspace that does not exist yet is created by this `config`, so it also needs its channels: `--include`, because a `config` with options asks nothing.
 
 ```sh
-scorch --workspace work config --credential-store file
-scorch --workspace work config --credential-store keychain
+scorch --workspace work config set credential-store file
+scorch --workspace work config set credential-store keychain
 ```
 
 This moves the saved credentials locally without contacting the service. Asking for `keychain` on a machine without one fails and changes nothing. A new keychain entry is written before `credentials.yaml` points to it, and the old entry is removed only afterwards, so an interrupted save leaves a record that still works. If the old credentials cannot be read (no keychain on this machine, or an entry that is gone), the store changes anyway and a warning asks you to run `auth`. A locked keychain, or one that fails to answer, stops the command and changes nothing. Concurrent commands take turns writing `credentials.yaml`, using the directory's lock file `.lock`.
@@ -200,7 +207,7 @@ When the record says `keychain` but no keychain is available, for example over S
 
 `auth` records which user and workspace the credential belongs to. If the credential later signs in as someone else, every command stops with `identity_mismatch`. Sign in to the recorded account with `auth`, or run `auth --reset` if the workspace alias should switch to the new account.
 
-To remove a workspace's sign-in, delete its record from `credentials.yaml` and, for the keychain, the `scorch` entry the record names. If `config --credential-store` could not reach the keychain to delete the old entry, the record no longer names it, but the `credentials_unavailable` warning did: delete the entry with that account name, under the service `scorch`, on the machine where that keychain is. Remove the workspace from `config.yaml` too if you no longer use it.
+To remove a workspace's sign-in, delete its record from `credentials.yaml` and, for the keychain, the `scorch` entry the record names. If `config set credential-store` could not reach the keychain to delete the old entry, the record no longer names it, but the `credentials_unavailable` warning did: delete the entry with that account name, under the service `scorch`, on the machine where that keychain is. Remove the workspace from `config.yaml` too if you no longer use it.
 
 ## Protecting the files
 

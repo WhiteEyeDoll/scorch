@@ -24,7 +24,7 @@ scorch --provider slack messages --help
 | `--config-dir DIR`                  | `~/.config/scorch`        | Use another [configuration directory](configuration.md#the-configuration-directory); `$XDG_CONFIG_HOME/scorch` when that variable is an absolute path |
 | `--provider NAME`                   | None                      | Select the chat service; needed when several are configured, and it also selects which service's channel syntax `--help` shows             |
 | `--workspace ALIAS`                 | None                      | Select the workspace by the alias you gave it                                                                                              |
-| `--timeout SECONDS`                 | The saved timeout         | Wait this long for one request, for this run only; never saved (use `config --timeout` to save one)                                    |
+| `--timeout SECONDS`                 | The saved timeout         | Wait this long for one request, for this run only; never saved (use `config set timeout` to save one)                                    |
 | `--output-format auto\|table\|json` | `auto`                    | `table` for people, `json` for programs, `auto` picks `table` only when both input and output are a terminal                                 |
 | `--theme auto\|dark\|light`         | The saved `theme`, else `auto` | Colours for a dark or a light terminal background; `auto` reads `COLORFGBG`, see [colours](#colours) |
 | `--no-colour`, `--no-color`         | Automatic detection                         | Turn colours off; `NO_COLOR=1` does the same. `--colour`/`--color` turns detection back on (the last flag wins) without forcing colour       |
@@ -62,8 +62,8 @@ Nothing that changes data has a variable. `--delete`, `--redact`, `--redact-on-f
 | -------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | `auth`         | Signs in and saves verified credentials; `--manual` to paste them, `--reset` to start over | `credentials.yaml` and the keychain; `config.yaml` for a new workspace |
 | `auth --check` | Verifies the saved credentials                                                    | Nothing                                              |
-| `config`       | Saves channels, exclusions, the shared timeout, and the credential store; works offline | `config.yaml`; `pins.yaml` when it removes pinned entries; `credentials.yaml` and the keychain with `--credential-store` |
-| `config --show`, `config --list` | Show one workspace's saved settings, or list the saved workspaces            | Nothing                                              |
+| `config`       | Saves a workspace's channels, exclusions, and credential store, and the timeout every workspace shares; works offline | `config.yaml`; `pins.yaml` when it removes pinned entries; `credentials.yaml` and the keychain with `set credential-store` |
+| `config get`, `config show`, `config list` | Print one setting, show one workspace's saved settings, or list the saved workspaces | Nothing                                              |
 | `pin`          | Records the channel ID behind each saved name                                     | `pins.yaml`, after confirmation                      |
 | `messages`     | Previews your messages; deletes with `--delete`, edits with `--redact`            | Messages, after `DELETE` or `--no-confirm`                  |
 | `files`        | Previews your uploads; deletes with `--delete`                                    | Files, after `DELETE` or `--no-confirm`                     |
@@ -71,7 +71,7 @@ Nothing that changes data has a variable. `--delete`, `--redact`, `--redact-on-f
 
 ### Provider-specific selector help
 
-`messages --help`, `files --help`, `reactions --help`, and `config --help` describe the options generically; a channel option takes a `REFERENCE` in the provider's syntax. Put `--provider NAME` in front to append that provider's channel syntax, its limits, how exclusions combine, and example commands; for Slack:
+`messages --help`, `files --help`, `reactions --help`, and `config --help` (and `config add --help`) describe the options generically; a channel option takes a `REFERENCE` in the provider's syntax. Put `--provider NAME` in front to append that provider's channel syntax, its limits, how exclusions combine, and example commands; for Slack:
 
 ```sh
 scorch --provider slack messages --help
@@ -95,17 +95,39 @@ Help is offline. It never reads the configuration or credentials, never infers t
 
 ## config
 
-| Option                                    | Effect                                                                                                             |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `--include REFERENCE`, `--exclude REFERENCE`          | Add to the saved inclusions or exclusions; repeat once per entry                                                   |
-| `--remove-include REFERENCE`, `--remove-exclude REFERENCE` | Remove a saved entry, exactly as saved; removing one that is not saved fails and writes nothing               |
-| `--clear-include`, `--clear-exclude`      | Empty the list before any entries are added; together with additions, this replaces the list                       |
-| `--credential-store auto\|keychain\|file` | Choose where credentials live and move saved ones there; see [credential storage](configuration.md#credential-storage) |
-| `--timeout SECONDS`                       | Save the request timeout every workspace and provider shares. Without one, requests wait 30 seconds and no timeout is written |
-| `--show`                                  | Show the workspace's saved inclusions and exclusions, the shared timeout, and in JSON its credential store setting; asks nothing and writes nothing. `auth --check` reports where the credentials are. It cannot be combined with an option that changes them, and never creates a workspace |
-| `--list`                                  | List the saved workspaces in file order, with each one's saved inclusions and exclusions and where its credentials are; asks nothing, writes nothing, and contacts nothing. `--provider` and `--workspace`, when given, keep only the workspaces they name. Without `config.yaml` the list is empty. It cannot be combined with `--show` or an option that changes the configuration |
+`config` saves two kinds of settings, each named by a key: a workspace's own, for the workspace `--provider` and `--workspace` select, and settings every workspace shares, which take no workspace. A bare `config` asks which channels to add to the workspace.
 
-Both lists change the same way: a list is cleared first, then entries are removed, then added, and a workspace must keep at least one inclusion. Only a bare `config`, with no option that changes something, is interactive: it shows each saved list and asks for entries to add; Enter adds none, and only the remove and clear flags remove any. It does not ask for a timeout. Typed answers are comma-separated lists. Before the prompts it prints a one-line reminder of the provider's channel syntax. In JSON output mode a bare `config` asks nothing either. Without prompts, a new workspace needs `--provider`, `--workspace`, and `--include`. `config` writes `config.yaml` when anything in it changes, leaving it untouched otherwise, and removes from `pins.yaml` the pins of entries it removed (its summary and the JSON `dropped_pins` count say how many); it never adds a pin. It reads `credentials.yaml` and `pins.yaml` before it saves anything, so a file it cannot use stops it before `config.yaml` changes. `config` also works offline before `auth`, for example in scripts; it then suggests `auth` next. It checks only the shape of the lists; channel names, syntax, and access are checked when a cleanup command resolves them. A root `--timeout` applies to this command only and is never saved; `config --timeout` saves one.
+### Workspace settings
+
+`include` and `exclude` are the workspace's lists, and `credential-store` where its credentials live.
+
+| Subcommand | Effect |
+| --- | --- |
+| `config` | Shows each saved list and asks for entries to add, as a comma-separated list; Enter adds none. Before the prompts it prints a one-line reminder of the provider's channel syntax. It needs a terminal; in JSON output mode it asks nothing |
+| `config add include\|exclude REFERENCE...` | Add entries to the saved list; repeats and surrounding spaces are dropped |
+| `config remove include\|exclude REFERENCE...` | Remove entries exactly as saved; removing one that is not saved fails and writes nothing |
+| `config clear include\|exclude` | Remove every entry. A workspace keeps at least one inclusion, so clearing `include` is refused; `set include` replaces them |
+| `config set include\|exclude REFERENCE...` | Replace the saved list with these entries |
+| `config set credential-store auto\|keychain\|file` | Choose where credentials live and move saved ones there; see [credential storage](configuration.md#credential-storage) |
+| `config get include\|exclude\|credential-store` | Print one setting: a list's entries one per line, or the credential store; asks nothing and writes nothing. In JSON, `{"key", "value"}` |
+| `config show` | Show the workspace's saved inclusions and exclusions, and in JSON its credential store setting; asks nothing, writes nothing, and never creates a workspace. `auth --check` reports where the credentials are |
+| `config list` | List the saved workspaces in file order, with each one's saved inclusions and exclusions and where its credentials are; asks nothing, writes nothing, and contacts nothing. `--provider` and `--workspace`, when given, keep only the workspaces they name. Without `config.yaml` the list is empty |
+
+### Shared settings
+
+`timeout` is the request timeout every workspace and provider shares. A shared setting takes no workspace: `--provider` or `--workspace` on the command line is refused with `usage_error`, and a workspace chosen in the environment (`SCORCH_WORKSPACE`) is left out of it. Workspace reports, such as `config show`, do not show it.
+
+| Subcommand | Effect |
+| --- | --- |
+| `config set timeout SECONDS` | Save the request timeout. Without one, requests wait 30 seconds and no timeout is written |
+| `config unset timeout` | Remove the saved timeout, so requests wait 30 seconds |
+| `config get timeout` | Print the timeout in seconds; in JSON `{"key", "value"}`, with `default: true` when nothing is saved |
+
+A root `--timeout` applies to one run only and is never saved.
+
+### Changes
+
+A change that removes saved exclusions, by `remove`, `clear`, or `set`, names them: the panel's `Unprotected` row and the JSON `removed_exclusions` list. Only those three remove an exclusion; a bare `config` only adds. A new workspace needs `--provider` and `--workspace`, and its first change must add an inclusion, such as `scorch --provider slack --workspace work config add include general`. `config` writes `config.yaml` when anything in it changes, leaving it untouched otherwise, and removes from `pins.yaml` the pins of entries it removed (its summary and the JSON `dropped_pins` count say how many); it never adds a pin. It reads `credentials.yaml` and `pins.yaml` before it saves anything, so a file it cannot use stops it before `config.yaml` changes. `config` also works offline before `auth`, for example in scripts; it then suggests `auth` next. It checks only the shape of the lists; channel names, syntax, and access are checked when a cleanup command resolves them. [Shell completion](packaging.md#shell-completion) completes the keys, and for `remove` the entries saved in `config.yaml`.
 
 See [configuration](configuration.md) for the file format, exclusions, and channel syntax.
 
@@ -268,21 +290,21 @@ Reports contain metadata even without `--verbose`: plan reports hold account, ch
 
 ### Setup reports
 
-`config`, `auth`, and `auth --check` print one object. In table mode they show the same facts, from the same report, in a panel titled `Workspace configured`, `Workspace configuration` (`config --show`), `Signed in`, or `Sign-in verified`.
+`config`, `auth`, and `auth --check` print one object. In table mode they show the same facts, from the same report, in a panel titled `Workspace configured`, `Workspace configuration` (`config show`), `Signed in`, or `Sign-in verified`.
 
 | Field                   | Meaning                                                                                                                                     |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `provider`, `workspace` | The provider and the local alias                                                                                                            |
-| `status`                | `configured`, `shown` (`config --show`), `authenticated`, or `verified`                                                                  |
+| `status`                | `configured`, `shown` (`config show`), `authenticated`, or `verified`                                                                  |
 | `include`               | `config` only: the saved inclusions as written (not what they expand to)                                                                  |
 | `exclude`               | `config` only: the saved exclusions as written, only when there are any                                                                   |
-| `timeout`               | `config` only: the shared request timeout in seconds, the saved one or the default 30; a root `--timeout` for this run is not reported   |
 | `credential_store`      | The chosen store, `auto`, `keychain`, or `file`; `credentials` says where they actually are                                                  |
 | `directory`             | The configuration directory as an absolute path; it holds `config.yaml`, `pins.yaml`, and `credentials.yaml` when one is used              |
-| `credentials`           | `auth`, `auth --check`, and `config --credential-store` only: `location` where they are saved, `keychain` or `file`, or null when not signed in; `keychain` names the OS keychain when known |
+| `credentials`           | `auth`, `auth --check`, and `config set credential-store` only: `location` where they are saved, `keychain` or `file`, or null when not signed in; `keychain` names the OS keychain when known |
 | `identity`              | The verified account: `user_id`, `workspace_id`, `user`, and `workspace`; `auth` and `auth --check` only             |
 | `warning`               | `code` and `message` of something you must act on; `config` reports `credentials_unavailable` when it could not read the previous store |
 | `dropped_pins`          | `config` only, when nonzero: how many pins it removed together with the entries they pinned                                               |
+| `removed_exclusions`    | `config` only, when any: the saved exclusions this change removed, exactly as they were saved |
 | `next_step`             | When setup is incomplete: `auth` after configuring a workspace that is not signed in, `config` after signing in one with no inclusions   |
 
 ```json
@@ -293,7 +315,6 @@ Reports contain metadata even without `--verbose`: plan reports hold account, ch
   "status": "configured",
   "include": ["general"],
   "exclude": ["archive-*"],
-  "timeout": 30.0,
   "credential_store": "keychain",
   "directory": "/home/user/.config/scorch"
 }
@@ -303,7 +324,7 @@ These reports come from local files and prove nothing about access: a configured
 
 ### Workspace lists
 
-`config --list` prints `directory`, the configuration directory as an absolute path, and `workspaces`, one entry per saved workspace in file order, empty when none match. Each entry has `provider`, `workspace`, `include` (the saved inclusions as written, possibly empty), `exclude` when there are any, `credentials` with its `location` (`keychain`, `file`, or null when not signed in), and `next_step` when setup is incomplete, as in setup reports. In table mode it shows one row per workspace, under the `configuration` column as `provider/workspace`, the configuration every panel names, and the directory below them.
+`config list` prints `directory`, the configuration directory as an absolute path, and `workspaces`, one entry per saved workspace in file order, empty when none match. Each entry has `provider`, `workspace`, `include` (the saved inclusions as written, possibly empty), `exclude` when there are any, `credentials` with its `location` (`keychain`, `file`, or null when not signed in), and `next_step` when setup is incomplete, as in setup reports. In table mode it shows one row per workspace, under the `configuration` column as `provider/workspace`, the configuration every panel names, and the directory below them.
 
 ```json
 {
@@ -438,7 +459,7 @@ Every code means one thing, decided by what failed and not by the command it fai
 | Code                                          | Meaning                                                                                                           | Exit |
 | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | :--: |
 | `usage_error`                                 | An unknown option or a malformed value                                                                            |  2   |
-| `invalid_options`                             | Options that cannot be combined, a blank channel reference given to `--include`, `--exclude`, `--remove-include`, or `--remove-exclude`, `--debug` without `--debug-file` in JSON mode, or a `--debug-file` that cannot be opened |  2   |
+| `invalid_options`                             | Options that cannot be combined, a blank channel reference given to `--include`, `--exclude`, or `config add`, `remove`, or `set`, `--debug` without `--debug-file` in JSON mode, or a `--debug-file` that cannot be opened |  2   |
 | `invalid_dates`                               | No dates chosen, or date limits that cannot work together                                                         |  2   |
 | `confirmation_required`                       | A change in JSON mode or without a terminal, or `pin` without a terminal, without `--no-confirm`                  |  2   |
 | `interactive_auth_required`                   | `auth` without `--check` in JSON mode                                                                             |  2   |

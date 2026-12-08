@@ -83,8 +83,8 @@ def test_a_renamed_pin_asks_for_a_correction_in_a_table(workspace_cli, served):
     assert result.exit_code == 0, result.output
     assert "general (pinned as old-general)" in result.stdout
     assert (
-        "Pinned channel old-general is now named general; save the new name with "
-        "config --include, then run pin again"
+        "Pinned channel old-general is now named general; run config add include "
+        "general and config remove include old-general, then pin again"
     ) in unwrapped(result.stdout)
     assert_private(result)
 
@@ -210,7 +210,7 @@ def test_runs_go_on_after_config_removes_a_pinned_entry(
     merge_workspace_settings(include=["general", "C0123456789"], exclude=["C9"])
     write_pins({"general": "C1"}, {"C9": "C9"})
     configured = workspace_cli.run(
-        "config", "--remove-exclude", "C9", output_format="json"
+        "config", "remove", "exclude", "C9", output_format="json"
     )
     assert configured.exit_code == 0, configured.output
     result = workspace_cli.run("messages", output_format="json")
@@ -278,7 +278,7 @@ def test_config_forgets_a_recorded_pattern_it_removes(workspace_cli, served):
         dynamic={"include": ["project-*"], "exclude": ["set:x"]},
     )
     configured = workspace_cli.run(
-        "config", "--remove-include", "project-*", output_format="json"
+        "config", "remove", "include", "project-*", output_format="json"
     )
     assert configured.exit_code == 0, configured.output
     recorded = yaml.safe_load(PINS_PATH.read_text(encoding="utf-8"))

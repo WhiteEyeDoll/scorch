@@ -268,7 +268,6 @@ class SetupReport(Record):
     # The saved settings: config only.
     include: Annotated[tuple[ChannelReference, ...] | None, OMIT_NONE] = None
     exclude: Annotated[tuple[ChannelReference, ...], OMIT_FALSY] = ()
-    timeout: Annotated[float | None, OMIT_NONE] = None
     credential_store: CredentialStore
     # The configuration directory, holding config.yaml, pins.yaml, and any
     # credentials.yaml.
@@ -281,12 +280,15 @@ class SetupReport(Record):
     warning: Annotated[CodedMessage | None, OMIT_NONE] = None
     # Only from config: pins removed with the entries they pinned.
     dropped_pins: Annotated[int, OMIT_FALSY] = 0
+    # The saved exclusions this config run removed: protection it took away,
+    # said out loud.
+    removed_exclusions: Annotated[tuple[ChannelReference, ...], OMIT_FALSY] = ()
     # The setup command still to run before cleanup can: auth, or config.
     next_step: Annotated[NextStep | None, OMIT_NONE] = None
 
 
 class WorkspaceEntry(Record):
-    """One saved workspace in ``config --list``: what ``config --show`` reports
+    """One saved workspace in ``config list``: what ``config show`` reports
     for it, without the settings every workspace shares or the store chosen."""
 
     provider: ProviderName
@@ -298,11 +300,30 @@ class WorkspaceEntry(Record):
 
 
 class WorkspaceList(Record):
-    """The outcome of ``config --list``: the saved workspaces, in file order."""
+    """The outcome of ``config list``: the saved workspaces, in file order."""
 
     version: DocumentVersion = 1
     directory: Path
     workspaces: tuple[WorkspaceEntry, ...]
+
+
+# A setting ``config`` names: a workspace's own lists and credential store,
+# or a setting every workspace shares (``SharedKey``), the request timeout.
+type ConfigKey = Literal["include", "exclude", "credential-store", "timeout"]
+type SharedKey = Literal["timeout"]
+
+
+class SettingReport(Record):
+    """The outcome of ``config get``: one setting's value.
+
+    A list holds its saved entries, the timeout its seconds, and the
+    credential store its setting; ``default`` marks a timeout nothing saved.
+    """
+
+    version: DocumentVersion = 1
+    key: ConfigKey
+    value: tuple[ChannelReference, ...] | float | CredentialStore
+    default: Annotated[bool, OMIT_FALSY] = False
 
 
 class PinEntry(Record):
@@ -776,6 +797,7 @@ class SetupOutcome(Record):
     identity: Identity | None = None
     warning: CodedMessage | None = None
     dropped_pins: int = 0
+    removed_exclusions: tuple[ChannelReference, ...] = ()
 
 
 _SHOWS_SETTINGS: frozenset[SetupStatus] = frozenset({"configured", "shown"})
@@ -798,7 +820,6 @@ def setup_report(
         workspace=selection.workspace,
         status=outcome.status,
         include=None if settings is None else settings.include,
-        timeout=None if settings is None else selection.request_timeout,
         credential_store=outcome.credential_store,
         exclude=() if settings is None else settings.exclude,
         directory=config_dir.absolute(),
@@ -806,6 +827,7 @@ def setup_report(
         identity=outcome.identity,
         warning=outcome.warning,
         dropped_pins=outcome.dropped_pins,
+        removed_exclusions=outcome.removed_exclusions,
         next_step=next_step(selection.settings, signed_in=signed_in),
     )
 
@@ -821,7 +843,7 @@ def next_step(settings: WorkspaceConfig, *, signed_in: bool) -> NextStep | None:
 def workspace_entry(
     selection: WorkspaceSelection, *, location: CredentialLocation | None
 ) -> WorkspaceEntry:
-    """A saved workspace's line in ``config --list``, whose credentials are at
+    """A saved workspace's line in ``config list``, whose credentials are at
     ``location``, or nowhere yet."""
     return WorkspaceEntry(
         provider=selection.provider,

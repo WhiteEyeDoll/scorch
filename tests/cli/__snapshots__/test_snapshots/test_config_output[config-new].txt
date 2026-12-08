@@ -7,8 +7,7 @@ exit code: 0
 │                                                                              │
 │  Include        general                                                      │
 │                 random                                                       │
-│  Exclude        protected                                                    │
-│  Timeout        12 seconds                                                   │
+│  Exclude        None                                                         │
 │  Directory      ~/nested                                                     │
 │                                                                              │
 │  Next           Sign in with 'scorch auth'                                   │
@@ -17,7 +16,6 @@ exit code: 0
 --- stderr ---
 --- config.yaml ---
 version: 1
-timeout: 12.0
 providers:
   fake:
     workspaces:
@@ -25,5 +23,3 @@ providers:
         include:
         - general
         - random
-        exclude:
-        - protected

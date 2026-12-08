@@ -83,23 +83,6 @@ Open questions:
 - Failure isolation. A plugin that fails to import, for example because its SDK is missing, should leave the other providers usable and be reported, unlike a broken built-in, which fails loudly.
 - Optional built-ins. The same question arises if a built-in moves to an optional dependency group (`scorch[name]`).
 
-## Configuration by key: `config KEY VALUE`
-
-`config` has a pair or a trio of options for every setting (`--include`, `--remove-include`, `--clear-include`, and the same for exclusions), and each new setting adds more. Instead, a setting would be named by a dotted key that follows `config.yaml`, such as `providers.slack.workspaces.work.include`, with shell tab completion for the keys and for the saved entries. One code path would read, check, and write every key, and a new setting would need no new option.
-
-What it has to keep:
-
-- **Saved exclusions are never dropped by accident** (safety contract 3). Setting a whole list, as `config ...exclude "[a, b]"` would, silently removes every exclusion it leaves out. Lists therefore need verbs that say what happens: add, remove, and an explicit clear or replace, as `git config --add` and `--unset` do, with replacing an exclusion list stated as removing what it drops.
-- **Keys with side effects.** Changing the credential store moves credentials, and removing an inclusion or exclusion drops its pins. These stay the command's work, not a plain write of a value.
-- **Validation at the edge.** A value is parsed once into the same models `config.yaml` is read with, and the whole file is checked before anything is written. A value such as `"[test-1, test-2]"` needs one documented syntax that survives shell quoting.
-- **The file layout becomes an interface.** Keys mirror `config.yaml`, so renaming a field there renames a key that scripts use.
-
-Open questions:
-
-- Full paths, or keys relative to the selected workspace (`scorch --workspace work config add exclude test-1`), which are shorter and keep `--provider` and `--workspace` as the one way to choose a workspace.
-- Whether `--show` and `--list` become `config get KEY` and `config list`.
-- How completion is installed (Click's shell completion, enabled per shell), and whether completing saved entries may read `config.yaml` on every key press.
-
 ## Pruning the test suite
 
 The suite has about twice as many lines as the code it tests. Much of it was added one fix at a time, so one behaviour is often checked in several places and at several layers, and the suite costs more to run, read, and change than the protection it gives. Prune it without losing what it guards:

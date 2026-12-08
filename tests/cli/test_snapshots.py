@@ -25,8 +25,7 @@ pytestmark = pytest.mark.usefixtures("offline_registry")
 
 SELECTED = ["--provider", FAKE, "--workspace", "work"]
 JSON = ["--output-format", "json"]
-CHANNELS = ["--include", "general", "--include", "random", "--exclude", "protected"]
-CONFIG_COMMAND = ["config", "--timeout", "12", *CHANNELS]
+CONFIG_COMMAND = ["config", "add", "include", "general", "random"]
 
 
 @pytest.fixture(autouse=True)
@@ -52,7 +51,7 @@ def _rendered(cli, tmp_path: Path, args: list[str], **invoke) -> str:
         pytest.param([*SELECTED, *CONFIG_COMMAND], False, id="config-new"),
         pytest.param([*SELECTED, *JSON, *CONFIG_COMMAND], False, id="config-new-json"),
         pytest.param(
-            [*SELECTED, "config", "--clear-exclude"],
+            [*SELECTED, "config", "clear", "exclude"],
             True,
             id="config-clear-exclude",
         ),
@@ -69,6 +68,7 @@ def test_config_output(
 ) -> None:
     if configured:
         cli.invoke([*SELECTED, *CONFIG_COMMAND])
+        cli.invoke([*SELECTED, "config", "add", "exclude", "protected"])
     assert _rendered(cli, tmp_path, args) == snapshot
 
 
@@ -111,8 +111,8 @@ def test_auth_new_workspace_output(
 @pytest.mark.parametrize(
     "args",
     [
-        pytest.param(["config", "--list"], id="config-list"),
-        pytest.param([*JSON, "config", "--list"], id="config-list-json"),
+        pytest.param(["config", "list"], id="config-list"),
+        pytest.param([*JSON, "config", "list"], id="config-list-json"),
     ],
 )
 def test_config_list_output(

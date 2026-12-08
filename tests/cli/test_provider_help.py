@@ -93,12 +93,14 @@ def offline_help(tmp_path, monkeypatch, isolated_registry):
     )
 
 
-@pytest.mark.parametrize("command", ["messages", "files", "reactions", "config"])
+@pytest.mark.parametrize(
+    "command", ["messages", "files", "reactions", "config add", "config remove"]
+)
 @pytest.mark.parametrize("workspace", [[], ["--workspace", "private-local-alias"]])
 def test_unselected_provider_help_stays_generic_and_never_infers_from_config(
     offline_help, command, workspace
 ):
-    result = offline_help.invoke([*workspace, command, "--help"])
+    result = offline_help.invoke([*workspace, *command.split(), "--help"])
     assert result.exit_code == 0, result.output
     assert result.stderr == ""
     assert "Usage:" in result.stdout
@@ -361,8 +363,8 @@ def test_interactive_config_hint_is_provider_owned_and_stays_on_stderr(
 @pytest.mark.parametrize(
     ("arguments", "input_text"),
     [
-        (["--include", "room", "--clear-exclude"], None),
-        (["--include", "room"], None),
+        (["set", "include", "room"], None),
+        (["add", "include", "room"], None),
     ],
 )
 def test_config_omits_hint_when_no_target_entry_is_needed(
@@ -379,14 +381,13 @@ def test_config_omits_hint_when_no_target_entry_is_needed(
 def test_json_configuration_has_no_provider_hint_or_added_report_fields(cli, served):
     _add_example_help()
     result = cli.run(
-        "--provider", FAKE, "config", "--include", "room", output_format="json"
+        "--provider", FAKE, "config", "add", "include", "room", output_format="json"
     )
     assert result.exit_code == 0, result.output
     assert json_output(result) == {
         **SETUP_REPORT,
         "status": "configured",
         "include": ["room"],
-        "timeout": 30.0,
         "credential_store": "auto",
         "directory": str(cli.config_dir),
         "next_step": "auth",

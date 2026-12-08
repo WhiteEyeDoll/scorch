@@ -113,7 +113,7 @@ class ScorchConfig(ConfigModel):
     """The whole configuration file.
 
     ``timeout`` is the request timeout every provider and workspace shares. It
-    is None until ``config --timeout`` sets it; requests then use
+    is None until ``config set timeout`` sets it; requests then use
     DEFAULT_TIMEOUT, and nothing is written to the file. ``theme`` is written
     by hand; Scorch keeps it when it saves the file.
     """
@@ -540,12 +540,12 @@ def select_workspace(
     if not matches:
         raise ConfigError(
             "No matching workspace; run 'scorch auth' to add one, or check "
-            "--provider/--workspace against 'scorch config --list'."
+            "--provider/--workspace against 'scorch config list'."
         )
     if len(matches) != 1:
         raise ConfigError(
             "Multiple workspaces match; specify --provider and --workspace "
-            "('scorch config --list' lists them)."
+            "('scorch config list' lists them)."
         )
     return matches[0]
 

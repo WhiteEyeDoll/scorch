@@ -24,13 +24,12 @@ pytestmark = pytest.mark.usefixtures("offline_registry")
 def test_show_reports_the_saved_settings_and_changes_nothing(cli, served):
     seed_workspace(cli.config_dir)
     before = saved_files(cli.config_dir)
-    result = cli.run("config", "--show", output_format="json")
+    result = cli.run("config", "show", output_format="json")
     assert result.exit_code == 0, result.output
     assert json_output(result) == {
         **SETUP_REPORT,
         "status": "shown",
         "include": ["old-channel"],
-        "timeout": 14.0,
         "credential_store": "file",
         "directory": str(cli.config_dir),
     }
@@ -41,50 +40,37 @@ def test_show_reports_the_saved_settings_and_changes_nothing(cli, served):
 
 def test_show_needs_no_terminal_and_renders_a_read_only_panel(cli, served):
     seed_workspace(cli.config_dir)
-    result = cli.run("config", "--show", output_format="table")
+    result = cli.run("config", "show", output_format="table")
     assert result.exit_code == 0, result.output
     panel = unwrapped(result.stdout)
     assert "Workspace configuration" in panel
     assert "Include old-channel" in panel
-    assert "Timeout 14 seconds" in panel
+    # The timeout every workspace shares is not this workspace's setting.
+    assert "Timeout" not in panel
     assert "Read-only · nothing changed" in panel
     assert result.stderr == ""
 
 
 def test_show_suggests_signing_in_a_workspace_without_credentials(cli, served):
     replace_config_with_workspace(cli.config_dir, FAKE, include=("a",))
-    result = cli.run("config", "--show", output_format="json")
+    result = cli.run("config", "show", output_format="json")
     assert result.exit_code == 0, result.output
     assert json_output(result)["next_step"] == "auth"
 
 
-@pytest.mark.parametrize("view", ["--show", "--list"])
-@pytest.mark.parametrize(
-    "edit",
-    [
-        ("--include", "new"),
-        ("--exclude", "new"),
-        ("--remove-include", "old-channel"),
-        ("--remove-exclude", "x"),
-        ("--clear-include",),
-        ("--clear-exclude",),
-        ("--timeout", "5"),
-        ("--credential-store", "file"),
-        # The two views exclude each other too.
-        ("--show", "--list"),
-    ],
-)
-def test_views_refuse_options_that_change_the_configuration(*, cli, served, view, edit):
+@pytest.mark.parametrize("view", ["show", "list"])
+@pytest.mark.parametrize("extra", [("new",), ("--include", "new"), ("--timeout", "5")])
+def test_views_take_nothing_that_changes_the_configuration(*, cli, served, view, extra):
     seed_workspace(cli.config_dir)
     before = saved_files(cli.config_dir)
-    result = cli.run("config", view, *edit, output_format="json")
+    result = cli.run("config", view, *extra, output_format="json")
     assert result.exit_code == 2, result.output
-    assert json_output(result)["error"]["code"] == "invalid_options"
+    assert json_output(result)["error"]["code"] == "usage_error"
     assert saved_files(cli.config_dir) == before
 
 
 def test_show_never_creates_a_workspace(cli, served):
-    result = cli.run("config", "--show", output_format="json")
+    result = cli.run("config", "show", output_format="json")
     assert result.exit_code == 2, result.output
     assert "scorch auth" in json_output(result)["error"]["message"]
     assert not cli.config_dir.exists() or not any(cli.config_dir.iterdir())
@@ -101,7 +87,7 @@ def test_show_names_the_directory_with_home_shortened(
     else:
         home = cli.config_dir.parent if inside_home else tmp_path / "elsewhere"
         monkeypatch.setenv("HOME", str(home))
-    result = cli.run("config", "--show", output_format="table")
+    result = cli.run("config", "show", output_format="table")
     assert result.exit_code == 0, result.output
     shown = f"~/{cli.config_dir.name}" if inside_home else str(cli.config_dir)
     # Long paths wrap inside the panel; compare without borders and spacing.

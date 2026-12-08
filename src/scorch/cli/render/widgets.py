@@ -1,5 +1,6 @@
 """The pieces every table-mode view is built from: cells, panels, and tables."""
 
+import shlex
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from types import MappingProxyType
@@ -223,11 +224,19 @@ def _reference_text(reference: str, pinned_by: Mapping[str, str]) -> Text:
 def renamed_note(entry: RenamedEntry) -> str:
     """How to correct a pinned channel whose saved reference no longer names it.
 
-    Names come from the service; callers print the note escaped.
+    Names come from the service; callers print the note escaped. The
+    commands quote them, so they can be copied whatever the name holds; a
+    report read back from JSON keeps only the ID.
     """
+    if entry.name is None or entry.reference is None:
+        return (
+            f"Pinned channel {entry.id} was renamed; correct its saved "
+            f"{entry.list} entry with config add and config remove, then pin again"
+        )
     return (
-        f"Pinned channel {entry.reference} is now named {entry.name}; save the new "
-        f"name with config --{entry.list}, then run pin again"
+        f"Pinned channel {entry.reference} is now named {entry.name}; run config "
+        f"add {entry.list} {shlex.quote(entry.name)} and config remove "
+        f"{entry.list} {shlex.quote(entry.reference)}, then pin again"
     )
 
 

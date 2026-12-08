@@ -130,7 +130,7 @@ An invocation selects one provider, one workspace alias, and explicit channels. 
 | File               | Module               | Written by                                                    |
 | ------------------ | -------------------- | ------------------------------------------------------------- |
 | `config.yaml`      | `cli/config.py`      | `config`; `auth` adds a new workspace                      |
-| `credentials.yaml` | `cli/credentials.py` | `auth`, token renewal, and `config --credential-store`     |
+| `credentials.yaml` | `cli/credentials.py` | `auth`, token renewal, and `config set credential-store`     |
 | `pins.yaml`        | `cli/pins.py`        | `pin`; `config` drops the pins of entries it removes       |
 
 The split keeps credentials and account-specific IDs out of a file users may share. Nothing is loaded on import; the CLI decides when to read and save. [Credentials and concurrent runs](cleanup-execution.md#credentials-and-concurrent-runs) covers how the credential and pin files are kept safe.

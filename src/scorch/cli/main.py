@@ -24,7 +24,7 @@ from scorch.cli.commands.auth import auth
 from scorch.cli.commands.cleanup.files import files
 from scorch.cli.commands.cleanup.messages import messages
 from scorch.cli.commands.cleanup.reactions import reactions
-from scorch.cli.commands.config import config
+from scorch.cli.commands.config import config_app
 from scorch.cli.commands.pin import pin
 from scorch.cli.config import default_config_dir
 from scorch.cli.console import (
@@ -446,7 +446,7 @@ def _debug_trace(invocation: CliOptions, path: Path | None) -> Generator[None]:
 # --help lists the commands in this order: setup in the order a new workspace
 # needs it, then the three cleanup commands.
 app.command("auth", cls=ScorchCommand)(auth)
-app.command("config", cls=ProviderHelpCommand)(config)
+app.add_typer(config_app, name="config")
 app.command("pin", cls=ScorchCommand)(pin)
 app.command("messages", cls=ProviderHelpCommand)(messages)
 app.command("files", cls=ProviderHelpCommand)(files)

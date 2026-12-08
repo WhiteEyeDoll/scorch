@@ -22,7 +22,7 @@ These hold for every change. Weakening one is a contract change that needs the u
 
 1. Preview is the default. A change needs `--delete`, `--redact`, or `--remove`, then a typed `DELETE` or `--no-confirm`; no other flag, and no environment variable, starts one. [CLI: preview and confirmation](docs/cli.md#preview-and-confirmation)
 2. A run covers one workspace and explicit channel references. Sets and patterns are expanded and exclusions subtracted by channel ID before discovery; an empty scope never means all channels. [Architecture: channel selection](docs/design/architecture.md#channel-selection-belongs-to-the-provider)
-3. Saved exclusions survive `--include`, and per-run exclusions only add to them; only `config --remove-exclude` or `--clear-exclude` removes one. [Configuration: protecting channels](docs/configuration.md#protecting-channels)
+3. Saved exclusions survive `--include`, and per-run exclusions only add to them; only `config remove exclude`, `config clear exclude`, or `config set exclude` removes one, and each names the exclusions it removed. [Configuration: protecting channels](docs/configuration.md#protecting-channels)
 4. The confirmed plan is frozen, and before the first change `apply()` checks it again in full. [Revalidation](docs/design/cleanup-execution.md#revalidation-before-the-first-change)
 5. Search only proposes candidates. Authoritative reads confirm each one, and a truncated read or an unverifiable candidate stops discovery. [Discovery](docs/design/cleanup-execution.md#discovery)
 6. A change whose outcome is unknown, and a single-use OAuth exchange, are never sent again. Only a definitive refusal permits the fallback the user selected. [Outcomes and fallbacks](docs/design/cleanup-execution.md#outcomes-and-fallbacks)

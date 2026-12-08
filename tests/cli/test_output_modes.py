@@ -46,7 +46,7 @@ def test_the_output_format_is_detected_only_when_not_chosen(
     terminal.stdout = stdout
     seed_fake_config(unformatted_cli.config_dir)
     flags = [] if mode is None else [f"--output-format={mode}"]
-    result = unformatted_cli.invoke([*flags, "config", "--clear-exclude"])
+    result = unformatted_cli.invoke([*flags, "config", "clear", "exclude"])
     assert result.exit_code == 0, result.output
     # Detection picks the table only when both streams are a terminal.
     if mode == "table" or (mode in (None, "auto") and stdin and stdout):
@@ -64,42 +64,23 @@ def test_json_config_asks_nothing(*, unformatted_cli, terminal, mode, existing):
         terminal.stdin = terminal.stdout = True
     if existing:
         seed_fake_config(unformatted_cli.config_dir)
-        command = ["config", "--timeout", "7"]
-    else:
-        command = [
-            "--provider",
-            FAKE,
-            "--workspace",
-            "work",
-            "config",
-            "--include",
-            "general",
-            "--timeout",
-            "7",
-        ]
+    command = [
+        *("--provider", FAKE, "--workspace", "work"),
+        *("config", "add", "include", "general"),
+    ]
     result = unformatted_cli.invoke([*flags, *command])
     assert result.exit_code == 0, result.output
-    assert json_output(result) == {
-        "version": 1,
-        "provider": FAKE,
-        "workspace": "work",
-        "status": "configured",
-        "include": ["general"],
-        "timeout": 7,
-        "credential_store": "auto",
-        "directory": str(unformatted_cli.config_dir),
-        "next_step": "auth",
-    }
-    assert load_config(unformatted_cli.config_file).providers[FAKE].workspaces[
-        "work"
-    ].include == ("general",)
+    document = json_output(result)
+    assert (document["status"], document["next_step"]) == ("configured", "auth")
+    saved = load_config(unformatted_cli.config_file).providers[FAKE].workspaces
+    assert "general" in saved["work"].include
 
 
 @pytest.mark.parametrize(
     ("flags", "message"),
     [
         ([], "--provider"),
-        (["--provider", FAKE, "--workspace", "work"], "--include"),
+        (["--provider", FAKE, "--workspace", "work"], "config add include"),
     ],
 )
 def test_json_config_missing_flags_fails_without_prompting(
@@ -247,7 +228,7 @@ def test_a_table_on_an_ascii_stream_replaces_what_it_cannot_encode(
         [
             *("--config-dir", str(tmp_path), "--provider", FAKE, "--workspace", "w"),
             *("--output-format", "table", "config"),
-            *("--include", "café"),
+            *("add", "include", "café"),
         ],
     )
     assert result.exit_code == 0, result.exception

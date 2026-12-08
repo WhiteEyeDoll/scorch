@@ -72,8 +72,8 @@ _LOCATOR = r"^credential/[0-9a-f]{32}$"
 _LOCKED = (
     "The OS keychain is locked or refused access; unlock it or allow access, then "
     "try again. Where nobody can, such as scheduled runs, keep this workspace's "
-    "credentials in the file store instead: run 'scorch config "
-    "--credential-store file' while the keychain is unlocked."
+    "credentials in the file store instead: run 'scorch config set "
+    "credential-store file' while the keychain is unlocked."
 )
 
 
@@ -253,8 +253,8 @@ def _store_backend(preference: CredentialStore) -> KeychainBackend | None:
     backend = keychain_backend()
     if backend is None and preference == "keychain":
         raise ConfigError(
-            "The OS keychain is unavailable here; run 'scorch config "
-            "--credential-store file' (or auto) first."
+            "The OS keychain is unavailable here; run 'scorch config set "
+            "credential-store file' (or auto) first."
         )
     return backend
 
@@ -417,7 +417,7 @@ def _from_record(record: _CredentialsRecord | None) -> SignIn | None:
     if backend is None:
         raise ConfigError(
             "This workspace's credentials are in the OS keychain, which is "
-            "unavailable here. Run 'scorch config --credential-store file', "
+            "unavailable here. Run 'scorch config set credential-store file', "
             "then 'scorch auth' to sign in again on this machine."
         )
     return _read_entry(backend, locator)

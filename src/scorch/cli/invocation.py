@@ -1,8 +1,9 @@
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
-from typer.core import TyperCommand
+from typer.core import TyperCommand, TyperGroup
 
 from scorch.cli._click import Context
 from scorch.cli.config import (
@@ -70,18 +71,31 @@ class CliOptions(Record):
         )
 
 
-class ScorchCommand(TyperCommand):
-    """Every Scorch command: it runs drawn in the palette its invocation chose.
+def _drawn(ctx: Context, invoke: Callable[[Context], Any]) -> Any:
+    """``invoke`` drawn in the palette the invocation chose.
 
     The root callback draws in the palette --theme or SCORCH_THEME gives, so
     help uses it too; config.yaml's ``theme`` applies once the command itself
     runs, so --help never reads the configuration.
     """
+    invocation = ctx.find_object(CliOptions)
+    # Without root options, as a command invoked on its own, the palette
+    # stays as it is.
+    chosen = palette() if invocation is None else invocation.command_palette()
+    with drawing_in(chosen):
+        return invoke(ctx)
+
+
+class ScorchCommand(TyperCommand):
+    """Every Scorch command: it runs drawn in the palette its invocation chose."""
 
     def invoke(self, ctx: Context) -> Any:
-        invocation = ctx.find_object(CliOptions)
-        # Without root options, as a command invoked on its own, the palette
-        # stays as it is.
-        chosen = palette() if invocation is None else invocation.command_palette()
-        with drawing_in(chosen):
-            return super().invoke(ctx)
+        return _drawn(ctx, super().invoke)
+
+
+class ScorchGroup(TyperGroup):
+    """A Scorch command with subcommands, such as ``config``: it runs drawn in
+    the palette its invocation chose, as each subcommand does."""
+
+    def invoke(self, ctx: Context) -> Any:
+        return _drawn(ctx, super().invoke)

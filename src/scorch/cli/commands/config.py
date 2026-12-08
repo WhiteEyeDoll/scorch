@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Annotated
 
@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from rich.text import Text
 
 from scorch.cli import console as consoles
+from scorch.cli._click import ParameterSource
 from scorch.cli.commands.options import REFERENCE
 from scorch.cli.commands.setup import (
     choose_workspace,
@@ -19,10 +20,12 @@ from scorch.cli.config import (
     WorkspaceConfig,
     WorkspaceSelection,
     config_file,
+    default_config_dir,
     directory_lock,
     load_config,
     matching_workspaces,
     save_config,
+    select_workspace,
     upsert_workspace,
     workspace_settings,
 )
@@ -36,14 +39,27 @@ from scorch.cli.credentials import (
     unreachable_entry,
 )
 from scorch.cli.failures import Activity, guarded, report_error
-from scorch.cli.invocation import CliOptions
+from scorch.cli.invocation import CliOptions, ScorchCommand
 from scorch.cli.output import emit
-from scorch.cli.parsers import CREDENTIAL_STORES, option_references, parse_timeout
+from scorch.cli.parsers import (
+    CREDENTIAL_STORES,
+    OptionChoice,
+    OptionError,
+    option_references,
+    parse_timeout,
+)
 from scorch.cli.pins import LIST_ENTRIES, ListName, drop_unconfigured, load_pins
-from scorch.cli.provider_help import render_selector_hint
+from scorch.cli.provider_help import (
+    ProviderHelpCommand,
+    ProviderHelpGroup,
+    render_selector_hint,
+)
 from scorch.cli.reports import (
     CodedMessage,
+    ConfigKey,
+    SettingReport,
     SetupOutcome,
+    SharedKey,
     WorkspaceList,
     workspace_entry,
 )
@@ -104,24 +120,20 @@ class ListEdit(Record):
         """The list after this edit; removing an entry that is not saved fails."""
         if not self.clear and any(entry not in saved for entry in self.remove):
             raise ConfigError(
-                f"A --remove-{list_name} value is not in the saved "
-                f"{LIST_ENTRIES[list_name]}; nothing was written."
+                f"A value to remove is not in the saved {LIST_ENTRIES[list_name]}, "
+                "which 'config get' lists exactly as saved; nothing was written."
             )
         kept = [] if self.clear else [e for e in saved if e not in self.remove]
         return (*kept, *self.add)
 
 
-def _checked(
-    values: Sequence[str] | None, *, flag: str, list_name: ListName
-) -> tuple[str, ...]:
-    if values is None:
-        return ()
+def _checked(values: Sequence[str], *, list_name: ListName) -> tuple[str, ...]:
     return option_references(
         values,
-        flag=flag,
+        flag=list_name,
         advice=(
-            f"To remove saved {LIST_ENTRIES[list_name]}, use --remove-{list_name} or "
-            f"--clear-{list_name}."
+            f"To remove saved {LIST_ENTRIES[list_name]}, use 'config remove "
+            f"{list_name}' or 'config clear {list_name}'."
         ),
     )
 
@@ -140,7 +152,8 @@ def _edit(
         consoles.error_console.print(
             Text(
                 f"Saved {LIST_ENTRIES[list_name]}: {escape_controls(', '.join(saved))} "
-                f"(kept; --remove-{list_name} or --clear-{list_name} removes them)",
+                f"(kept; 'config remove {list_name}' or 'config clear {list_name}' "
+                "removes them)",
                 style=palette().muted,
             )
         )
@@ -150,7 +163,7 @@ def _edit(
     )
     if not answer.strip():
         return flags
-    return ListEdit(add=_checked(answer.split(","), flag=label, list_name=list_name))
+    return ListEdit(add=_checked(answer.split(","), list_name=list_name))
 
 
 def _updated(
@@ -171,28 +184,28 @@ def _updated(
         ) from None
     if not settings.include:
         raise ConfigError(
-            "Inclusions are required; supply one or more --include flags."
+            "Inclusions are required; add one with 'config add include REFERENCE'."
         )
     return settings
 
 
 class ConfigEdits(Record):
-    """What config's flags ask to change."""
+    """What one config run changes in a workspace: its lists and its
+    credential store, or, for a bare config, what its prompts add."""
 
-    include: ListEdit
-    exclude: ListEdit
-    timeout: Timeout | None
-    credential_store: CredentialStore | None
-    may_prompt: bool
+    include: ListEdit = ListEdit()
+    exclude: ListEdit = ListEdit()
+    credential_store: CredentialStore | None = None
+    may_prompt: bool = False
 
 
 def _save(invocation: CliOptions, edits: ConfigEdits) -> SetupOutcome:
     """Apply the edits; every refusal of the edits comes before the first write."""
     if edits.may_prompt:
         require_terminal(
-            "Interactive configuration requires a terminal; give the changes as "
-            "options instead, with --include and explicit --provider/--workspace "
-            "for a new workspace."
+            "Interactive configuration requires a terminal; name the change "
+            "instead, such as 'config add include REFERENCE', with --provider and "
+            "--workspace for a new workspace."
         )
     path = config_file(invocation.config_dir)
     selection = choose_workspace(
@@ -235,14 +248,8 @@ def _commit(
         include=edits.include,
         exclude=edits.exclude,
     )
-    # Only an explicit config --timeout is saved; the root --timeout is for
-    # one run, and no prompt asks, so the default stays out of the file.
     saved = upsert_workspace(
-        latest,
-        selection.provider,
-        selection.workspace,
-        settings=settings,
-        timeout=edits.timeout,
+        latest, selection.provider, selection.workspace, settings=settings
     )
     # Read before anything is written: an unreadable or exposed pins file
     # must stop the command before credentials move or config.yaml changes.
@@ -269,6 +276,13 @@ def _commit(
         credential_store=store,
         warning=warning,
         dropped_pins=drop_unconfigured(invocation.config_dir, selection, settings),
+        removed_exclusions=tuple(
+            entry
+            for entry in workspace_settings(
+                latest, selection.provider, selection.workspace
+            ).exclude
+            if entry not in settings.exclude
+        ),
     )
 
 
@@ -280,6 +294,30 @@ _CONFIG_SAVED = Activity(
     label="The configuration was saved, but showing it",
     cancelled_message="Cancelled after the configuration was saved.",
 )
+
+# The settings config names: the lists add, remove, and clear change, every
+# key get and set take, and the shared ones, which unset removes.
+LIST_KEYS = OptionChoice[ListName](ListName)
+CONFIG_KEYS = OptionChoice[ConfigKey](ConfigKey)
+SHARED_KEYS = OptionChoice[SharedKey](SharedKey)
+
+
+def _shared(ctx: typer.Context, invocation: CliOptions, key: str) -> None:
+    """Refuse a workspace named on the command line for a setting every
+    workspace shares, so it never reads as one workspace's. A workspace
+    chosen in the environment is left out of it."""
+    root = ctx.find_root()
+    named = [
+        f"--{name}"
+        for name in ("provider", "workspace")
+        if root.get_parameter_source(name) is ParameterSource.COMMANDLINE
+    ]
+    if named:
+        report_error(
+            invocation.output_format,
+            "usage_error",
+            f"{key} is shared by every workspace; leave out {' and '.join(named)}.",
+        )
 
 
 def _shown(invocation: CliOptions) -> SetupOutcome:
@@ -310,158 +348,289 @@ def _listed(invocation: CliOptions) -> WorkspaceList:
     )
 
 
-def config(  # noqa: PLR0913 - Typer declares one parameter per option.
-    ctx: typer.Context,
+def _setting(invocation: CliOptions, key: ConfigKey) -> SettingReport:
+    """One setting's value; read-only and offline. The timeout is every
+    workspace's, so it needs none selected."""
+    if key == "timeout":
+        saved = load_config(config_file(invocation.config_dir), missing_ok=True)
+        if saved.timeout is None:
+            return SettingReport(key=key, value=DEFAULT_TIMEOUT, default=True)
+        return SettingReport(key=key, value=saved.timeout)
+    selection = invocation.saved_workspace()
+    if key == "credential-store":
+        return SettingReport(key=key, value=store_of(invocation.config_dir, selection))
+    settings = selection.settings
+    return SettingReport(
+        key=key, value=settings.include if key == "include" else settings.exclude
+    )
+
+
+def _saved_timeout(invocation: CliOptions, timeout: Timeout | None) -> SettingReport:
+    """Save the request timeout every workspace shares, or with None, remove
+    it so requests wait the default; ``config.yaml`` changes only if it must."""
+    path = config_file(invocation.config_dir)
+    with directory_lock(invocation.config_dir):
+        latest = load_config(path, missing_ok=True)
+        # The timeout is validated already, or None.
+        saved = latest.model_copy(update={"timeout": timeout})
+        if saved != latest:
+            save_config(path, saved)
+    return _setting(invocation, "timeout")
+
+
+def _change(
+    invocation: CliOptions,
+    edits: Callable[[], ConfigEdits],
     *,
-    include: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--include",
-            metavar=REFERENCE,
-            help="Add to the saved inclusions; repeat for several.",
-        ),
-    ] = None,
-    exclude: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--exclude",
-            metavar=REFERENCE,
-            help="Add to the saved exclusions; repeat for several.",
-        ),
-    ] = None,
-    remove_include: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--remove-include",
-            metavar=REFERENCE,
-            help="Remove a saved inclusion, exactly as saved; repeat for several.",
-        ),
-    ] = None,
-    remove_exclude: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--remove-exclude",
-            metavar=REFERENCE,
-            help="Remove a saved exclusion, exactly as saved; repeat for several.",
-        ),
-    ] = None,
-    clear_include: Annotated[
-        bool,
-        typer.Option("--clear-include", help="Remove every saved inclusion first."),
-    ] = False,
-    clear_exclude: Annotated[
-        bool,
-        typer.Option("--clear-exclude", help="Remove every saved exclusion first."),
-    ] = False,
-    timeout: Annotated[
-        float | None,
-        typer.Option(
-            "--timeout",
-            parser=parse_timeout,
-            metavar="SECONDS",
-            help=(
-                "Save the request timeout in seconds that every workspace and "
-                "provider shares. Without it, requests wait "
-                f"{DEFAULT_TIMEOUT:g} seconds and no timeout is saved."
-            ),
-        ),
-    ] = None,
-    credential_store: Annotated[
-        CredentialStore | None,
-        typer.Option(
-            "--credential-store",
-            parser=CREDENTIAL_STORES.parse,
-            metavar=CREDENTIAL_STORES.metavar,
-            help=(
-                "Where to keep credentials: auto (the OS keychain if available, "
-                "otherwise a private file), keychain, or file. Saved credentials "
-                "are moved."
-            ),
-        ),
-    ] = None,
-    show: Annotated[
-        bool,
-        typer.Option(
-            "--show", help="Show the workspace's saved settings; change nothing."
-        ),
-    ] = False,
-    list_saved: Annotated[
-        bool,
-        typer.Option(
-            "--list",
-            help=(
-                "List the saved workspaces, or those --provider and --workspace "
-                "name; change nothing."
-            ),
-        ),
-    ] = False,
+    with_credentials: bool = False,
 ) -> None:
-    """Save a workspace's inclusions, exclusions, credential store, and the timeout;
-    or show them, or list the saved workspaces."""
-    invocation: CliOptions = ctx.obj
-    edits = (include, exclude, remove_include, remove_exclude)
-    changing = (
-        any(edit is not None for edit in edits)
-        or clear_include
-        or clear_exclude
-        or timeout is not None
-        or credential_store is not None
-    )
-    if show and list_saved:
-        report_error(
-            invocation.output_format,
-            "invalid_options",
-            "--show and --list cannot be combined.",
-        )
-    if show or list_saved:
-        if changing:
-            report_error(
-                invocation.output_format,
-                "invalid_options",
-                f"{'--show' if show else '--list'} cannot be combined with options "
-                "that change the configuration.",
-            )
-        if show:
-            shown = guarded(invocation, _CONFIG_RUN, lambda: _shown(invocation))
-            report_setup(invocation, shown, activity=_CONFIG_RUN)
-        else:
-            guarded(
-                invocation,
-                _CONFIG_RUN,
-                lambda: emit(_listed(invocation), invocation.output_format),
-            )
-        return
-
-    def config_edits() -> ConfigEdits:
-        # Built inside the guard: a malformed reference is refused there.
-        return ConfigEdits(
-            include=ListEdit(
-                clear=clear_include,
-                remove=_checked(
-                    remove_include, flag="--remove-include", list_name="include"
-                ),
-                add=_checked(include, flag="--include", list_name="include"),
-            ),
-            exclude=ListEdit(
-                clear=clear_exclude,
-                remove=_checked(
-                    remove_exclude, flag="--remove-exclude", list_name="exclude"
-                ),
-                add=_checked(exclude, flag="--exclude", list_name="exclude"),
-            ),
-            timeout=timeout,
-            credential_store=credential_store,
-            # Options that change something are the whole request; only a bare
-            # config asks.
-            may_prompt=not changing and invocation.output_format != "json",
-        )
-
-    outcome = guarded(
-        invocation, _CONFIG_RUN, lambda: _save(invocation, config_edits())
-    )
+    """Save the workspace edits ``edits`` builds, and show the workspace, with
+    where its credentials are when ``with_credentials``."""
+    # Built inside the guard: a malformed reference is refused there.
+    outcome = guarded(invocation, _CONFIG_RUN, lambda: _save(invocation, edits()))
     report_setup(
+        invocation, outcome, activity=_CONFIG_SAVED, with_credentials=with_credentials
+    )
+
+
+def _list_edit(key: ListName, edit: ListEdit) -> ConfigEdits:
+    return ConfigEdits(include=edit) if key == "include" else ConfigEdits(exclude=edit)
+
+
+def _complete_keys(keys: Sequence[str]) -> Callable[[str], list[str]]:
+    def complete(incomplete: str) -> list[str]:
+        return [key for key in keys if key.startswith(incomplete)]
+
+    return complete
+
+
+def _complete_saved(ctx: typer.Context, incomplete: str) -> list[str]:
+    """The saved entries of the list being edited, for shell completion: read
+    from config.yaml, never from a service, and none when it cannot be read."""
+    root = ctx.find_root().params
+    key = LIST_KEYS.find(ctx.params.get("key"))
+    if key is None:
+        return []
+    try:
+        config = load_config(
+            config_file(root.get("config_dir") or default_config_dir()),
+            missing_ok=True,
+        )
+        selection = select_workspace(
+            config, root.get("provider"), root.get("workspace")
+        )
+    except ConfigError:
+        return []
+    saved = (
+        selection.settings.include if key == "include" else selection.settings.exclude
+    )
+    return [entry for entry in saved if entry.startswith(incomplete)]
+
+
+_ListKey = Annotated[
+    ListName,
+    typer.Argument(
+        parser=LIST_KEYS.parse,
+        metavar=LIST_KEYS.metavar,
+        autocompletion=_complete_keys(LIST_KEYS.values),
+        show_default=False,
+    ),
+]
+_References = Annotated[
+    list[str],
+    typer.Argument(metavar=REFERENCE, help="Channel references, one or more."),
+]
+
+config_app = typer.Typer(
+    cls=ProviderHelpGroup,
+    invoke_without_command=True,
+    no_args_is_help=False,
+    add_completion=False,
+    help=(
+        "Save a workspace's channels and credential store, or a setting every "
+        "workspace shares, such as the request timeout. Without a subcommand, "
+        "asks which channels to add to the workspace."
+    ),
+)
+
+
+@config_app.callback()
+def config(ctx: typer.Context) -> None:
+    """Save a workspace's own settings, or a setting every workspace shares."""
+    if ctx.invoked_subcommand is not None:
+        return
+    invocation: CliOptions = ctx.obj
+    # In JSON output mode a bare config asks nothing.
+    _change(
         invocation,
-        outcome,
-        activity=_CONFIG_SAVED,
-        with_credentials=credential_store is not None,
+        lambda: ConfigEdits(may_prompt=invocation.output_format != "json"),
+    )
+
+
+@config_app.command("list", cls=ScorchCommand)
+def list_workspaces(ctx: typer.Context) -> None:
+    """List the saved workspaces, or those --provider and --workspace name."""
+    invocation: CliOptions = ctx.obj
+    guarded(
+        invocation,
+        _CONFIG_RUN,
+        lambda: emit(_listed(invocation), invocation.output_format),
+    )
+
+
+@config_app.command("show", cls=ScorchCommand)
+def show(ctx: typer.Context) -> None:
+    """Show the workspace's saved settings."""
+    invocation: CliOptions = ctx.obj
+    shown = guarded(invocation, _CONFIG_RUN, lambda: _shown(invocation))
+    report_setup(invocation, shown, activity=_CONFIG_RUN)
+
+
+@config_app.command("get", cls=ScorchCommand)
+def get(
+    ctx: typer.Context,
+    key: Annotated[
+        ConfigKey,
+        typer.Argument(
+            parser=CONFIG_KEYS.parse,
+            metavar=CONFIG_KEYS.metavar,
+            autocompletion=_complete_keys(CONFIG_KEYS.values),
+            show_default=False,
+        ),
+    ],
+) -> None:
+    """Print one setting's value, a list one entry per line."""
+    invocation: CliOptions = ctx.obj
+    if SHARED_KEYS.find(key) is not None:
+        _shared(ctx, invocation, key)
+    guarded(
+        invocation,
+        _CONFIG_RUN,
+        lambda: emit(_setting(invocation, key), invocation.output_format),
+    )
+
+
+@config_app.command("add", cls=ProviderHelpCommand)
+def add(ctx: typer.Context, key: _ListKey, values: _References) -> None:
+    """Add channels to the saved inclusions or exclusions."""
+    invocation: CliOptions = ctx.obj
+    _change(
+        invocation,
+        lambda: _list_edit(key, ListEdit(add=_checked(values, list_name=key))),
+    )
+
+
+@config_app.command("remove", cls=ProviderHelpCommand)
+def remove(
+    ctx: typer.Context,
+    key: _ListKey,
+    values: Annotated[
+        list[str],
+        typer.Argument(
+            metavar=REFERENCE,
+            help="Saved entries, exactly as saved; one or more.",
+            autocompletion=_complete_saved,
+        ),
+    ],
+) -> None:
+    """Remove saved inclusions or exclusions, exactly as saved."""
+    invocation: CliOptions = ctx.obj
+    _change(
+        invocation,
+        lambda: _list_edit(key, ListEdit(remove=_checked(values, list_name=key))),
+    )
+
+
+@config_app.command("clear", cls=ScorchCommand)
+def clear(ctx: typer.Context, key: _ListKey) -> None:
+    """Remove every saved exclusion; 'set include' replaces the inclusions."""
+    invocation: CliOptions = ctx.obj
+    _change(invocation, lambda: _list_edit(key, ListEdit(clear=True)))
+
+
+@config_app.command("set", cls=ProviderHelpCommand)
+def set_value(
+    ctx: typer.Context,
+    key: Annotated[
+        ConfigKey,
+        typer.Argument(
+            parser=CONFIG_KEYS.parse,
+            metavar=CONFIG_KEYS.metavar,
+            autocompletion=_complete_keys(CONFIG_KEYS.values),
+            show_default=False,
+        ),
+    ],
+    values: Annotated[
+        list[str],
+        typer.Argument(
+            metavar="VALUE",
+            help=(
+                "For include or exclude, the channels that replace the "
+                "workspace's saved list; for credential-store, auto, keychain, "
+                "or file, and its saved credentials are moved there; for "
+                "timeout, which every workspace shares, seconds."
+            ),
+        ),
+    ],
+) -> None:
+    """Replace a saved list, or set the credential store or the timeout."""
+    invocation: CliOptions = ctx.obj
+    if key in ("include", "exclude"):
+        list_key: ListName = "include" if key == "include" else "exclude"
+        _change(
+            invocation,
+            lambda: _list_edit(
+                list_key, ListEdit(clear=True, add=_checked(values, list_name=list_key))
+            ),
+        )
+        return
+    if len(values) != 1:
+        report_error(invocation.output_format, "usage_error", f"{key} takes one value.")
+    if key == "timeout":
+        _shared(ctx, invocation, key)
+        timeout = _parsed(invocation, values[0], parse=parse_timeout, key=key)
+        guarded(
+            invocation,
+            _CONFIG_RUN,
+            lambda: emit(_saved_timeout(invocation, timeout), invocation.output_format),
+        )
+        return
+    store = _parsed(invocation, values[0], parse=CREDENTIAL_STORES.parse, key=key)
+    _change(
+        invocation,
+        lambda: ConfigEdits(credential_store=store),
+        with_credentials=True,
+    )
+
+
+def _parsed[Value](
+    invocation: CliOptions, value: str, *, parse: Callable[[str], Value], key: str
+) -> Value:
+    """``value`` parsed for ``key``, or the usage error a bad option gets."""
+    try:
+        return parse(value)
+    except OptionError as error:
+        report_error(invocation.output_format, "usage_error", f"{key} {error.message}")
+
+
+@config_app.command("unset", cls=ScorchCommand)
+def unset(
+    ctx: typer.Context,
+    key: Annotated[
+        SharedKey,
+        typer.Argument(
+            parser=SHARED_KEYS.parse,
+            metavar=SHARED_KEYS.metavar,
+            autocompletion=_complete_keys(SHARED_KEYS.values),
+            show_default=False,
+        ),
+    ],
+) -> None:
+    """Remove the saved timeout, so requests wait the default."""
+    invocation: CliOptions = ctx.obj
+    _shared(ctx, invocation, key)
+    guarded(
+        invocation,
+        _CONFIG_RUN,
+        lambda: emit(_saved_timeout(invocation, None), invocation.output_format),
     )

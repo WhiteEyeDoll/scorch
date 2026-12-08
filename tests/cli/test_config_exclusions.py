@@ -33,21 +33,18 @@ def test_config_adds_and_normalizes_exclusions_without_parsing_references(
 ):
     result = cli.run(
         "config",
-        "--exclude",
+        "add",
+        "exclude",
         "protected",
-        "--exclude",
         " new-* ",
-        "--exclude",
         "new-*",
-        "--exclude",
         "!opaque:new",
-        "--exclude",
         "one,two",
         output_format="json",
     )
     assert result.exit_code == 0, result.output
     settings = saved_settings(cli.config_dir)
-    # Flags only add: the saved exclusions stay, and duplicates collapse.
+    # Adding only adds: the saved exclusions stay, and duplicates collapse.
     assert settings.exclude == (
         "protected",
         "!opaque:keep",
@@ -62,7 +59,13 @@ def test_config_adds_and_normalizes_exclusions_without_parsing_references(
     assert_private(result)
 
 
-@pytest.mark.parametrize("flags", [["--include", "replacement"], ["--timeout", "8"]])
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["add", "include", "replacement"],
+        ["set", "include", "x"],
+    ],
+)
 def test_config_preserves_unspecified_exclusions(
     *, cli, served, protected_workspace, flags
 ):
@@ -75,7 +78,7 @@ def test_config_preserves_unspecified_exclusions(
 
 @pytest.mark.parametrize("mode", ["table", "json"])
 def test_config_explicitly_clears_exclusions(*, cli, served, protected_workspace, mode):
-    result = cli.run("config", "--clear-exclude", output_format=mode)
+    result = cli.run("config", "clear", "exclude", output_format=mode)
     assert result.exit_code == 0, result.output
     settings = saved_settings(cli.config_dir)
     assert settings.exclude == ()
@@ -96,16 +99,15 @@ def test_clearing_with_new_exclusions_replaces_the_saved_ones(
     *, cli, served, protected_workspace, mode
 ):
     result = cli.run(
-        "config",
-        "--clear-exclude",
-        "--exclude",
-        "replacement",
-        "--exclude",
-        "protected",
-        output_format=mode,
+        "config", "set", "exclude", "replacement", "protected", output_format=mode
     )
     assert result.exit_code == 0, result.output
     assert saved_settings(cli.config_dir).exclude == ("replacement", "protected")
+    # The exclusion it dropped is named: protection taken away, said out loud.
+    if mode == "json":
+        assert json_output(result)["removed_exclusions"] == ["!opaque:keep"]
+    else:
+        assert "No longer excluded: !opaque:keep" in unwrapped(result.stdout)
     assert served.calls == []
     assert_private(result)
 
@@ -115,7 +117,7 @@ def test_config_blank_exclusion_is_not_a_clear_request(
     *, cli, served, protected_workspace, reference
 ):
     original = cli.config_file.read_bytes()
-    result = cli.run("config", "--exclude", reference)
+    result = cli.run("config", "add", "exclude", reference)
     assert result.exit_code == 2, result.output
     assert cli.config_file.read_bytes() == original
     assert served.calls == []
@@ -154,8 +156,8 @@ def test_config_enter_preserves_saved_opaque_references_containing_commas(
 def test_config_interactive_exclusions_are_added_as_a_normalized_comma_list(
     *, terminal, cli, served, protected_workspace
 ):
-    # The prompt only adds exclusions, like --exclude; removing any
-    # takes --clear-exclude.
+    # The prompt only adds exclusions, like config add; removing any takes
+    # config remove or config clear.
     terminal.stdin = True
     result = cli.run("config", input="\nkeep*, !opaque:keep, keep*\n\n")
     assert result.exit_code == 0, result.output
@@ -171,9 +173,8 @@ def test_config_interactive_exclusions_are_added_as_a_normalized_comma_list(
 @pytest.mark.parametrize(
     ("flags", "exclude"),
     [
-        (["--clear-exclude"], ()),
-        (["--exclude", "extra"], ("protected", "!opaque:keep", "extra")),
-        (["--timeout", "12"], ("protected", "!opaque:keep")),
+        (["clear", "exclude"], ()),
+        (["add", "exclude", "extra"], ("protected", "!opaque:keep", "extra")),
     ],
 )
 def test_config_with_changes_as_options_asks_nothing(
@@ -205,56 +206,51 @@ def test_auth_check_reports_the_sign_in_not_the_saved_lists(
 
 
 @pytest.mark.parametrize(
-    "flags", [["--exclude", "protected"], []], ids=["exclusions", "nothing"]
+    "flags", [["add", "exclude", "protected"], []], ids=["exclusions", "nothing"]
 )
 def test_config_exclusions_cannot_supply_missing_positive_scope(cli, served, flags):
     # A new workspace needs inclusions; exclusions alone never make a scope.
     command = ["--provider", FAKE, "config", *flags]
     result = cli.run(*command, output_format="json")
     assert result.exit_code == 2, result.output
-    assert "--include" in json_output(result)["error"]["message"]
+    assert "config add include" in json_output(result)["error"]["message"]
     assert not cli.config_file.exists()
     assert served.calls == []
     assert_private(result)
 
 
 def test_blank_exclusion_points_at_clear_exclusions(cli, served, protected_workspace):
-    result = cli.run("config", "--exclude", " ", output_format="json")
+    result = cli.run("config", "add", "exclude", " ", output_format="json")
     assert result.exit_code == 2, result.output
     error = json_output(result)["error"]
     assert error["code"] == "invalid_options"
-    assert "--clear-exclude" in error["message"]
+    assert "config clear exclude" in error["message"]
     assert saved_settings(cli.config_dir).exclude == ("protected", "!opaque:keep")
     assert_private(result)
 
 
 @pytest.mark.parametrize("output_format", ["table", "json"])
-def test_config_adds_removes_and_clears_each_list_in_that_order(
+def test_config_adds_removes_and_replaces_each_list(
     *, cli, served, protected_workspace, output_format
 ):
-    result = cli.run(
-        "config",
-        "--remove-include",
-        "!inline-only",
-        "--include",
-        "added",
-        "--clear-exclude",
-        "--exclude",
-        "fresh",
-        output_format=output_format,
-    )
-    assert result.exit_code == 0, result.output
+    for change in (
+        ["remove", "include", "!inline-only"],
+        ["add", "include", "added"],
+        ["set", "exclude", "fresh"],
+    ):
+        result = cli.run("config", *change, output_format=output_format)
+        assert result.exit_code == 0, result.output
     assert saved_settings(cli.config_dir).include == ("room*", "added")
     assert saved_settings(cli.config_dir).exclude == ("fresh",)
     assert served.calls == []
 
 
-@pytest.mark.parametrize("flag", ["--remove-include", "--remove-exclude"])
+@pytest.mark.parametrize("key", ["include", "exclude"])
 def test_removing_an_entry_that_is_not_saved_writes_nothing(
-    *, cli, served, protected_workspace, flag
+    *, cli, served, protected_workspace, key
 ):
     before = load_config(cli.config_file)
-    result = cli.run("config", flag, "not-saved", output_format="json")
+    result = cli.run("config", "remove", key, "not-saved", output_format="json")
     assert result.exit_code == 2, result.output
     error = json_output(result)["error"]
     assert error["code"] == "invalid_configuration"
@@ -265,7 +261,7 @@ def test_removing_an_entry_that_is_not_saved_writes_nothing(
 def test_clearing_every_inclusion_without_adding_one_is_refused(
     cli, served, protected_workspace
 ):
-    result = cli.run("config", "--clear-include")
+    result = cli.run("config", "clear", "include")
     assert result.exit_code == 2, result.output
     assert "Inclusions are required" in result.output
     assert saved_settings(cli.config_dir).include == ("room*", "!inline-only")

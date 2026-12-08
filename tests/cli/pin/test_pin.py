@@ -168,8 +168,8 @@ def test_a_human_pin_says_how_to_correct_a_renamed_reference(workspace_cli, serv
     result = workspace_cli.run("pin", "--no-confirm")
     assert result.exit_code == 0, result.output
     assert (
-        "old-general is now named general; save the new name with config "
-        "--include, then run pin again."
+        "old-general is now named general; run config add include general and "
+        "config remove include old-general, then pin again."
     ) in " ".join(result.stdout.split())
     assert "renamed" in result.stderr  # The preview marks the entry.
 

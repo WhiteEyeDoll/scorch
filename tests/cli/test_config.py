@@ -35,20 +35,16 @@ def test_config_bootstraps_offline_private_config_with_repeated_channels(cli, se
         "--provider",
         FAKE,
         "config",
-        "--timeout",
-        "12",
-        "--include",
+        "add",
+        "include",
         "general",
-        "--include",
         "random",
-        "--include",
         "general",
         output_format="json",
     )
     assert result.exit_code == 0, result.output
     settings = saved_settings(cli.config_dir)
     assert settings.include == ("general", "random")
-    assert saved_timeout(cli.config_dir) == 12
     assert not credentials_path(cli.config_dir).exists()
     assert cli.config_file.stat().st_mode & 0o777 == 0o600
     # test_snapshots.py's config-new-json pins the whole document.
@@ -72,14 +68,7 @@ def test_an_exposed_file_stops_config_before_it_writes(cli, served, name, mode, 
     exposed.chmod(mode)
     before = cli.config_file.read_bytes()
     result = cli.run(
-        "--provider",
-        FAKE,
-        "config",
-        "--remove-include",
-        "old-channel",
-        "--include",
-        "random",
-        output_format="json",
+        "--provider", FAKE, "config", "set", "include", "random", output_format="json"
     )
     assert result.exit_code == 2, result.output
     error = json_output(result)["error"]
@@ -95,17 +84,10 @@ def test_config_preserves_credentials_other_workspaces_and_unknown_providers(
     before = seed_workspace(cli.config_dir, multiple=True)
     credentials_before = credentials_path(cli.config_dir).read_bytes()
     result = cli.run(
-        "--provider",
-        FAKE,
-        "--timeout",
-        "11",
-        "config",
-        "--include",
-        "new",
-        "--timeout",
-        "9",
+        "--provider", FAKE, "--timeout", "11", "config", "add", "include", "new"
     )
     assert result.exit_code == 0, result.output
+    assert cli.run("config", "set", "timeout", "9", workspace=None).exit_code == 0
     after = load_config(cli.config_file)
     # config writes settings only; the credential record is untouched.
     assert credentials_path(cli.config_dir).read_bytes() == credentials_before
@@ -121,27 +103,65 @@ def test_config_preserves_credentials_other_workspaces_and_unknown_providers(
     assert_private(result)
 
 
-def test_a_timeout_configured_through_one_workspace_applies_to_every_one(cli, served):
+def test_the_shared_timeout_applies_to_every_workspace(cli, served):
     seed_workspace(cli.config_dir, multiple=True)
-    result = cli.run("--provider", FAKE, "config", "--timeout", "21")
+    result = cli.run("config", "set", "timeout", "21", workspace=None)
     assert result.exit_code == 0, result.output
     config = load_config(cli.config_file)
     for provider, workspace in ((FAKE, "personal"), ("uninstalled", "archive")):
         assert select_workspace(config, provider, workspace).request_timeout == 21
+    # A workspace's own report holds its own settings only.
     shown = cli.run(
-        "--provider",
-        FAKE,
-        "config",
-        "--show",
-        workspace="personal",
-        output_format="json",
+        "--provider", FAKE, "config", "show", workspace="personal", output_format="json"
     )
-    assert json_output(shown)["timeout"] == 21
+    assert "timeout" not in json_output(shown)
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        ["--workspace", "work"],
+        ["--provider", FAKE],
+        ["--provider", FAKE, "--workspace", "work"],
+    ],
+)
+@pytest.mark.parametrize(
+    "command", [["set", "timeout", "21"], ["unset", "timeout"], ["get", "timeout"]]
+)
+def test_a_shared_setting_takes_no_workspace(*, cli, served, selection, command):
+    seed_workspace(cli.config_dir)
+    before = saved_files(cli.config_dir)
+    result = cli.run(
+        *selection, "config", *command, workspace=None, output_format="json"
+    )
+    assert result.exit_code == 2, result.output
+    error = json_output(result)["error"]
+    assert (error["code"], "shared by every workspace" in error["message"]) == (
+        "usage_error",
+        True,
+    )
+    assert saved_files(cli.config_dir) == before
+
+
+def test_a_workspace_chosen_in_the_environment_is_left_out_of_a_shared_setting(
+    cli, served
+):
+    seed_workspace(cli.config_dir)
+    result = cli.run(
+        "config",
+        "set",
+        "timeout",
+        "21",
+        workspace=None,
+        env={"SCORCH_WORKSPACE": "work"},
+    )
+    assert result.exit_code == 0, result.output
+    assert saved_timeout(cli.config_dir) == 21
 
 
 def test_config_unique_existing_workspace_preserves_unspecified_channels(cli, served):
     seed_workspace(cli.config_dir)
-    result = cli.invoke(["config", "--timeout", "18"])
+    result = cli.invoke(["config", "set", "timeout", "18"])
     assert result.exit_code == 0, result.output
     assert saved_settings(cli.config_dir).include == ("old-channel",)
     assert saved_timeout(cli.config_dir) == 18
@@ -155,7 +175,7 @@ def test_config_unique_existing_workspace_preserves_unspecified_channels(cli, se
 def test_a_new_workspace_without_prompts_requires_both_provider_and_workspace(
     cli, served, selection
 ):
-    result = cli.invoke([*selection, "config", "--include", "new"])
+    result = cli.invoke([*selection, "config", "add", "include", "new"])
     assert result.exit_code != 0
     assert "--provider" in result.output
     assert "--workspace" in result.output
@@ -166,38 +186,48 @@ def test_a_new_workspace_without_prompts_requires_both_provider_and_workspace(
 def test_config_ambiguous_selection_does_not_modify_file(cli, served):
     seed_workspace(cli.config_dir, multiple=True)
     original = saved_files(cli.config_dir)
-    result = cli.invoke(["config", "--include", "new"])
+    result = cli.invoke(["config", "add", "include", "new"])
     assert result.exit_code != 0
     assert saved_files(cli.config_dir) == original
     assert served.calls == []
     assert_private(result)
 
 
-@pytest.mark.parametrize(
-    ("root", "command", "saved"),
-    [
-        ([], [], None),
-        (["--timeout", "9"], [], None),  # The root option is for one run only.
-        ([], ["--timeout", "9"], 9.0),
-    ],
-)
-def test_only_config_timeout_saves_a_timeout(*, cli, served, root, command, saved):
+@pytest.mark.parametrize("root", [[], ["--timeout", "9"]])
+def test_a_channel_change_saves_no_timeout(*, cli, served, root):
+    # The root option is for one run only.
     result = cli.run(
         "--provider",
         FAKE,
         *root,
         "config",
-        "--include",
+        "add",
+        "include",
         "general",
-        *command,
         output_format="json",
     )
     assert result.exit_code == 0, result.output
-    assert saved_timeout(cli.config_dir) == saved
-    written = cli.config_file.read_text(encoding="utf-8")
-    assert ("timeout" in written) is (saved is not None)
-    # Reports show the timeout requests will use.
-    assert json_output(result)["timeout"] == (saved or 30.0)
+    assert saved_timeout(cli.config_dir) is None
+    assert "timeout" not in cli.config_file.read_text(encoding="utf-8")
+    # The workspace's report holds its own settings, not the shared timeout.
+    assert "timeout" not in json_output(result)
+
+
+def test_config_set_timeout_saves_it_and_unset_removes_it(cli, served):
+    seed_workspace(cli.config_dir)
+    saved = cli.run(
+        "config", "set", "timeout", "9", workspace=None, output_format="json"
+    )
+    assert saved.exit_code == 0, saved.output
+    assert json_output(saved) == {"version": 1, "key": "timeout", "value": 9}
+    assert saved_timeout(cli.config_dir) == 9
+    removed = cli.run(
+        "config", "unset", "timeout", workspace=None, output_format="json"
+    )
+    assert removed.exit_code == 0, removed.output
+    assert json_output(removed)["default"] is True
+    assert saved_timeout(cli.config_dir) is None
+    assert "timeout" not in cli.config_file.read_text(encoding="utf-8")
 
 
 def test_a_bare_config_requires_a_terminal(cli, served):
@@ -292,7 +322,9 @@ def test_config_keeps_saved_lists_on_enter_and_never_touches_the_files(
     assert pins.read_text(encoding="utf-8") == "version: 1\nworkspaces: {}\n"
     assert_private(result)
 
-    result = cli.invoke(["--output-format", "json", "config", "--timeout", "9"])
+    result = cli.invoke(
+        ["--output-format", "json", "config", "add", "exclude", "protected"]
+    )
     assert result.exit_code == 0, result.output
     payload = json_output(result)
     assert len(payload["include"]) == 2
@@ -336,7 +368,7 @@ def test_config_escapes_saved_prompt_defaults_without_rewriting_them(
 def test_config_rejects_blank_channel_without_writes(cli, served):
     seed_workspace(cli.config_dir)
     original = saved_files(cli.config_dir)
-    result = cli.invoke(["config", "--include", " "])
+    result = cli.invoke(["config", "add", "include", " "])
     assert result.exit_code != 0
     assert saved_files(cli.config_dir) == original
     assert served.calls == []
@@ -389,7 +421,7 @@ def test_config_reloads_latest_settings_before_save(
 
 
 @pytest.mark.parametrize(
-    "command", [["config", "--clear-exclude"], ["auth", "--check"]]
+    "command", [["config", "clear", "exclude"], ["auth", "--check"]]
 )
 def test_malformed_config_error_hides_raw_values_and_paths(cli, served, command):
     cli.config_dir.mkdir(parents=True)
@@ -411,7 +443,7 @@ def test_config_credential_store_moves_saved_credentials_locally(
     secrets_file = credentials_path(cli.config_dir)
     config_before = cli.config_file.read_bytes()
     result = cli.invoke(
-        ["--output-format", "json", "config", "--credential-store", "keychain"]
+        ["--output-format", "json", "config", "set", "credential-store", "keychain"]
     )
     assert result.exit_code == 0, result.output
     assert json_output(result)["credential_store"] == "keychain"
@@ -421,7 +453,7 @@ def test_config_credential_store_moves_saved_credentials_locally(
     assert saved_credentials(cli.config_dir) == {"token": OLD_TOKEN, "cookie": COOKIE}
     assert cli.config_file.read_bytes() == config_before
 
-    result = cli.invoke(["config", "--credential-store", "file"])
+    result = cli.invoke(["config", "set", "credential-store", "file"])
     assert result.exit_code == 0, result.output
     assert "credentials.yaml" in result.stdout
     assert "OS keychain" not in result.stdout
@@ -434,23 +466,19 @@ def test_config_credential_store_moves_saved_credentials_locally(
 
 
 @pytest.mark.parametrize(
-    ("channels", "edit", "pins"),
-    [
-        (None, ["--remove-include", "not-saved"], None),
-        ([], [], None),
-        (None, [], "version: 1\nworkspaces: [\n"),
-    ],
-    ids=["unknown-removal", "no-inclusions", "malformed-pins"],
+    ("channels", "pins"),
+    [([], None), (None, "version: 1\nworkspaces: [\n")],
+    ids=["no-inclusions", "malformed-pins"],
 )
 def test_a_refused_edit_leaves_the_credential_store_untouched(
-    *, cli, served, fake_keychain, channels, edit, pins
+    *, cli, served, fake_keychain, channels, pins
 ):
     seed_workspace(cli.config_dir, include=channels)
     if pins is not None:
         (cli.config_dir / "pins.yaml").write_text(pins, encoding="utf-8")
     before = saved_files(cli.config_dir)
     result = cli.run(
-        "config", "--credential-store", "keychain", *edit, output_format="json"
+        "config", "set", "credential-store", "keychain", output_format="json"
     )
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == "invalid_configuration"
@@ -471,7 +499,7 @@ def test_config_credential_store_keychain_fails_closed_when_unavailable(
     fake_keychain.available = False
     original = saved_files(cli.config_dir)
     result = cli.invoke(
-        ["--output-format", "json", "config", "--credential-store", "keychain"]
+        ["--output-format", "json", "config", "set", "credential-store", "keychain"]
     )
     assert result.exit_code == 2, result.output
     assert "unavailable" in json_output(result)["error"]["message"]
@@ -483,7 +511,7 @@ def test_a_failed_keychain_read_while_moving_credentials_changes_nothing(
 ):
     seed_workspace(cli.config_dir)
     result = cli.invoke(
-        ["--output-format", "json", "config", "--credential-store", "keychain"]
+        ["--output-format", "json", "config", "set", "credential-store", "keychain"]
     )
     assert result.exit_code == 0, result.output
     entries = dict(fake_keychain.entries)
@@ -496,7 +524,7 @@ def test_a_failed_keychain_read_while_moving_credentials_changes_nothing(
 
     fake_keychain.on_get = fail_once
     result = cli.invoke(
-        ["--output-format", "json", "config", "--credential-store", "file"]
+        ["--output-format", "json", "config", "set", "credential-store", "file"]
     )
     assert result.exit_code == 2, result.output
     assert "Reading the OS keychain failed" in result.stdout
@@ -513,7 +541,7 @@ def test_config_json_reports_an_unreadable_previous_store_as_a_warning(
     ((service, locator),) = fake_keychain.entries
     fake_keychain.available = False
     result = cli.invoke(
-        ["--output-format", "json", "config", "--credential-store", "file"]
+        ["--output-format", "json", "config", "set", "credential-store", "file"]
     )
     assert result.exit_code == 0, result.output
     data = json_output(result)
@@ -533,14 +561,14 @@ def test_a_keychain_gone_from_this_machine_names_a_way_back_that_works(
     terminal, cli, served, fake_keychain
 ):
     seed_workspace(cli.config_dir)
-    cli.invoke(["config", "--credential-store", "keychain"])
+    cli.invoke(["config", "set", "credential-store", "keychain"])
     fake_keychain.available = False
     checked = cli.invoke(["--output-format", "json", "auth", "--check"])
     assert checked.exit_code == 2, checked.output
     message = json_output(checked)["error"]["message"]
-    assert "scorch config --credential-store file" in message
+    assert "scorch config set credential-store file" in message
     # Following the advice: move the store, then sign in again.
-    moved = cli.invoke(["config", "--credential-store", "file"])
+    moved = cli.invoke(["config", "set", "credential-store", "file"])
     assert moved.exit_code == 0, moved.output
     terminal.stdin = True
     signed_in = cli.run("auth", "--manual", input=f"{TOKEN}\n{COOKIE}\n")
@@ -550,16 +578,10 @@ def test_a_keychain_gone_from_this_machine_names_a_way_back_that_works(
 
 
 def test_choosing_a_store_before_signing_in_warns_about_nothing(cli, served):
-    cli.run(
-        "--provider",
-        FAKE,
-        "config",
-        "--include",
-        "general",
-    )
+    cli.run("--provider", FAKE, "config", "add", "include", "general")
     for store_name in ("file", "file", "keychain"):
         result = cli.invoke(
-            ["--output-format", "json", "config", "--credential-store", store_name]
+            ["--output-format", "json", "config", "set", "credential-store", store_name]
         )
         assert result.exit_code == 0, result.output
         data = json_output(result)
@@ -570,12 +592,11 @@ def test_choosing_a_store_before_signing_in_warns_about_nothing(cli, served):
 @pytest.mark.parametrize(
     ("option", "value", "message"),
     [
-        ("--timeout", "0", "--timeout must be a finite positive number."),
-        ("--timeout", "-5", "--timeout must be a finite positive number."),
-        ("--timeout", "abc", "--timeout must be a finite positive number."),
-        ("--timeout", "nan", "--timeout must be a finite positive number."),
-        ("--timeout", "inf", "--timeout must be a finite positive number."),
-        ("--credential-store", "bogus", "--credential-store must be auto, keychain, "),
+        ("timeout", "0", "timeout must be a finite positive number."),
+        ("timeout", "abc", "timeout must be a finite positive number."),
+        ("timeout", "nan", "timeout must be a finite positive number."),
+        ("timeout", "inf", "timeout must be a finite positive number."),
+        ("credential-store", "bogus", "credential-store must be auto, keychain, "),
     ],
 )
 def test_malformed_config_values_are_usage_errors_like_root_options(
@@ -583,7 +604,7 @@ def test_malformed_config_values_are_usage_errors_like_root_options(
 ):
     seed_workspace(cli.config_dir)
     before = saved_files(cli.config_dir)
-    result = cli.invoke(["--output-format", "json", "config", option, value])
+    result = cli.invoke(["--output-format", "json", "config", "set", option, value])
     assert result.exit_code == 2, result.output
     error = json_output(result)["error"]
     assert error["code"] == "usage_error"

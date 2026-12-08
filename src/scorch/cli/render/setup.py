@@ -1,5 +1,5 @@
-"""The outcome panel of ``config``, ``auth``, and ``auth --check``, and the
-table of ``config --list``."""
+"""The outcome panel of ``config``, ``auth``, and ``auth --check``, the
+table of ``config list``, and the value ``config get`` prints."""
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -20,6 +20,7 @@ from scorch.cli.render.widgets import (
 from scorch.cli.reports import (
     CredentialsEntry,
     NextStep,
+    SettingReport,
     SetupReport,
     SetupStatus,
     WorkspaceList,
@@ -96,11 +97,18 @@ def render_setup(report: SetupReport, console: Console) -> None:
     if report.include is not None:
         details.add_row("Include", _list_cell(report.include))
         details.add_row("Exclude", _list_cell(report.exclude))
-    if report.timeout is not None:
-        details.add_row("Timeout", Text(f"{report.timeout:g} seconds"))
     details.add_row("Directory", _path_cell(report.directory))
     if report.credentials is not None:
         details.add_row("Credentials", _credentials_cell(report.credentials))
+    if report.removed_exclusions:
+        details.add_row(
+            "Unprotected",
+            Text(
+                "No longer excluded: "
+                + escape_controls(", ".join(report.removed_exclusions)),
+                style=palette().warning,
+            ),
+        )
     if report.dropped_pins:
         count = report.dropped_pins
         details.add_row(
@@ -130,7 +138,7 @@ def render_setup(report: SetupReport, console: Console) -> None:
 
 
 class WorkspaceRow(Record):
-    """A saved workspace in ``config --list``."""
+    """A saved workspace in ``config list``."""
 
     configuration: str
     credentials: str
@@ -169,3 +177,16 @@ def render_workspaces(report: WorkspaceList, console: Console) -> None:
             style=palette().muted,
         )
     )
+
+
+def render_setting(report: SettingReport, console: Console) -> None:
+    """The value alone, one list entry per line, for a script to read."""
+    value = report.value
+    if isinstance(value, tuple):
+        lines = [str(entry) for entry in value]
+    elif isinstance(value, str):
+        lines = [value]
+    else:
+        lines = [f"{value:g}"]
+    for line in lines:
+        console.print(escape_controls(line), markup=False, highlight=False)

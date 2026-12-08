@@ -9,8 +9,9 @@ from rich.text import Text
 
 from scorch.cli import console as consoles
 from scorch.cli._click import Context, HelpFormatter
-from scorch.cli.invocation import CliOptions, ScorchCommand
+from scorch.cli.invocation import CliOptions, ScorchCommand, ScorchGroup
 from scorch.cli.theme import palette
+from scorch.models import Record
 from scorch.providers.models import ProviderName, SubjectName
 from scorch.providers.registry import provider_names, registration_of
 from scorch.providers.selector_help import SelectorExample, SelectorHelp
@@ -148,39 +149,70 @@ def render_selector_hint(provider: ProviderName) -> None:
     )
 
 
+class _SelectorHelp(Record):
+    """What a command's help ends with: the provider's channel syntax, read
+    before any help is written so an unknown provider is refused first."""
+
+    provider: ProviderName | None
+    details: SelectorHelp | None
+
+
+def _selector_help(ctx: Context) -> _SelectorHelp:
+    invocation = ctx.find_object(CliOptions)
+    provider = None if invocation is None else invocation.provider
+    # An unknown provider is refused before any help is written.
+    details = None if provider is None else registration_of(provider).selector_help
+    return _SelectorHelp(provider=provider, details=details)
+
+
+def _append_selector_help(
+    ctx: Context, formatter: HelpFormatter, help_: _SelectorHelp
+) -> None:
+    """Append selector help to a command's help, using Click's help hook, not
+    command execution."""
+    provider, details = help_.provider, help_.details
+    # Typer can render Rich help directly or use Click's formatter. Appending
+    # captured output to the formatter preserves ordering for either mode.
+    # The command as typed after the program's name, such as "config add".
+    command = " ".join(ctx.command_path.split()[1:]) or "messages"
+    with consoles.console.capture() as captured:
+        if details is not None and provider is not None:
+            render_selector_help(
+                provider,
+                details,
+                console=consoles.console,
+                command=_PREVIEW_COMMANDS.find(command) or "messages",
+            )
+        elif provider is not None:
+            consoles.console.print(
+                Text(
+                    "No selector help is registered for this provider.",
+                    style=palette().muted,
+                )
+            )
+        else:
+            consoles.console.print(Text(_provider_hint(command), style=palette().muted))
+    formatter.write_paragraph()
+    formatter.write(captured.get())
+
+
 class ProviderHelpCommand(ScorchCommand):
-    """Append selector help using Click's help hook, not command execution."""
+    """A command whose help ends with the provider's channel syntax."""
 
     def format_help(self, ctx: Context, formatter: HelpFormatter) -> None:
-        invocation = ctx.find_object(CliOptions)
-        provider = None if invocation is None else invocation.provider
-        # An unknown provider is refused before any help is written.
-        details = None if provider is None else registration_of(provider).selector_help
+        selector_help = _selector_help(ctx)
         super().format_help(ctx, formatter)
-        # Typer can render Rich help directly or use Click's formatter. Appending
-        # captured output to the formatter preserves ordering for either mode.
-        command = ctx.info_name or "messages"
-        with consoles.console.capture() as captured:
-            if details is not None and provider is not None:
-                render_selector_help(
-                    provider,
-                    details,
-                    console=consoles.console,
-                    command=_PREVIEW_COMMANDS.find(command) or "messages",
-                )
-            elif provider is not None:
-                consoles.console.print(
-                    Text(
-                        "No selector help is registered for this provider.",
-                        style=palette().muted,
-                    )
-                )
-            else:
-                consoles.console.print(
-                    Text(_provider_hint(command), style=palette().muted)
-                )
-        formatter.write_paragraph()
-        formatter.write(captured.get())
+        _append_selector_help(ctx, formatter, selector_help)
+
+
+class ProviderHelpGroup(ScorchGroup):
+    """A command with subcommands whose help ends with the provider's channel
+    syntax, such as ``config``."""
+
+    def format_help(self, ctx: Context, formatter: HelpFormatter) -> None:
+        selector_help = _selector_help(ctx)
+        super().format_help(ctx, formatter)
+        _append_selector_help(ctx, formatter, selector_help)
 
 
 def _provider_hint(command: str) -> str:

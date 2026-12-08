@@ -63,7 +63,7 @@ In an environment that is already active, `python -m pip install` with the wheel
 
 ## Shell completion
 
-Tab completion completes Scorch's commands and options, such as `scorch con` to `config` and `config --cl` to `--clear-include` or `--clear-exclude`. It does not complete channel or workspace names. To set it up, run this once in the shell you want it for:
+Tab completion completes Scorch's commands and options, such as `scorch con` to `config`, and `config`'s keys, such as `config set cr` to `config set credential-store`. For `config remove include` and `config remove exclude` it offers the entries saved in `config.yaml` for the selected workspace, read from the file alone. It does not complete workspace names or the service's channels. To set it up, run this once in the shell you want it for:
 
 ```sh
 scorch --install-completion
@@ -150,7 +150,7 @@ podman run --rm -it --userns=keep-id:uid=1000,gid=1000 \
 - Arguments after the image name go to `scorch`; without any, it prints the help.
 - The configuration directory must exist on the host before the first run: Podman refuses to mount a missing one (`statfs … no such file or directory`). Create it with `mkdir -p -m 700 ~/.config/scorch`.
 - The image runs as a user with the fixed UID 1000. Rootless Podman maps that to a different host user unless you pass `--userns=keep-id:uid=1000,gid=1000`. Without it, the private configuration files cannot be read through the mount, and Scorch says `--config-dir must be a directory you can read`. With Docker, run as your own user instead: `--user "$(id -u):$(id -g)"`.
-- A container has no OS keychain, so the workspace's credentials must be in the file store. A sign-in inside the container saves there on its own; for a workspace signed in on the host with the keychain, run `scorch --workspace work config --credential-store file` on the host first.
+- A container has no OS keychain, so the workspace's credentials must be in the file store. A sign-in inside the container saves there on its own; for a workspace signed in on the host with the keychain, run `scorch --workspace work config set credential-store file` on the host first.
 - Use `-it` for anything that prompts: `auth`, `config` without options, and runs you confirm with `DELETE`. Unattended runs, such as from a timer, leave out `-it`, need `--no-confirm`, and print JSON without a terminal, exactly as on the host.
 
 ### Signing in and setting up in the container

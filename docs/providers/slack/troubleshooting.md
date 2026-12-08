@@ -24,7 +24,7 @@ What Slack's codes and messages mean, and what to do. The codes every provider s
 
 | What you see | What to do |
 | --- | --- |
-| `Slack channel selection is empty`                              | Exclusions removed every included channel. Check the lists with `config --show`.                                                                               |
+| `Slack channel selection is empty`                              | Exclusions removed every included channel. Check the lists with `config show`.                                                                               |
 | A pattern with an uppercase letter, or an unknown `set:` name, is refused | Slack channel names are lowercase, and the sets are those listed in [Slack channel syntax](channels.md).                         |
 | `archived_state_unknown`                                        | Slack listed a channel without saying whether it is archived, so `set:archived` cannot be applied. Run again later, or name the channels instead.                |
 

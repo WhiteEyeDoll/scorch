@@ -12,8 +12,8 @@ exit code: 0
 │                 C0123456789                                                                      │
 │                                                                                                  │
 │  Scope          2 eligible messages in 1 channel · sent 2023-11-14 – 2023-11-14                  │
-│  Notes          Pinned channel old-general is now named general; save the new name with config   │
-│                 --include, then run pin again                                                    │
+│  Notes          Pinned channel old-general is now named general; run config add include general  │
+│                 and config remove include old-general, then pin again                            │
 │                                                                                                  │
 ╰─ Read-only · nothing will be deleted ────────────────────────────────────────────────────────────╯
 

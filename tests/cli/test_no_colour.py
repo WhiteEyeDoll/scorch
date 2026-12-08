@@ -223,7 +223,7 @@ def test_no_colour_covers_eager_help_and_does_not_taint_the_next_invocation(
         ["--no-colour", PRIVATE_ARGUMENT],
         ["--no-colour", "messages", "--before", PRIVATE_ARGUMENT],
         ["--no-colour", "messages", f"--{PRIVATE_ARGUMENT}"],
-        ["--no-colour", "config", "--timeout", PRIVATE_ARGUMENT],
+        ["--no-colour", "config", "set", "timeout", PRIVATE_ARGUMENT],
     ],
     ids=[
         "root-value-flag-first",
@@ -356,7 +356,7 @@ def test_the_palette_follows_the_flag_then_the_variable_then_the_configuration(
         if value is not None:
             monkeypatch.setenv(name, value)
     flags = [] if flag is None else ["--theme", flag]
-    result = colour_cli.invoke([*flags, "config", "--show"])
+    result = colour_cli.invoke([*flags, "config", "show"])
     assert result.exit_code == 0, result.output
     shown = Text.from_ansi(result.stdout)
     assert_role(shown, "╭", chosen.border)
@@ -368,7 +368,7 @@ def test_no_color_wins_over_a_chosen_palette(colour_cli, monkeypatch):
         colour_cli.config_dir, FAKE, include=("general",), theme="light"
     )
     monkeypatch.setenv("NO_COLOR", "1")
-    result = colour_cli.invoke(["--theme", "dark", "config", "--show"])
+    result = colour_cli.invoke(["--theme", "dark", "config", "show"])
     assert result.exit_code == 0, result.output
     assert not colour_styles(result.stdout)
 

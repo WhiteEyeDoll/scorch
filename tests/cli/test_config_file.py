@@ -534,7 +534,7 @@ def test_a_command_without_a_home_directory_is_refused_with_a_code(
 ):
     monkeypatch.delenv("SCORCH_CONFIG_DIR", raising=False)
     result = CliHarness(monkeypatch).invoke(
-        ["--output-format", output_format, "config", "--show"]
+        ["--output-format", output_format, "config", "show"]
     )
     assert result.exit_code == EXIT_STATUS["invalid_configuration"]
     assert result.exception is None or isinstance(result.exception, SystemExit)

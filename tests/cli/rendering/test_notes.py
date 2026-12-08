@@ -11,6 +11,8 @@ from scorch.cleanup import (
     ReactionPlan,
     TimeBounds,
 )
+from scorch.cli.render.widgets import renamed_note
+from scorch.cli.reports import RenamedEntry
 from scorch.providers.models import Ineligibility
 from tests.support.fake import FAKE
 from tests.support.items import GENERAL, ME
@@ -146,3 +148,26 @@ def test_the_providers_reasons_explain_ineligible_items(ineligible, expected):
         {"reason": {"code": "archived", "message": ARCHIVED.message}, "count": 2},
         {"reason": {"code": "too_old", "message": TOO_OLD.message}, "count": 1},
     ]
+
+
+@pytest.mark.parametrize(
+    ("name", "reference", "commands"),
+    [
+        ("general", "old", "config add include general and config remove include old"),
+        (
+            "Team Updates",
+            "old one",
+            "config add include 'Team Updates' and config remove include 'old one'",
+        ),
+    ],
+)
+def test_a_renamed_pin_s_commands_can_be_copied_as_printed(name, reference, commands):
+    entry = RenamedEntry(list="include", id="C1", name=name, reference=reference)
+    assert commands in renamed_note(entry)
+
+
+def test_a_renamed_pin_read_back_without_names_still_says_how_to_correct_it():
+    entry = RenamedEntry(list="exclude", id="C1")
+    note = renamed_note(entry)
+    assert "C1" in note
+    assert "None" not in note

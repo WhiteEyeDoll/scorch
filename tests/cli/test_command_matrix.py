@@ -152,21 +152,21 @@ def _cases() -> list[Case]:
         ),
         Case(
             state="none",
-            args=(*WS, "config", "--include", "general"),
+            args=(*WS, "config", "add", "include", "general"),
         ),
         Case(
             state="none",
             args=("--provider", FAKE, *WS, "config"),
         ),
         # Nothing to change: config.yaml is left as it is.
-        Case(state="configured", args=(*WS, "config", "--timeout", "5")),
+        Case(state="configured", args=(*WS, "config", "set", "timeout", "5")),
         Case(
             state="configured",
-            args=(*WS, "config", "--timeout", "0"),
+            args=(*WS, "config", "set", "timeout", "0"),
         ),
         Case(
             state="configured",
-            args=(*WS, "config", "--timeout", "abc"),
+            args=(*WS, "config", "set", "timeout", "abc"),
         ),
         Case(
             state="configured",
@@ -181,7 +181,7 @@ def _cases() -> list[Case]:
         ),
         Case(
             state="configured",
-            args=(*WS, "config", "--exclude", " "),
+            args=(*WS, "config", "add", "exclude", " "),
         ),
         Case(
             state="configured",
@@ -194,19 +194,19 @@ def _cases() -> list[Case]:
         ),
         Case(
             state="signed",
-            args=(*WS, "config", "--credential-store", "file"),
+            args=(*WS, "config", "set", "credential-store", "file"),
             writes=True,
         ),
         Case(
             state="keychain",
-            args=(*WS, "config", "--credential-store", "file"),
+            args=(*WS, "config", "set", "credential-store", "file"),
             writes=True,
         ),
-        Case(state="two", args=("config", "--list")),
-        Case(state="keychain", args=("config", "--list")),
-        Case(state="none", args=("config", "--list")),
-        Case(state="two", args=("config", "--list", "--show")),
-        Case(state="two", args=("config", "--list", "--include", "general")),
+        Case(state="two", args=("config", "list")),
+        Case(state="keychain", args=("config", "list")),
+        Case(state="none", args=("config", "list")),
+        Case(state="two", args=("config", "list", "--show")),
+        Case(state="two", args=("config", "list", "--include", "general")),
         Case(state="none", args=(*WS, "auth")),
         Case(state="configured", args=(*WS, "auth")),
         Case(state="configured", args=(*WS, "auth", "--check")),

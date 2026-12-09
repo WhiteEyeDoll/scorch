@@ -34,7 +34,7 @@ def test_summary_panel_groups_context_and_shows_friendly_date_range(apply):
     assert f"User           {ME.user_id}" in output
     assert "Dates          Until 2026-01-02 00:00 UTC" in output
     assert "Scope          1 eligible message in 1 channel" in output
-    assert "Include        room/general" in output
+    assert "Include        As written  room/general" in output
     # Without exclusions there is no Exclude row.
     assert "Exclude" not in output
     if apply:
@@ -142,7 +142,8 @@ def test_selector_rows_escape_literal_controls_and_keep_resolved_scope(apply, wi
     assert all(Text(line).cell_len <= width for line in output.splitlines())
     # The report keeps the selectors exactly for the view, which escapes
     # them; JSON never holds them.
-    assert (report.include, report.exclude) == (include, exclude)
+    assert tuple(entry.reference for entry in report.include or ()) == include
+    assert tuple(entry.reference for entry in report.exclude or ()) == exclude
     assert not {"include", "exclude"} & set(report.model_dump(mode="json"))
 
 
@@ -180,3 +181,20 @@ def test_a_narrow_terminal_wraps_the_title_and_subtitle_instead_of_cutting_them(
     assert f"SCORCH · {title}" in words
     assert subtitle in words
     assert "…" not in output
+
+
+def test_a_long_list_wraps_within_its_column():
+    include = tuple(f"project-{index:02}" for index in range(20))
+    plan = MessagePlan(
+        provider=FAKE, identity=ME, channels=(GENERAL,), messages=(sent(),)
+    )
+    output = rendered(report_of(plan, include=include), width=100)
+    lines = output.splitlines()
+    first = next(index for index, line in enumerate(lines) if "Include" in line)
+    column = lines[first].index("project-00")
+    wrapped = lines[first + 1 : first + 3]
+    assert all(len(line) <= 100 for line in lines)
+    # The entries continue under the first, not under the headings.
+    assert all(line[:column].strip(" │") == "" for line in wrapped)
+    assert all(line[column] != " " for line in wrapped)
+    assert "project-19" in unwrapped(output)

@@ -19,8 +19,8 @@ Discovering your files…
 │  User           alice · me                                                                       │
 │                                                                                                  │
 │  Dates          All dates                                                                        │
-│  Include        C1                                                                               │
-│  Exclude        C9                                                                               │
+│  Include        As written  C1                                                                   │
+│  Exclude        As written  C9                                                                   │
 │                                                                                                  │
 │  Scope          1 eligible file in 1 channel · 2.0 KiB · uploaded 2023-11-14 – 2023-11-14        │
 │  Notes          1 of your files is not eligible (not deletable, or not fully described by the    │

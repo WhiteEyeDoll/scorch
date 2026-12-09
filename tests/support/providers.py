@@ -34,6 +34,7 @@ from scorch.providers.models import (
     Message,
     Reaction,
     RedactionOutcome,
+    ReferenceKind,
     RemovalOutcome,
 )
 from tests.support import items
@@ -449,6 +450,22 @@ class LiteralResolving(CoreProvider):
         if set(references) - self.resolution.keys():
             raise ProviderError("channel_not_found")
         return [self.resolution[reference] for reference in references]
+
+    async def reference_kinds(
+        self, references: Sequence[ChannelReference]
+    ) -> list[ReferenceKind]:
+        """A reference ``resolution`` answers with None is a set when it
+        starts ``set:`` and a pattern otherwise, and one it answers with the
+        channel of that ID is an ID; any other is a name."""
+        return [self._reference_kind(reference) for reference in references]
+
+    def _reference_kind(self, reference: ChannelReference) -> ReferenceKind:
+        if reference not in self.resolution:
+            return "name"
+        channel = self.resolution[reference]
+        if channel is None:
+            return "set" if reference.startswith("set:") else "pattern"
+        return "id" if channel.id == reference else "name"
 
 
 class DeleteOnlyProvider(MessageDeleting):

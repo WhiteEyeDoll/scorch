@@ -141,6 +141,11 @@ class Identity(Record):
 
 type ChannelKind = Literal["public", "private", "direct", "group_direct"]
 
+# How a channel reference selects: one channel by its name, which resolution
+# looks up as written and a pin could hold, or by its ID, or a set or a
+# pattern, which expand to the channels that match.
+type ReferenceKind = Literal["name", "id", "set", "pattern"]
+
 
 # Which files a discovery covers: those whose every share is in the selected
 # channels, the user's files shared nowhere (orphaned, from the whole
@@ -196,6 +201,10 @@ class Message(Record):
     # The content itself; empty for a message without text. Content, so it
     # stays out of the record's repr.
     text: str = Field(default="", repr=False)
+    # The codes of the provider's ``deletes_marked`` limitations that
+    # deleting this message meets, such as Zulip's for a message that links
+    # an upload, which goes with its last linking message.
+    marks: frozenset[SafeCode] = frozenset()
 
     @property
     def can_edit(self) -> bool:
@@ -397,11 +406,20 @@ type RemovalOutcome = Literal["removed", "already_gone"]
 # What a cleanup cleans: its subject, which a limitation names.
 type SubjectName = Literal["messages", "files", "reactions"]
 
-# Which plans of its subjects a limitation applies to: all of them; only
-# those whose items were found by scanning history instead of the platform's
-# index, which only reaction plans record (``scanned``); or only file plans
-# that take files out of channels instead of deleting them (``taken_out``).
-type LimitationCondition = Literal["always", "scanned", "taken_out"]
+# Which plans of its subjects a limitation applies to: all of them
+# (``always``); only reaction plans whose items were found by scanning history
+# instead of the platform's index (``scanned``); only file plans that take
+# files out of channels instead of deleting them (``taken_out``); only
+# message plans that may delete one of their messages (``deletes``), or
+# redact one (``redacts``); or only message plans that may delete a message
+# the provider marked with the limitation's code (``deletes_marked``).
+type LimitationCondition = Literal[
+    "always", "scanned", "taken_out", "deletes", "redacts", "deletes_marked"
+]
+# The conditions only message plans meet.
+_MESSAGE_CONDITIONS: frozenset[LimitationCondition] = frozenset(
+    {"deletes", "redacts", "deletes_marked"}
+)
 
 
 class Limitation(Record):
@@ -427,4 +445,6 @@ class Limitation(Record):
             raise ValueError("Only reaction plans record a scan.")
         if self.condition == "taken_out" and self.subjects != {"files"}:
             raise ValueError("Only file plans take files out of channels.")
+        if self.condition in _MESSAGE_CONDITIONS and self.subjects != {"messages"}:
+            raise ValueError("Only message plans delete or redact messages.")
         return self

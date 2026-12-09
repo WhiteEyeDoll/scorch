@@ -21,6 +21,7 @@ from scorch.providers.models import (
     ProviderName,
     Reaction,
     RedactionOutcome,
+    ReferenceKind,
     RemovalOutcome,
     TimeBounds,
 )
@@ -122,6 +123,11 @@ class SlackProvider:
         return await resolve_literals(
             self._client, selectors, team_id=current.workspace_id
         )
+
+    async def reference_kinds(
+        self, references: Sequence[ChannelReference]
+    ) -> list[ReferenceKind]:
+        return [selector.reference_kind for selector in parse_references(references)]
 
     async def list_messages(
         self,

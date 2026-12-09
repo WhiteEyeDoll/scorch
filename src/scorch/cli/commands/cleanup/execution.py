@@ -79,7 +79,7 @@ class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
             include=scope.include or None,
             exclude=scope.exclude if scope.include and scope.exclude else None,
             sent=self.prepared.sent,
-            can_pin=discovery.can_pin,
+            reference_kinds=discovery.reference_kinds,
             older_than=(
                 None
                 if options.dates.older_than is None

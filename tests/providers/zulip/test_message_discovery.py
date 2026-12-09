@@ -15,6 +15,7 @@ from scorch.providers.events import (
     observe_discovery_progress,
 )
 from scorch.providers.models import Identity, TimeBounds
+from scorch.providers.zulip.messages import UPLOADS_FOLLOW
 from scorch.providers.zulip.provider import ZulipProvider
 from scorch.providers.zulip.settings import ARCHIVED, EDITING_OFF
 from tests.support.zulip import (
@@ -153,3 +154,25 @@ async def test_each_conversation_read_is_reported_as_progress(provider):
         ("read", "channels", 1, 2, "id:3"),
         ("read", "channels", 2, 2, None),
     ]
+
+
+@pytest.mark.parametrize(
+    ("content", "marked"),
+    [
+        ("see [notes.pdf](/user_uploads/2/ab/notes.pdf)", True),
+        ("![](https://chat.example.com/user_uploads/2/ab/photo.png)", True),
+        ("no upload here", False),
+        ("", False),
+    ],
+    ids=["link", "image-with-address", "text", "empty"],
+)
+async def test_a_message_that_links_an_upload_is_marked_for_its_deletion(
+    provider, zulip, content, marked
+):
+    # Deleting the last message that links an upload deletes the upload too,
+    # so the plan states it only where a message to delete links one.
+    zulip.answers[MESSAGES] = success(
+        messages=[message_row(1, content=content)], found_newest=True
+    )
+    (found,) = await listed(provider, ["general"])
+    assert found.marks == (frozenset({UPLOADS_FOLLOW.code}) if marked else frozenset())

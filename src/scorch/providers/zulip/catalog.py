@@ -22,10 +22,12 @@ from scorch.providers.zulip.validation import ZulipId
 
 # Zulip stops showing the user their own messages in a private channel they
 # left (docs/providers/zulip/behaviour.md), and nothing tells such a channel
-# from one never joined.
+# from one never joined. Naming one is refused at resolution, but a set or
+# pattern silently misses it, and a plan does not record how its channels
+# were matched, so every plan states it.
 LEFT_CHANNELS = Limitation(
     code="left_channels_unseen",
-    message=("Your messages in private Zulip channels you have left cannot be found"),
+    message="Messages in private channels you left cannot be found",
     subjects=frozenset({"messages", "reactions"}),
 )
 

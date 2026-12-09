@@ -42,3 +42,18 @@ async def test_only_sets_and_patterns_need_no_request(provider, zulip):
         None,
     ]
     assert zulip.sent[before:] == []
+
+
+async def test_each_reference_is_read_as_a_name_an_id_a_set_or_a_pattern(
+    provider, zulip
+):
+    before = len(zulip.sent)
+    references = ["general", "id:3", "dm:10", "set:all", "x-*"]
+    assert await provider.reference_kinds(references) == [
+        "name",
+        "id",
+        "id",
+        "set",
+        "pattern",
+    ]
+    assert len(zulip.sent) == before

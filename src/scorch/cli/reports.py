@@ -78,6 +78,7 @@ from scorch.providers.models import (
     Identity,
     OpaqueId,
     ProviderName,
+    ReferenceKind,
     SubjectName,
     UtcTimestamp,
 )
@@ -233,6 +234,17 @@ class ChannelEntry(Record):
         return RenamedEntry.of(
             "include", reference=self.pinned_as, channel_id=self.id, name=self.name
         )
+
+
+class ReferenceEntry(Record):
+    """An inclusion or exclusion as the plan's table lists it: the reference
+    the run sent, which for a pinned entry is the channel's ID, the saved
+    entry that pinned it, and how the provider reads it, None when it does
+    not say."""
+
+    reference: ChannelReference
+    pinned_as: ChannelReference | None = None
+    kind: ReferenceKind | None = None
 
 
 class MessageEntry(Record):
@@ -416,10 +428,10 @@ class CleanupReport(Record):
     # The service lets this account delete what others wrote, where the
     # subject's changes could reach it.
     may_delete_others: Annotated[bool, OMIT_FALSY] = False
-    # What was asked for, as typed; the table shows it, and JSON records the
+    # What was asked for, as sent; the table shows it, and JSON records the
     # resolved channels by ID instead.
-    include: Annotated[tuple[ChannelReference, ...] | None, TABLE_ONLY] = None
-    exclude: Annotated[tuple[ChannelReference, ...] | None, TABLE_ONLY] = None
+    include: Annotated[tuple[ReferenceEntry, ...] | None, TABLE_ONLY] = None
+    exclude: Annotated[tuple[ReferenceEntry, ...] | None, TABLE_ONLY] = None
     # File reports only: which files the run covers.
     files_scope: Annotated[FileScope | None, OMIT_NONE] = None
     # The UTC date limits: start is included, end excluded. older_than is the
@@ -433,16 +445,10 @@ class CleanupReport(Record):
     cap: Annotated[int | None, OMIT_NONE] = None
     # What discovery found.
     channels: tuple[ChannelEntry, ...]
-    pinned_by: Annotated[ReadOnlyMap[OpaqueId, ChannelReference], TABLE_ONLY] = Field(
-        default_factory=empty_map
-    )
     renamed: RenamedIds = ()
-    # Whether names were looked up as written where a pin could hold them: no
-    # pins record, or names saved after ``pin`` ran, or an --include override.
+    # Whether a channel name was looked up as written where a pin could hold
+    # it; the table lists which, JSON only that one was.
     unpinned: Annotated[bool, OMIT_FALSY] = False
-    # Which, for the table only: selectors as typed never reach JSON.
-    unpinned_references: Annotated[tuple[ChannelReference, ...], TABLE_ONLY] = ()
-    typed_references: Annotated[tuple[ChannelReference, ...], TABLE_ONLY] = ()
     eligible: int
     oldest: Annotated[IsoTimestamp | None, OMIT_NONE] = None
     newest: Annotated[IsoTimestamp | None, OMIT_NONE] = None
@@ -509,8 +515,10 @@ class PlanContext(Record):
     include: tuple[ChannelReference, ...] | None
     exclude: tuple[ChannelReference, ...] | None
     sent: SentReferences
-    # Whether the provider can pin, so a missing record is worth a note.
-    can_pin: bool
+    # How the provider reads each reference sent; none when it cannot pin.
+    reference_kinds: ReadOnlyMap[ChannelReference, ReferenceKind] = Field(
+        default_factory=empty_map
+    )
     older_than: str | None
     cap: int | None
     # The names of the other participants of direct messages, by channel ID,
@@ -683,15 +691,25 @@ def _renamed(
     return tuple(renamed for entry in entries if (renamed := entry.renamed) is not None)
 
 
+def _pinned_as(
+    sent: SentReferences, reference: ChannelReference
+) -> ChannelReference | None:
+    """The saved entry that pinned ``reference``, unless it is the same ID."""
+    saved = sent.pinned_by.get(reference)
+    return None if saved == reference else saved
+
+
 def plan_report[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
     plan: PlanT, run: SubjectRun[PlanT], context: PlanContext
 ) -> CleanupReport:
     """The report of a discovered plan, before anything is applied, with
     what every subject shares; each subject's findings add their own fields.
 
-    A run whose provider can pin is marked ``unpinned`` when names were looked
-    up as written: it has no pins saved, or names saved after ``pin`` ran, or
-    an --include override.
+    A run is marked ``unpinned`` when it sent a plain channel name, which
+    the provider looked up as written: it has no pins saved, or names saved
+    after ``pin`` ran, or an --include override. A pinned name is sent as
+    its ID, and IDs, sets, and patterns never count. An --include override
+    is never pinned, even by an ID a saved exclusion's pin shares.
     """
     sent = context.sent
     channels = _channel_entries(
@@ -700,7 +718,24 @@ def plan_report[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
         pinned_by=sent.pinned_by,
         participants=context.participants,
     )
-    referenced = {*(context.include or ()), *(context.exclude or ())}
+    kinds = context.reference_kinds
+
+    def entries(
+        references: Sequence[ChannelReference] | None, *, pinned: bool
+    ) -> tuple[ReferenceEntry, ...] | None:
+        if references is None:
+            return None
+        return tuple(
+            ReferenceEntry(
+                reference=reference,
+                pinned_as=_pinned_as(sent, reference) if pinned else None,
+                kind=kinds.get(reference),
+            )
+            for reference in references
+        )
+
+    include = entries(context.include, pinned=not sent.typed)
+    exclude = entries(context.exclude, pinned=True)
     created_times = run.created_times(plan)
     # The provider's limitations matter where something could change, in both
     # output formats; safety contract 8 depends on the file one.
@@ -711,24 +746,17 @@ def plan_report[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
         provider=plan.provider,
         workspace=context.workspace,
         identity=plan.identity,
-        include=context.include,
-        exclude=context.exclude,
+        include=include,
+        exclude=exclude,
         start=plan.bounds.start,
         end=plan.bounds.end,
         older_than=context.older_than,
         cap=context.cap,
         channels=channels,
-        pinned_by={
-            channel_id: reference
-            for channel_id, reference in sent.pinned_by.items()
-            if channel_id in referenced
-        },
         renamed=_renamed(channels),
-        unpinned=context.can_pin
-        and bool(referenced)
-        and (not sent.pinned or bool(sent.unpinned or sent.typed)),
-        unpinned_references=sent.unpinned if context.can_pin else (),
-        typed_references=sent.typed if context.can_pin else (),
+        unpinned=any(
+            entry.kind == "name" for entry in (*(include or ()), *(exclude or ()))
+        ),
         eligible=len(created_times),
         oldest=min(created_times, default=None),
         newest=max(created_times, default=None),

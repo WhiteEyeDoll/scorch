@@ -123,3 +123,16 @@ async def test_a_lone_string_is_refused_before_any_request():
     with pytest.raises(RefusedInputError, match="Invalid Slack channel references"):
         await SlackProvider(client).resolve_literals("general")
     assert client.mock_calls == []
+
+
+async def test_each_reference_is_read_as_a_name_an_id_a_set_or_a_pattern():
+    client = mock_client()
+    references = ["#general", "private", "C123", "set:all", "project-*"]
+    assert await SlackProvider(client).reference_kinds(references) == [
+        "name",
+        "name",
+        "id",
+        "set",
+        "pattern",
+    ]
+    assert client.mock_calls == []

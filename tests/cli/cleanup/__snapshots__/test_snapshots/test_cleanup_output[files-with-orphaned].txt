@@ -8,8 +8,8 @@ exit code: 0
 │  User           alice · me                                                                       │
 │                                                                                                  │
 │  Dates          All dates                                                                        │
-│  Include        C1                                                                               │
-│  Exclude        C9                                                                               │
+│  Include        As written  C1                                                                   │
+│  Exclude        As written  C9                                                                   │
 │  Files          In these channels, and orphaned: your uploads with no share you can see, from    │
 │                 the whole workspace                                                              │
 │                                                                                                  │

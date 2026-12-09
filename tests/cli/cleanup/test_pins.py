@@ -4,9 +4,13 @@ Pins that no longer match the saved lists, or that another workspace made,
 stop a run before discovery.
 """
 
+import re
+
 import pytest
 import yaml
 
+from scorch.errors import ProviderError
+from scorch.providers.models import Channel
 from tests.support.cli_cleanup import (
     PINS_PATH,
     CleanupProvider,
@@ -74,8 +78,14 @@ def test_without_a_pins_file_references_are_sent_as_written(
     ]
     data = json_output(result)
     assert "pins" not in data
-    # This provider cannot pin, so there is nothing to point at.
+    # This provider cannot pin, so there is nothing to point at, and it does
+    # not say how it reads a reference.
     assert "unpinned" not in data
+    assert _listed(workspace_cli) == {
+        ("Include", "As written"): "general",
+        ("Exclude", "As written"): "protected",
+    }
+    assert _BY_NAME_HINT not in _plan_text(workspace_cli)
 
 
 def test_a_renamed_pin_asks_for_a_correction_in_a_table(workspace_cli, served):
@@ -129,18 +139,40 @@ def test_an_include_override_is_sent_as_typed_but_pinned_exclusions_stay(
     assert "pinned_as" not in json_output(result)["channels"][0]
 
 
-def test_pinned_references_show_in_the_plan_after_the_selectors(workspace_cli, served):
+@can_pin
+def test_the_plan_lists_each_entry_under_how_it_selects(
+    workspace_cli, served, provider
+):
+    announcements = provider.resolution["C0123456789"]
+    assert announcements is not None
+    provider.channels.append(announcements)
+    # A channel the run excludes is not in the plan, so its name is unknown.
+    provider.channels.append(Channel(id="C8", name="eight"))
+    provider.resolution["C8"] = provider.channels[-1]
     merge_workspace_settings(
-        include=["old-general", "set:public_channels", "proj*"], exclude=["safe"]
+        include=["old-general", "random", "C0123456789", "set:archived", "project-*"],
+        exclude=["safe", "C8"],
     )
     write_pins({"old-general": "C1"}, {"safe": "C9"})
-    result = workspace_cli.run("messages", "delete", "--preview", terminal_width=120)
+    result = workspace_cli.run("messages", "delete", "--preview", terminal_width=100)
     assert result.exit_code == 0, result.output
-    plan = unwrapped(result.stdout)
-    # Selectors first, then pinned channels as reference · ID.
     assert (
-        "Include set:public_channels proj* old-general · C1 Exclude safe · C9" in plan
-    )
+        "Include Pinned old-general → C1 By name random "
+        "By ID C0123456789 announcements Sets set:archived Patterns project-* "
+        "Exclude Pinned safe → C9 By ID C8 " + _BY_NAME_HINT + " Scope"
+    ) in unwrapped(result.stdout)
+    assert "eight" not in result.stdout
+    # Both lists' entries start in one column.
+    lines = result.stdout.splitlines()
+    starts = {
+        line.index(entry)
+        for entry in ("old-general →", "safe →")
+        for line in lines
+        if entry in line
+    }
+    assert len(starts) == 1
+    assert "looked up" not in result.stdout.lower()
+    assert all(len(line) <= 100 for line in result.stdout.splitlines())
     assert_private(result)
 
 
@@ -197,14 +229,52 @@ def test_stale_pins_stop_the_run(
 
 
 @can_pin
-def test_a_run_without_pins_says_so_when_the_provider_can_pin(workspace_cli, served):
-    merge_workspace_settings(include=["general"], exclude=["protected"])
+@pytest.mark.parametrize("pinned", [False, True], ids=["no-pins", "older-pins"])
+@pytest.mark.parametrize(
+    ("include", "exclude", "listed"),
+    [
+        (["general"], [], {("Include", "By name"): "general"}),
+        (
+            ["C1"],
+            ["protected"],
+            {("Include", "By ID"): "C1 general", ("Exclude", "By name"): "protected"},
+        ),
+        (
+            ["C1", "set:archived"],
+            [],
+            {("Include", "By ID"): "C1 general", ("Include", "Sets"): "set:archived"},
+        ),
+        (
+            ["C1", "project-*"],
+            [],
+            {("Include", "By ID"): "C1 general", ("Include", "Patterns"): "project-*"},
+        ),
+        (["C1"], [], {("Include", "By ID"): "C1 general"}),
+        (
+            ["C1"],
+            ["C9"],
+            {("Include", "By ID"): "C1 general", ("Exclude", "By ID"): "C9"},
+        ),
+    ],
+    ids=["name", "excluded-name", "set", "pattern", "id", "excluded-id"],
+)
+def test_each_kind_of_entry_is_listed_and_only_a_name_calls_for_a_pin(
+    workspace_cli, served, pinned, include, exclude, listed
+):
+    # Only a name is looked up as written and could be pinned; an ID, a set,
+    # or a pattern needs no pin, whether or not a pins record (one written
+    # before pins recorded sets and patterns) leaves it unpinned.
+    merge_workspace_settings(include=include, exclude=exclude)
+    if pinned:
+        write_pins({}, {})
     result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
     assert result.exit_code == 0, result.output
-    assert json_output(result)["unpinned"] is True
-    result = workspace_cli.run("messages", "delete", "--preview", terminal_width=120)
-    assert result.exit_code == 0, result.output
-    assert "No pins are saved for this workspace" in " ".join(result.stdout.split())
+    looked_up = any(heading == "By name" for _, heading in listed)
+    assert json_output(result).get("unpinned", False) is looked_up
+    assert _listed(workspace_cli) == listed
+    plan = _plan_text(workspace_cli)
+    assert (_BY_NAME_HINT in plan) is looked_up
+    assert "looked up" not in plan.lower()
     assert_private(result)
 
 
@@ -224,59 +294,124 @@ def test_runs_go_on_after_config_removes_a_pinned_entry(
     ]
 
 
-def _plan_notes(workspace_cli, *args: str) -> str:
+_BY_NAME_HINT = "By name entries follow renames · scorch pin keeps them"
+_LISTS = ("Include", "Exclude")
+_HEADINGS = ("Pinned", "By name", "By ID", "Sets", "Patterns", "As written")
+
+
+def _plan(workspace_cli, *args: str) -> str:
     result = workspace_cli.run(
         "messages", "delete", "--preview", *args, terminal_width=200
     )
     assert result.exit_code == 0, result.output
-    return " ".join(result.stdout.split())
+    return result.stdout
+
+
+def _plan_text(workspace_cli, *args: str) -> str:
+    return unwrapped(_plan(workspace_cli, *args))
+
+
+def _listed(workspace_cli, *args: str) -> dict[tuple[str, str], str]:
+    """The plan's sub-rows of inclusions and exclusions: (list, heading) ->
+    the entries, as one line."""
+    listed: dict[tuple[str, str], str] = {}
+    current = None
+    for line in _plan(workspace_cli, *args).splitlines():
+        cells = re.split(r"\s{2,}", line.strip("│ "))
+        if cells[0] in _LISTS:
+            current = cells.pop(0)
+        if current is None or cells[0] not in _HEADINGS:
+            current = None
+            continue
+        listed[current, cells[0]] = cells[1]
+    return listed
 
 
 @can_pin
-@pytest.mark.parametrize("added_to", ["include", "exclude"])
-def test_a_name_saved_after_pin_is_named_as_looked_up_by_name(
-    workspace_cli, served, added_to
+@pytest.mark.parametrize(
+    "dynamic", [{"include": ["project-*"]}, None], ids=["pins", "older-pins"]
+)
+@pytest.mark.parametrize("added_to", ["Include", "Exclude"])
+def test_a_name_saved_after_pin_is_listed_by_name(
+    workspace_cli, served, added_to, dynamic
 ):
-    # pin ran before "random" was saved; it recorded the pattern as dynamic.
+    # pin ran before "random" was saved; whether or not it recorded the
+    # pattern, the provider tells the pattern from the name.
     include = ["general", "project-*"]
     exclude = ["safe"]
-    (include if added_to == "include" else exclude).append("random")
+    (include if added_to == "Include" else exclude).append("random")
     merge_workspace_settings(include=include, exclude=exclude)
-    write_pins({"general": "C1"}, {"safe": "C9"}, dynamic={"include": ["project-*"]})
+    write_pins({"general": "C1"}, {"safe": "C9"}, dynamic=dynamic)
     result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
     assert result.exit_code == 0, result.output
     # JSON says so, without the selectors as typed.
     assert json_output(result)["unpinned"] is True
     assert "random" not in result.stdout
-    notes = _plan_notes(workspace_cli)
-    assert "Looked up by name, not pinned: random (saved after scorch pin" in notes
-    assert "No pins are saved" not in notes
+    listed = _listed(workspace_cli)
+    assert listed[added_to, "By name"] == "random"
+    assert listed["Include", "Pinned"] == "general → C1"
+    assert listed["Include", "Patterns"] == "project-*"
+    assert _BY_NAME_HINT in _plan_text(workspace_cli)
 
 
 @can_pin
-def test_an_include_override_is_named_as_looked_up_as_written(workspace_cli, served):
+def test_an_include_override_is_never_pinned(workspace_cli, served):
+    # C9 is pinned only as the saved exclusion "safe"; included by its ID,
+    # it is listed by ID, not as that pin.
     merge_workspace_settings(include=["general"], exclude=["safe"])
     write_pins({"general": "C1"}, {"safe": "C9"}, dynamic={})
+    override = ("--include", "general", "--include", "C9")
     result = workspace_cli.run(
-        "messages", "delete", "--preview", "--include", "general", output_format="json"
+        "messages", "delete", "--preview", *override, output_format="json"
     )
     assert result.exit_code == 0, result.output
     assert json_output(result)["unpinned"] is True
-    notes = _plan_notes(workspace_cli, "--include", "general")
-    assert "--include entries are looked up as written, not pinned: general" in notes
-    assert "Looked up by name" not in notes
+    assert _listed(workspace_cli, *override) == {
+        ("Include", "By name"): "general",
+        ("Include", "By ID"): "C9",
+        ("Exclude", "Pinned"): "safe → C9",
+    }
+    assert _BY_NAME_HINT in _plan_text(workspace_cli, *override)
+
+
+class _UnclearKinds(PinningProvider):
+    """Answers how it reads references with a kind Scorch does not know."""
+
+    async def reference_kinds(self, references):
+        return ["channel" for _ in references]
+
+
+class _FailingKinds(PinningProvider):
+    """Fails to say how it reads references."""
+
+    async def reference_kinds(self, references):
+        raise ProviderError("internal_error")
+
+
+@pytest.mark.parametrize("provider", [_UnclearKinds, _FailingKinds], indirect=True)
+def test_an_unreadable_kind_is_listed_as_a_name(workspace_cli, served, provider):
+    # The plan then says too much, never too little.
+    merge_workspace_settings(include=["C1"], exclude=["set:archived"])
+    result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
+    assert result.exit_code == 0, result.output
+    assert json_output(result)["unpinned"] is True
+    assert _listed(workspace_cli) == {
+        ("Include", "By name"): "C1",
+        ("Exclude", "By name"): "set:archived",
+    }
 
 
 @can_pin
-def test_an_older_pins_record_notes_every_reference_without_a_pin(
-    workspace_cli, served
-):
-    # Written before pins recorded sets and patterns, so they cannot be told
-    # apart from names saved later, until pin runs again.
-    merge_workspace_settings(include=["general", "project-*"], exclude=["safe"])
-    write_pins({"general": "C1"}, {"safe": "C9"})
-    notes = _plan_notes(workspace_cli)
-    assert "Looked up by name, not pinned: project-*" in notes
+def test_an_include_override_by_id_needs_no_pin(workspace_cli, served):
+    merge_workspace_settings(include=["general"], exclude=["safe"])
+    write_pins({"general": "C1"}, {"safe": "C9"}, dynamic={})
+    result = workspace_cli.run(
+        "messages", "delete", "--preview", "--include", "C1", output_format="json"
+    )
+    assert result.exit_code == 0, result.output
+    assert "unpinned" not in json_output(result)
+    assert _listed(workspace_cli, "--include", "C1")["Include", "By ID"] == "C1 general"
+    assert _BY_NAME_HINT not in _plan_text(workspace_cli, "--include", "C1")
 
 
 def test_config_forgets_a_recorded_pattern_it_removes(workspace_cli, served):

@@ -7,6 +7,7 @@ from typing import Literal
 
 from scorch.errors import RefusedInputError
 from scorch.models import Record
+from scorch.providers.models import ReferenceKind
 from scorch.providers.slack.validation import CHANNEL_ID, valid_channel_name
 from scorch.providers.values import RefusedReferenceError, channel_references
 from scorch.values import Choice, DisplayText, unique
@@ -82,6 +83,13 @@ class Selector(Record):
         if self.kind == "pattern" or not CHANNEL_ID.matches(self.value):
             return NAMED_TYPES
         return frozenset()
+
+    @property
+    def reference_kind(self) -> ReferenceKind:
+        """How it selects: a literal is a channel's ID or its name."""
+        if self.kind != "literal":
+            return self.kind
+        return "id" if CHANNEL_ID.matches(self.value) else "name"
 
     @property
     def archived(self) -> bool | None:

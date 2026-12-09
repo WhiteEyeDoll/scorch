@@ -8,8 +8,8 @@ exit code: 0
 │  User           alice · me                                                                       │
 │                                                                                                  │
 │  Dates          All dates                                                                        │
-│  Include        old-general · C1                                                                 │
-│                 C0123456789                                                                      │
+│  Include        Pinned      old-general → C1                                                     │
+│                 As written  C0123456789                                                          │
 │                                                                                                  │
 │  Scope          2 eligible messages in 1 channel · sent 2023-11-14 – 2023-11-14                  │
 │  Notes          Pinned channel old-general is now named general; run config add include general  │

@@ -19,6 +19,7 @@ from scorch.providers.models import (
     OpaqueId,
     Reaction,
     RedactionOutcome,
+    ReferenceKind,
     RemovalOutcome,
     SubjectName,
     TimeBounds,
@@ -96,11 +97,21 @@ class LiteralResolver(Protocol):
     name or ID denotes, or None for a dynamic reference (set or pattern)
     that must remain a selector. A missing or ambiguous literal raises a
     sanitized ProviderError. Resolution only reads; it never changes anything.
+
+    ``reference_kinds`` says, for each reference, in order, how it selects:
+    ``name`` only for a plain channel name, which resolution looks up as
+    written and a pin could hold, and ``id`` for any other reference that
+    names one conversation. It sends no request; a reference the provider's
+    syntax refuses raises as resolution would.
     """
 
     async def resolve_literals(
         self, references: Sequence[ChannelReference]
     ) -> list[Channel | None]: ...
+
+    async def reference_kinds(
+        self, references: Sequence[ChannelReference]
+    ) -> list[ReferenceKind]: ...
 
 
 @runtime_checkable

@@ -74,10 +74,7 @@ _INDEX_PAGE_SIZE = 100
 # returns only inside the date limits; the index has no such gap.
 SCAN_THREADS = Limitation(
     code="scan_reaches_threads_in_window",
-    message=(
-        "Reactions on thread replies are found only in threads whose first "
-        "message is within the date limits"
-    ),
+    message="Reactions on replies are found only in threads started within the dates",
     subjects=frozenset({"reactions"}),
     condition="scanned",
 )

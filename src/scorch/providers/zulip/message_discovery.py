@@ -14,6 +14,7 @@ from scorch.providers.models import ALL_DATES, Message, TimeBounds
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.history import read_narrow
+from scorch.providers.zulip.messages import marks
 from scorch.providers.zulip.payloads import MessageRow, Page
 from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.settings import Permissions
@@ -60,6 +61,7 @@ async def list_messages(
                     ineligible_reason=reason,
                     editable=refused is None,
                     not_editable_reason=refused,
+                    marks=marks(row.content),
                 )
             )
         return found

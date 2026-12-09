@@ -197,6 +197,9 @@ class SubjectRules[Item: (Message, File | FileShare, Reaction), PlanT: Plan](Rec
     reason: Callable[[PlanT, Item], Ineligibility | None]
     # The limitation conditions a plan meets, such as a scan it records.
     conditions: Callable[[PlanT], frozenset[LimitationCondition]] = lambda _plan: ALWAYS
+    # The codes of the ``deletes_marked`` limitations a plan meets: the
+    # provider's marks on the items it may delete.
+    marked: Callable[[PlanT], frozenset[str]] = lambda _plan: frozenset()
 
     @property
     def label(self) -> str:
@@ -326,13 +329,19 @@ class Cleanup[Item: (Message, File | FileShare, Reaction), PlanT: Plan](ABC):
         self, declared: Iterable[Limitation], plan: PlanT
     ) -> tuple[Limitation, ...]:
         """The ``declared`` limitations ``plan`` must state: those whose
-        condition it meets. A condition that is not one Scorch defines fails
-        safe: the limitation applies."""
+        condition it meets, a ``deletes_marked`` one when an item the plan may
+        delete carries its code. A condition that is not one Scorch defines
+        fails safe: the limitation applies."""
         met = self._rules.conditions(plan)
+        marked = self._rules.marked(plan)
         stated: list[Limitation] = []
         for limitation in declared:
             condition = _CONDITIONS.find(limitation.condition)
-            if condition is None or condition in met:
+            if condition == "deletes_marked":
+                applies = limitation.code in marked
+            else:
+                applies = condition is None or condition in met
+            if applies:
                 stated.append(limitation)
         return tuple(stated)
 

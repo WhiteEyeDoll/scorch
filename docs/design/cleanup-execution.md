@@ -48,7 +48,7 @@ Search only proposes candidates. The provider confirms each one with an authorit
 
 Before the first change, the engine refuses anything but its own plan type, rebuilds the plan through its validating model, even if the caller built or copied it without validation, and checks, in this order, that:
 
-- the plan belongs to this provider, and states exactly the limitations the provider declares now for the plan's subject whose condition the plan meets (a `scanned` one only on a reaction plan that records a scan), so a copy that dropped one, or a provider whose declaration changed, cannot confirm a change without its warning;
+- the plan belongs to this provider, and states exactly the limitations the provider declares now for the plan's subject whose condition the plan meets (a `scanned` one only on a reaction plan that records a scan; a `deletes` or `redacts` one only on a message plan whose action may delete or redact one of its messages; a `deletes_marked` one only on a message plan that may delete a message the provider marked with its code), so a copy that dropped one, or a provider whose declaration changed, cannot confirm a change without its warning;
 - every item is in a planned channel, by the planned user, eligible, and inside the limits, and no item appears twice; discovery and apply judge items with the same rules, so a plan holds exactly the items its own rules admit;
 - the provider implements every operation the plan's action needs through its protocol, checked in the order the action uses them;
 - the signed-in user and workspace still match the plan, compared by the plan's own rebuilt identity, never by the object the provider returns.

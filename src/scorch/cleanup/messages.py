@@ -8,6 +8,7 @@ from typing import Annotated
 from pydantic import Field
 
 from scorch.cleanup._engine import (
+    ALWAYS,
     Cleanup,
     DiscoveryNotes,
     SubjectRules,
@@ -29,6 +30,7 @@ from scorch.providers.models import (
     ALL_DATES,
     Channel,
     Ineligibility,
+    LimitationCondition,
     Message,
     TimeBounds,
 )
@@ -125,6 +127,25 @@ def _reason(plan: MessagePlan, message: Message) -> Ineligibility | None:
     return message.ineligible_reason
 
 
+def _deleted(plan: MessagePlan) -> tuple[Message, ...]:
+    """The messages ``plan`` may delete: with an action that deletes, first
+    or as the fallback, each the service lets the user delete."""
+    if plan.action == "redact":
+        return ()
+    return tuple(message for message in plan.messages if message.deletable)
+
+
+def _conditions(plan: MessagePlan) -> frozenset[LimitationCondition]:
+    """The limitation conditions ``plan`` meets: whether it may delete a
+    message, and whether it may redact one."""
+    met = set(ALWAYS)
+    if _deleted(plan):
+        met.add("deletes")
+    if plan.action != "delete" and any(message.can_edit for message in plan.messages):
+        met.add("redacts")
+    return frozenset(met)
+
+
 def _discovered(
     plan: MessagePlan, triage: Triage[Message], notes: DiscoveryNotes
 ) -> MessagePlan:
@@ -159,6 +180,10 @@ _MESSAGES = SubjectRules[Message, MessagePlan](
     collects_notes=True,
     failure=_failure,
     reason=_reason,
+    conditions=_conditions,
+    marked=lambda plan: frozenset(
+        code for message in _deleted(plan) for code in message.marks
+    ),
 )
 
 

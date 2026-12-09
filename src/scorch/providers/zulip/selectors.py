@@ -14,7 +14,7 @@ from typing import Literal
 
 from scorch.errors import RefusedInputError
 from scorch.models import Record
-from scorch.providers.models import ChannelKind
+from scorch.providers.models import ChannelKind, ReferenceKind
 from scorch.providers.values import RefusedReferenceError, channel_references
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.validation import ID
@@ -89,6 +89,11 @@ class Selector(Record):
     def broad(self) -> bool:
         """Whether it is a set or a pattern, which name no one conversation."""
         return self.kind in _BROAD_KINDS
+
+    @property
+    def reference_kind(self) -> ReferenceKind:
+        """How it selects: a direct message is named by its participants' IDs."""
+        return "id" if self.kind == "dm" else self.kind
 
     @property
     def kinds(self) -> frozenset[ChannelKind]:

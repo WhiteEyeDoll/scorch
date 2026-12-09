@@ -44,9 +44,14 @@ from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import LiteralResolver, ParticipantNamer
 from scorch.providers.conformance import conforms
 from scorch.providers.events import RateLimitWait, observe_rate_limits
-from scorch.providers.models import Channel, ChannelReference, OpaqueId
+from scorch.providers.models import (
+    Channel,
+    ChannelReference,
+    OpaqueId,
+    ReferenceKind,
+)
 from scorch.providers.values import channel_references
-from scorch.values import DisplayText, readable, unique
+from scorch.values import Choice, DisplayText, readable, unique
 
 # Whether a run only previews its plan or applies it.
 type RunMode = Literal["preview", "apply"]
@@ -159,13 +164,16 @@ async def prepare_run(
 class Discovery[PlanT: (MessagePlan, FilePlan, ReactionPlan)](Record):
     """A discovered plan, with what a front end shows beside it: the names of
     the other participants of the direct messages its items are in, which
-    label them, and whether the provider can pin."""
+    label them, and how the provider reads each reference the run sent;
+    none when it cannot pin."""
 
     plan: PlanT
     participants: ReadOnlyMap[OpaqueId, tuple[DisplayText, ...]] = Field(
         default_factory=empty_map
     )
-    can_pin: bool
+    reference_kinds: ReadOnlyMap[ChannelReference, ReferenceKind] = Field(
+        default_factory=empty_map
+    )
 
 
 class ChangeObserver(Protocol):
@@ -315,7 +323,9 @@ async def _discover_and_apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
         state.discovery = Discovery[PlanT](
             plan=plan,
             participants=participants,
-            can_pin=conforms(provider, LiteralResolver),
+            reference_kinds=await _reference_kinds(
+                provider, unique([*discovery.include, *discovery.exclude])
+            ),
         )
         # With nothing to change there is nothing to authorize or apply: the
         # plan is the whole outcome.
@@ -378,6 +388,33 @@ async def _participants(
     except ChatError:
         return {}
     return readable_participants(participants)
+
+
+# How a provider's answer reads each reference.
+_REFERENCE_KINDS = Choice[ReferenceKind](ReferenceKind)
+
+
+async def _reference_kinds(
+    provider: ChatProvider, references: Sequence[ChannelReference]
+) -> dict[ChannelReference, ReferenceKind]:
+    """How the provider reads each of ``references``; none when it cannot pin.
+
+    They only decide how a plan lists them and whether it says a pin could
+    hold one, so an answer that cannot be read counts as a name: the plan
+    then says too much, never too little.
+    """
+    if not conforms(provider, LiteralResolver):
+        return {}
+    try:
+        answers = await provider.reference_kinds(references)
+    except ChatError:
+        answers = None
+    if not isinstance(answers, list) or len(answers) != len(references):
+        answers = [None] * len(references)
+    return {
+        reference: _REFERENCE_KINDS.find(answer) or "name"
+        for reference, answer in zip(references, answers, strict=True)
+    }
 
 
 async def _settled(state: RunState, *, teardown_failed: bool) -> None:

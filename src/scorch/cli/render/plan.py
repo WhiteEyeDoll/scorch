@@ -1,9 +1,10 @@
 """The plan view: the plan panel, the channel table, and the verbose item list."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from functools import partial
 from types import MappingProxyType
+from typing import Literal
 
 from rich.console import Console
 from rich.table import Table
@@ -19,15 +20,14 @@ from scorch.cli.render.widgets import (
     lines_text,
     print_panel,
     print_table,
-    reference_lines,
     renamed_note,
 )
-from scorch.cli.reports import CleanupReport
+from scorch.cli.reports import CleanupReport, ReferenceEntry
 from scorch.cli.subjects import Subject, subject_named
 from scorch.cli.theme import palette
 from scorch.cli.wording import counted, word
 from scorch.models import Record
-from scorch.providers.models import ChannelKind, FileReach, OpaqueId
+from scorch.providers.models import ChannelKind, FileReach, OpaqueId, ReferenceKind
 from scorch.providers.values import REDACTION_TEXT
 
 _KIND_CELLS: Mapping[ChannelKind, str] = MappingProxyType(
@@ -118,27 +118,6 @@ def _dates_text(report: CleanupReport) -> str:
     return " · ".join(parts) if parts else "All dates"
 
 
-def _pin_notes(report: CleanupReport) -> list[str]:
-    """Which channels were looked up by name instead of by a pinned ID."""
-    notes = [renamed_note(entry) for entry in report.renamed]
-    if report.unpinned_references:
-        notes.append(
-            f"Looked up by name, not pinned: {', '.join(report.unpinned_references)} "
-            "(saved after scorch pin ran; run it again)"
-        )
-    if report.typed_references:
-        notes.append(
-            "--include entries are looked up as written, not pinned: "
-            f"{', '.join(report.typed_references)}"
-        )
-    if report.unpinned and not (report.unpinned_references or report.typed_references):
-        notes.append(
-            "No pins are saved for this workspace; channel names were looked up as "
-            "written (run scorch pin)"
-        )
-    return notes
-
-
 # Said in the plan and again where the change is confirmed.
 _MAY_DELETE_OTHERS = (
     "This account may delete what other people wrote. Scorch changes only "
@@ -151,7 +130,7 @@ def _notes(report: CleanupReport, subject: Subject) -> list[str]:
     """What the plan leaves out or cannot check, one note per line."""
     # Every note is escaped when printed.
     notes = [_MAY_DELETE_OTHERS] if report.may_delete_others else []
-    notes.extend(_pin_notes(report))
+    notes.extend(renamed_note(entry) for entry in report.renamed)
     if report.ineligible:
         notes.append(_ineligible_note(report, subject))
     notes.extend(_file_notes(report))
@@ -279,17 +258,87 @@ def _ineligible_note(report: CleanupReport, subject: Subject) -> str:
     return f"{lead}: {'; '.join(parts)}"
 
 
+# How the plan lists inclusions and exclusions: one sub-row per way an entry
+# selects, in this order, each only when it has entries. A pinned entry is
+# listed as pinned whatever it was saved as; an entry the provider does not
+# classify is listed as written.
+type _EntryGroup = ReferenceKind | Literal["pinned", "as_written"]
+_GROUP_HEADINGS: Mapping[_EntryGroup, str] = MappingProxyType(
+    {
+        "pinned": "Pinned",
+        "name": "By name",
+        "id": "By ID",
+        "set": "Sets",
+        "pattern": "Patterns",
+        "as_written": "As written",
+    }
+)
+# Said once under the lists, only when an entry is looked up by its name.
+_BY_NAME_HINT = "By name entries follow renames · scorch pin keeps them"
+
+
+def _entry_group(entry: ReferenceEntry) -> _EntryGroup:
+    if entry.pinned_as is not None:
+        return "pinned"
+    return "as_written" if entry.kind is None else entry.kind
+
+
+def _entry_text(entry: ReferenceEntry, names: Mapping[str, str]) -> Text:
+    """A pinned entry as ``saved → ID``, an ID with the name of the channel
+    it resolved to when the plan has it, and any other entry as sent."""
+    muted = palette().muted
+    text = cell_text(entry.pinned_as or entry.reference)
+    if entry.pinned_as is not None:
+        text.append(" → ", style=muted)
+        text.append_text(cell_text(entry.reference))
+    elif entry.kind == "id" and (name := names.get(entry.reference)):
+        name_text = cell_text(name)
+        name_text.stylize(muted)
+        text.append(" ")
+        text.append_text(name_text)
+    return text
+
+
+def _entry_rows(
+    entries: Sequence[ReferenceEntry], names: Mapping[str, str], *, width: int
+) -> Table:
+    """The entries of one list, a sub-row per group, entries in list order;
+    the headings take ``width``, so both lists' entries line up."""
+    grouped: dict[_EntryGroup, list[Text]] = {group: [] for group in _GROUP_HEADINGS}
+    for entry in entries:
+        grouped[_entry_group(entry)].append(_entry_text(entry, names))
+    rows = Table.grid(padding=(0, 2))
+    rows.add_column(style=palette().label, no_wrap=True, min_width=width)
+    rows.add_column(style=palette().body, overflow="fold")
+    separator = Text(" · ", style=palette().muted)
+    for group, texts in grouped.items():
+        if texts:
+            rows.add_row(_GROUP_HEADINGS[group], separator.join(texts))
+    return rows
+
+
 def _add_request_rows(details: Table, report: CleanupReport) -> None:
     """What was asked: the dates, inclusions, and exclusions."""
     details.add_row("Dates", cell_text(_dates_text(report)))
+    # Excluded channels are not in the plan, so only included IDs are named.
+    names = {
+        channel.id: name
+        for channel in report.channels
+        if (name := channel.label or channel.name)
+    }
     if report.files_scope == "orphaned":
+        # A run of orphaned files only is not scoped by inclusions.
         details.add_row(
             "Files", Text("Orphaned · your uploads with no share you can see")
         )
-    elif report.include:
-        details.add_row("Include", reference_lines(report.include, report.pinned_by))
-    if report.exclude:
-        details.add_row("Exclude", reference_lines(report.exclude, report.pinned_by))
+    lists = (("Include", report.include or ()), ("Exclude", report.exclude or ()))
+    groups = {_entry_group(entry) for _, entries in lists for entry in entries}
+    width = max((len(_GROUP_HEADINGS[group]) for group in groups), default=0)
+    for label, entries in lists:
+        if entries:
+            details.add_row(label, _entry_rows(entries, names, width=width))
+    if "name" in groups:
+        details.add_row("", Text(_BY_NAME_HINT, style=palette().muted))
     if report.files_scope == "channels_and_orphaned":
         details.add_row(
             "Files",

@@ -144,7 +144,6 @@ def report_of(
                 pinned_by={},
                 workspace_id=ME.workspace_id,
             ),
-            can_pin=False,
             older_than=older_than,
             cap=None,
             participants=participants or {},

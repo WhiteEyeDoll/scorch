@@ -19,6 +19,7 @@ from scorch.cli.reports import (
     ErrorDocument,
     MessageEntry,
     PinReport,
+    ReferenceEntry,
     SetupReport,
     pin_report,
     with_result,
@@ -93,7 +94,6 @@ def stopped_run() -> CleanupReport:
         renamed=(
             RenamedEntry(list="include", reference="old", id="C1", name="general"),
         ),
-        pinned_by={"C1": "old"},
         channels=(
             ChannelEntry(
                 count=1, pinned_as="old", kind="public", name="general", id="C1"
@@ -104,8 +104,8 @@ def stopped_run() -> CleanupReport:
         end=datetime(2026, 1, 1, tzinfo=UTC),
         start=datetime(2025, 1, 2, tzinfo=UTC),
         older_than="30d",
-        exclude=("protected",),
-        include=("old",),
+        exclude=(ReferenceEntry(reference="protected", kind="name"),),
+        include=(ReferenceEntry(reference="C1", pinned_as="old", kind="id"),),
         identity=ME,
         workspace="work",
         provider=FAKE,

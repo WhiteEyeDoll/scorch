@@ -57,10 +57,12 @@ def message(
     text: str = "",
     reason: Ineligibility | None = None,
     edit_reason: Ineligibility | None = None,
+    marks: frozenset[str] = frozenset(),
 ) -> Message:
     """A message; ``reason`` makes it not deletable, and ``edit_reason`` not
     editable, for that reason. Whether it may be edited follows deletion
-    unless ``editable`` or ``edit_reason`` says otherwise."""
+    unless ``editable`` or ``edit_reason`` says otherwise. ``marks`` are the
+    provider's limitation codes deleting it meets."""
     return Message(
         id=identifier,
         channel_id=channel,
@@ -71,6 +73,7 @@ def message(
         editable=False if edit_reason is not None else editable,
         not_editable_reason=edit_reason,
         text=text,
+        marks=marks,
     )
 
 

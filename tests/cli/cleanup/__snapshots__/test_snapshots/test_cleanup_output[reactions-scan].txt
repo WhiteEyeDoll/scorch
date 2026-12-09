@@ -8,8 +8,8 @@ exit code: 0
 │  User           alice · me                                                                       │
 │                                                                                                  │
 │  Dates          All dates                                                                        │
-│  Include        C1                                                                               │
-│  Exclude        C9                                                                               │
+│  Include        As written  C1                                                                   │
+│  Exclude        As written  C9                                                                   │
 │                                                                                                  │
 │  Scope          2 eligible reactions on 1 message in 1 channel · sent 2023-11-14 – 2023-11-14    │
 │  Notes          Channel history was scanned within the date limits instead of listing your       │

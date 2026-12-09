@@ -95,15 +95,19 @@ def test_a_sign_in_asks_for_the_address_email_key_and_optional_ca_file():
     assert "refuses" not in archived.description
 
 
-def test_the_provider_states_each_limitation_once():
+def test_the_provider_states_each_limitation_once_on_the_plans_it_concerns():
     provider = ZulipProvider(MagicMock(spec=ZulipClient))
     assert provider.name == "zulip"
-    assert [limitation.code for limitation in provider.limitations] == [
-        "left_channels_unseen",
-        "deleted_messages_restorable",
-        "edit_history_kept",
-        "uploads_follow_messages",
-        "public_uploads_stay_open",
+    assert [
+        (limitation.code, limitation.condition) for limitation in provider.limitations
+    ] == [
+        # Resolution cannot tell a left private channel from one never
+        # joined, and a plan does not record how its channels were matched.
+        ("left_channels_unseen", "always"),
+        ("deleted_messages_restorable", "deletes"),
+        ("edit_history_kept", "redacts"),
+        ("uploads_follow_messages", "deletes_marked"),
+        ("public_uploads_stay_open", "taken_out"),
     ]
 
 

@@ -18,6 +18,7 @@ from scorch.providers.models import (
     ProviderName,
     Reaction,
     RedactionOutcome,
+    ReferenceKind,
     RemovalOutcome,
     TimeBounds,
 )
@@ -190,6 +191,11 @@ class ZulipProvider:
         return await channel_resolution.resolve_literals(
             self._client, selectors, user_id=int(current.identity.user_id)
         )
+
+    async def reference_kinds(
+        self, references: Sequence[ChannelReference]
+    ) -> list[ReferenceKind]:
+        return [selector.reference_kind for selector in parse_references(references)]
 
     async def name_participants(
         self, channels: Sequence[Channel]

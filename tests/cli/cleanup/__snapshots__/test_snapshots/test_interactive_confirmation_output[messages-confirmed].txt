@@ -16,9 +16,7 @@ Discovering eligible messages…
 │  User           alice · me                                                                       │
 │                                                                                                  │
 │  Dates          All dates                                                                        │
-│  Include        room/general                                                                     │
-│                 C0123456789                                                                      │
-│                 general                                                                          │
+│  Include        As written  room/general · C0123456789 · general                                 │
 │                                                                                                  │
 │  Scope          2 eligible messages in 1 channel · sent 2023-11-14 – 2023-11-14                  │
 │                                                                                                  │

@@ -84,3 +84,36 @@ def test_another_subjects_limitation_is_not_stated(
         workspace_cli.run("files", "delete", "--preview", output_format="json")
     )
     assert [item["code"] for item in data["limitations"]] == ["unreported_shares"]
+
+
+_DELETING = Limitation(
+    code="deletion_kept",
+    message="Deleted messages are kept a while",
+    subjects=frozenset({"messages"}),
+    condition="deletes",
+)
+_REDACTING = Limitation(
+    code="redaction_kept",
+    message="Redacted text is kept in the history",
+    subjects=frozenset({"messages"}),
+    condition="redacts",
+)
+
+
+@pytest.mark.parametrize(
+    ("change", "shown", "hidden"),
+    [("delete", _DELETING, _REDACTING), ("redact", _REDACTING, _DELETING)],
+)
+def test_a_plan_states_only_the_limitations_its_change_meets(
+    workspace_cli, served, provider, change, shown, hidden
+):
+    provider.limitations = (*provider.limitations, _DELETING, _REDACTING)
+    data = json_output(
+        workspace_cli.run("messages", change, "--preview", output_format="json")
+    )
+    assert [item["code"] for item in data["limitations"]] == [shown.code]
+    notes = unwrapped(
+        workspace_cli.run("messages", change, "--preview", terminal_width=120).stdout
+    )
+    assert shown.message in notes
+    assert hidden.message not in notes

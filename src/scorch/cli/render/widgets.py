@@ -255,26 +255,6 @@ def compact_timestamp(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%SZ")
 
 
-def reference_lines(references: Sequence[str], pinned_by: Mapping[str, str]) -> Text:
-    """One reference per line: selectors as typed first, then pinned channels.
-
-    Pinned channels show their saved reference with the ID muted. The JSON report
-    keeps references in configuration order; this ordering is display only.
-    """
-    ordered = [reference for reference in references if reference not in pinned_by]
-    ordered += [reference for reference in references if reference in pinned_by]
-    return Text("\n").join(
-        _reference_text(reference, pinned_by) for reference in ordered
-    )
-
-
-def _reference_text(reference: str, pinned_by: Mapping[str, str]) -> Text:
-    saved = pinned_by.get(reference)
-    if saved is None or saved == reference:
-        return cell_text(reference)
-    return named_id_text(saved, reference)
-
-
 def renamed_note(entry: RenamedEntry) -> str:
     """How to correct a pinned channel whose saved reference no longer names it.
 

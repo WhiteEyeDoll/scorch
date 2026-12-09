@@ -39,9 +39,8 @@ from scorch.providers.zulip.validation import require_conversation, require_id
 PUBLIC_UPLOADS_STAY_OPEN = Limitation(
     code="public_uploads_stay_open",
     message=(
-        "Zulip keeps an upload open to every member once it was linked in a "
-        "public channel; taking it out of a channel removes the link, not that "
-        "access"
+        "An upload once linked in a public channel stays open to every member; "
+        "taking it out removes only the link"
     ),
     subjects=frozenset({"files"}),
     at_confirmation=True,

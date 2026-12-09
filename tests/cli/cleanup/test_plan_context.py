@@ -113,8 +113,8 @@ def _assert_plan_context(output: str, command: CommandSubject, action: str | Non
         f"Workspace Remote team · {ME.workspace_id}",
         f"User reviewer@example.test · {ME.user_id}",
         f"Configuration {FAKE}/work",
-        "Include set:public_channels project*",
-        "Exclude C3 C4",
+        "Include As written set:public_channels · project*",
+        "Exclude As written C3 · C4",
         ("Dates From 2023-01-02 00:00 UTC · Until 2024-01-01 00:00 UTC"),
         # Each reaction here is on a message of its own.
         (

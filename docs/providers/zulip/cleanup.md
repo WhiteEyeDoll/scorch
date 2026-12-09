@@ -11,9 +11,9 @@ What Zulip adds to the cleanup commands, and its limits. Every plan states the l
 - Zulip refuses to delete or edit messages in archived channels, even for the organisation's owner; they are counted as not eligible. Exclude `set:archived` to leave those channels out.
 - Your messages in a private channel you have left cannot be found.
 - An organisation whose plan limits how much history members can read hides the older messages. The plan then reports `history_limited` and covers only what Zulip shows, as Scorch cannot change what you cannot see.
-- Server administrators can restore deleted messages for 30 days.
-- A redaction replaces the text, but Zulip keeps the original in the message's edit history, which other members can read. A message edited since the preview is left as it is (`message_changed`).
-- Deleting the last message that links an upload deletes the upload too.
+- Server administrators can restore deleted messages for 30 days; a plan that deletes says so.
+- A redaction replaces the text, but Zulip keeps the original in the message's edit history, which other members can read; a plan that redacts says so. A message edited since the preview is left as it is (`message_changed`).
+- Deleting the last message that links an upload deletes the upload too; a plan that deletes such a message says so.
 
 ## Files
 

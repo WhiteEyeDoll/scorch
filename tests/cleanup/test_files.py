@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
-from scorch.cleanup import FileCleanup, FilePlan, FileScope, TimeBounds
+from scorch.cleanup import FileCleanup, FilePlan, FileRequest, FileScope, TimeBounds
 from scorch.errors import ChatError
 from scorch.providers.models import Channel, File, FileShare, Limitation
 from scorch.values import Choice
@@ -66,7 +66,7 @@ async def test_scope_is_judged_before_deletability_as_for_messages():
     provider = provider_of(
         [file("F1", "C1", deletable=False), file("F2", deletable=False)]
     )
-    plan = await FileCleanup(provider).discover(files_scope="orphaned")
+    plan = await FileCleanup(provider).discover(request=FileRequest(scope="orphaned"))
     assert plan.files == ()
     assert plan.ineligible == 1
 
@@ -74,7 +74,7 @@ async def test_scope_is_judged_before_deletability_as_for_messages():
 async def test_orphan_mode_takes_no_channels_and_keeps_only_shareless_files():
     provider = provider_of([file("F1", "C1"), file("F2"), file("F3", owner="x")])
     cleanup = FileCleanup(provider)
-    plan = await cleanup.discover(files_scope="orphaned")
+    plan = await cleanup.discover(request=FileRequest(scope="orphaned"))
     assert [f.id for f in plan.files] == ["F2"]
     assert plan.channels == ()
     assert plan.files_scope == "orphaned"
@@ -82,7 +82,7 @@ async def test_orphan_mode_takes_no_channels_and_keeps_only_shareless_files():
         Listing(operation="list_files", channel_ids=(), files_scope="orphaned")
     ]
     with pytest.raises(ChatError, match="no channel scope"):
-        await cleanup.discover(["C1"], files_scope="orphaned")
+        await cleanup.discover(["C1"], request=FileRequest(scope="orphaned"))
 
 
 @pytest.mark.parametrize("include", ["C1", [None], {"C1": True}])
@@ -91,7 +91,9 @@ async def test_orphan_mode_checks_its_inclusions_before_refusing_them(include):
     # not even a list of references is refused as one.
     provider = provider_of([file("F1")])
     with pytest.raises(ChatError, match="Channel inclusions must be a sequence"):
-        await FileCleanup(provider).discover(include, files_scope="orphaned")
+        await FileCleanup(provider).discover(
+            include, request=FileRequest(scope="orphaned")
+        )
     assert provider.log == []
 
 
@@ -100,7 +102,7 @@ async def test_channels_and_orphaned_files_are_planned_together():
         [file("F1", "C1"), file("F2"), file("F3", "C1", "C3"), file("F4", "C3")]
     )
     plan = await FileCleanup(provider).discover(
-        ["C1"], files_scope="channels_and_orphaned"
+        ["C1"], request=FileRequest(scope="channels_and_orphaned")
     )
     # In scope or shared nowhere: planned. Also shared outside the scope:
     # skipped, because deleting would remove it there too. Elsewhere only:
@@ -122,12 +124,23 @@ async def test_channels_and_orphaned_files_are_planned_together():
 async def test_an_unknown_file_scope_is_refused_before_any_call(files_scope):
     provider = provider_of([file("F1", "C1")])
     with pytest.raises(ChatError, match="Unknown file scope") as caught:
-        await FileCleanup(provider).discover(["C1"], files_scope=files_scope)
+        await FileCleanup(provider).discover(
+            ["C1"], request=FileRequest.model_construct(scope=files_scope)
+        )
     assert provider.log == []
     # The refusal offers every scope there is.
     assert all(
         scope in str(caught.value) for scope in Choice[FileScope](FileScope).values
     )
+
+
+async def test_an_unknown_file_reach_is_refused_before_any_call():
+    provider = provider_of([file("F1", "C1")])
+    with pytest.raises(ChatError, match="Unknown file reach"):
+        await FileCleanup(provider).discover(
+            ["C1"], request=FileRequest.model_construct(reach="anywhere")
+        )
+    assert provider.log == []
 
 
 def test_a_file_plan_has_channels_unless_it_covers_orphaned_files_only():
@@ -155,7 +168,7 @@ def test_a_file_plan_has_channels_unless_it_covers_orphaned_files_only():
 
 async def test_orphan_plans_reject_files_that_regained_a_share_and_vice_versa():
     provider = provider_of([file("F1")])
-    plan = await FileCleanup(provider).discover(files_scope="orphaned")
+    plan = await FileCleanup(provider).discover(request=FileRequest(scope="orphaned"))
     shared = plan.model_copy(update={"files": (file("F1", "C1"),)})
     with pytest.raises(ChatError, match="contains ineligible"):
         await FileCleanup(provider).apply(shared)
@@ -350,7 +363,7 @@ async def test_reaching_everywhere_deletes_whole_files_except_from_excluded_chan
         [file("F1", "C1", "C2", held=True), file("F2", "C1", "C3", held=True)]
     )
     plan = await FileCleanup(provider).discover(
-        ["C1"], exclude=exclude, reach="everywhere"
+        ["C1"], exclude=exclude, request=FileRequest(reach="everywhere")
     )
     assert [f.id for f in plan.files] == deleted
     assert [s.file.id for s in plan.shares] == taken_out
@@ -374,7 +387,9 @@ async def test_reaching_everywhere_needs_a_provider_that_resolves_exclusions(
         identity=ME, channels=(GENERAL, RANDOM, OTHER), files=[file("F1", "C1", "C3")]
     )
     with pytest.raises(ChatError, match="cannot resolve exclusions"):
-        await FileCleanup(provider).discover(["C1"], exclude=["C3"], reach="everywhere")
+        await FileCleanup(provider).discover(
+            ["C1"], exclude=["C3"], request=FileRequest(reach="everywhere")
+        )
     # Refused before any request, as every missing read is.
     assert provider.log == []
 
@@ -385,7 +400,9 @@ async def test_a_file_shared_only_outside_the_selection_is_outside_whatever_the_
 ):
     outside = file("F2", "C3", held=True)
     provider = removing([file("F1", "C1", held=True), outside])
-    plan = await FileCleanup(provider).discover(["C1"], reach=reach)
+    plan = await FileCleanup(provider).discover(
+        ["C1"], request=FileRequest(reach=reach)
+    )
     # A plan handed to apply() with it is refused before any change.
     with pytest.raises(ChatError, match="contains ineligible"):
         await FileCleanup(provider).apply(
@@ -394,7 +411,9 @@ async def test_a_file_shared_only_outside_the_selection_is_outside_whatever_the_
     # Nor does a provider that returns it plan or count it: the engine owns
     # the final scope.
     provider.overshare = True
-    overshared = await FileCleanup(provider).discover(["C1"], reach=reach)
+    overshared = await FileCleanup(provider).discover(
+        ["C1"], request=FileRequest(reach=reach)
+    )
     assert (overshared.files, overshared.shares, overshared.shared_elsewhere) == (
         plan.files,
         (),
@@ -534,14 +553,16 @@ async def test_an_orphan_limitation_is_stated_only_on_a_plan_of_orphaned_files(
     provider = provider_of([file("F1", "C1")])
     provider.limitations = (_ORPHAN_GAP,)
     include = [] if files_scope == "orphaned" else ["C1"]
-    plan = await FileCleanup(provider).discover(include, files_scope=files_scope)
+    plan = await FileCleanup(provider).discover(
+        include, request=FileRequest(scope=files_scope)
+    )
     assert plan.limitations == ((_ORPHAN_GAP,) if stated else ())
 
 
 async def test_a_file_in_an_unsent_message_is_never_orphaned():
     # A provider that lists it as orphaned anyway does not get it planned.
     provider = provider_of([file("F1"), file("F2", unsent_shares=1)])
-    plan = await FileCleanup(provider).discover(files_scope="orphaned")
+    plan = await FileCleanup(provider).discover(request=FileRequest(scope="orphaned"))
     assert [f.id for f in plan.files] == ["F1"]
     assert (plan.ineligible, plan.shared_elsewhere) == (0, 0)
 
@@ -556,7 +577,9 @@ async def test_a_file_in_an_unsent_message_is_shared_beyond_the_selection(
     # Scorch cannot take a file out of a message not sent yet: it is only
     # taken out of the selected channels, unless the plan reaches everywhere.
     provider = removing([file("F1", "C1", held=True, unsent_shares=1)])
-    plan = await FileCleanup(provider).discover(["C1"], reach=reach)
+    plan = await FileCleanup(provider).discover(
+        ["C1"], request=FileRequest(reach=reach)
+    )
     assert [f.id for f in plan.files] == deleted
     assert [s.file.id for s in plan.shares] == taken_out
 
@@ -566,5 +589,7 @@ async def test_exclusions_are_resolved_only_after_the_provider_passes_its_checks
     # A declaration the engine cannot read refuses the provider first.
     provider.limitations = "not a tuple"  # ty: ignore[invalid-assignment]
     with pytest.raises(ChatError):
-        await FileCleanup(provider).discover(["C1"], exclude=["C3"], reach="everywhere")
+        await FileCleanup(provider).discover(
+            ["C1"], exclude=["C3"], request=FileRequest(reach="everywhere")
+        )
     assert Call(operation="resolve_exclusions") not in provider.log

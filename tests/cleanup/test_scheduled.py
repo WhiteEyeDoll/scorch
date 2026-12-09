@@ -11,6 +11,7 @@ from scorch.cleanup import (
     MessageCleanup,
     MessageFailure,
     MessagePlan,
+    MessageRequest,
     MessageScope,
     TimeBounds,
 )
@@ -59,7 +60,9 @@ async def test_the_scope_chooses_sent_scheduled_or_both_in_the_selection(
     scope: MessageScope, expected
 ):
     fake = scheduling()
-    plan = await MessageCleanup(fake).discover(["general"], messages_scope=scope)
+    plan = await MessageCleanup(fake).discover(
+        ["general"], request=MessageRequest(scope=scope)
+    )
     assert planned_ids(plan) == expected
     assert plan.messages_scope == scope
 
@@ -89,14 +92,16 @@ async def test_the_engine_keeps_each_scope_whatever_the_provider_lists(
     # The engine owns the scope: a scheduled message never enters a plan of
     # sent messages, nor a sent one a plan of scheduled messages.
     fake = Mixing(identity=ME, channels=[GENERAL], messages=scheduling().messages)
-    plan = await MessageCleanup(fake).discover(["general"], messages_scope=scope)
+    plan = await MessageCleanup(fake).discover(
+        ["general"], request=MessageRequest(scope=scope)
+    )
     assert planned_ids(plan) == expected
 
 
 async def test_an_excluded_conversation_keeps_its_scheduled_messages():
     fake = scheduling()
     plan = await MessageCleanup(fake).discover(
-        ["general", "random"], exclude=["C2"], messages_scope="scheduled"
+        ["general", "random"], exclude=["C2"], request=MessageRequest(scope="scheduled")
     )
     assert planned_ids(plan) == [("C1", "1", True)]
 
@@ -106,7 +111,7 @@ async def test_the_time_limits_apply_to_the_send_time():
     fake.honour_bounds = True
     bounds = TimeBounds(start=noon(10))
     plan = await MessageCleanup(fake).discover(
-        ["general"], bounds=bounds, messages_scope="sent_and_scheduled"
+        ["general"], bounds=bounds, request=MessageRequest(scope="sent_and_scheduled")
     )
     assert planned_ids(plan) == [("C1", "1", True)]
     assert {listing.bounds for listing in fake.listings} == {bounds}
@@ -115,7 +120,9 @@ async def test_the_time_limits_apply_to_the_send_time():
 async def test_each_message_gets_its_own_deletion_and_outcomes_are_counted():
     fake = scheduling()
     engine = MessageCleanup(fake)
-    plan = await engine.discover(["general"], messages_scope="sent_and_scheduled")
+    plan = await engine.discover(
+        ["general"], request=MessageRequest(scope="sent_and_scheduled")
+    )
     result = await engine.apply(plan)
     assert fake.changes == [deletion("1"), scheduled_deletion("1")]
     assert (result.deleted, result.already_gone, result.failed) == (2, 0, 0)
@@ -130,7 +137,8 @@ async def test_a_refused_scheduled_deletion_has_no_fallback_and_is_marked():
     )
     engine = MessageCleanup(fake)
     plan = await engine.discover(
-        ["general"], action="delete_or_redact", messages_scope="scheduled"
+        ["general"],
+        request=MessageRequest(action="delete_or_redact", scope="scheduled"),
     )
     result = await engine.apply(plan)
     assert redaction("1") not in fake.changes
@@ -153,9 +161,9 @@ async def test_a_provider_without_scheduled_messages_is_refused_before_any_read(
     )
     engine = MessageCleanup(fake)
     with pytest.raises(ChatError, match="scheduled messages"):
-        engine.check_changes("delete", scope)
+        engine.check_changes(MessageRequest(scope=scope))
     with pytest.raises(ChatError, match="scheduled messages"):
-        await engine.discover(["general"], messages_scope=scope)
+        await engine.discover(["general"], request=MessageRequest(scope=scope))
     assert fake.log == []
 
 
@@ -163,8 +171,14 @@ async def test_a_provider_without_scheduled_messages_is_refused_before_any_read(
 async def test_only_a_deletion_covers_scheduled_messages(action):
     fake = scheduling()
     engine = MessageCleanup(fake)
+    # A request built without validation is refused by the engine itself.
+    bypassed = MessageRequest.model_construct(action=action, scope="scheduled")
     with pytest.raises(ChatError, match="Only a message deletion"):
-        await engine.discover(["general"], action=action, messages_scope="scheduled")
+        await engine.discover(["general"], request=bypassed)
+    with pytest.raises(ChatError, match="Only a message deletion"):
+        engine.check_changes(bypassed)
+    with pytest.raises(ValidationError, match="Only a message deletion"):
+        MessageRequest(action=action, scope="scheduled")
     with pytest.raises(ValidationError, match="Only a message deletion"):
         MessagePlan(
             provider="fake",

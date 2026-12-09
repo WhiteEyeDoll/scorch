@@ -9,6 +9,7 @@ from typing import Annotated
 import typer
 
 from scorch.application.subjects import SubjectOptions
+from scorch.cleanup import FileRequest
 from scorch.cli.commands.cleanup.flow import run_cleanup_command
 from scorch.cli.commands.cleanup.request import cleanup_options
 from scorch.cli.commands.options import (
@@ -94,7 +95,9 @@ def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
                 f"--orphaned only selects {conflict}.",
             )
     own = SubjectOptions(
-        files_scope=_FILES_SCOPES[orphaned],
-        file_reach="everywhere" if everywhere else "selected",
+        files=FileRequest(
+            scope=_FILES_SCOPES[orphaned],
+            reach="everywhere" if everywhere else "selected",
+        ),
     )
     run_cleanup_command(invocation, FILES, cleanup_options(ctx, own))

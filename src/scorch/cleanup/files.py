@@ -38,6 +38,7 @@ from scorch.cleanup._validation import (
 )
 from scorch.cleanup.models import FailureCause, FileFailure, FileShareFailure, Plan
 from scorch.errors import ChatError
+from scorch.models import Record
 from scorch.providers.capabilities import (
     ExclusionResolver,
     FileDeleter,
@@ -66,6 +67,32 @@ from scorch.values import unique, unique_by
 
 FILE_SCOPES = RefusingChoice[FileScope](FileScope, label="file scope")
 FILE_REACHES = RefusingChoice[FileReach](FileReach, label="file reach")
+
+
+class FileRequest(Record):
+    """What a file discovery is for: the ``scope``, which files it covers,
+    and the ``reach``, how far deleting a file also shared outside the
+    selected channels may go. The plan records both."""
+
+    scope: FileScope = "channels"
+    reach: FileReach = "selected"
+
+
+# What a file discovery is for unless its caller says: the selected
+# channels' files, each deleted only where they hold it all.
+_IN_CHANNELS = FileRequest()
+
+
+def _checked_request(request: object) -> FileRequest:
+    """``request`` rebuilt once checked, even if a caller built it without
+    validation, or ``ChatError``."""
+    if not isinstance(request, FileRequest):
+        raise ChatError("File cleanup options must be a FileRequest.")
+    return FileRequest(
+        scope=FILE_SCOPES.checked(request.scope),
+        reach=FILE_REACHES.checked(request.reach),
+    )
+
 
 type FileItem = File | FileShare
 
@@ -433,13 +460,12 @@ class FileCleanup(Cleanup[FileItem, FilePlan]):
         self,
         include: Sequence[str] = (),
         *,
-        files_scope: FileScope = "channels",
         bounds: TimeBounds = ALL_DATES,
         exclude: Sequence[str] = (),
-        reach: FileReach = "selected",
+        request: FileRequest = _IN_CHANNELS,
     ) -> FilePlan:
         """Discover own files in the final channel scope, own orphaned files, or
-        both, as ``files_scope`` says, and how far ``reach`` takes a file
+        both, as ``request``'s scope says, and how far its reach takes a file
         also shared outside the scope.
 
         Orphaned files come from the whole workspace: they have no channel to
@@ -448,8 +474,8 @@ class FileCleanup(Cleanup[FileItem, FilePlan]):
         before listing, so a file shared in an excluded channel is never
         deleted whole.
         """
-        files_scope = FILE_SCOPES.checked(files_scope)
-        reach = FILE_REACHES.checked(reach)
+        checked = _checked_request(request)
+        files_scope, reach = checked.scope, checked.reach
         orphaned_only = files_scope == "orphaned"
         arguments = checked_arguments(
             include, exclude, bounds, noun=None if orphaned_only else "file"

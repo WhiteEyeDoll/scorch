@@ -140,7 +140,7 @@ class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
             # require_confirmable has made sure a terminal can answer. Only the
             # exact word confirms; anything else, or Ctrl-C, cancels.
             console.print()
-            words = subject.words(options.own.action)
+            words = subject.words(options.own.messages.action)
             prompt = confirmation_prompt(
                 report,
                 words.confirmation(report.configuration),
@@ -162,7 +162,7 @@ class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
         return ChangeDisplay(
             size,
             subject=self.subject,
-            words=self.subject.words(self.options.own.action),
+            words=self.subject.words(self.options.own.messages.action),
             console=consoles.error_console,
             verbose=self.options.verbose,
         )

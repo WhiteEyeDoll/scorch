@@ -9,7 +9,7 @@ from typing import Annotated
 import typer
 
 from scorch.application.subjects import SubjectOptions
-from scorch.cleanup import MessageAction, MessageScope
+from scorch.cleanup import MessageAction, MessageRequest, MessageScope
 from scorch.cli.commands.cleanup.flow import run_cleanup_command
 from scorch.cli.commands.cleanup.request import cleanup_options
 from scorch.cli.commands.options import (
@@ -41,7 +41,7 @@ messages_app = cleanup_group("Delete or redact your own messages.")
 def _run(
     ctx: typer.Context, action: MessageAction, messages_scope: MessageScope = "sent"
 ) -> None:
-    own = SubjectOptions(action=action, messages_scope=messages_scope)
+    own = SubjectOptions(messages=MessageRequest(action=action, scope=messages_scope))
     run_cleanup_command(ctx.obj, MESSAGES, cleanup_options(ctx, own))
 
 

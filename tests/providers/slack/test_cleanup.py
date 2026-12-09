@@ -9,6 +9,7 @@ from scorch.cleanup import (
     CleanupStoppedError,
     IneligibleCount,
     MessageCleanup,
+    MessageRequest,
     TimeBounds,
 )
 from scorch.errors import ChatError
@@ -289,7 +290,11 @@ async def test_ambiguous_or_fatal_delete_stops_without_edit_fallback(error):
 
     cleanup = MessageCleanup(SlackProvider(client))
     with pytest.raises(CleanupStoppedError) as caught:
-        await cleanup.apply(await cleanup.discover(["C123"], action="delete_or_redact"))
+        await cleanup.apply(
+            await cleanup.discover(
+                ["C123"], request=MessageRequest(action="delete_or_redact")
+            )
+        )
     result = caught.value.result
     assert (result.eligible, result.deleted, result.failed) == (3, 1, 1)
     assert client.chat_delete.await_count == 2
@@ -303,7 +308,9 @@ async def test_only_explicit_delete_refusal_can_fall_back_to_redaction():
 
     cleanup = MessageCleanup(SlackProvider(client))
     result = await cleanup.apply(
-        await cleanup.discover(["C123"], action="delete_or_redact")
+        await cleanup.discover(
+            ["C123"], request=MessageRequest(action="delete_or_redact")
+        )
     )
     assert (result.deleted, result.redacted, result.failed) == (0, 1, 0)
     client.chat_delete.assert_awaited_once()

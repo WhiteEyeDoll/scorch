@@ -145,7 +145,7 @@ async def prepare_run(
     selection = saved_workspace(config_dir, workspace)
     # Orphaned files have no channel to scope them, so the saved inclusions
     # do not apply; the engine refuses any inclusion.
-    orphaned = request.own.files_scope == "orphaned"
+    orphaned = request.own.files.scope == "orphaned"
     # Pinned references go to the provider as their IDs; saved exclusions
     # are always pinned, an inclusion list the run names is sent as given.
     sent = apply_pins(

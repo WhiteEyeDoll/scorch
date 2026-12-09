@@ -25,6 +25,7 @@ from scorch.cleanup._execution import ChangeOperations, Operation
 from scorch.cleanup._validation import checked_arguments
 from scorch.cleanup.models import FailureCause, Plan, ReactionFailure
 from scorch.errors import ChatError
+from scorch.models import Record
 from scorch.providers.capabilities import (
     ReactionDeleter,
     ReactionLister,
@@ -137,6 +138,26 @@ _REACTIONS = SubjectRules[Reaction, ReactionPlan](
 )
 
 
+class ReactionRequest(Record):
+    """What a reaction discovery is for: ``scan`` asks the provider to scan
+    the channels' history instead of reading a reaction index."""
+
+    scan: bool = False
+
+
+_INDEXED = ReactionRequest()
+
+
+def _checked_request(request: object) -> ReactionRequest:
+    """``request`` rebuilt once checked, even if a caller built it without
+    validation, or ``ChatError``."""
+    if not isinstance(request, ReactionRequest):
+        raise ChatError("Reaction cleanup options must be a ReactionRequest.")
+    if not isinstance(request.scan, bool):
+        raise ChatError("Reaction scan must be True or False.")
+    return ReactionRequest(scan=request.scan)
+
+
 class ReactionCleanup(OneChangeCleanup[Reaction, ReactionPlan]):
     _rules = _REACTIONS
     _change = _CHANGE
@@ -147,20 +168,19 @@ class ReactionCleanup(OneChangeCleanup[Reaction, ReactionPlan]):
         *,
         bounds: TimeBounds = ALL_DATES,
         exclude: Sequence[str] = (),
-        scan: bool = False,
         on_note: Callable[[DiscoveryNote], None] | None = None,
+        request: ReactionRequest = _INDEXED,
     ) -> ReactionPlan:
         """Discover own reactions in the final channel scope within the bounds.
 
-        ``scan=True`` asks the provider to scan the channels' history instead
+        ``request.scan`` asks the provider to scan the channels' history instead
         of reading a reaction index, as it does on its own when it cannot use
         one; the plan records ``scanned`` either way. ``on_note`` receives
         every provider discovery note as it happens, so a caller can show
         that history is being scanned.
         """
         arguments = checked_arguments(include, exclude, bounds, noun="reaction")
-        if not isinstance(scan, bool):
-            raise ChatError("Reaction scan must be True or False.")
+        scan = _checked_request(request).scan
         lister = self._reader(ReactionLister)
         return await self._discover(
             arguments,

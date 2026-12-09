@@ -214,11 +214,11 @@ def require_confirmable(
         and not options.skip_confirmation
         and (invocation.output_format == "json" or not interactive())
     ):
+        confirm = subject.words(options.own.messages.action).confirm
         report_error(
             invocation.output_format,
             "confirmation_required",
-            f"{subject.label} cannot ask you to type "
-            f"{subject.words(options.own.action).confirm} in JSON mode or without "
+            f"{subject.label} cannot ask you to type {confirm} in JSON mode or without "
             "a terminal; review a preview, then add --no-confirm. No changes were "
             "made.",
         )

@@ -4,8 +4,8 @@ from scorch.cleanup._execution import (
     CleanupInterruptedError,
     CleanupStoppedError,
 )
-from scorch.cleanup.files import FileCleanup, FilePlan
-from scorch.cleanup.messages import MessageCleanup, MessagePlan
+from scorch.cleanup.files import FileCleanup, FilePlan, FileRequest
+from scorch.cleanup.messages import MessageCleanup, MessagePlan, MessageRequest
 from scorch.cleanup.models import (
     CleanupProgress,
     CleanupProgressStatus,
@@ -24,7 +24,7 @@ from scorch.cleanup.models import (
     Plan,
     ReactionFailure,
 )
-from scorch.cleanup.reactions import ReactionCleanup, ReactionPlan
+from scorch.cleanup.reactions import ReactionCleanup, ReactionPlan, ReactionRequest
 
 # Discovery takes or reports them; the provider layer owns them, as a listing
 # interface uses the time bounds, file scope, and reach, providers send the
@@ -53,6 +53,7 @@ __all__ = [
     "FileFailure",
     "FilePlan",
     "FileReach",
+    "FileRequest",
     "FileScope",
     "FileShare",
     "FileShareFailure",
@@ -63,6 +64,7 @@ __all__ = [
     "MessageCleanup",
     "MessageFailure",
     "MessagePlan",
+    "MessageRequest",
     "MessageScope",
     "Outcome",
     "Plan",
@@ -70,5 +72,6 @@ __all__ = [
     "ReactionCleanup",
     "ReactionFailure",
     "ReactionPlan",
+    "ReactionRequest",
     "TimeBounds",
 ]

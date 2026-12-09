@@ -141,7 +141,7 @@ def run_cleanup_command[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
     was interrupted, failed to close its connection, or recorded a failure.
     """
     started = perf_counter()
-    words = subject.words(options.own.action)
+    words = subject.words(options.own.messages.action)
     activity = Activity(label=subject.label, cancelled_message=words.cancelled_message)
     bounds = guarded(
         invocation, activity, lambda: time_bounds(invocation, options.dates)

@@ -7,6 +7,7 @@ from typing import Annotated
 import typer
 
 from scorch.application.subjects import SubjectOptions
+from scorch.cleanup import ReactionRequest
 from scorch.cli.commands.cleanup.flow import run_cleanup_command
 from scorch.cli.commands.cleanup.request import cleanup_options
 from scorch.cli.commands.options import (
@@ -57,5 +58,5 @@ def remove(  # noqa: PLR0913 - Typer declares one parameter per option.
     verbose: Annotated[bool, verbose_option(REACTIONS)] = False,
 ) -> None:
     """Remove your reactions, after you confirm the plan; the messages stay."""
-    own = SubjectOptions(scan=scan)
+    own = SubjectOptions(reactions=ReactionRequest(scan=scan))
     run_cleanup_command(ctx.obj, REACTIONS, cleanup_options(ctx, own))

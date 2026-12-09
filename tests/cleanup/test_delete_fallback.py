@@ -18,6 +18,7 @@ from scorch.cleanup import (
     MessageCleanup,
     MessageFailure,
     MessagePlan,
+    MessageRequest,
 )
 from scorch.errors import ChangeKind, ProviderError
 from scorch.models import Record
@@ -45,7 +46,9 @@ def edit_refused() -> ProviderError:
 async def discovered(
     fake: DeletingRedactingProvider, action: MessageAction
 ) -> MessagePlan:
-    return await MessageCleanup(fake).discover(["C1"], action=action)
+    return await MessageCleanup(fake).discover(
+        ["C1"], request=MessageRequest(action=action)
+    )
 
 
 async def run(fake: DeletingRedactingProvider, action: MessageAction) -> CleanupResult:

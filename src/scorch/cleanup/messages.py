@@ -28,6 +28,7 @@ from scorch.cleanup.models import (
     Plan,
 )
 from scorch.errors import ChatError
+from scorch.models import Record
 from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import (
     MessageDeleter,
@@ -60,6 +61,27 @@ _DELETES_FIRST: frozenset[MessageAction] = frozenset({"delete", "delete_or_redac
 _SCHEDULED_NEEDS_DELETION = "Only a message deletion covers scheduled messages."
 
 
+def _deletes_scope(action: MessageAction, scope: MessageScope) -> bool:
+    """Whether ``action`` can change every message ``scope`` covers: only one
+    that deletes first reaches scheduled messages."""
+    return scope == "sent" or action in _DELETES_FIRST
+
+
+class MessageRequest(Record):
+    """What a message discovery is for: the ``action`` that changes the sent
+    messages, and the ``scope``, whether it covers the user's sent messages,
+    their scheduled ones, or both. The plan records both."""
+
+    action: MessageAction = "delete"
+    scope: MessageScope = "sent"
+
+    @model_validator(mode="after")
+    def _scheduled_only_deleted(self) -> Self:
+        if not _deletes_scope(self.action, self.scope):
+            raise ValueError(_SCHEDULED_NEEDS_DELETION)
+        return self
+
+
 class MessagePlan(Plan):
     """A provider-bound discovery snapshot, not proof of complete chat history.
 
@@ -86,7 +108,7 @@ class MessagePlan(Plan):
 
     @model_validator(mode="after")
     def _scheduled_only_deleted(self) -> Self:
-        if self.messages_scope != "sent" and self.action not in _DELETES_FIRST:
+        if not _deletes_scope(self.action, self.messages_scope):
             raise ValueError(_SCHEDULED_NEEDS_DELETION)
         return self
 
@@ -139,12 +161,16 @@ _CHANGES: Mapping[MessageAction, ChangeOperations[Message]] = MappingProxyType(
 )
 
 
-def _checked_scope(action: object, messages_scope: object) -> MessageScope:
-    """``messages_scope`` once checked against ``action``, or ``ChatError``."""
-    scope = MESSAGE_SCOPES.checked(messages_scope)
-    if scope != "sent" and ACTIONS.checked(action) not in _DELETES_FIRST:
+def _checked_request(request: object) -> MessageRequest:
+    """``request`` rebuilt once checked, even if a caller built it without
+    validation, or ``ChatError``."""
+    if not isinstance(request, MessageRequest):
+        raise ChatError("Message cleanup options must be a MessageRequest.")
+    action = ACTIONS.checked(request.action)
+    scope = MESSAGE_SCOPES.checked(request.scope)
+    if not _deletes_scope(action, scope):
         raise ChatError(_SCHEDULED_NEEDS_DELETION)
-    return scope
+    return MessageRequest(action=action, scope=scope)
 
 
 def _subject_verdict(plan: MessagePlan) -> Callable[[Message], Verdict]:
@@ -299,46 +325,49 @@ def _steps(
     return step
 
 
+# What a message discovery is for unless its caller says: deleting the
+# user's sent messages.
+_SENT_DELETED = MessageRequest()
+
+
 class MessageCleanup(Cleanup[Message, MessagePlan]):
     _rules = _MESSAGES
 
     def _steps(self, plan: MessagePlan) -> Callable[[Message], Step[Message]]:
         return _steps(self.provider, plan.action, plan.messages_scope)
 
-    def check_changes(
-        self, action: MessageAction = "delete", messages_scope: MessageScope = "sent"
-    ) -> None:
-        """Refuse, with ``ChatError``, a provider that cannot make ``action``'s
-        changes, its fallback included, or delete scheduled messages when
-        ``messages_scope`` covers them, before anything is discovered.
+    def check_changes(self, request: MessageRequest = _SENT_DELETED) -> None:
+        """Refuse, with ``ChatError``, a provider that cannot make the
+        changes of ``request``'s action, its fallback included, or delete
+        scheduled messages when its scope covers them, before anything is
+        discovered.
 
         ``apply()`` checks again before the first change.
         """
-        action = ACTIONS.checked(action)
-        _steps(self.provider, action, _checked_scope(action, messages_scope))
+        checked = _checked_request(request)
+        _steps(self.provider, checked.action, checked.scope)
 
-    async def discover(  # noqa: PLR0913 - An engine's discover takes one keyword per discovery option.
+    async def discover(
         self,
         include: Sequence[str],
         *,
         bounds: TimeBounds = ALL_DATES,
         exclude: Sequence[str] = (),
         on_note: Callable[[DiscoveryNote], None] | None = None,
-        action: MessageAction = "delete",
-        messages_scope: MessageScope = "sent",
+        request: MessageRequest = _SENT_DELETED,
     ) -> MessagePlan:
         """Discover within the provider's final scope and exclusive UTC bounds,
-        for ``action``, which the plan records for ``apply()``:
-        the sent messages, the scheduled ones, or both, as ``messages_scope``
-        says. The bounds apply to a scheduled message's send time.
+        for ``request``, which the plan records for ``apply()``: the sent
+        messages its action may change, the scheduled ones, or both, as its
+        scope says. The bounds apply to a scheduled message's send time.
 
         ``on_note`` receives every provider discovery note synchronously, as it
         happens; the plan records only the stale-candidate and limited-history
         notes.
         """
         arguments = checked_arguments(include, exclude, bounds, noun="message")
-        action = ACTIONS.checked(action)
-        scope = _checked_scope(action, messages_scope)
+        checked = _checked_request(request)
+        action, scope = checked.action, checked.scope
         lister = None if scope == "scheduled" else self._reader(MessageLister)
         scheduled = None if scope == "sent" else self._scheduled_reader()
 

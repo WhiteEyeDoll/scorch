@@ -7,7 +7,7 @@ change them; deletion still can, so every other action keeps them.
 import pytest
 from pydantic import ValidationError
 
-from scorch.cleanup import IneligibleCount, MessageCleanup
+from scorch.cleanup import IneligibleCount, MessageCleanup, MessageRequest
 from scorch.errors import ChatError
 from scorch.providers.models import Ineligibility, Message
 from tests.support.items import message
@@ -30,7 +30,9 @@ def provider() -> DeletingRedactingProvider:
 async def test_only_a_redact_only_plan_leaves_out_and_counts_uneditable_messages(
     action, planned, not_editable
 ):
-    plan = await MessageCleanup(provider()).discover(["C1"], action=action)
+    plan = await MessageCleanup(provider()).discover(
+        ["C1"], request=MessageRequest(action=action)
+    )
     assert sorted(item.id for item in plan.messages) == planned
     assert plan.not_editable == not_editable
     assert plan.ineligible == 0
@@ -56,7 +58,9 @@ async def test_a_plan_says_why_it_cannot_make_its_own_change(action, reasons):
         message("old", reason=PAST_DELETE_LIMIT, edit_reason=PAST_EDIT_LIMIT),
         message("unknown", reason=PAST_DELETE_LIMIT),
     )
-    plan = await MessageCleanup(fake).discover(["C1"], action=action)
+    plan = await MessageCleanup(fake).discover(
+        ["C1"], request=MessageRequest(action=action)
+    )
     assert plan.ineligible == 2
     assert set(plan.ineligible_reasons) == {
         IneligibleCount(reason=reason, count=count) for reason, count in reasons.items()
@@ -72,7 +76,9 @@ def test_only_a_message_that_is_not_editable_has_a_reason_for_it():
 async def test_a_plan_switched_to_redact_only_refuses_its_uneditable_message():
     # The plan's action is rechecked with its messages before any change.
     fake = provider()
-    plan = await MessageCleanup(fake).discover(["C1"], action="delete")
+    plan = await MessageCleanup(fake).discover(
+        ["C1"], request=MessageRequest(action="delete")
+    )
     switched = plan.model_copy(update={"action": "redact"})
     with pytest.raises(ChatError, match="contains ineligible"):
         await MessageCleanup(fake).apply(switched)

@@ -16,7 +16,12 @@ import pytest
 from scorch.cleanup import (
     CleanupCancelledError,
     CleanupInterruptedError,
+    FileCleanup,
+    FileRequest,
+    MessageCleanup,
+    MessageRequest,
     PlanIdentityError,
+    ReactionCleanup,
     TimeBounds,
 )
 from scorch.errors import ChatError, ProviderError
@@ -183,6 +188,24 @@ async def test_discovery_refuses_other_bounds_and_a_scope_that_resolves_to_nothi
     with pytest.raises(ChatError, match="could be resolved"):
         await engine.discover(["C9"])
     assert provider.changes == []
+
+
+@pytest.mark.parametrize(
+    ("engine", "request_of_another", "noun"),
+    [
+        (MessageCleanup, FileRequest(), "Message"),
+        (FileCleanup, MessageRequest(), "File"),
+        (ReactionCleanup, FileRequest(), "Reaction"),
+    ],
+)
+async def test_discovery_refuses_another_subjects_request(
+    engine, request_of_another, noun
+):
+    provider = FakeProvider()
+    refusal = rf"^{noun} cleanup options must be a {noun}Request\.$"
+    with pytest.raises(ChatError, match=refusal):
+        await engine(provider).discover(["C1"], request=request_of_another)
+    assert provider.log == []
 
 
 @pytest.mark.parametrize("listing", ["missing", "other-parameters"])

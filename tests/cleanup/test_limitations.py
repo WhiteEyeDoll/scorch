@@ -9,7 +9,7 @@ state what the provider declares then (contract 4).
 import pytest
 from pydantic import ValidationError
 
-from scorch.cleanup import MessageCleanup
+from scorch.cleanup import MessageCleanup, MessageRequest
 from scorch.cleanup.models import MessageAction
 from scorch.errors import ChatError
 from scorch.providers.models import Limitation, Message, SubjectName
@@ -179,7 +179,9 @@ async def test_a_message_plan_states_the_limitations_its_action_meets(
     action: MessageAction, stated
 ):
     provider = _message_provider(message("1", marks=frozenset({"marked_limit"})))
-    plan = await MessageCleanup(provider).discover(["C1"], action=action)
+    plan = await MessageCleanup(provider).discover(
+        ["C1"], request=MessageRequest(action=action)
+    )
     assert plan.limitations == stated
     result = await MessageCleanup(provider).apply(plan)
     assert result.eligible == 1
@@ -209,13 +211,17 @@ async def test_a_message_plan_states_the_limitations_its_action_meets(
 )
 async def test_a_message_plan_states_what_its_messages_meet(listed: Message, stated):
     provider = _message_provider(listed)
-    plan = await MessageCleanup(provider).discover(["C1"], action="delete_or_redact")
+    plan = await MessageCleanup(provider).discover(
+        ["C1"], request=MessageRequest(action="delete_or_redact")
+    )
     assert plan.limitations == stated
 
 
 async def test_an_empty_message_plan_states_no_action_limitation():
     provider = _message_provider()
-    plan = await MessageCleanup(provider).discover(["C1"], action="delete_or_redact")
+    plan = await MessageCleanup(provider).discover(
+        ["C1"], request=MessageRequest(action="delete_or_redact")
+    )
     assert plan.limitations == ()
 
 
@@ -237,7 +243,9 @@ async def test_apply_refuses_a_message_plan_that_misstates_what_it_meets(
     action: MessageAction, updates, bypass: Bypass
 ):
     provider = _message_provider(message("1", marks=frozenset({"marked_limit"})))
-    plan = await MessageCleanup(provider).discover(["C1"], action=action)
+    plan = await MessageCleanup(provider).discover(
+        ["C1"], request=MessageRequest(action=action)
+    )
     provider.log.clear()
     changed = bypass_validation(plan, updates, bypass)
     with pytest.raises(ChatError, match="does not state this provider's limitations"):

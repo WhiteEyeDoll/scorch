@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
-from scorch.cleanup import DiscoveryNote, ReactionCleanup, TimeBounds
+from scorch.cleanup import DiscoveryNote, ReactionCleanup, ReactionRequest, TimeBounds
 from scorch.errors import ChatError
 from scorch.providers.models import Limitation, Reaction
 from tests.support.items import GENERAL, ME, RANDOM, reaction
@@ -73,8 +73,8 @@ async def test_scan_flag_and_notes_are_forwarded_and_recorded():
     plan = await ReactionCleanup(provider).discover(
         ["C1"],
         bounds=TimeBounds(start=datetime(2024, 1, 2, tzinfo=UTC)),
-        scan=True,
         on_note=seen.append,
+        request=ReactionRequest(scan=True),
     )
     assert plan.scanned is True
     assert plan.history_limited is True
@@ -95,8 +95,11 @@ async def test_scan_flag_and_notes_are_forwarded_and_recorded():
 @pytest.mark.parametrize("scan", [1, "yes", None])
 async def test_the_scan_flag_must_be_a_bool(scan):
     provider = provider_of([reaction("1.0")])
+    with pytest.raises(ValidationError):
+        ReactionRequest(scan=scan)
+    unchecked = ReactionRequest.model_construct(scan=scan)
     with pytest.raises(ChatError, match="scan must be True or False"):
-        await ReactionCleanup(provider).discover(["C1"], scan=scan)
+        await ReactionCleanup(provider).discover(["C1"], request=unchecked)
     assert provider.log == []
 
 

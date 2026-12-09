@@ -8,7 +8,13 @@ from datetime import UTC, datetime
 
 import pytest
 
-from scorch.cleanup import CleanupProgress, MessageAction, MessageCleanup, TimeBounds
+from scorch.cleanup import (
+    CleanupProgress,
+    MessageAction,
+    MessageCleanup,
+    MessageRequest,
+    TimeBounds,
+)
 from scorch.errors import ChatError
 from scorch.values import Choice
 from tests.support.items import GENERAL
@@ -43,7 +49,9 @@ async def test_an_unknown_policy_is_refused_before_any_call_or_event():
     provider = DeletingRedactingProvider()
     cleanup = MessageCleanup(provider)
     with pytest.raises(ChatError, match="Unknown message action") as caught:
-        await cleanup.discover([GENERAL.id], action="purge")  # ty: ignore[invalid-argument-type]
+        await cleanup.discover(
+            [GENERAL.id], request=MessageRequest.model_construct(action="purge")
+        )
     # The refusal offers every action there is.
     actions = Choice[MessageAction](MessageAction).values
     assert all(action in str(caught.value) for action in actions)
@@ -95,7 +103,9 @@ async def test_a_redaction_plan_holds_only_own_deletable_messages_in_scope_and_b
 
     cleanup = MessageCleanup(provider)
     plan = await cleanup.discover(
-        [GENERAL.id], bounds=TimeBounds(end=source.bounds.end), action=redacting_action
+        [GENERAL.id],
+        bounds=TimeBounds(end=source.bounds.end),
+        request=MessageRequest(action=redacting_action),
     )
     assert [message.id for message in plan.messages] == ["a"]
     assert plan.ineligible == 1
@@ -128,7 +138,7 @@ async def test_every_policy_changes_only_the_frozen_scope(action):
     provider = DeletingRedactingProvider()
     provider.messages = list(message_plan(provider, "ab").messages)
     cleanup = MessageCleanup(provider)
-    plan = await cleanup.discover([GENERAL.id], action=action)
+    plan = await cleanup.discover([GENERAL.id], request=MessageRequest(action=action))
     assert [message.id for message in plan.messages] == ["a", "b"]
     # A message posted after discovery is not changed: apply lists nothing.
     provider.messages.extend(

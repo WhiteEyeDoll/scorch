@@ -22,6 +22,7 @@ from scorch.cleanup import (
     MessageCleanup,
     MessageFailure,
     MessagePlan,
+    MessageRequest,
     Outcome,
     ReactionCleanup,
     ReactionFailure,
@@ -224,7 +225,7 @@ async def planned_messages(
         messages=[message(str(day), day=day) for day in days],
     )
     plan = await MessageCleanup(provider).discover(
-        ["C1"], bounds=_BOUNDS, action=action
+        ["C1"], bounds=_BOUNDS, request=MessageRequest(action=action)
     )
     return provider, plan
 

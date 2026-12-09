@@ -14,14 +14,13 @@ from scorch.cleanup import (
     CleanupResult,
     FileCleanup,
     FilePlan,
-    FileReach,
-    FileScope,
-    MessageAction,
+    FileRequest,
     MessageCleanup,
     MessagePlan,
-    MessageScope,
+    MessageRequest,
     ReactionCleanup,
     ReactionPlan,
+    ReactionRequest,
     TimeBounds,
 )
 from scorch.models import Record
@@ -37,11 +36,9 @@ class SubjectOptions(Record):
     """The options only one subject has: each keeps its default for the
     others."""
 
-    action: MessageAction = "delete"
-    messages_scope: MessageScope = "sent"
-    files_scope: FileScope = "channels"
-    file_reach: FileReach = "selected"
-    scan: bool = False
+    messages: MessageRequest = MessageRequest()
+    files: FileRequest = FileRequest()
+    reactions: ReactionRequest = ReactionRequest()
 
 
 class DiscoveryRequest(Record):
@@ -100,11 +97,10 @@ MESSAGES = SubjectRun[MessagePlan](
         bounds=request.bounds,
         exclude=request.exclude,
         on_note=on_note,
-        action=request.own.action,
-        messages_scope=request.own.messages_scope,
+        request=request.own.messages,
     ),
     check_changes=lambda provider, request: MessageCleanup(provider).check_changes(
-        request.own.action, request.own.messages_scope
+        request.own.messages
     ),
     item_channel_ids=lambda plan: tuple(
         message.channel_id for message in plan.messages
@@ -119,10 +115,9 @@ FILES = SubjectRun[FilePlan](
     # File listings send no discovery notes.
     discover=lambda provider, request, _on_note: FileCleanup(provider).discover(
         request.include,
-        files_scope=request.own.files_scope,
         bounds=request.bounds,
         exclude=request.exclude,
-        reach=request.own.file_reach,
+        request=request.own.files,
     ),
     check_changes=lambda provider, _request: FileCleanup(provider).check_changes(),
     item_channel_ids=lambda plan: (
@@ -141,8 +136,8 @@ REACTIONS = SubjectRun[ReactionPlan](
         request.include,
         bounds=request.bounds,
         exclude=request.exclude,
-        scan=request.own.scan,
         on_note=on_note,
+        request=request.own.reactions,
     ),
     check_changes=lambda provider, _request: ReactionCleanup(provider).check_changes(),
     item_channel_ids=lambda plan: tuple(

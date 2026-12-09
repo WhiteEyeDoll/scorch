@@ -4,11 +4,13 @@ Channel names are matched without regard to case, as Zulip keeps them
 unique that way (docs/providers/zulip/behaviour.md). A channel's ID needs the
 ``id:`` prefix, because a name can be all digits; a direct message is named
 by the other participants' user IDs, because Zulip hides other members' real
-emails by default.
+emails by default. A pattern's only wildcard is ``*``: Zulip's channel names
+may hold any other character, ``?`` and brackets included, and each stands
+for itself.
 """
 
+import re
 from collections.abc import Mapping, Sequence
-from fnmatch import fnmatchcase
 from types import MappingProxyType
 from typing import Literal
 
@@ -103,14 +105,19 @@ class Selector(Record):
         return CHANNEL_KINDS if self.kind == "pattern" else frozenset()
 
     def matches(self, conversation: Conversation) -> bool:
-        """Whether a set or pattern covers ``conversation``; names match
-        without regard to case."""
+        """Whether a set or pattern covers ``conversation``; a pattern
+        matches the whole name, without regard to case, each ``*`` standing
+        for any characters and every other character for itself."""
         if conversation.kind not in self.kinds:
             return False
         if self.kind == "set":
             archived = SETS[self.value].archived
             return archived is None or conversation.archived == archived
-        return fnmatchcase(conversation.name.casefold(), self.value.casefold())
+        parts = self.value.casefold().split("*")
+        pattern = ".*".join(re.escape(part) for part in parts)
+        return (
+            re.fullmatch(pattern, conversation.name.casefold(), re.DOTALL) is not None
+        )
 
 
 class ChannelSelection(Record):

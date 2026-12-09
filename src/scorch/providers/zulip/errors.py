@@ -42,6 +42,9 @@ type ZulipOnlyCode = Literal[
     "change_refused",
     # The message was edited since the plan, so redacting it was refused.
     "message_changed",
+    # The message was moved to another conversation since the plan, so it
+    # was not changed there.
+    "message_moved",
     # The channel listing named one channel twice.
     "repeated_channel",
 ]
@@ -93,6 +96,10 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "change_refused": "The Zulip server refused the change; nothing was changed",
         "message_changed": (
             "The message was edited after the plan was made; it was left as it is"
+        ),
+        "message_moved": (
+            "The message was moved to another conversation after the plan was "
+            "made; it was left as it is"
         ),
         "channel_not_found": (
             "No Zulip channel, or no user of a direct message, matches a name or "

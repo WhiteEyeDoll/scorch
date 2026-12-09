@@ -13,6 +13,7 @@ What Zulip adds to the cleanup commands, and its limits. Every plan states the l
 - An organisation whose plan limits how much history members can read hides the older messages. The plan then reports `history_limited` and covers only what Zulip shows, as Scorch cannot change what you cannot see.
 - Server administrators can restore deleted messages for 30 days; a plan that deletes says so.
 - A redaction replaces the text, but Zulip keeps the original in the message's edit history, which other members can read; a plan that redacts says so. A message edited since the preview is left as it is (`message_changed`).
+- A message someone moved to another channel since the preview is left where it is now, deleted or redacted in neither (`message_moved`), even when the channel it moved to is one you chose.
 - Deleting the last message that links an upload deletes the upload too; a plan that deletes such a message says so.
 
 ## Files
@@ -28,7 +29,7 @@ What Zulip adds to the cleanup commands, and its limits. Every plan states the l
 
 ## Reactions
 
-Zulip keeps no list of your reactions, so `reactions` always reads each selected conversation's messages that have reactions, within the date limits, and keeps yours; the plan says it scanned. A scan needs no date limit in Zulip. Two reactions of the same name, such as a standard emoji and a custom one, are told apart and removed one at a time. Zulip refuses to remove reactions in archived channels, so they are counted as not eligible.
+Zulip keeps no list of your reactions, so `reactions` always reads each selected conversation's messages that have reactions, within the date limits, and keeps yours; the plan says it scanned. A scan needs no date limit in Zulip. Two reactions of the same name, such as a standard emoji and a custom one, are told apart and removed one at a time. Zulip refuses to remove reactions in archived channels, so they are counted as not eligible. A reaction on a message moved to another channel since the preview stays (`message_moved`).
 
 ## Limits
 

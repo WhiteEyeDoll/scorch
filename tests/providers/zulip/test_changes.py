@@ -302,6 +302,42 @@ async def test_the_account_bound_first_is_the_one_changes_must_belong_to(
     assert not set(zulip.routes()[asked:]) & set(ANSWERS)
 
 
-@pytest.mark.parametrize("subject", ["message_delete", "message_redact"], indirect=True)
-async def test_a_direct_message_is_changed_like_a_channels(provider, subject):
+# The changes that name a message by its ID alone, which Zulip keeps when the
+# message is moved to another conversation.
+BY_MESSAGE_ID = ["message_delete", "message_redact", "reaction_delete"]
+
+
+@pytest.mark.parametrize("subject", BY_MESSAGE_ID, indirect=True)
+async def test_a_direct_message_is_changed_like_a_channels(provider, zulip, subject):
+    zulip.answers[MESSAGES] = by_ids([message_row(11, participants=(9, 10))])
     assert await make(provider, subject, channel_id="dm:9,10") == subject.changed
+
+
+@pytest.mark.parametrize("subject", BY_MESSAGE_ID, indirect=True)
+@pytest.mark.parametrize(
+    "now",
+    [message_row(11, stream_id=4), message_row(11, participants=(9, 10))],
+    ids=["another-channel", "a-direct-message"],
+)
+async def test_a_message_moved_since_the_plan_is_left_where_it_is(
+    provider, zulip, subject, now
+):
+    zulip.answers[MESSAGES] = by_ids([now])
+    with pytest.raises(ProviderError) as caught:
+        await make(provider, subject)
+    moved = caught.value
+    assert (moved.code, moved.outcome, moved.fallback) == (
+        "message_moved",
+        "refused",
+        None,
+    )
+    assert subject.route not in zulip.routes()
+
+
+@pytest.mark.parametrize("subject", BY_MESSAGE_ID, indirect=True)
+async def test_a_message_gone_before_the_change_is_already_gone_unsent(
+    provider, zulip, subject
+):
+    zulip.answers[MESSAGES] = by_ids([])
+    assert await make(provider, subject) == "already_gone"
+    assert subject.route not in zulip.routes()

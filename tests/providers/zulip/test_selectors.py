@@ -4,6 +4,7 @@ import pytest
 
 from scorch.errors import RefusedInputError
 from scorch.providers.values import RefusedReferenceError, shown_reference
+from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.selectors import Selector, parse_selection, parse_selector
 
 
@@ -22,6 +23,26 @@ from scorch.providers.zulip.selectors import Selector, parse_selection, parse_se
 )
 def test_each_form_is_read(reference, parsed):
     assert parse_selector(reference) == parsed
+
+
+@pytest.mark.parametrize(
+    ("pattern", "name", "matches"),
+    [
+        ("project-*", "Project-One", True),
+        ("*", "general", True),
+        ("[legal] *", "[legal] contracts", True),
+        ("[legal] *", "l notes", False),
+        ("help?*", "help? desk", True),
+        ("help?*", "helpers lounge", False),
+        ("[!a]*", "zebra", False),
+        ("a.*", "abc", False),
+    ],
+)
+def test_a_pattern_has_one_wildcard_and_every_other_character_is_itself(
+    pattern, name, matches
+):
+    channel = Conversation(id="id:1", name=name, kind="public", stream_id=1)
+    assert parse_selector(pattern).matches(channel) is matches
 
 
 @pytest.mark.parametrize(

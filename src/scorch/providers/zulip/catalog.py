@@ -92,6 +92,18 @@ def direct_message(participants: set[int]) -> Conversation:
     )
 
 
+def conversation_of(row: Row) -> str:
+    """The ID of the conversation ``row`` is in now, wherever it was before:
+    Zulip keeps a message's ID when it is moved to another channel."""
+    if isinstance(row.display_recipient, str):
+        if row.type != "stream" or row.stream_id is None:
+            raise adapter_error("invalid_response")
+        return channel_id(row.stream_id)
+    if row.type != "private":
+        raise adapter_error("invalid_response")
+    return direct_message({person.id for person in row.display_recipient}).id
+
+
 async def list_channels(client: ZulipClient) -> list[Conversation]:
     """Every channel the user can see, archived ones included."""
     listed = await read(

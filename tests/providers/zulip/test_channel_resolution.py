@@ -72,6 +72,25 @@ async def test_each_form_selects_its_conversations(
     assert await ids(provider, include, exclude) == expected
 
 
+async def test_only_an_asterisk_is_a_wildcard(provider, zulip):
+    zulip.answers[STREAMS] = streams(
+        stream(3, "general"),
+        stream(4, "[legal] contracts"),
+        stream(5, "l notes"),
+        stream(6, "help? desk"),
+        stream(7, "helpers lounge"),
+    )
+    # The exclusion protects the channel it names, and no other.
+    assert await ids(provider, ["set:public_channels"], ["[legal] *"]) == [
+        "id:3",
+        "id:6",
+        "id:7",
+        "id:5",
+    ]
+    assert await ids(provider, ["[legal] *"]) == ["id:4"]
+    assert await ids(provider, ["help?*"]) == ["id:6"]
+
+
 async def test_a_conversation_is_typed_and_named(provider):
     resolved = await provider.resolve_channels(["general", "id:5", "dm:8,10"])
     assert resolved == [

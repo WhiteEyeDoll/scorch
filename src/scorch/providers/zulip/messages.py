@@ -6,6 +6,12 @@ only in its translated words, which Scorch never reads. A refusal changed
 nothing, so the message is read back by ID: absent, it was already gone;
 present, the change was refused (docs/providers/zulip/behaviour.md).
 
+A change names only the message's ID, which Zulip keeps when someone moves
+the message to another channel, and Zulip changes it wherever it is now. So
+the message is read by ID right before each change, and one no longer in the
+conversation the plan found it in is refused, as that may be a channel the
+plan left out or excluded.
+
 A redaction sends the hash of the content discovery read, so a message
 edited since the plan is refused rather than overwritten, and the server's
 success answer is the confirmation: reading the message back after a change
@@ -19,13 +25,16 @@ from scorch.providers.models import (
     DeleteOutcome,
     Limitation,
     Message,
+    OpaqueId,
     RedactionOutcome,
 )
 from scorch.providers.resolution import OwnerCheck
 from scorch.providers.values import REDACTION_TEXT
 from scorch.providers.zulip.boundary import call, settle
+from scorch.providers.zulip.catalog import conversation_of
 from scorch.providers.zulip.errors import adapter_error
-from scorch.providers.zulip.history import message_gone
+from scorch.providers.zulip.history import by_ids, message_gone
+from scorch.providers.zulip.payloads import Fetched, Row
 from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.validation import require_conversation, require_id
 
@@ -77,10 +86,25 @@ async def _check(message: Message, check_owner: OwnerCheck, *, edit: bool) -> in
     return message_id
 
 
+async def in_place(client: ZulipClient, message_id: int, channel_id: OpaqueId) -> bool:
+    """Whether the message is still in ``channel_id``, the conversation the
+    plan found it in, read by ID right before a change: False when the read
+    leaves it out, gone or hidden from the user, as ``message_gone`` reads
+    it; refused as ``message_moved`` when it is in another conversation."""
+    found = await by_ids(client, [message_id], Fetched[Row])
+    if not found:
+        return False
+    if conversation_of(found[0]) != channel_id:
+        raise adapter_error("message_moved", outcome="refused")
+    return True
+
+
 async def delete_message(
     client: ZulipClient, message: Message, *, check_owner: OwnerCheck
 ) -> DeleteOutcome:
     message_id = await _check(message, check_owner, edit=False)
+    if not await in_place(client, message_id, message.channel_id):
+        return "already_gone"
     answer = await call(
         client, f"messages/{message_id}", method="DELETE", outcome="uncertain"
     )
@@ -94,6 +118,8 @@ async def redact_message(
     client: ZulipClient, message: Message, *, check_owner: OwnerCheck
 ) -> RedactionOutcome:
     message_id = await _check(message, check_owner, edit=True)
+    if not await in_place(client, message_id, message.channel_id):
+        return "already_gone"
     expected = hashlib.sha256(message.text.encode()).hexdigest()
     answer = await call(
         client,

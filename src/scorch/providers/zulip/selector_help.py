@@ -14,7 +14,8 @@ SELECTOR_HELP = SelectorHelp(
         "profiles show, as dm:10 or dm:10,12."
     ),
     patterns=(
-        "Use * as a wildcard, for example project-*. Patterns match whole channel "
+        "Use * as a wildcard, for example project-*; every other character, ? "
+        "and brackets included, stands for itself. Patterns match whole channel "
         "names in any case; they never match IDs or direct messages."
     ),
     sets=selector_sets(SETS),

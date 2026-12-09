@@ -22,7 +22,7 @@ from scorch.models import Record
 from scorch.providers.models import DeleteOutcome, File, FileScope, ShareMessage
 from scorch.providers.resolution import OwnerCheck
 from scorch.providers.zulip.boundary import call, read, settle
-from scorch.providers.zulip.catalog import Conversation, channel_id, direct_message
+from scorch.providers.zulip.catalog import Conversation, conversation_of
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.history import by_ids
 from scorch.providers.zulip.payloads import (
@@ -30,7 +30,6 @@ from scorch.providers.zulip.payloads import (
     Attachments,
     Fetched,
     MessageRow,
-    Row,
 )
 from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.validation import require_id
@@ -46,16 +45,6 @@ def _created(attachment: Attachment) -> datetime:
     return datetime.fromtimestamp(seconds, UTC)
 
 
-def _conversation_of(row: Row) -> str:
-    if isinstance(row.display_recipient, str):
-        if row.type != "stream" or row.stream_id is None:
-            raise adapter_error("invalid_response")
-        return channel_id(row.stream_id)
-    if row.type != "private":
-        raise adapter_error("invalid_response")
-    return direct_message({person.id for person in row.display_recipient}).id
-
-
 class Upload(Record):
     """An upload as the server lists it now: its listing, the file, and the
     messages linking it that the user can see, as read."""
@@ -69,7 +58,7 @@ async def _upload(client: ZulipClient, attachment: Attachment, user_id: int) -> 
     linking = await by_ids(client, attachment.message_ids, Fetched[MessageRow])
     shares = tuple(
         ShareMessage(
-            channel_id=_conversation_of(row),
+            channel_id=conversation_of(row),
             message_id=str(row.id),
             author_id=str(row.sender_id),
         )

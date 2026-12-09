@@ -38,7 +38,7 @@ The syntax follows Slack's where the platforms agree, so a saved selection reads
 | `general`, `#general` | One channel by its current name. The leading `#` is optional |
 | `id:42` | One channel by its ID, which a name could otherwise look like |
 | `dm:10`, `dm:10,12` | One direct message, or one group direct message, by the other participants' user IDs, which each user's Zulip profile shows. Not by email: Zulip shows other members only a placeholder address by default ([observed](behaviour.md#messages-and-channels)) |
-| `project-*`, `*` | Channels whose whole name matches; `*` stands for any characters |
+| `project-*`, `*` | Channels whose whole name matches; `*` stands for any characters, and every other character, `?` and brackets included, for itself, since Zulip's channel names may hold them |
 | `set:public_channels` | Every public channel the user can see, including archived ones and ones they have not joined |
 | `set:private_channels` | Every private channel the user is subscribed to |
 | `set:direct_messages`, `set:group_direct_messages` | The user's one-to-one and group direct messages |
@@ -55,10 +55,12 @@ The settings come with the account the listing verifies, from the organisation t
 
 ## Changes
 
-Each change is one request, run in a worker thread, then classified by the change's rules (`MUTATIONS` in `errors.py`):
+Each change is one request, run in a worker thread after the reads the table's first rows and the paragraph below it describe, then classified by the change's rules (`MUTATIONS` in `errors.py`):
 
 | Operation | Answer | Outcome |
 | --- | --- | --- |
+| delete, edit, reaction remove | Read by ID right before: the message is not returned | `already_gone`, with no change sent |
+| delete, edit, reaction remove | Read by ID right before: the message is in another conversation than the plan's | Refused (`message_moved`): failed, the run continues, no fallback, no change sent |
 | delete, edit | `success` | Deleted, or redacted |
 | delete, edit | `BAD_REQUEST`, and a read-back by ID does not return the message | `already_gone` |
 | delete, edit | `BAD_REQUEST`, and the read-back returns it, or cannot tell | Refused (`change_refused`): failed, the run continues, and the selected fallback is allowed |
@@ -71,7 +73,7 @@ Each change is one request, run in a worker thread, then classified by the chang
 | any | `UNAUTHORIZED`, `INVALID_API_KEY`, `USER_DEACTIVATED`, `REALM_DEACTIVATED` | Failed, stop |
 | any | another code, no answer, an answer that is not JSON, or a redirect | Uncertain, stop |
 
-A read-back follows only a refusal, which changed nothing, so one that fails counts the change as refused rather than uncertain, as does one whose rate-limit wait a caller's observer failed to report: the change was sent, so the observer's failure is dropped rather than counting the item as not attempted. Before any request, a message, upload, or reaction with an ID no listing could have given is refused (`invalid_message_id`, `invalid_channel_id`, `invalid_file_id`, or `invalid_emoji_id`), one the plan did not mark deletable, or editable for a redaction, as `message_not_changeable`, `file_not_deletable`, or `reaction_not_removable`, and one another user wrote as `item_owner_mismatch`.
+A message change and a reaction removal name only the message's ID, which Zulip keeps when someone moves the message to another channel, and Zulip then changes it there ([observed](behaviour.md#changes)): a change sent unread could reach a channel the plan left out or excluded. So each first reads the message by ID, a fallback's second change too, and refuses one no longer in the conversation the plan found it in, even one moved into another selected channel. A move in the moment between that read and the change is not seen. A read-back follows only a refusal, which changed nothing, so one that fails counts the change as refused rather than uncertain, as does one whose rate-limit wait a caller's observer failed to report: the change was sent, so the observer's failure is dropped rather than counting the item as not attempted. Before any request, a message, upload, or reaction with an ID no listing could have given is refused (`invalid_message_id`, `invalid_channel_id`, `invalid_file_id`, or `invalid_emoji_id`), one the plan did not mark deletable, or editable for a redaction, as `message_not_changeable`, `file_not_deletable`, or `reaction_not_removable`, and one another user wrote as `item_owner_mismatch`.
 
 ## Redaction
 
@@ -91,7 +93,7 @@ Right before deleting, the provider judges the upload again: one no longer liste
 
 ## Reactions
 
-Zulip has no index of the user's reactions. Discovery always scans, with or without `--scan`: for each conversation, a `has:reaction` narrow within the time bounds, keeping the reactions whose `user_id` is the user's, and sending the `reaction_scan` note; progress counts the conversations. The narrow returns only messages that have reactions, so a scan needs no date limit, and it reads every topic of a channel, so no reply is missed. A row of another conversation, or an emoji of a type Scorch does not know, stops discovery. A reaction is identified by its emoji code and type, because one user can hold two reactions of the same name on one message ([observed](behaviour.md#changes)); removal sends the name, code, and type. Zulip refuses to remove a reaction in an archived channel, so such a reaction is listed as not deletable, with the messages' reason `archived_channel`, and the plan counts it as not eligible. `REACTION_DOES_NOT_EXIST` counts as already gone, and `BAD_REQUEST` is followed by the message read-back changes use: gone, the reaction went with it; present, the removal was refused.
+Zulip has no index of the user's reactions. Discovery always scans, with or without `--scan`: for each conversation, a `has:reaction` narrow within the time bounds, keeping the reactions whose `user_id` is the user's, and sending the `reaction_scan` note; progress counts the conversations. The narrow returns only messages that have reactions, so a scan needs no date limit, and it reads every topic of a channel, so no reply is missed. A row of another conversation, or an emoji of a type Scorch does not know, stops discovery. A reaction is identified by its emoji code and type, because one user can hold two reactions of the same name on one message ([observed](behaviour.md#changes)); removal sends the name, code, and type. Zulip refuses to remove a reaction in an archived channel, so such a reaction is listed as not deletable, with the messages' reason `archived_channel`, and the plan counts it as not eligible. Removal reads the message by ID first, as a message change does, and refuses a reaction on a message moved to another conversation (`message_moved`). `REACTION_DOES_NOT_EXIST` counts as already gone, and `BAD_REQUEST` is followed by the message read-back changes use: gone, the reaction went with it; present, the removal was refused.
 
 ## Limitations
 

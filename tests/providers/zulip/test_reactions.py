@@ -22,10 +22,12 @@ from tests.support.zulip import (
     REALM_UUID,
     USER_ID,
     ZulipServer,
+    by_ids,
     by_narrow,
     emoji,
     error,
     members,
+    message_row,
     reacted_row,
     stream,
     streams,
@@ -155,9 +157,16 @@ async def test_a_scan_scorch_cannot_trust_stops(provider, zulip, rows, code):
     assert caught.value.code == code
 
 
-async def test_a_reaction_is_removed_by_name_code_and_type(provider, zulip):
+@pytest.fixture
+def removing(zulip: ZulipServer) -> ZulipServer:
+    """Reads the reaction's message, 11 in general, by its ID."""
+    zulip.answers[MESSAGES] = by_ids([message_row(11)])
+    return zulip
+
+
+async def test_a_reaction_is_removed_by_name_code_and_type(provider, removing):
     assert await provider.delete_reaction(REACTION) == "deleted"
-    [sent] = [s for s in zulip.sent if s.route == REMOVE]
+    [sent] = [s for s in removing.sent if s.route == REMOVE]
     assert sent.params == {
         "emoji_name": "thumbs_up",
         "emoji_code": "1f44d",
@@ -165,7 +174,8 @@ async def test_a_reaction_is_removed_by_name_code_and_type(provider, zulip):
     }
 
 
-async def test_a_reaction_already_removed_is_already_gone(provider, zulip):
-    zulip.answers[REMOVE] = error("REACTION_DOES_NOT_EXIST")
+async def test_a_reaction_already_removed_is_already_gone(provider, removing):
+    removing.answers[REMOVE] = error("REACTION_DOES_NOT_EXIST")
     assert await provider.delete_reaction(REACTION) == "already_gone"
-    assert MESSAGES not in zulip.routes()
+    # Nothing is read back after the answer.
+    assert removing.routes()[-1] == REMOVE

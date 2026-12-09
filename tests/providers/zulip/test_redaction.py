@@ -8,10 +8,23 @@ import pytest
 
 from scorch.errors import ProviderError
 from scorch.providers.values import REDACTION_TEXT
-from tests.support.zulip import MESSAGE, error, success
+from tests.support.zulip import (
+    MESSAGE,
+    ZulipServer,
+    by_ids,
+    error,
+    message_row,
+    success,
+)
 
 EDIT = "PATCH /api/v1/messages/11"
 DELETE = "DELETE /api/v1/messages/11"
+
+
+@pytest.fixture
+def zulip() -> ZulipServer:
+    """Reads the message, 11 in general, by its ID right before a change."""
+    return ZulipServer({"GET /api/v1/messages": by_ids([message_row(11)])})
 
 
 async def test_a_redaction_sends_the_marker_and_what_it_replaces(provider, zulip):

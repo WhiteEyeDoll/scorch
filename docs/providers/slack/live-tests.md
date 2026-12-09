@@ -1,6 +1,6 @@
 # Slack's live tests
 
-[Development guide](../../development.md#integration-tests) · [Signing in to Slack](sign-in.md) · [Test suite](../../testing.md)
+[Slack](README.md) · [Development guide](../../development.md#integration-tests) · [Signing in to Slack](sign-in.md) · [Test suite](../../testing.md)
 
 Slack's part of the [integration suite](../../development.md#integration-tests) is in `integration/slack/`: the Slack target (`target.py`), Slack's seeder (`seeding.py`), which also gives the test-data command its Slack items, and the live tests. The development guide describes the shared runner, the suite's configuration directory, and how to run it.
 

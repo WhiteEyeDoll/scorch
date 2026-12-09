@@ -115,8 +115,8 @@ class BrowserApproval(Record):
     ``authorize`` receives the entered ``fields`` (app settings such as a
     client ID) and returns a grant whose credentials keep any of them a later
     sign-in or renewal needs. ``refresh`` is awaited with the saved grant,
-    ``identity`` being the recorded account, each time the provider is opened
-    with it, such as for a cleanup run; it returns the grant unchanged until a
+    ``identity`` being the recorded account, before a cleanup run or ``pin``
+    opens the provider with it; it returns the grant unchanged until a
     renewal is due, then the renewed one for the same account.
     ``start_pasted`` is optional: a provider that can finish sign-in from a
     pasted redirect address lets the approval happen in a browser on another

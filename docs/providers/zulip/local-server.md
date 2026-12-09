@@ -1,6 +1,6 @@
 # A local Zulip server for tests
 
-[Development guide](../../development.md#integration-tests) · [Test suite](../../testing.md)
+[Zulip](README.md) · [Development guide](../../development.md#integration-tests) · [Test suite](../../testing.md)
 
 Zulip's live tests run against a Zulip server on your own machine instead of a hosted organisation, so they need no account, no network beyond the image downloads, and leave nothing behind. `integration/zulip/server.py` starts that server, seeds it, and removes it. The [test-data command](#disposable-test-data) fills its channels with messages, uploads, and reactions to clean up.
 
@@ -57,6 +57,16 @@ uv run python -m scripts.integration_tests --workspace sandbox --acknowledge-dis
 ```
 
 `up --port PORT` serves on another port than 8443, and `--state-dir DIR` keeps the state elsewhere than `scorch-zulip-server` in the XDG state directory (`~/.local/state` by default). `up` refuses to start while the pod exists; run `down` first. Nothing persists between runs: `down` deletes the server's data with its containers, and every `up` starts empty.
+
+## What the tests cover
+
+Zulip's live tests are in `integration/zulip/`, beside its target (`target.py`) and seeder (`seeding.py`):
+
+- messages found by channel and deleted, with someone else's message left as it is; a redaction that replaces the text; a pattern and a direct message selecting the user's messages in one run, which needs a second member;
+- uploads deleted when every link is in the chosen channel, taken out of the chosen channel with the message's other text kept when a link is beyond it, deleted everywhere with `--everywhere` unless an excluded channel links them, and found orphaned;
+- reactions always scanned, the user's own removed, and someone else's left on the same message.
+
+The tests every provider runs alike, such as moving credentials between stores, run for a Zulip alias too ([integration tests](../../development.md#integration-tests)).
 
 ## Disposable test data
 

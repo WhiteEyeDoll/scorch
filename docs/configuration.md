@@ -106,13 +106,13 @@ A run must name at least one channel, and at least one channel must remain after
 | Command                            | Effect on exclusions                                                                                        |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `config` (prompt)               | Shows the saved list; typed entries are added, Enter adds none                                              |
-| `config add exclude ENTRY...`      | Adds to the saved list                                                                                       |
-| `config remove exclude ENTRY...`   | Removes entries exactly as saved; one that is not saved fails and writes nothing                            |
-| `config set exclude ENTRY...`      | Replaces the saved list                                                                                      |
+| `config add exclude REFERENCE...`  | Adds to the saved list                                                                                       |
+| `config remove exclude REFERENCE...` | Removes entries exactly as saved; one that is not saved fails and writes nothing                            |
+| `config set exclude REFERENCE...`  | Replaces the saved list                                                                                      |
 | `config clear exclude`             | Removes every saved exclusion                                                                                |
-| `messages delete --exclude ENTRY`  | Protects more channels for this run only; the saved list still applies. Every cleanup subcommand takes it  |
+| `messages delete --exclude REFERENCE` | Protects more channels for this run only; the saved list still applies. Every cleanup subcommand takes it  |
 
-An `ENTRY` is a channel reference, as in `include`: for Slack, a name, an ID, `set:NAME`, or a pattern.
+A `REFERENCE` is a channel reference, as in `include`: for Slack, a name, an ID, `set:NAME`, or a pattern.
 
 Only `config remove exclude`, `config set exclude`, and `config clear exclude` remove a saved exclusion, and each names the exclusions it removed, in the table and in JSON. A cleanup command cannot, and an empty answer at the prompt does not clear the list. Run a preview after changing exclusions.
 
@@ -160,7 +160,7 @@ Pins are refused, and every cleanup command stops with `stale_pins`, when:
 
 Running `pin` repairs both. A `--include` given for one run is sent as typed, without pins; saved exclusions stay pinned.
 
-Without any pins for the workspace, for example on a new machine, runs still work and look names up as written, and the plan notes that no pins are saved. Run `pin` there before relying on renamed channels staying in or out of scope.
+Without any pins for the workspace, for example on a new machine, runs still work and look names up as written: the plan counts those entries as `by name` and says that `pin` keeps them, and the JSON report sets `unpinned`. Run `pin` there before relying on renamed channels staying in or out of scope.
 
 ## Channel syntax
 

@@ -203,8 +203,8 @@ scorch messages delete --older-than 30d
 | `--older-than DURATION` | No upper limit    | Only messages older than `24h`, `30d`, `4w`, `6m`, `1y`, and so on; cannot be combined with `--before` |
 | `--newer-than DURATION` | No lower limit    | Only messages newer than a duration written as for `--older-than`, such as `2h`; cannot be combined with `--after` |
 | `--all-dates`           | Off               | Messages of every date; a run needs this or at least one of the four limits ([dates](#dates)) |
-| `--redact-on-failure`   | Off               | `delete` only: redact a message whose deletion the service refuses                             |
-| `--delete-on-failure`   | Off               | `redact` only: permanently delete a message the service refuses to edit                        |
+| `--redact-on-failure`   | Off               | `delete` only: redact a message whose deletion the service refuses, or that it lets you edit but not delete |
+| `--delete-on-failure`   | Off               | `redact` only: permanently delete a message the service refuses to edit, or lets you delete but not edit |
 | `--preview`             | Off               | Show the plan and change nothing; cannot be combined with `--no-confirm`                       |
 | `--max-messages COUNT`  | No cap            | Change nothing if more than `COUNT` messages qualify (`plan_too_large`); a preview only records the cap |
 | `--no-confirm`          | Off               | Skip typing the subcommand's name, such as `DELETE`, to confirm                               |
@@ -264,7 +264,7 @@ Scorch normally reads the service's index of your reactions. Where the provider 
 ## Dates
 
 - `--before` and `--after` take a real date written `YYYY-MM-DD`, read as a UTC calendar day whatever your local time zone, and both exclude the day they name. `--after 2025-01-01 --before 2025-01-03` selects January 2 only: from `2025-01-02T00:00:00Z`, included, until `2025-01-03T00:00:00Z`, excluded. The preview shows this interval in its Dates row.
-- They also take a time: the date, `T`, then `HH:MM` with optional `:SS`, such as `2025-03-14T13:00` or `2025-03-14T13:00:30`. A time is UTC unless it ends in `Z` (also UTC) or an offset written `+HH:MM` or `-HH:MM`, so `2025-03-14T13:00+02:00` is 11:00 UTC. A time excludes only itself: `--after 2025-03-14T13:00` starts just after 13:00:00 UTC, and `--before 2025-03-14T17:00` ends just before 17:00:00 UTC. The preview's Dates row and the JSON report show the limits in UTC, to the second: `--after 2025-03-14T13:00+02:00` is shown as `From 2025-03-14 11:00 UTC`. Dates and times can be mixed, and a time works with `--older-than` as `--after` does, and with `--newer-than` as `--before` does.
+- They also take a time: the date, `T`, then `HH:MM` with optional `:SS`, such as `2025-03-14T13:00` or `2025-03-14T13:00:30`. A time is UTC unless it ends in `Z` (also UTC) or an offset written `+HH:MM` or `-HH:MM`, so `2025-03-14T13:00+02:00` is 11:00 UTC. A time excludes only itself: `--after 2025-03-14T13:00` starts just after 13:00:00 UTC, and `--before 2025-03-14T17:00` ends just before 17:00:00 UTC. The preview's Dates row shows the limits in UTC, to the minute, or to the second when they have seconds, and the JSON report exactly: `--after 2025-03-14T13:00+02:00` is shown as `From 2025-03-14 11:00 UTC`. Dates and times can be mixed, and a time works with `--older-than` as `--after` does, and with `--newer-than` as `--before` does.
 - Only those forms are accepted. A space instead of `T`, hours without minutes, fractions of a second, `24:00`, offsets such as `+02` or `+0200`, and time zone names such as `Europe/Helsinki` are refused, as is a time that UTC cannot represent.
 - `--older-than` and `--newer-than` take a whole number followed by `h` (hours), `d` (days), `w` (weeks), `m` (months), or `y` (years). Hours, days, and weeks are fixed lengths: a day is 24 hours and a week 7 days, so `30d` is exactly 720 hours. Months and years follow the calendar from the current UTC time: `6m` on 15 August at 10:00 is 15 February at 10:00, and `1y` is the same date a year earlier. When the earlier month is too short for the day, neither limit selects more than the duration: `--older-than` uses that month's last day, so `1m` on 31 March ends at the same time on the last day of February and `1y` on 29 February at 28 February, while `--newer-than` starts at midnight on the first of the next month, so `1m` on 31 March starts just after 1 March 00:00. `12m` and `1y` are the same. `m` is months, not minutes. Fractions, zero, and negative numbers are rejected.
 - `--older-than` sets the end and `--newer-than` the start, each a cutoff that far back from now: `--newer-than 2h` covers what you sent in the last two hours. Scorch computes both cutoffs from one moment, before signing in, and keeps them for the whole run. An item exactly at a limit is left alone.
@@ -297,14 +297,14 @@ In table mode on a terminal, when the channel table, and with `--verbose` the it
 | --------------------------------------- | ------------------ | --------------------------------------------------------------- |
 | `messages delete`                       | `delete`           | Delete; nothing is edited                                       |
 | `messages redact`                       | `redact`           | Replace the text with the marker; nothing is deleted            |
-| `messages delete --redact-on-failure`   | `delete_or_redact` | Delete, and redact only a message whose deletion the service definitively refused |
-| `messages redact --delete-on-failure`   | `redact_or_delete` | Redact, and permanently delete only a message whose edit the service definitively refused (Slack: an edit time limit, an archived channel) |
+| `messages delete --redact-on-failure`   | `delete_or_redact` | Delete, and redact only a message whose deletion the service definitively refused, or that it lets you edit but not delete |
+| `messages redact --delete-on-failure`   | `redact_or_delete` | Redact, and permanently delete only a message whose edit the service definitively refused (Slack: an edit time limit, an archived channel), or that it lets you delete but not edit |
 
 Add `--preview` to any of them to see its plan; the JSON report records its `action`.
 
 Redaction replaces the text with **`Message content redacted by its author using Scorch.`** and removes the original formatting and attachments. It does not delete files attached to the message, and it cannot reach edit history, exports, retention copies, or other people's quotes and replies. Workspace rules can forbid edits, and a service may refuse them in some places, as Slack does in archived channels. A `messages redact` plan therefore leaves out your messages the provider marks as not editable and says how many (`not_editable`); add `--delete-on-failure` to delete them instead, where the service allows deleting.
 
-After a refused deletion, Scorch redacts only when the service's answer shows that the message was not changed. It never redacts after a timeout, a lost connection, an exhausted rate limit, or a sign-in or permission error. A refused redaction falls back to deleting only with `--delete-on-failure`, and only when the service's answer shows the message was not changed; the plan, its title, and the confirmation prompt then name the permanent deletion. Each redaction writes the current marker, also on a message that an earlier run already redacted.
+Only a message the service lets you both delete and edit gets the first change with its fallback. A message it lets you only delete, or only edit, gets that one change, without a fallback, so no request goes out that the service is known to refuse, and a refusal of it is recorded like any other. After a refused deletion, Scorch redacts only when the service's answer shows that the message was not changed. It never redacts after a timeout, a lost connection, an exhausted rate limit, or a sign-in or permission error. A refused redaction falls back to deleting only with `--delete-on-failure`, and only when the service's answer shows the message was not changed; the plan, its title, and the confirmation prompt then name the permanent deletion. Each redaction writes the current marker, also on a message that an earlier run already redacted.
 
 ## Output modes
 
@@ -389,7 +389,7 @@ These reports come from local files and prove nothing about access: a configured
 
 ### Workspace lists
 
-`config list`, a query of the configuration, prints `directory`, the configuration directory as an absolute path, and `workspaces`, one entry per saved workspace in file order, empty when none match. Each entry has `provider`, `workspace`, `include` (the saved inclusions as written, possibly empty), `exclude` when there are any, `credentials` with its `location` (`keychain`, `file`, or null when not signed in), and `next_step` when setup is incomplete, as in setup reports. In table mode it shows one row per workspace, under the `configuration` column as `provider/workspace`, the configuration every panel names, and the directory below them.
+`config list`, a query of the configuration, prints `directory`, the configuration directory as an absolute path, and `workspaces`, one entry per saved workspace in file order, empty when none match. Each entry has `provider`, `workspace`, `default: true` on the default workspace, `include` (the saved inclusions as written, possibly empty), `exclude` when there are any, `credentials` with its `location` (`keychain`, `file`, or null when not signed in), and `next_step` when setup is incomplete, as in setup reports. In table mode it shows one row per workspace, under the `configuration` column as `provider/workspace`, the configuration every panel names, and the directory below them.
 
 ```json
 {
@@ -399,6 +399,7 @@ These reports come from local files and prove nothing about access: a configured
     {
       "provider": "slack",
       "workspace": "work",
+      "default": true,
       "include": ["general"],
       "exclude": ["archive-*"],
       "credentials": {"location": "keychain"}
@@ -471,7 +472,7 @@ Every preview and run of `messages`, `files`, and `reactions` prints one plan ob
 | `error`                                                | Next to a `result`, only when something failed after the outcomes were recorded: closing the connection (`connection_close_failed`), or else the progress display (`output_failed`); the outcomes stay as recorded |
 | `duration_seconds`                                     | The time the command took, including sign-in and waiting for your confirmation                                                                                  |
 
-IDs are opaque strings: a message ID is not necessarily a timestamp. `created_at`, `message_created_at`, `start`, `end`, `oldest`, and `newest` are UTC times in ISO format, exactly as Scorch compares them: with microseconds when the time has any. The authoritative scope is `channels`; the table shows the lists as you typed them.
+IDs are opaque strings: a message ID is not necessarily a timestamp. `created_at`, `message_created_at`, `start`, `end`, `oldest`, and `newest` are UTC times in ISO format, exactly as Scorch compares them: with microseconds when the time has any. The authoritative scope is `channels`; the table counts the lists by kind and names the inclusion that selected each channel.
 
 ### Results
 
@@ -534,7 +535,7 @@ Every code means one thing, decided by what failed and not by the command it fai
 | `confirmation_required`                       | A change in JSON mode or without a terminal, or `pin` without a terminal, without `--no-confirm`                  |  2   |
 | `input_required`                              | A value, choice, or approval only a person at a terminal could give, in JSON mode or without a terminal: `auth login` or `auth reset` needs to ask for something, or a bare `config` runs in JSON mode or without a terminal |  2   |
 | `invalid_configuration`                       | A missing or invalid configuration, an unknown provider, provider settings or channel references the provider refuses (Slack: an unknown set, a pattern with uppercase letters), or a channel selection left empty by its exclusions. Also a provider failure that asks for a change of setup: an app set up wrongly or without a permission it needs, a busy local address for the browser sign-in to return to, a request that needs date limits (such as a reaction scan), or a request that needs credentials from another of the provider's sign-in methods; `provider_code` names the provider's code |  2   |
-| `identity_mismatch`                           | The credentials sign in as a different account than `auth` recorded, than the plan was made for, or than the one that resolved the channels (provider code `channel_identity_mismatch`); a sign-in or renewal that returned another account (Slack: provider code `oauth_identity_mismatch`) |  2   |
+| `identity_mismatch`                           | The credentials sign in as a different account than `auth` recorded, than the plan was made for, or than the one that resolved the channels (provider code `channel_identity_mismatch`); an item another user owns (provider code `item_owner_mismatch`); a sign-in or renewal that returned another account (Slack: provider code `oauth_identity_mismatch`) |  2   |
 | `stale_pins`                                  | `pins.yaml` pins an entry no longer saved, or was written for another workspace; run `pin`                        |  2   |
 | `refused_before_change`                       | Scorch refused before any change: the provider cannot do what was asked, it returned no channels, or the plan failed its checks before the first change |  2   |
 | `authentication_failed`                       | Signing in failed, or the service rejected the credentials as invalid, expired, or revoked; `provider_code` has the provider's code |  1   |

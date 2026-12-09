@@ -38,13 +38,13 @@ SETS: Mapping[str, SetRule] = MappingProxyType(
         "set:public_channels": SetRule(
             types=frozenset({"public_channel"}),
             description=(
-                "Every public channel your token can see, including archived ones and "
-                "ones you have not joined."
+                "Every public channel your credentials can see, including archived "
+                "ones and ones you have not joined."
             ),
         ),
         "set:private_channels": SetRule(
             types=frozenset({"private_channel"}),
-            description="Every private channel your token can see.",
+            description="Every private channel your credentials can see.",
         ),
         "set:direct_messages": SetRule(
             types=frozenset({"im"}), description="Your one-to-one direct messages."

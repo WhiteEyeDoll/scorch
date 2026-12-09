@@ -34,4 +34,4 @@ What Slack adds to the commands in the [CLI reference](../../cli.md), which desc
 - Free Slack workspaces hide older history. The plan then reports `history_limited`, and only visible messages can qualify. A search hit in the hidden part cannot be confirmed and stops the run with `message_metadata_unverified`; exclude the older dates with `--after`.
 - Looking up channel names reads the workspace's channel list 200 entries at a time. IDs and pins are faster in large workspaces.
 - Slack deletes your messages in archived channels but refuses to edit them.
-- Slack limits how fast one account may send requests. Scorch waits when Slack asks it to, up to a minute at a time and three times for one request; a longer wait stops the run (`ratelimited`).
+- Slack limits how fast one account may send requests. Scorch waits when Slack asks it to, up to a minute at a time and at most three times for one request; a longer wait, or a fourth, stops the run (`ratelimited`).

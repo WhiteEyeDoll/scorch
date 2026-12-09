@@ -6,9 +6,11 @@ Scorch signs in to Zulip with your own account's API key, the same key Zulip's o
 
 ## Supported sign-in methods
 
-| Method | What Scorch can do | Renewal |
-| --- | --- | --- |
-| Your API key | Everything: messages, uploads, and reactions | None needed: the key works until you generate a new one |
+Zulip's sign-in method, as `scorch providers zulip` lists it:
+
+| Method | Command | What Scorch can do | How long it lasts |
+| --- | --- | --- | --- |
+| `api-key`: your account's API key | `auth login` | Everything: messages, uploads, and reactions | Until you generate a new key; it needs no renewal |
 
 A bot's API key is refused (`bot_unsupported`): a bot can neither find nor change your messages. Zulip Server 13.0 or later is required (`server_too_old` otherwise); Zulip Cloud is always recent.
 
@@ -29,7 +31,7 @@ Zulip's one sign-in method, `api-key`, signs in with your account's API key. Sco
 
 Scorch asks the server who the key belongs to, shows the account and organisation, and saves the credentials in your operating system's keychain when one is available, otherwise in `~/.config/scorch/credentials.yaml`, privately. The certificate path is not a secret and is stored with them. `work` is a name you choose; [configuration](../../configuration.md#the-configuration-directory) describes the files.
 
-To skip the prompts, give the values as options, `--site`, `--email`, and for a self-hosted server `--ca-file`, and the API key on standard input with `--secrets-stdin`; `scorch auth login --provider zulip --help` lists the options. With standard input redirected, Scorch asks for nothing and leaves out a value not given, so this works without a terminal and in JSON output mode too. Here the key comes from a file only you can read:
+To skip the prompts, give the values as options, `--site`, `--email`, and for a self-hosted server `--ca-file`, and the API key on standard input with `--secrets-stdin`; `scorch auth login --provider zulip --help` lists the options. With standard input redirected, Scorch asks for nothing, so this works without a terminal and in JSON output mode too: only the certificate file may then be left out, and a missing address, email, or key is refused with `input_required` ([signing in without a terminal](../../cli.md#auth)). Here the key comes from a file only you can read:
 
 ```sh
 scorch --workspace work auth login --provider zulip --site https://chat.example.com --email me@example.com --secrets-stdin < api-key.txt

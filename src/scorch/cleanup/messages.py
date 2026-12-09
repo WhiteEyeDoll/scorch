@@ -356,7 +356,7 @@ class MessageCleanup(Cleanup[Message, MessagePlan]):
         on_note: Callable[[DiscoveryNote], None] | None = None,
         request: MessageRequest = _SENT_DELETED,
     ) -> MessagePlan:
-        """Discover within the provider's final scope and exclusive UTC bounds,
+        """Discover within the provider's final scope and the UTC bounds,
         for ``request``, which the plan records for ``apply()``: the sent
         messages its action may change, the scheduled ones, or both, as its
         scope says. The bounds apply to a scheduled message's send time.

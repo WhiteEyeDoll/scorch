@@ -18,12 +18,12 @@ Enter your organisation's address, your login email, and your API key, which Zul
 scorch --workspace work config
 ```
 
-Scorch asks two questions and saves the answers in `config.yaml`:
+Scorch asks for two lists, one channel per line, and an empty line ends each; it saves the answers in `config.yaml`:
 
-| Question | What to answer |
-| -------- | -------------- |
-| Include  | The channels to clean, separated by commas. For this walk-through, `scorch-test`. |
-| Exclude  | Channels that must never be touched, even if a later command names them. Leave it empty if you have none. |
+| Question | What to answer                                                                                                     |
+| -------- | ------------------------------------------------------------------------------------------------------------------ |
+| Include  | The channels to clean. For this walk-through, `scorch-test`. Channel IDs such as `id:42` work too.                 |
+| Exclude  | Channels that must never be touched, even if a later command names them. Press Enter alone if you have none.       |
 
 Nothing is sent to Zulip.
 
@@ -33,7 +33,7 @@ Nothing is sent to Zulip.
 scorch --workspace work pin
 ```
 
-Scorch looks up the saved channels once, shows what it found, and after you confirm remembers their IDs in `~/.config/scorch/pins.yaml`, so a renamed channel stays in, or out, of what Scorch touches. Run `pin` again after changing channels with `config`.
+Scorch looks up the saved channels and protected channels once, shows what it found, and after you confirm remembers their channel IDs in `~/.config/scorch/pins.yaml`. From then on a renamed channel stays in, or out, of what Scorch touches. Without pins, names are looked up afresh on every run: a name no channel has any more stops the run with `channel_not_found`, but if another channel takes a protected channel's old name, the exclusion protects that one instead, and a renamed channel can leave an exclusion pattern without notice. Pins cover names and IDs, not patterns or sets. Run `pin` again after changing channels with `config`.
 
 ## 4. Preview
 
@@ -53,7 +53,9 @@ If the account or organisation is not the one you expected, stop here and sign i
 scorch --workspace work messages delete --all-dates
 ```
 
-The same command without `--preview` makes the change: Scorch reads the channel again, shows the same summary, and asks you to type `DELETE`. Anything else cancels. While it works you see a progress bar; at the end one result line counts each outcome: deleted, already gone, and failed. Open the channel in Zulip to see that the two messages are gone.
+The same command without `--preview` makes the change: Scorch reads the channel again, shows the same summary, and asks you to type `DELETE`. Anything else cancels. While it works you see a progress bar; at the end one result line counts the outcomes that happened, such as deleted, already gone, or failed. Open the channel in Zulip to see that the two messages are gone.
+
+Every run reads afresh. A preview is a look, not a reservation.
 
 Zulip only lets you delete your messages within the limits your organisation sets, such as a time limit; a message past one is counted as not eligible, with the reason. [Cleaning up in Zulip](cleanup.md) describes the limits.
 
@@ -69,6 +71,12 @@ Uploads no message you can see links:
 
 ```sh
 scorch --workspace work files delete --orphaned only --older-than 90d --preview
+```
+
+Both, of every date, in one run:
+
+```sh
+scorch --workspace work files delete --orphaned also --all-dates --preview
 ```
 
 Your emoji reactions:

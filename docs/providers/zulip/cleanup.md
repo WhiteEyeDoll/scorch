@@ -37,6 +37,6 @@ Zulip keeps no list of your reactions, so `reactions` always reads each selected
 
 ## Limits
 
-- Zulip limits how fast one account may send requests. Scorch waits when the server asks it to, up to a minute at a time; a longer wait stops the run (`ratelimited`).
-- A conversation with a very long history takes several pages to read; Scorch stops rather than work from a part of it (`pagination_limit`). Narrow the dates.
+- Zulip limits how fast one account may send requests. Scorch waits when the server asks it to, up to a minute at a time and at most three times for one request; a longer wait, or a fourth, stops the run (`ratelimited`).
+- Scorch reads a conversation's history in pages of 1,000 messages, up to 1,000 pages, a million messages, within the date limits; a read that needs more stops the run rather than work from a part of it (`pagination_limit`). Narrow the dates.
 - Date limits rely on Zulip giving messages IDs in the order they are sent, so a read starts at the first message from the start date and ends after the end date. History whose IDs do not follow its send times could be missed at either end.

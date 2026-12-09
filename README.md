@@ -180,7 +180,7 @@ Slack's sign-in methods, channel syntax, limits, and examples:
 scorch providers slack
 ```
 
-Durations are hours, days, weeks, months, or years: `24h`, `30d`, `4w`, `6m`, `1y`. Dates are `YYYY-MM-DD` UTC days, and the day you name is never included. A time, `YYYY-MM-DDTHH:MM` with optional `:SS`, is UTC unless it ends in `Z` or an offset such as `+02:00`, and excludes only that instant. Repeat `--include` for several channels.
+Durations are hours, days, weeks, months, or years: `24h`, `30d`, `4w`, `6m`, `1y`. Dates are `YYYY-MM-DD` UTC days, and the day you name is never included. A time, `YYYY-MM-DDTHH:MM` with optional `:SS`, is UTC, as with a trailing `Z`, unless it ends in an offset such as `+02:00`, and excludes only that instant. Repeat `--include` for several channels.
 
 Providers can offer sets of channels and patterns too. With Slack, for example, every public channel except the project archives:
 
@@ -212,7 +212,7 @@ Set up a preview-only timer first and read its reports before replacing `--previ
 - **Search is not the whole truth.** A service's search can lag or miss messages, as Slack's does, so a clean preview does not prove nothing is left. Scorch double-checks every hit against the channel history and stops rather than guess when the service returns incomplete data.
 - **A stopped run may have changed things.** If a run is interrupted, the report says what is known. Scorch never retries a request whose outcome it did not see; run a fresh preview and decide yourself. There is no undo.
 - **Shares the service does not report.** A service may hide some of a file's shares, as Slack hides those in private conversations you are not a member of, so such a file can look unshared or shared only in your channels, and deleting it removes it from those conversations too. File plans and the `DELETE` prompt remind you.
-- **Verbose output contains message text.** Treat `--verbose` table output as carefully as the credentials. JSON reports never contain message text or file names, but they do identify accounts and channels by ID, and setup and pin reports show the channel names you saved.
+- **Verbose output contains message text.** Treat `--verbose` table output as carefully as the credentials. JSON reports never contain message text or file names, but they do identify accounts and channels by ID, and a `config` change names the exclusions it removed.
 - **Redaction is an edit.** The marker replaces the text, but edit history, exports, and other people's copies are out of Scorch's reach.
 
 The [troubleshooting guide](docs/troubleshooting.md) covers error messages and what to do after a stopped run.

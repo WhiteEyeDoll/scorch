@@ -2,7 +2,7 @@
 
 ``guarded`` runs a command's work; anything it raises becomes one coded error
 report through ``failure_of``, the only mapping from exceptions to codes and
-messages. The code depends on the error's type and the provider's code, and on
+messages. The code depends on the error's type and the failure's meaning, and on
 whether a change may already have happened, never on the command or the step
 the error surfaced in. An unexpected error is named only by its type, because
 its text can carry credentials or private data.
@@ -104,7 +104,7 @@ _SETUP_PROBLEM = _Advice(code="invalid_configuration", hint=_SIGN_IN_AGAIN)
 _ADVICE: Mapping[FailureMeaning, _Advice] = MappingProxyType(
     {
         "sign_in_failed": _Advice(code="authentication_failed", hint=_SIGN_IN_AGAIN),
-        # Every command renews such credentials before it starts.
+        # A cleanup run and pin renew such credentials before they start.
         "expired_during_run": _Advice(
             code="authentication_failed",
             hint="Run the command again; it renews the credentials first.",

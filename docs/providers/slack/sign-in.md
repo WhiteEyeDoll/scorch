@@ -129,7 +129,7 @@ Keep these points in mind before you use them:
 - Slack does not support this. It can stop working whenever Slack changes something, and the session ends when you sign out in that browser. During long cleanups Slack has also ended sessions on its own; sign in again if a run stops with `invalid_auth`.
 - The pair is as powerful as your password. Never paste it into issues, chat, or scripts.
 - Sets such as `set:public_channels` and patterns such as `project-*` work through the session's broad legacy `read` permission, which Slack lists as accepted for its channel list but does not document for this use. If Slack stops listing it, sets and patterns stop with `missing_scope`; names and IDs keep working. See [how Scorch checks the permissions](channels.md#sets-and-patterns-need-confirmed-permissions).
-- Reaction cleanup scans channel history and therefore needs a date limit (`--older-than`, `--after`, or `--before`). Scanning a wide set such as `set:public_channels` reads every channel in it and can take a long time; prefer a narrow set or pattern and a short date range.
+- Reaction cleanup scans channel history and therefore needs a [date limit](../../cli.md#dates). Scanning a wide set such as `set:public_channels` reads every channel in it and can take a long time; prefer a narrow set or pattern and a short date range.
 
 ### Sign in
 

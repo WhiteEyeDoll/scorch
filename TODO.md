@@ -4,7 +4,7 @@ Planned for a future release. Nothing here is implemented yet, unless an entry s
 
 ## Reading saved reports: `scorch report FILE`
 
-JSON cleanup reports hold only IDs, times, counts, and codes: no message text, file names, emoji, channel or workspace names, email, local alias, or selectors as typed. That keeps a saved or shared report free of what people wrote and what anything is called. A `report` command would read such reports back. Like the other commands it is a single noun, and its variations are flags.
+JSON cleanup reports hold only IDs, times, counts, and codes: no message text, file names, emoji, channel or workspace names, email, local alias, or selectors as typed. That keeps a saved or shared report free of what people wrote and what anything is called. A `report` command would read such reports back. Its modes are written below as options; whether they become subcommands instead, as the other commands' variations are, such as `messages delete` and `auth check`, is open.
 
 `report` never changes anything. Every mode only reads the file and, where it says so, the workspace.
 
@@ -33,7 +33,9 @@ Retrying a report's failures is a change, and every change goes through a cleanu
 
 Comparing two reports channel by channel is left out: a diff of IDs is rarely what someone needs, and totals across files cover most of it.
 
-### Open question
+### Open questions
+
+Whether `--offline` and `--check` stay options or become subcommands, such as `report check FILE`, as `auth check` is.
 
 How much of the original run's context, such as the selectors as typed, is worth reconstructing from the current configuration, which may have changed since the run.
 
@@ -211,7 +213,7 @@ The README lists both as [untested](README.md#os-support). Run the test suite an
 
 ## More providers
 
-Slack and Zulip ship. Each further provider shows where the boundary still leaks: by the [conventions' test](docs/conventions.md#provider-neutrality), adding it must need no change to a general document or shared module beyond the places providers are listed. Candidates:
+Each further provider shows where the boundary still leaks: by the [conventions' test](docs/conventions.md#provider-neutrality), adding it must need no change to a general document or shared module beyond the places providers are listed. Candidates:
 
 - **Mattermost and Rocket.Chat.** Each can run in a container, as Zulip's does, so its live suite gets a disposable server instead of a hosted workspace.
 - **Discord.** Its official API acts as a bot rather than as a person, so the design note must first answer whether it lets someone delete their own history with credentials it supports for that.

@@ -37,12 +37,12 @@ scorch --workspace work auth login --provider slack --method browser-session
 scorch --workspace work config
 ```
 
-Scorch asks two questions and saves the answers in `config.yaml`:
+Scorch asks for two lists, one channel per line, and an empty line ends each; it saves the answers in `config.yaml`:
 
-| Question | What to answer                                                                                                                |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Include  | The channels to clean, separated by commas. For this walk-through, `scorch-test`. Channel IDs such as `C0123456789` work too. |
-| Exclude  | Channels that must never be touched, even if a later command names them. Leave it empty if you have none.                     |
+| Question | What to answer                                                                                                     |
+| -------- | ------------------------------------------------------------------------------------------------------------------ |
+| Include  | The channels to clean. For this walk-through, `scorch-test`. Channel IDs such as `C0123456789` work too.           |
+| Exclude  | Channels that must never be touched, even if a later command names them. Press Enter alone if you have none.       |
 
 Nothing is sent to Slack.
 
@@ -72,7 +72,7 @@ If the account or workspace is not the one you expected, stop here and sign in a
 scorch --workspace work messages delete --all-dates
 ```
 
-The same command without `--preview` makes the change: Scorch searches again, shows the same summary, and asks you to type `DELETE`. Anything else cancels. While it works you see a progress bar; at the end one result line counts each outcome: deleted, already gone, and failed. Open the channel in Slack to see that the two messages are gone.
+The same command without `--preview` makes the change: Scorch searches again, shows the same summary, and asks you to type `DELETE`. Anything else cancels. While it works you see a progress bar; at the end one result line counts the outcomes that happened, such as deleted, already gone, or failed. Open the channel in Slack to see that the two messages are gone.
 
 Every run searches afresh. A preview is a look, not a reservation.
 

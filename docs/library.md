@@ -13,7 +13,7 @@ The flow is always the same:
 
 ## Providers from the registry
 
-The registry builds a provider from a name and its credentials, a string mapping, and returns an async context that owns the provider's resources:
+The registry builds a provider from a name and its credentials, a string mapping, and returns an async context that owns the provider's resources. In this example the name and the channel reference, `#general`, are Slack's:
 
 ```python
 from collections.abc import Mapping

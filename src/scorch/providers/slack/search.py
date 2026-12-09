@@ -15,7 +15,12 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
 from scorch.models import Array
-from scorch.providers.events import DiscoveryNote, Wait, notify_discovery_note
+from scorch.providers.events import (
+    DiscoveryNote,
+    Wait,
+    notify_discovery_note,
+    shown_name,
+)
 from scorch.providers.models import TimeBounds
 from scorch.providers.slack.boundary import read
 from scorch.providers.slack.catalog import Conversation
@@ -269,13 +274,13 @@ async def settled_search(
     client: AsyncWebClient,
     query: str,
     *,
-    channel_id: ChannelId | None,
+    channel: Conversation | None,
     wait: Wait,
     page_budget: int | None = None,
 ) -> list[SearchMatch]:
     """Restart an inconsistent search from its first page; never merge attempts.
 
-    ``channel_id`` is the searched channel, None for a workspace-wide search.
+    ``channel`` is the searched channel, None for a workspace-wide search.
     After the last attempt the inconsistency is raised with its code, worded
     for search's index lag.
     """
@@ -289,7 +294,13 @@ async def settled_search(
             delay = next(delays, None)
             if delay is None:
                 raise search_inconsistency(error.code) from None
-        notify_discovery_note(DiscoveryNote(kind="search_retry", channel_id=channel_id))
+        notify_discovery_note(
+            DiscoveryNote(
+                kind="search_retry",
+                channel_id=None if channel is None else channel.id,
+                channel_name=None if channel is None else shown_name(channel),
+            )
+        )
         await wait(delay)
 
 
@@ -331,7 +342,7 @@ async def workspace_candidates(
             return await settled_search(
                 client,
                 search_query(user_id, None, bounds),
-                channel_id=None,
+                channel=None,
                 wait=wait,
                 page_budget=budget,
             )

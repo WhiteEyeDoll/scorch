@@ -164,6 +164,7 @@ class Place(Record):
     """A provider's record of a channel, as ``per_channel`` reads it."""
 
     id: str
+    name: str
 
 
 @pytest.mark.parametrize("step", ["search", "scan"])
@@ -178,11 +179,19 @@ async def test_a_channel_by_channel_read_names_each_channel_as_it_starts(step):
 
     def reading(done: int, total: int, channel_id: str | None) -> DiscoveryProgress:
         return DiscoveryProgress(
-            step=step, unit="channels", done=done, total=total, channel_id=channel_id
+            step=step,
+            unit="channels",
+            done=done,
+            total=total,
+            channel_id=channel_id,
+            channel_name=None if channel_id is None else f"name of {channel_id}",
         )
 
+    def places(*ids: str) -> list[Place]:
+        return [Place(id=place, name=f"name of {place}") for place in ids]
+
     with observe_discovery_progress(events.append):
-        assert await per_channel([Place(id="C1"), Place(id="C2")], read, step=step) == [
+        assert await per_channel(places("C1", "C2"), read, step=step) == [
             "C1-1",
             "C1-2",
             "C2-1",
@@ -190,7 +199,7 @@ async def test_a_channel_by_channel_read_names_each_channel_as_it_starts(step):
         ]
         # A failed read ends nothing: no step's end follows it.
         with pytest.raises(RuntimeError):
-            await per_channel([Place(id="C3")], read, step=step)
+            await per_channel(places("C3"), read, step=step)
         # Nothing to read reports nothing.
         assert await per_channel([], read, step=step) == []
     assert events == [
@@ -202,6 +211,19 @@ async def test_a_channel_by_channel_read_names_each_channel_as_it_starts(step):
         reading(0, 1, "C3"),
         "read C3",
     ]
+    # The name is for a display, never for a log that prints the record.
+    assert "name of" not in repr(events[0])
+
+
+async def test_a_channel_without_a_readable_name_is_named_by_its_id_alone():
+    events: list[DiscoveryProgress] = []
+
+    async def read(channel: Place) -> list[str]:
+        return []
+
+    with observe_discovery_progress(events.append):
+        await per_channel([Place(id="C1", name="bad\x1b[2J")], read, step="search")
+    assert (events[0].channel_id, events[0].channel_name) == ("C1", None)
 
 
 def test_a_trace_holds_what_it_cannot_name_as_unknown():

@@ -77,19 +77,23 @@ class _Read(Protocol):
 
 def _confirming(total: int) -> Callable[[int], None]:
     """A count of the candidates one confirm step has settled, out of
-    ``total``; each advance is reported as discovery progress."""
+    ``total``; the step's start and each advance are reported as discovery
+    progress."""
     done = 0
+
+    def report() -> None:
+        notify_discovery_progress(
+            DiscoveryProgress(step="confirm", unit="candidates", done=done, total=total)
+        )
 
     def settled(count: int) -> None:
         nonlocal done
         if count:
             done += count
-            notify_discovery_progress(
-                DiscoveryProgress(
-                    step="confirm", unit="candidates", done=done, total=total
-                )
-            )
+            report()
 
+    if total:
+        report()
     return settled
 
 
@@ -315,7 +319,7 @@ async def _search_each(
         matches = await settled_search(
             client,
             search_query(user_id, conversation, bounds),
-            channel_id=conversation.id,
+            channel=conversation,
             wait=wait,
         )
         candidates = own_hits(matches, user_id, {conversation.id}).get(

@@ -83,14 +83,14 @@ def test_without_a_capable_terminal_there_is_no_progress_line(
     shown = errors.getvalue() if errors is not None else result.stderr
     assert "Cleaning up" not in shown
     assert "2/2" not in shown
-    assert "Cleanup result" not in shown
+    assert "✓ Finished" not in shown
     # Item content is in the verbose plan only, never on a progress line.
     for index in (1, 2):
         assert shown.count(SHOWN[command.name].format(index)) == int(verbose)
         assert SHOWN[command.name].format(index) not in result.stdout
-    assert result.stdout.count("Cleanup result") == 1
+    assert result.stdout.count("✓ Finished") == 1
     assert result.stdout.count(f"{command.done_label} 2") == 1
-    assert result.stdout.count("Processed 2 of 2 eligible") == 1
+    assert result.stdout.count("· of 2 eligible") == 1
     assert len(provider.changes) == 2
     assert_private(result, verbose=verbose)
 
@@ -119,10 +119,10 @@ def test_a_terminal_shows_the_line_while_changing_and_the_result_once(
     assert "1/2" in second
     # The item in flight, shown only with --verbose.
     assert (SHOWN[command.name].format(2) in second) == verbose
-    assert "Cleanup" not in result.stderr
+    assert "Finished" not in result.stderr
     assert "\x1b[2K" in tty_errors.getvalue()  # The line is erased at the end.
     assert "Cleaning up" not in result.stdout
-    assert result.stdout.count("Cleanup result") == 1
+    assert result.stdout.count("✓ Finished") == 1
     assert result.stdout.count(f"{command.done_label} 2") == 1
     assert_private(result, verbose=verbose)
 
@@ -156,9 +156,9 @@ def test_the_line_follows_every_event_to_the_end_of_the_run(
     assert f"{attempted}/3" in final
     assert status in final
     heading = {
-        "complete": "Cleanup result",
-        "stopped": "Cleanup stopped early",
-        "cancelled": "Cleanup interrupted",
+        "complete": "✓ Finished",
+        "stopped": "⚠ Stopped before finishing",
+        "cancelled": "⚠ Interrupted before finishing",
     }[scenario]
     assert result.stdout.count(heading) == 1
     assert served.opened == served.closed == 1
@@ -213,7 +213,7 @@ def test_a_terminal_says_each_stage_the_scope_and_the_channel_being_read(
         "▶ Checking the account…",
         "▶ Resolving channels…",
         "▶ 1 channel (2 excluded) · reading…",
-        "0/1 channels · C1",
+        "0 of 1 channels · general",
         "▶ Cleaning up",
     ):
         assert said in drawn
@@ -239,7 +239,7 @@ def test_an_interrupted_run_says_it_is_stopping_until_it_has_ended(
     assert result.exit_code == 1, result.output
     assert "▶ Stopping; the outcomes so far are kept…" in _drawn(tty_errors)
     assert "▶" not in tty_errors.screen()
-    assert result.stdout.count("Cleanup interrupted") == 1
+    assert result.stdout.count("⚠ Interrupted before finishing") == 1
 
 
 @pytest.mark.parametrize(

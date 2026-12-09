@@ -252,9 +252,16 @@ class CoreProvider:
             )
         )
         self.listings.append(listing)
+        names = {channel.id: channel.name for channel in self.channels}
         for channel_id in listing.channel_ids:
             for kind in self.notes.get(channel_id, ()):
-                notify_discovery_note(DiscoveryNote(kind=kind, channel_id=channel_id))
+                notify_discovery_note(
+                    DiscoveryNote(
+                        kind=kind,
+                        channel_id=channel_id,
+                        channel_name=names.get(channel_id),
+                    )
+                )
         if self.listing_error is not None:
             raise self.listing_error
 

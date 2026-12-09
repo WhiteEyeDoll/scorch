@@ -72,4 +72,13 @@ def steady_duration(rendered: str) -> str:
         rendered,
         flags=re.MULTILINE,
     )
-    return re.sub(r"Time taken: [0-9.]+ seconds", "Time taken: 0.00 seconds", rendered)
+    return re.sub(r"Time taken: [0-9.]+ seconds( ─+)?", _zero_time_taken, rendered)
+
+
+def _zero_time_taken(match: re.Match[str]) -> str:
+    """The time taken as zero; in a panel's bottom edge, the edge keeps its
+    length."""
+    zero = "Time taken: 0.00 seconds"
+    if match.group(1) is None:
+        return zero
+    return f"{zero} {'─' * (len(match.group()) - len(zero) - 1)}"

@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 
 from scorch.models import Record
+from scorch.providers.events import ApprovalWait, notify_approval
 from scorch.providers.models import Identity, ProviderName
 from scorch.providers.sign_in import BrowserApproval, CredentialField, Grant
 from tests.support.cli_cleanup import FactoryCheck, Served
@@ -123,8 +124,14 @@ class FakeBrowserSignIn:
         )
 
     async def _authorize(self, settings: Mapping[str, str], timeout: float) -> Grant:
+        """Approved at once, after reporting a two-minute wait for it, as a
+        provider's approval in the browser does."""
         self.authorized.append(SignInCall(settings=dict(settings), timeout=timeout))
-        return self._grant(settings)
+        notify_approval(ApprovalWait(seconds=120))
+        try:
+            return self._grant(settings)
+        finally:
+            notify_approval(ApprovalWait())
 
     def _start_pasted(self, settings: Mapping[str, str]) -> PastedAttempt:
         self.started.append(dict(settings))

@@ -132,7 +132,7 @@ Known gaps, both narrow: a second Ctrl-C landing in the few bytecodes between a 
 
 ## Presentation and privacy
 
-Interactive runs show one transient progress line, which says each stage the run is waiting on, and then one persistent result. Redirected output shows no progress. JSON mode prints one document and never prompts, opens a browser, or prints status.
+Interactive runs show one transient progress line, which says each stage the run is waiting on, and then one persistent result. While discovery reads one channel at a time, the line names the channel being read, and a live note about one channel, such as a restarted search, names it too: by the name the provider gives with the event (`channel_name`), or else its ID. Those names reach only the terminal, never a JSON document, the debug trace, or a file. Redirected output shows no progress. JSON mode prints one document and never prompts, opens a browser, or prints status.
 
 Reports keep the local alias apart from the remote workspace, and the user's intent apart from the authorized scope: the table shows the alias and the inclusions and exclusions as given, while `channels` is the authoritative concrete scope, by ID, never expanded again.
 

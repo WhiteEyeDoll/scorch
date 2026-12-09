@@ -499,7 +499,7 @@ async def test_a_listing_reports_each_page_without_a_total():
         await resolve(client, ["set:public_channels"])
     assert reported == [
         DiscoveryProgress(step="channels", unit="pages", done=page)
-        for page in (1, 2, 3)
+        for page in (0, 1, 2, 3)
     ]
 
 

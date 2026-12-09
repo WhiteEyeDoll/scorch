@@ -50,23 +50,36 @@ MANY = [search_hit(f"1700000001.{n:06d}", channel="C999") for n in range(100)]
 
 
 def channels_read(
-    *channel_ids: str, step: DiscoveryStep = "search"
+    *channels: Conversation, step: DiscoveryStep = "search"
 ) -> list[DiscoveryProgress]:
     """A channel-by-channel step: each channel named as its read starts,
     then the step's end."""
-    total = len(channel_ids)
+    total = len(channels)
     return [
-        DiscoveryProgress(
-            step=step, unit="channels", done=done, total=total, channel_id=channel_id
-        )
-        for done, channel_id in enumerate([*channel_ids, None])
+        *(
+            DiscoveryProgress(
+                step=step,
+                done=done,
+                unit="channels",
+                total=total,
+                channel_name=channel.name,
+                channel_id=channel.id,
+            )
+            for done, channel in enumerate(channels)
+        ),
+        DiscoveryProgress(step=step, unit="channels", done=total, total=total),
     ]
 
 
+# A listing across every channel, reported as it starts.
+LISTING_STARTS = DiscoveryProgress(step="search", unit="pages", done=0)
+
+
 def candidates_done(total: int) -> list[DiscoveryProgress]:
+    """A confirm step, from its start to its total."""
     return [
         DiscoveryProgress(step="confirm", unit="candidates", done=done, total=total)
-        for done in range(1, total + 1)
+        for done in range(total + 1)
     ]
 
 
@@ -114,6 +127,7 @@ async def test_several_channels_are_searched_once_and_hits_kept_by_channel():
     # One page of search, then the candidates of both channels are confirmed
     # as one count.
     assert progress == [
+        LISTING_STARTS,
         DiscoveryProgress(step="search", unit="pages", done=1, total=1),
         *candidates_done(2),
     ]
@@ -164,10 +178,11 @@ async def test_each_channel_is_searched_when_that_takes_fewer_requests(first_pag
         "from:<@U123> in:<#C123>",
         "from:<@U123> in:<#C456>",
     ]
-    # The abandoned search reports no pages; each channel's candidates are
-    # confirmed before the channel counts as searched.
-    first, second, end = channels_read("C123", "C456")
+    # The abandoned search reports its start but no pages; each channel's
+    # candidates are confirmed before the channel counts as searched.
+    first, second, end = channels_read(CONVERSATION, RANDOM)
     assert progress == [
+        LISTING_STARTS,
         first,
         *candidates_done(1),
         second,
@@ -183,7 +198,7 @@ async def test_a_single_channel_is_searched_with_its_own_scope():
     found, progress = await discover_with_progress(client, [CONVERSATION])
     assert [item.id for item in found] == [FIRST]
     assert queries(client) == ["from:<@U123> in:<#C123>"]
-    start, end = channels_read("C123")
+    start, end = channels_read(CONVERSATION)
     assert progress == [start, *candidates_done(1), end]
 
 
@@ -197,7 +212,7 @@ async def test_a_candidate_that_is_gone_still_counts_as_confirmed():
     client.conversations_history.return_value = history_response([history_row(FIRST)])
     found, progress = await discover_with_progress(client, [CONVERSATION])
     assert [item.id for item in found] == [FIRST]
-    start, end = channels_read("C123")
+    start, end = channels_read(CONVERSATION)
     assert progress == [start, *candidates_done(2), end]
 
 
@@ -239,7 +254,10 @@ async def test_several_channels_share_one_listing_of_the_users_files():
     (call,) = client.files_list.await_args_list
     assert call.kwargs["channel"] is None
     assert call.kwargs["user"] == "U123"
-    assert progress == [DiscoveryProgress(step="search", unit="pages", done=1, total=1)]
+    assert progress == [
+        LISTING_STARTS,
+        DiscoveryProgress(step="search", unit="pages", done=1, total=1),
+    ]
 
 
 async def test_file_discovery_across_channels_keeps_the_scope_rule():
@@ -283,7 +301,7 @@ async def test_each_channel_is_listed_when_the_users_files_take_more_pages():
     assert [file.id for file in found] == ["F1", "F2"]
     listed = [call.kwargs["channel"] for call in client.files_list.await_args_list]
     assert listed == [None, "C123", "C456"]
-    assert progress == channels_read("C123", "C456")
+    assert progress == [LISTING_STARTS, *channels_read(CONVERSATION, RANDOM)]
 
 
 async def test_a_reaction_scan_counts_the_messages_it_reads_across_channels():
@@ -316,7 +334,8 @@ async def test_a_reaction_scan_counts_the_messages_it_reads_across_channels():
         )
     assert found == []
     assert progress == [
-        DiscoveryProgress(step="scan", unit="messages", done=done) for done in (2, 4, 5)
+        DiscoveryProgress(step="scan", unit="messages", done=done)
+        for done in (0, 2, 4, 5)
     ]
 
 
@@ -382,9 +401,38 @@ async def test_the_orphan_listing_reports_its_pages():
     progress: list[DiscoveryProgress] = []
     with observe_discovery_progress(progress.append):
         await list_files(client, "U123", [], files_scope="orphaned")
-    assert progress == [DiscoveryProgress(step="search", unit="pages", done=1, total=1)]
+    assert progress == [
+        LISTING_STARTS,
+        DiscoveryProgress(step="search", unit="pages", done=1, total=1),
+    ]
 
 
 def test_a_listing_over_its_budget_is_a_safe_chat_error():
     assert issubclass(OverBudgetError, ChatError)
     assert "budget" in str(OverBudgetError())
+
+
+async def test_each_step_is_reported_before_its_first_request():
+    client = mock_client()
+    client.search_messages.return_value = search_response([search_hit(FIRST)])
+    client.conversations_history.return_value = history_response([history_row()])
+    seen: list[str] = []
+    client.search_messages.side_effect = lambda **_: (
+        seen.append("search.messages") or client.search_messages.return_value
+    )
+    client.conversations_history.side_effect = lambda **_: (
+        seen.append("conversations.history")
+        or client.conversations_history.return_value
+    )
+    with observe_discovery_progress(
+        lambda event: seen.append(f"{event.step} {event.done}")
+    ):
+        await discover(client, CHANNELS)
+    assert seen == [
+        "search 0",
+        "search.messages",
+        "search 1",
+        "confirm 0",
+        "conversations.history",
+        "confirm 1",
+    ]

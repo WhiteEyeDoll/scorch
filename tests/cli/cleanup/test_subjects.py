@@ -173,9 +173,9 @@ def test_an_exact_delete_in_a_terminal_changes_the_whole_plan(
     assert f"{LABELLED_ME.workspace} · {LABELLED_ME.workspace_id}" in plan
     assert f"{LABELLED_ME.user} · {LABELLED_ME.user_id}" in plan
     assert f"{FAKE}/work" in plan
-    assert "Cleanup result" in result.stdout
-    assert "Processed 2 of 2 eligible" in result.stdout
-    assert "SCORCH" not in result.stdout
+    assert "✓ Finished" in result.stdout
+    assert f"{command.done_label} 2 · of 2 eligible" in result.stdout
+    assert subject_named(command.name).words(None).title not in result.stdout
     assert changed(provider) == _keys(command, items)
     assert_private(result)
 
@@ -368,7 +368,7 @@ def test_a_refused_item_is_reported_and_the_run_exits_nonzero(
         ]
     else:
         assert failure_reasons(result.stdout) == ["1 delete_refused"]
-        assert "Processed 2 of 2 eligible" in result.stdout
+        assert "Already gone 1 · Failed 1 · of 2 eligible" in result.stdout
     assert changed(provider) == _keys(command, items)
     assert_private(result, verbose=verbose)
 
@@ -428,15 +428,14 @@ def test_a_stopped_run_says_what_was_not_attempted(
     )
     result = apply_change(workspace_cli, command)
     assert result.exit_code == 1, result.output
-    assert result.stdout.count("Cleanup stopped early (known partial counts)") == 1
-    summary = " ".join(result.stdout.split())
-    assert "Processed 1 of 2 eligible · 1 not attempted" in summary
-    assert f"Remaining {command.name} were not attempted." in summary
-    assert "there is no rollback." in summary
-    # The time taken comes last, after the warnings.
-    assert summary.index("Remaining") < summary.index("Time taken")
+    assert result.stdout.count("⚠ Stopped before finishing") == 1
+    summary = unwrapped(result.stdout)
+    assert "Failed 1 · Not attempted 1 · of 2 eligible" in summary
+    assert "Nothing was rolled back. Preview again before retrying." in summary
+    # The time taken is the panel's bottom edge, after the warning.
+    assert summary.index("Nothing was rolled back") < summary.index("Time taken")
     # The progress line and the failure diagnostics never repeat the result.
-    assert "Cleanup stopped early" not in result.stderr
+    assert "Stopped before finishing" not in result.stderr
     assert "failed:" not in result.stderr
     assert_private(result)
 

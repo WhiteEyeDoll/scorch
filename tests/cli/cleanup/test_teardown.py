@@ -35,7 +35,7 @@ from tests.support.cli_cleanup import (
 )
 from tests.support.cli_harness import assert_error, json_output
 from tests.support.providers import cancel_in_flight
-from tests.support.reports import failure_reasons
+from tests.support.reports import failure_reasons, unwrapped
 from tests.support.secrets import (
     COOKIE,
     MESSAGE_TEXT,
@@ -111,7 +111,7 @@ def _expected(execution: Execution) -> dict[str, object]:
 
 
 def _close_note(result) -> bool:
-    return CLOSE_ERROR["message"] in " ".join(result.stdout.split())
+    return CLOSE_ERROR["message"] in unwrapped(result.stdout)
 
 
 # Provider-context teardown.
@@ -241,11 +241,12 @@ def test_a_provider_teardown_failure_is_shown_with_the_result(
     _end(execution, provider, command, items[0])
     result = apply_change(workspace_cli, command)
     assert result.exit_code == 1, result.output
-    heading = "Cleanup stopped early" if execution == "stopped" else "Cleanup result"
-    assert result.stdout.count(heading) == 1
+    title = "⚠ Stopped before finishing" if execution == "stopped" else "✓ Finished"
+    assert result.stdout.count(title) == 1
     deleted = _expected(execution)["deleted"]
-    assert f"{command.done_label} {deleted}" in result.stdout
-    assert ("2 not attempted" in result.stdout) == (execution == "stopped")
+    # A count of zero is left out.
+    assert (f"{command.done_label} {deleted}" in result.stdout) == bool(deleted)
+    assert ("Not attempted 2" in result.stdout) == (execution == "stopped")
     assert _close_note(result)
     # The run reports the failure on its result; it does not fail as a whole.
     assert "failed:" not in result.stderr
@@ -354,7 +355,7 @@ def test_a_clean_runner_finalization_adds_nothing(
         assert "stopped" not in report
         assert "error" not in report
     else:
-        assert result.stdout.count("Cleanup result") == 1
+        assert result.stdout.count("✓ Finished") == 1
         assert not _close_note(result)
     assert len(provider.changes) == 3
 
@@ -371,7 +372,7 @@ def test_a_runner_finalization_failure_is_shown_with_the_result(
     result = apply_change(workspace_cli, command)
     assert result.exit_code == 1, result.output
     # Every item was reached: the normal result, and the teardown's warning.
-    assert result.stdout.count("✓ Cleanup result") == 1
+    assert result.stdout.count("✓ Finished") == 1
     assert f"{command.done_label} 3" in result.stdout
     assert _close_note(result)
     assert_private(result)
@@ -465,7 +466,7 @@ def test_a_progress_teardown_failure_keeps_results_before_the_provider_closes(
     assert result.exit_code == 1, result.output
     assert served.opened == served.closed == progress.closed == 1
     assert len(provider.changes) == 3
-    assert result.stdout.count("✓ Cleanup result") == 1
+    assert result.stdout.count("✓ Finished") == 1
     assert f"{command.done_label} 3" in result.stdout
     assert _close_note(result)
     assert_private(result)
@@ -508,8 +509,8 @@ def test_a_stop_without_failures_survives_a_teardown_failure(
     assert result.exit_code == 1, result.output
     assert served.opened == served.closed == 1
     assert f"{command.done_label} 1" in result.stdout
-    assert "Failed 0" in result.stdout
-    assert "2 not attempted" in result.stdout
+    assert "Failed" not in result.stdout
+    assert "Not attempted 2" in result.stdout
     assert _close_note(result)
     assert_private(result)
 
@@ -601,7 +602,7 @@ def test_an_interrupting_signal_during_apply_keeps_the_known_outcomes(
         failure = report["result"]["failures"][0]
         assert (failure["code"], failure["uncertain"]) == ("interrupted", True)
     else:
-        assert result.stdout.count("Cleanup interrupted") == 1
+        assert result.stdout.count("⚠ Interrupted before finishing") == 1
         assert not _close_note(result)
     assert_private(result)
 

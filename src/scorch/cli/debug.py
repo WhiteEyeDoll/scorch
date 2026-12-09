@@ -49,8 +49,8 @@ class DebugTrace:
         self._write = write
         self._broken = False
         self._started = monotonic()
-        # The discovery step traced last: a step is traced once, as it starts.
-        self._step: tuple[str, str] | None = None
+        # The discovery steps traced: a step is traced once, as it starts.
+        self._steps: set[tuple[str, str]] = set()
 
     def line(self, text: str) -> None:
         if self._broken:
@@ -85,8 +85,8 @@ class DebugTrace:
         """A discovery step as it starts, by what it counts: one listing
         across every channel counts pages, one per channel counts channels."""
         step = (event.step, event.unit)
-        if step != self._step:
-            self._step = step
+        if step not in self._steps:
+            self._steps.add(step)
             self.line(f"discovery {event.step} by {event.unit}")
 
     def note(self, event: DiscoveryNote) -> None:

@@ -7,10 +7,10 @@ from scorch.providers.models import SubjectName
 from tests.support.reports import (
     failure,
     failure_reasons,
+    failure_table,
     finished,
     rendered,
     subject_report,
-    table_rows,
     timed,
     unwrapped,
 )
@@ -59,13 +59,10 @@ def test_counts_always_render_but_failure_details_require_verbose(subject, verbo
         eligible=1, failed=1, failures=(failure(subject, code="request_failed"),)
     )
     output = run(subject, result) if verbose else quiet_run(subject, result)
-    assert "Cleanup result" in output
-    assert "Processed 1 of 1 eligible" in output
-    assert "Already gone 0 · Failed 1" in output
-    # Deletion alone never redacts, so a zero redaction count is left out.
-    assert "Redacted" not in output
+    assert "✗ Finished with failures" in output
+    assert "Failed 1 · of 1 eligible" in output
     assert failure_reasons(output) == ["1 request_failed"]
-    assert (table_rows(output, "Why they failed") != []) == verbose
+    assert (failure_table(output) != []) == verbose
     assert MESSAGE_TEXT not in output
     assert "general" not in output
 
@@ -74,15 +71,12 @@ def test_result_summary_and_failure_table_are_separated_from_other_stages():
     result = CleanupResult(eligible=1, failed=1, failures=(failure("messages"),))
     lines = run("messages", result).splitlines()
     assert lines[0] == ""
-    assert "Cleanup result" in lines[1]
-    assert lines[2] == ""
-    assert lines[3] == "Deleted 0 · Already gone 0 · Failed 1"
-    assert lines[4] == "Processed 1 of 1 eligible"
+    assert lines[1].startswith("╭─ ✗ Finished with failures ")
     starts = [index for index, line in enumerate(lines) if line.startswith("╭")]
-    assert len(starts) == 1
-    assert lines[starts[0] - 1] == ""
-    assert lines[starts[0] - 2].strip() == "1 denied"
-    assert lines[starts[0] - 3] == "Why they failed:"
+    ends = [index for index, line in enumerate(lines) if line.startswith("╰")]
+    # The result panel, then the failure table after one blank line.
+    assert starts == [1, ends[0] + 2]
+    assert lines[ends[0] + 1] == ""
 
 
 def test_failure_codes_are_aggregated_without_item_details():
@@ -155,7 +149,8 @@ def test_uncertain_failures_are_flagged_as_unknown_outcomes(codes, expected):
     )
     output = unwrapped(quiet_run("messages", result, interrupted=True))
     assert expected in output
-    assert "may already have been deleted" in output
+    assert output.count("unknown outcome") == 1
+    assert output.count("may already have been deleted") == 1
     assert "0.0" not in output
     assert MESSAGE_TEXT not in output
 
@@ -183,7 +178,7 @@ def test_definite_failures_carry_no_unknown_outcome_warning(eligible):
         (2048, 2000, 25, 20, 3),
     ],
 )
-def test_result_summary_preserves_counts_and_reports_unattempted_messages(
+def test_result_summary_shows_each_nonzero_count_once_and_leaves_out_zeros(
     *, width, eligible, deleted, redacted, gone, failed
 ):
     result = CleanupResult(
@@ -203,15 +198,19 @@ def test_result_summary_preserves_counts_and_reports_unattempted_messages(
         result,
     )
     output = unwrapped(rendered(report, width=width))
-    assert (
-        f"Deleted {deleted:,} · Redacted {redacted:,} · Already gone {gone:,} · "
-        f"Failed {failed:,}"
-    ) in output
-    assert f"Processed {processed:,} of {eligible:,} eligible" in output
-    assert ("not attempted" in output) == (processed < eligible)
-    if processed < eligible:
-        assert f"{eligible - processed:,} not attempted" in output
-    assert "╭" not in output
+    counts = {
+        "Deleted": deleted,
+        "Redacted": redacted,
+        "Already gone": gone,
+        "Failed": failed,
+        "Not attempted": eligible - processed,
+    }
+    shown = [f"{label} {count:,}" for label, count in counts.items() if count]
+    assert " · ".join([*shown, f"of {eligible:,} eligible"]) in output
+    # A count of zero is left out, and not attempted is said once.
+    for label, count in counts.items():
+        assert (label in output) == bool(count)
+    assert output.lower().count("not attempted") == (processed < eligible)
 
 
 @pytest.mark.parametrize(
@@ -223,54 +222,38 @@ def test_summaries_label_their_own_changes_and_omit_impossible_redactions(
 ):
     result = CleanupResult(eligible=3, deleted=2, already_gone=1)
     output = quiet_run(subject, result)
-    assert f"{label} 2 · Already gone 1 · Failed 0" in output
+    assert f"{label} 2 · Already gone 1 · of 3 eligible" in output
     assert "Redacted" not in output
+    assert "Failed" not in output
 
 
 @pytest.mark.parametrize(
-    ("subject", "action", "changed", "outcome"),
+    ("subject", "action", "outcome"),
     [
-        (
-            "messages",
-            "delete",
-            "deleted a message",
-            "the message may already have been deleted",
-        ),
-        (
-            "messages",
-            "redact",
-            "redacted a message",
-            "the message may already have been redacted",
-        ),
+        ("messages", "delete", "the message may already have been deleted"),
+        ("messages", "redact", "the message may already have been redacted"),
         (
             "messages",
             "delete_or_redact",
-            "changed a message",
             "the message may already have been deleted or redacted",
         ),
         (
             "files",
             "delete",
-            "changed a file",
             "the file may already have been deleted or taken out of a channel",
         ),
-        (
-            "reactions",
-            "delete",
-            "removed a reaction",
-            "the reaction may already have been removed",
-        ),
+        ("reactions", "delete", "the reaction may already have been removed"),
     ],
 )
 @pytest.mark.parametrize(
-    ("interrupted", "heading"),
+    ("interrupted", "title"),
     [
-        (False, "Cleanup stopped early (known partial counts)"),
-        (True, "Cleanup interrupted (known partial counts)"),
+        (False, "⚠ Stopped before finishing"),
+        (True, "⚠ Interrupted before finishing"),
     ],
 )
 def test_stop_warnings_name_their_own_subject_and_action(
-    *, subject, action, changed, outcome, interrupted, heading
+    *, subject, action, outcome, interrupted, title
 ):
     result = CleanupResult(
         eligible=3,
@@ -284,15 +267,46 @@ def test_stop_warnings_name_their_own_subject_and_action(
         interrupted=interrupted,
     )
     output = unwrapped(rendered(timed(report, 1.5)))
-    assert heading in output
-    assert f"Remaining {subject} were not attempted" in output
-    assert f"may already have {changed}; there is no rollback." in output
-    assert f"{outcome}. Preview again before retrying." in output
-    # The time taken comes after every warning.
-    assert output.index("there is no rollback") < output.index("Time taken")
+    assert title in output
+    # The warning names the one reason, so no breakdown repeats it.
+    assert (
+        f"1 failed request has an unknown outcome (interrupted): {outcome}. "
+        "Nothing was rolled back. Preview again before retrying."
+    ) in output
+    assert "Why they failed" not in output
+    # The time taken is the panel's bottom edge, after every warning.
+    assert output.index("Preview again") < output.index("Time taken: 1.50 seconds")
     if subject != "messages":
         assert "message" not in output
         assert "redact" not in output
+
+
+@pytest.mark.parametrize(
+    ("failures", "reasons"),
+    [
+        ((failure("messages", code="interrupted", uncertain=True),), []),
+        (
+            (failure("messages", code="denied"),),
+            ["1 denied"],
+        ),
+        (
+            (
+                failure("messages", 0, code="denied"),
+                failure("messages", 1, code="interrupted", uncertain=True),
+            ),
+            ["1 denied", "1 interrupted"],
+        ),
+    ],
+    ids=["one-unknown-outcome", "one-refusal", "two-reasons"],
+)
+def test_why_they_failed_is_shown_unless_the_warning_already_says(failures, reasons):
+    result = CleanupResult(eligible=3, failed=len(failures), failures=failures)
+    output = quiet_run("messages", result, interrupted=True)
+    assert failure_reasons(output) == reasons
+    # The reason is said once: in the breakdown, or else in the warning.
+    assert unwrapped(output).count("interrupted") == any(
+        failure.uncertain for failure in failures
+    )
 
 
 @pytest.mark.parametrize("subject", SUBJECTS)
@@ -317,7 +331,7 @@ def test_the_verbose_failure_table_marks_unknown_outcomes_in_any_order(
             for index, flag in enumerate(uncertain)
         ),
     )
-    rows = table_rows(run(subject, result), "Why they failed")
+    rows = failure_table(run(subject, result))
     header, body = rows[0], rows[1:]
     assert header[-1] == ("Code" if outcomes is None else "Outcome")
     assert "Kind" not in header
@@ -334,7 +348,7 @@ def test_a_verbose_failure_table_keeps_the_reason_column_whatever_comes_first(
     bare = failure(subject, 1, code="interrupted", uncertain=True)
     failures = (reasoned, bare) if reasoned_first else (bare, reasoned)
     result = CleanupResult(eligible=2, failed=2, failures=failures)
-    rows = table_rows(run(subject, result), "Why they failed")
+    rows = failure_table(run(subject, result))
     header, body = rows[0], rows[1:]
     assert header[-3:] == ["Code", "Reason", "Outcome"]
     assert sorted(row[-2] for row in body) == ["", "The time limit passed"]

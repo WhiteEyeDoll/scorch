@@ -10,6 +10,7 @@ The listener lives in ``oauth_callback`` and the token exchanges in
 import asyncio
 import base64
 import hashlib
+import math
 import re
 import secrets
 import time
@@ -22,6 +23,7 @@ from slack_sdk.oauth.authorize_url_generator import AuthorizeUrlGenerator
 
 from scorch.errors import BrowserUnavailableError, RefusedInputError
 from scorch.models import Record
+from scorch.providers.events import ApprovalWait, notify_approval
 from scorch.providers.sign_in import Grant
 from scorch.providers.slack.errors import adapter_error
 from scorch.providers.slack.oauth_callback import (
@@ -204,11 +206,14 @@ async def authorize(
         attempt.state,
     ) as callback:
         await _open_browser(attempt.url, browser_opener)
+        notify_approval(ApprovalWait(seconds=math.ceil(authorization_timeout)))
         try:
             async with asyncio.timeout(authorization_timeout):
                 redirect = await callback.result
         except TimeoutError:
             raise adapter_error("oauth_callback_timeout") from None
+        finally:
+            notify_approval(ApprovalWait())
     # The listener is closed before the code is exchanged.
     if redirect.denied or redirect.code is None:
         raise adapter_error("oauth_authorization_denied")

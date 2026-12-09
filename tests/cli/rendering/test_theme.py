@@ -302,26 +302,33 @@ def test_result_keeps_frame_and_text_colors_separate_with_status_in_title(
         result,
     )
     output = styled(report, verbose=True)
-    icon = "⚠" if stopped else "✗" if failed else "✓"
     title = (
-        "Cleanup stopped early (known partial counts)" if stopped else "Cleanup result"
+        "⚠ Stopped before finishing"
+        if stopped
+        else "✗ Finished with failures"
+        if failed
+        else "✓ Finished"
     )
     assert_roles(
         output,
         {
-            f"{icon} {title}": DARK.error if stopped or failed else DARK.success,
+            # The heading of every panel is bold.
+            title: f"bold {DARK.error if stopped or failed else DARK.success}",
             "─────": DARK.border,
-            "Failed ": DARK.body,
+            f"of {result.eligible} eligible": DARK.muted,
         },
     )
-    count = output.plain.index("Failed ") + len("Failed ")
-    assert_role(
-        output[count : count + 1], str(failed), DARK.error if failed else DARK.muted
-    )
-    assert WORDMARK not in output.plain
-    assert output.plain.count("╭") == failed
     if failed:
-        assert_roles(after(output, "╭"), {"╭": DARK.border, "Code": DARK.table_header})
+        assert_roles(output, {"Failed ": DARK.body})
+        count = output.plain.index("Failed ") + len("Failed ")
+        assert_role(output[count : count + 1], "1", f"bold {DARK.error}")
+    else:
+        assert "Failed" not in output.plain
+    # The result panel, then the verbose failure table when anything failed.
+    assert output.plain.count("╭") == 1 + failed
+    if failed:
+        table = output[output.plain.rindex("╭") :]
+        assert_roles(table, {"╭": DARK.border, "Code": DARK.table_header})
 
 
 def test_channels_table_renders_semantic_roles_and_right_aligned_counts():
@@ -406,7 +413,7 @@ def test_failure_tables_mute_identifiers_highlight_codes_and_drop_kind(
             **identifiers,
             "denied": DARK.error,
             "Why they failed:": DARK.label,
-            "Processed 1 of 1 eligible": DARK.muted,
+            "of 1 eligible": DARK.muted,
             "Time taken: 3.25 seconds": DARK.muted,
         },
     )

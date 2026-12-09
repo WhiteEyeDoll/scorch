@@ -41,6 +41,7 @@ from scorch.cli.console import (
 )
 from scorch.cli.failures import Activity, guarded
 from scorch.cli.invocation import CliOptions, ScorchCommand
+from scorch.cli.progress import approvals_shown
 from scorch.cli.provider_help import (
     SignInHelpCommand,
     SignInHelpGroup,
@@ -219,19 +220,21 @@ def _sign_in(ctx: typer.Context, request: SignInRequest) -> None:
     """Sign in as ``request`` asks, then add the workspace and report."""
     invocation: CliOptions = ctx.obj
     prompts = _Prompts(invocation=invocation, request=request).prompts()
-    verified = guarded(
-        invocation,
-        _SIGN_IN,
-        lambda: asyncio.run(
-            sign_in(
-                invocation.config_dir,
-                invocation.workspace,
-                request,
-                prompts=prompts,
-                timeout=invocation.request_timeout(),
+    console = None if invocation.output_format == "json" else consoles.error_console
+
+    def signed_in() -> Verified:
+        with approvals_shown(console):
+            return asyncio.run(
+                sign_in(
+                    invocation.config_dir,
+                    invocation.workspace,
+                    request,
+                    prompts=prompts,
+                    timeout=invocation.request_timeout(),
+                )
             )
-        ),
-    )
+
+    verified = guarded(invocation, _SIGN_IN, signed_in)
     guarded(
         invocation,
         _ADD_TO_CONFIG,

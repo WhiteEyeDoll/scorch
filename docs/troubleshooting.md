@@ -72,7 +72,7 @@ The codes above mean the same for every provider; each provider's troubleshootin
 
 A run can stop in the middle: you pressed Ctrl-C, a service manager stopped it or the terminal closed (SIGTERM or SIGHUP, which Scorch handles like Ctrl-C), the network failed, the service refused a request, or a rate limit ran out. Scorch then prints what it knows and exits with status `1`.
 
-1. Read the result. `Deleted` (`Removed` for reactions), `Redacted`, `Taken out of channels` (for files), `Already gone`, and `Failed` are counts of outcomes Scorch saw. Items it never reached are not listed as failed.
+1. Read the result. `Deleted` (`Removed` for reactions), `Redacted`, `Taken out of channels` (for files), `Already gone`, and `Failed` are counts of outcomes Scorch saw; a count of zero is left out. Items it never reached are counted as `Not attempted`, never as failed.
 2. Treat an uncertain failure as unknown. The result warns about requests with an unknown outcome, and Scorch never sends such a request again.
 3. Fix the cause if there is one: sign in again, add a permission, wait for the service's search to settle.
 4. Run a fresh preview before deleting again. Messages that are already gone are reported as such and cost nothing.

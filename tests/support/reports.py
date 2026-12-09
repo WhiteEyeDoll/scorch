@@ -343,24 +343,41 @@ def unwrapped(output: str) -> str:
 
 
 def failure_reasons(output: str) -> list[str]:
-    """The rows under "Why they failed:", each as "COUNT REASON", spaces collapsed."""
+    """The rows under "Why they failed:" in the result panel, each as
+    "COUNT REASON", spaces collapsed; empty when the panel has none."""
+    if "Why they failed:" not in output:
+        return []
     rows: list[str] = []
     for line in output.split("Why they failed:", 1)[1].splitlines()[1:]:
-        if not line.startswith("  ") or not line.strip():
+        row = line.strip().strip("│").strip()
+        if not row or line.startswith("╰"):
             break
-        rows.append(" ".join(line.split()))
+        rows.append(" ".join(row.split()))
     return rows
 
 
-def table_rows(output: str, title: str) -> list[list[str]]:
-    """The header and data cells of the table that follows ``title``."""
+def _rows(output: str) -> list[list[str]]:
+    """The header and data cells of the first table in ``output``."""
     rows: list[list[str]] = []
-    for line in output.split(title, 1)[1].splitlines():
+    for line in output.splitlines():
         if line.startswith("╰"):
             break
         if "│" in line:
             rows.append([cell.strip() for cell in line.split("│")[1:-1]])
     return rows
+
+
+def table_rows(output: str, title: str) -> list[list[str]]:
+    """The header and data cells of the table that follows ``title``."""
+    return _rows(output.split(title, 1)[1])
+
+
+def failure_table(output: str) -> list[list[str]]:
+    """The header and data cells of the verbose failure table, which follows
+    the result panel; empty without one."""
+    # The result panel is the last panel the run prints.
+    after_panel = output.rsplit("╭─ ", 1)[1].split("\n╰", 1)[1]
+    return _rows(after_panel.split("\n", 1)[1]) if "\n" in after_panel else []
 
 
 def styles_at(output: Text, value: str) -> list[Style]:

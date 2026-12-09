@@ -79,8 +79,8 @@ async def test_scan_flag_and_notes_are_forwarded_and_recorded():
     assert plan.scanned is True
     assert plan.history_limited is True
     assert seen == [
-        DiscoveryNote(kind="reaction_scan", channel_id="C1"),
-        DiscoveryNote(kind="history_limited", channel_id="C1"),
+        DiscoveryNote(kind="reaction_scan", channel_id="C1", channel_name="general"),
+        DiscoveryNote(kind="history_limited", channel_id="C1", channel_name="general"),
     ]
     assert provider.listings == [
         Listing(

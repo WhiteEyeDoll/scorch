@@ -8,7 +8,7 @@ import pytest
 
 import scorch
 from scorch.cli.debug import DebugTrace
-from scorch.providers.events import RequestTrace, notify_request
+from scorch.providers.events import DiscoveryProgress, RequestTrace, notify_request
 from tests.support import cli_cleanup
 from tests.support.cli_cleanup import (
     PinningProvider,
@@ -262,7 +262,7 @@ def test_a_run_traces_its_stages_and_decisions_without_ids_or_names(
 ):
     forbid_provider_requests(monkeypatch, "Debug tests must not use the network")
     provider = workspace_provider(ReportingProvider)
-    provider.notes = {GENERAL.id: ["history_limited"]}
+    provider.notes = {GENERAL.id: ["history_limited", "search_retry"]}
     serve(provider)
     path = tmp_path / "debug.log"
     result = workspace_cli.run(
@@ -286,10 +286,35 @@ def test_a_run_traces_its_stages_and_decisions_without_ids_or_names(
         "debug: scope 1 channel, 2 taken out by exclusions",
         "debug: discovery search by channels",
         "debug: discovery note history_limited",
+        "debug: discovery note search_retry",
     ]
     # Counts, kinds, and stages only: no channel, user, or workspace, by ID
-    # or by name, and nothing anyone wrote.
+    # or by name, and nothing anyone wrote, though the progress and the
+    # notes name the channel for the terminal's display.
     trace = path.read_text()
     for private in (GENERAL.id, GENERAL.name, provider.identity.user_id, "work"):
         assert private not in trace
+    if output_format == "table":
+        assert f"Search results for {GENERAL.name}" in result.stderr
+    else:
+        assert GENERAL.name not in result.output
     assert_private(result)
+
+
+def test_each_discovery_step_is_traced_once_as_it_starts():
+    lines: list[str] = []
+    trace = DebugTrace(lines.append)
+    # A channel-by-channel search confirms each channel's candidates before
+    # the next channel, and reports its end once every channel is read.
+    for event in (
+        DiscoveryProgress(step="search", unit="channels", done=0, total=2),
+        DiscoveryProgress(step="confirm", unit="candidates", done=0, total=1),
+        DiscoveryProgress(step="search", unit="channels", done=1, total=2),
+        DiscoveryProgress(step="confirm", unit="candidates", done=0, total=1),
+        DiscoveryProgress(step="search", unit="channels", done=2, total=2),
+    ):
+        trace.discovery(event)
+    assert lines == [
+        "debug: discovery search by channels",
+        "debug: discovery confirm by candidates",
+    ]

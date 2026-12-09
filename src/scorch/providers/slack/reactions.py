@@ -260,6 +260,7 @@ async def _index(
 
     index: list[_IndexedMessage] = []
     pages = 0
+    notify_discovery_progress(DiscoveryProgress(step="search", unit="pages", done=0))
     try:
         async for listed in cursor_pages(page):
             index.extend(
@@ -375,6 +376,7 @@ async def list_reactions(
                 DiscoveryProgress(step="scan", unit="messages", done=read)
             )
 
+        count(0)
         scanned: list[Reaction] = []
         for conversation in conversations:
             notify_discovery_note(

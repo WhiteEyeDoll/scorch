@@ -127,9 +127,9 @@ async def test_notes_are_forwarded_live_and_search_retries_stay_off_the_plan():
     seen: list[DiscoveryNote] = []
     plan = await MessageCleanup(provider).discover(["C1"], on_note=seen.append)
     assert seen == [
-        DiscoveryNote(kind="search_retry", channel_id="C1"),
-        DiscoveryNote(kind="search_retry", channel_id="C1"),
-        DiscoveryNote(kind="stale_candidate", channel_id="C1"),
+        DiscoveryNote(kind="search_retry", channel_id="C1", channel_name="general"),
+        DiscoveryNote(kind="search_retry", channel_id="C1", channel_name="general"),
+        DiscoveryNote(kind="stale_candidate", channel_id="C1", channel_name="general"),
     ]
     assert (plan.stale_candidates, plan.history_limited) == (1, False)
     assert "search_retry" not in str(plan.model_dump())
@@ -148,7 +148,9 @@ async def test_notes_reach_the_callback_only_during_discovery(subject):
     assert not isinstance(engine, FileCleanup)
     plan = await engine.discover(["C1"], on_note=seen.append)
     notify_discovery_note(DiscoveryNote(kind="stale_candidate", channel_id="C1"))
-    assert seen == [DiscoveryNote(kind="history_limited", channel_id="C1")]
+    assert seen == [
+        DiscoveryNote(kind="history_limited", channel_id="C1", channel_name="general")
+    ]
     assert plan.history_limited is True
 
 

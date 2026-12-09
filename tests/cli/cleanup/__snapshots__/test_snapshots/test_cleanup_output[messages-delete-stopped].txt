@@ -1,15 +1,16 @@
 exit code: 1
 --- stdout ---
 
-⚠ Cleanup stopped early (known partial counts) ─────────────────────────────────────────────────────
-
-Deleted 0 · Already gone 0 · Failed 1
-Processed 1 of 2 eligible · 1 not attempted
-Why they failed:
-  1 fatal_error
-Remaining messages were not attempted. A failed or interrupted request may already have deleted a
-message; there is no rollback.
-Time taken: 0.00 seconds
+╭─ ⚠ Stopped before finishing ─────────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│  Failed 1 · Not attempted 1 · of 2 eligible                                                      │
+│                                                                                                  │
+│  Nothing was rolled back. Preview again before retrying.                                         │
+│                                                                                                  │
+│  Why they failed:                                                                                │
+│    1 fatal_error                                                                                 │
+│                                                                                                  │
+╰─ Time taken: 0.00 seconds ───────────────────────────────────────────────────────────────────────╯
 --- stderr ---
 Discovering eligible messages…
 

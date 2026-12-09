@@ -57,12 +57,12 @@ def test_a_wait_shows_on_the_progress_line_without_counting_as_progress(
     result = _run_observed(workspace_cli, command, "table")
     assert result.exit_code == 0, result.output
     waiting, resumed = screens
-    assert "Too many requests · waiting 3s" in waiting
+    assert "Rate limited · 3s" in waiting
     # Waiting is not progress: nothing had been processed yet.
     assert "0/2" in waiting
-    assert "Too many requests" not in resumed
+    assert "Rate limited" not in resumed
     assert result.stdout.count(f"{command.done_label} 2") == 1
-    assert "Too many requests" not in result.stdout
+    assert "Rate limited" not in result.stdout
     assert_private(result)
 
 
@@ -89,5 +89,5 @@ def test_waits_with_a_redirected_terminal_print_nothing(
     provider.replies[command.change_of(first)] = _waiting_change(TtyStream(), [])
     result = _run_observed(workspace_cli, command, "table")
     assert result.exit_code == 0, result.output
-    assert "Too many requests" not in result.output
+    assert "Rate limited" not in result.output
     assert result.stdout.count(f"{command.done_label} 2") == 1

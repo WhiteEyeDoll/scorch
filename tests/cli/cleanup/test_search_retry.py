@@ -43,7 +43,8 @@ def test_search_retries_are_shown_on_stderr_in_human_mode_only(
     assert result.exit_code == 0, result.output
     if output_format == "table":
         assert result.stderr.count("Retrying…") == 2
-        assert "Search results for C1 are inconsistent" in result.stderr
+        # Shown on the terminal by the channel's name, never in the report.
+        assert "Search results for general are inconsistent" in result.stderr
         assert "Retrying" not in result.stdout
         # The plan itself carries no retry note; it is live status only.
         assert "search_retry" not in result.output

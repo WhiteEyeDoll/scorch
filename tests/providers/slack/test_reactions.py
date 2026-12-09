@@ -131,9 +131,9 @@ async def test_index_is_read_once_per_discovery_and_filtered_to_channels_and_use
         expected(SECOND, "fire", channel="C777"),
     ]
     assert notes == []
-    # The index never says how many pages it has.
+    # The index never says how many pages it has; its start comes first.
     assert progress == [
-        DiscoveryProgress(step="search", unit="pages", done=done) for done in (1, 2)
+        DiscoveryProgress(step="search", unit="pages", done=done) for done in (0, 1, 2)
     ]
     # Two pages of one index read serve both channels.
     assert client.reactions_list.await_count == 2

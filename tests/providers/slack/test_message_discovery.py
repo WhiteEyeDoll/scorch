@@ -451,11 +451,11 @@ async def test_inconsistent_search_is_restarted_until_it_settles(stale_attempt, 
     client.search_messages.side_effect = [*stale_attempt, *stale_attempt, *settled]
     notes = []
     with observe_discovery_notes(
-        lambda note: notes.append((note.kind, note.channel_id))
+        lambda note: notes.append((note.kind, note.channel_id, note.channel_name))
     ):
         found = await discover(client, wait=waits)
     assert [message.id for message in found] == [FIRST, SECOND]
-    assert notes == [("search_retry", "C123")] * 2
+    assert notes == [("search_retry", "C123", "general")] * 2
     assert waits.delays == [10, 10]
     pages = [call.kwargs["page"] for call in client.search_messages.await_args_list]
     assert pages == [*range(1, len(stale_attempt) + 1)] * 2 + [1, 2]

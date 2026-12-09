@@ -316,6 +316,7 @@ async def enumerate_conversations(
 
     unseen = None if names is None else set(names)
     pages = 0
+    notify_discovery_progress(DiscoveryProgress(step="channels", unit="pages", done=0))
     async for listed in cursor_pages(page):
         for row in listed.channels:
             name = essentials(row).name

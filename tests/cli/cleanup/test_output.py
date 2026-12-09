@@ -155,7 +155,7 @@ def test_a_verbose_consent_lists_the_messages_once_before_the_prompt(
         [deletion(message_id) for message_id in MESSAGE_IDS] if accepted else []
     )
     if accepted:
-        assert result.stdout.count("Cleanup result") == 1
+        assert result.stdout.count("✓ Finished") == 1
     else:
         assert result.stdout == ""
     assert_private(result, verbose=True)
@@ -200,9 +200,11 @@ def test_the_stages_have_one_blank_line_between_them(
         assert before.endswith("\n\n")
         assert not before.endswith("\n\n\n")
     lines = result.stdout.splitlines()
-    assert lines[0] == lines[2] == ""
-    assert lines[3].startswith("Deleted ")
-    assert lines[4].startswith("Processed ")
+    # One blank line, then the result panel, its first row blank padding.
+    assert lines[0] == ""
+    assert lines[1].startswith("╭─ ")
+    assert lines[2].strip("│ ") == ""
+    assert lines[3].strip("│ ").startswith(("Deleted ", "Failed "))
 
 
 def test_pretty_exceptions_never_show_locals():

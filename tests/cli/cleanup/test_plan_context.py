@@ -170,7 +170,7 @@ def test_a_preview_states_the_whole_scope_and_no_policy(
     assert result.stdout.count("Preview (no changes)") == 1
     assert "Read-only" in result.stdout
     assert result.stdout.count("Time taken") == 1
-    assert "Cleanup result" not in result.output
+    assert "Finished" not in result.output
     assert f"Type {command.confirm}" not in result.output
     assert provider.changes == []
     _assert_discovered_once(provider, served)
@@ -179,15 +179,14 @@ def test_a_preview_states_the_whole_scope_and_no_policy(
 
 def _assert_outcomes_only(output: str, command: CommandSubject, counts) -> None:
     lines = steady_duration(output).splitlines()
-    assert lines[0] == lines[2] == ""
-    assert "Cleanup result" in lines[1]
-    assert output.count("Cleanup result") == 1
+    assert lines[0] == ""
+    assert "✓ Finished" in lines[1]
+    assert output.count("Finished") == 1
     deleted, redacted = counts
-    # Each action counts only the changes it can make.
+    # Only the changes the run made are counted.
     counts = [f"{command.done_label} {deleted}"] * bool(deleted)
     counts += [f"Redacted {redacted}"] * bool(redacted)
-    assert lines[3] == " · ".join([*counts, "Already gone 0", "Failed 0"])
-    assert lines[4] == "Processed 3 of 3 eligible"
+    assert lines[3].strip("│ ") == " · ".join([*counts, "of 3 eligible"])
     assert output.count("Time taken") == 1
     for absent in (
         "Preview (no changes)",

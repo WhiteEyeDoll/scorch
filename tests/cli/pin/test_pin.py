@@ -241,10 +241,10 @@ def test_a_long_lookup_shows_its_pages_and_waits_on_a_terminal(
     result = workspace_cli.run("pin", "--no-confirm", output_format="table")
     assert result.exit_code == 0, result.output
     listing, waiting = screens
-    assert "Listing the workspace's channels to find the selected ones" in listing
+    assert "Listing channels" in listing
     assert "7 pages" in listing
-    assert "Too many requests · waiting 3s" in waiting
-    assert "Too many requests" not in result.stdout
+    assert "Rate limited · 3s" in waiting
+    assert "Rate limited" not in result.stdout
     assert_private(result)
 
 

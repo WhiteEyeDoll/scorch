@@ -1,13 +1,14 @@
 exit code: 1
 --- stdout ---
 
-✗ Cleanup result ───────────────────────────────────────────────────────────────────────────────────
-
-Deleted 0 · Already gone 0 · Failed 1
-Processed 1 of 1 eligible
-Why they failed:
-  1 cant_delete_file
-Time taken: 0.00 seconds
+╭─ ✗ Finished with failures ───────────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│  Failed 1 · of 1 eligible                                                                        │
+│                                                                                                  │
+│  Why they failed:                                                                                │
+│    1 cant_delete_file                                                                            │
+│                                                                                                  │
+╰─ Time taken: 0.00 seconds ───────────────────────────────────────────────────────────────────────╯
 --- stderr ---
 Discovering your files…
 

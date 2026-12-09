@@ -158,7 +158,7 @@ async def test_each_conversation_read_is_reported_as_progress(provider):
     with observe_discovery_progress(events.append):
         await listed(provider, ["general", "dm:10"])
     assert [(e.step, e.unit, e.done, e.total, e.channel_id) for e in events] == [
-        ("search", "channels", 0, 2, "dm:9,10"),
-        ("search", "channels", 1, 2, "id:3"),
-        ("search", "channels", 2, 2, None),
+        ("read", "channels", 0, 2, "dm:9,10"),
+        ("read", "channels", 1, 2, "id:3"),
+        ("read", "channels", 2, 2, None),
     ]

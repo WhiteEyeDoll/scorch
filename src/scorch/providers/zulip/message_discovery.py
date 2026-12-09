@@ -64,4 +64,4 @@ async def list_messages(
             )
         return found
 
-    return await per_channel(conversations, read, step="search")
+    return await per_channel(conversations, read, step="read")

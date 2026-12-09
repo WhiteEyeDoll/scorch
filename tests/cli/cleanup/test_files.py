@@ -210,8 +210,7 @@ def test_confirmed_deletion_warns_about_every_share_and_deletes_only_the_plan(
     result = workspace_cli.run("files", "delete", input="DELETE\n", terminal_width=120)
     assert result.exit_code == 0, result.output
     assert _deleted(with_files) == ["F1"]
-    assert "Deleted 1" in result.stdout
-    assert "Processed 1 of 1 eligible" in result.stdout
+    assert "Deleted 1 · of 1 eligible" in result.stdout
     assert "Redacted" not in result.stdout
     assert "redacted" not in result.stderr
     # The provider's limitation is repeated at the prompt, after the plan's
@@ -269,7 +268,7 @@ def test_table_apply_shows_discovery_on_stderr_and_results_on_stdout(
     )
     assert result.exit_code == 0, result.output
     assert "Discovering your files" in result.stderr
-    assert result.stdout.count("Cleanup result") == 1
+    assert result.stdout.count("✓ Finished") == 1
     assert "Deleted 1" in result.stdout
     # The pre-confirmation scope and file table stay on stderr, names only with -v.
     assert PRIVATE_FILE_NAME in result.stderr

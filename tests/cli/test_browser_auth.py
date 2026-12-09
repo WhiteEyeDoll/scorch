@@ -4,6 +4,7 @@ from functools import partial
 
 import pytest
 import typer
+from rich.console import Console
 
 from scorch.application.config import (
     ScorchConfig,
@@ -23,9 +24,11 @@ from scorch.providers.sign_in import CredentialField, SignInMethod
 from tests.support.cli_cleanup import FactoryCall
 from tests.support.cli_harness import (
     ConfigDirCli,
+    TtyStream,
     assert_hidden,
     forbid_provider_requests,
     json_output,
+    use_consoles,
 )
 from tests.support.cli_services import (
     FakeBrowserSignIn,
@@ -745,3 +748,23 @@ def test_a_missing_browser_suggests_no_browser_only_when_supported(browser):
     assert result.exit_code == 2
     assert f"sign in with --method {TOKEN_METHOD}" in unwrapped(result.output)
     assert "--no-browser" not in result.output
+
+
+def test_a_terminal_shows_the_time_left_to_approve_in_the_browser(browser, monkeypatch):
+    # Without a terminal, as in JSON mode, an approval is refused before it
+    # starts, so only a terminal ever waits for one.
+    configured_workspaces(browser)
+    stream = TtyStream()
+    use_consoles(
+        monkeypatch,
+        errors=Console(file=stream, force_terminal=True, color_system=None, width=100),
+    )
+    monkeypatch.setenv("TERM", "xterm")
+    result = browser.cli.invoke(
+        ["--output-format", "table", "auth", "login"], input="new-app\n\n"
+    )
+    assert result.exit_code == 0, result.output
+    drawn = "\n".join(stream.frames())
+    assert "▶ Waiting for you to approve the sign-in in the browser" in drawn
+    assert "2:00 left; Ctrl-C stops waiting" in drawn
+    assert "▶" not in stream.screen()

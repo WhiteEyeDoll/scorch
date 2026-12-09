@@ -167,9 +167,14 @@ async def numbered_pages[Page: NumberedPage](
     ``budget`` bounds a listing that covers every selected channel at once, in
     place of one listing per channel: a page that shows more pages than
     ``budget`` raises ``OverBudgetError`` before it is yielded, so the first
-    page decides before anything is yielded. ``report_progress`` reports each
-    page as discovery progress once the caller has finished with it.
+    page decides before anything is yielded. ``report_progress`` reports the
+    listing's start, and each page once the caller has finished with it, as
+    discovery progress.
     """
+    if report_progress:
+        notify_discovery_progress(
+            DiscoveryProgress(step="search", unit="pages", done=0)
+        )
     listing: tuple[int, int, int | None] | None = None
     received = 0
     for number in range(1, NUMBERED_PAGE_LIMIT + 1):

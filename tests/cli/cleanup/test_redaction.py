@@ -28,6 +28,7 @@ from tests.support.providers import (
     deletion,
     redaction,
 )
+from tests.support.reports import unwrapped
 from tests.support.secrets import (
     MESSAGE_TEXT,
     assert_private,
@@ -164,10 +165,9 @@ def test_a_confirmed_fallback_deletes_then_redacts_the_refused_message(
     result = _run(workspace_cli, *FALLBACK, input="DELETE\n")
     assert result.exit_code == 0, result.output
     assert provider.changes == [deletion(FIRST), redaction(FIRST), deletion(SECOND)]
-    assert result.stdout.count("Cleanup result") == 1
-    summary = " ".join(result.stdout.split())
-    assert "Deleted 1 · Redacted 1 · Already gone 0 · Failed 0" in summary
-    assert "Processed 2 of 2 eligible" in summary
+    assert result.stdout.count("✓ Finished") == 1
+    summary = unwrapped(result.stdout)
+    assert "Deleted 1 · Redacted 1 · of 2 eligible" in summary
     # The result repeats neither the plan nor its notices.
     for absent in ("Action", REDACTION_TEXT, CONSENT_NOTICE, "eligible messages"):
         assert absent not in result.stdout
@@ -196,8 +196,9 @@ def test_redact_mode_never_attempts_deletion(
     else:
         assert "Redaction plan" in result.stderr
         assert "Permanent deletion" not in result.stderr
-        # A count the action cannot produce is left out.
-        assert result.stdout.count("\nRedacted 2 · Already gone 0 · Failed 0") == 1
+        # Only the counts that happened are shown.
+        assert result.stdout.count("│  Redacted 2 · of 2 eligible ") == 1
+        assert "Deleted" not in result.stdout
     assert_private(result)
 
 
@@ -404,7 +405,7 @@ def test_an_empty_redaction_run_asks_nothing_and_changes_nothing(
         assert "result" not in data
     else:
         assert "Type DELETE" not in result.output
-        assert "Cleanup result" not in result.stdout
+        assert "Finished" not in result.stdout
         assert "Nothing to change: no messages qualify." in result.stdout
     assert provider.changes == []
 
@@ -472,13 +473,14 @@ def test_a_stopped_fallback_shows_its_counts_and_failures(
     flags = ["--verbose"] if verbose else []
     result = _apply(workspace_cli, *FALLBACK, *flags)
     assert result.exit_code == 1, result.output
-    summary = " ".join(result.stdout.split())
-    assert result.stdout.count("Cleanup stopped early") == 1
-    assert "Deleted 0 · Redacted 1 · Already gone 0 · Failed 1" in summary
-    assert "Processed 2 of 3 eligible · 1 not attempted" in summary
-    assert "Why they failed: 1 request_failed" in summary
-    assert "Remaining messages were not attempted." in summary
-    assert "may already have changed a message; there is no rollback." in summary
+    summary = unwrapped(result.stdout)
+    assert result.stdout.count("⚠ Stopped before finishing") == 1
+    assert "Redacted 1 · Failed 1 · Not attempted 1 · of 3 eligible" in summary
+    assert (
+        "1 failed request has an unknown outcome (request_failed): the message "
+        "may already have been deleted or redacted. Nothing was rolled back."
+    ) in summary
+    assert "Why they failed" not in summary
     # The failed message is named by its ID only in a verbose result.
     assert (SECOND in result.stdout) == verbose
     assert FIRST not in result.stdout

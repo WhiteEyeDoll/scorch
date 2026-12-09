@@ -54,10 +54,9 @@ class ActionWords(Record):
     summary: str
     # The subtitle of a preview, which changes nothing.
     preview: str
-    # How the result's warnings say an item may have changed, as in "may
-    # already have been deleted" and "may already have deleted a file".
+    # How the result's warning says an item may have changed, as in "may
+    # already have been deleted".
     may_have_been: str
-    may_have: str
     # The outcomes a run of it can count; another is shown only if nonzero.
     outcomes: frozenset[Outcome]
 
@@ -100,7 +99,8 @@ class Subject(Record):
     # What the date options' help says the limits date, such as "files".
     dated: str
     # The status line while discovery runs, and its progress line's step that
-    # finds the items, before "channel by channel".
+    # finds the items, before "channel by channel", naming the items only
+    # where the verb alone would not say what is found.
     discovering: str
     search_phrase: str
     # Why an item in scope may not be eligible.
@@ -174,7 +174,7 @@ MESSAGES = CleanupSubject[MessagePlan](
     span_verb="sent",
     dated="messages",
     discovering="Discovering eligible messages…",
-    search_phrase="Searching for your messages",
+    search_phrase="Searching",
     ineligible_reason=_SYSTEM_OR_HIDDEN,
     scope_hint=_INCLUDE_HINT,
     verbose_help=("List the messages with their text, and each change as it happens."),
@@ -189,7 +189,6 @@ MESSAGES = CleanupSubject[MessagePlan](
             summary="Delete messages only; no redaction fallback",
             preview=_NOTHING_DELETED,
             may_have_been="deleted",
-            may_have="deleted",
             outcomes=_DELETE,
         ),
         "redact": ActionWords(
@@ -202,7 +201,6 @@ MESSAGES = CleanupSubject[MessagePlan](
             summary="Redact content only; never delete",
             preview=_NOTHING_CHANGED,
             may_have_been="redacted",
-            may_have="redacted",
             outcomes=_REDACT,
         ),
         "delete_or_redact": ActionWords(
@@ -218,7 +216,6 @@ MESSAGES = CleanupSubject[MessagePlan](
             summary="Delete; redact content if deletion is refused",
             preview=_NOTHING_CHANGED,
             may_have_been="deleted or redacted",
-            may_have="changed",
             outcomes=_BOTH,
         ),
         "redact_or_delete": ActionWords(
@@ -236,7 +233,6 @@ MESSAGES = CleanupSubject[MessagePlan](
             ),
             preview=_NOTHING_CHANGED,
             may_have_been="deleted or redacted",
-            may_have="changed",
             outcomes=_BOTH,
         ),
     },
@@ -258,7 +254,7 @@ FILES = CleanupSubject[FilePlan](
     scope_detail="size",
     dated="files",
     discovering="Discovering your files…",
-    search_phrase="Listing your files",
+    search_phrase="Listing files",
     ineligible_reason="not deletable, or not fully described by the service",
     scope_hint=", pass --include, or give --orphaned only",
     verbose_help=("List the files with their names, and each deletion as it happens."),
@@ -279,7 +275,6 @@ FILES = CleanupSubject[FilePlan](
             ),
             preview=_NOTHING_DELETED,
             may_have_been="deleted or taken out of a channel",
-            may_have="changed",
             # A share taken out is counted only when there is one.
             outcomes=_DELETE,
         )
@@ -302,7 +297,7 @@ REACTIONS = CleanupSubject[ReactionPlan](
     # for one, carry no time of their own.
     dated="reactions on messages",
     discovering="Discovering your reactions…",
-    search_phrase="Searching for your reactions",
+    search_phrase="Searching",
     ineligible_reason="not removable, or not fully described by the service",
     scope_hint=_INCLUDE_HINT,
     verbose_help=(
@@ -321,7 +316,6 @@ REACTIONS = CleanupSubject[ReactionPlan](
             ),
             preview="Read-only · nothing will be removed",
             may_have_been="removed",
-            may_have="removed",
             outcomes=_DELETE,
         )
     },

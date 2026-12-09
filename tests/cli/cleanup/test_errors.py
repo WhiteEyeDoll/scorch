@@ -35,6 +35,7 @@ from tests.support.cli_cleanup import (
 from tests.support.cli_harness import CliHarness, assert_error, json_output
 from tests.support.fake import register_fake
 from tests.support.providers import FakeProvider
+from tests.support.reports import unwrapped
 from tests.support.secrets import (
     COOKIE,
     MESSAGE_TEXT,
@@ -348,8 +349,8 @@ def test_an_unexpected_error_during_a_change_is_uncertain_and_not_printed(
     assert result.exit_code == 1, result.output
     assert len(provider.changes) == 1
     assert served.closed == 1
-    assert result.stdout.count("Cleanup stopped early") == 1
-    assert "there is no rollback." in " ".join(result.stdout.split())
+    assert result.stdout.count("⚠ Stopped before finishing") == 1
+    assert "Nothing was rolled back." in unwrapped(result.stdout)
     assert "failed" not in result.stderr.lower()
     assert_private(result)
 

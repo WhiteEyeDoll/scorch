@@ -127,21 +127,26 @@ def print_panel(
     details: Table,
     *,
     title: Text,
-    subtitle: str,
+    subtitle: str | None,
     subtitle_style: str,
 ) -> None:
     """A panel of details after a blank line, framed like every other.
 
-    The title and subtitle sit in the frame when both fit there; in a terminal
-    too narrow for them, both go inside it, where they wrap instead of being
-    cut off.
+    The title and any subtitle sit in the frame when they fit there; in a
+    terminal too narrow for them, they go inside it, where they wrap instead
+    of being cut off.
     """
-    subtitle_text = Text(subtitle, style=subtitle_style)
-    framed = _fits(title, console) and _fits(subtitle_text, console)
+    subtitle_text = None if subtitle is None else Text(subtitle, style=subtitle_style)
+    framed = _fits(title, console) and (
+        subtitle_text is None or _fits(subtitle_text, console)
+    )
+    inside: list[RenderableType] = [title, "", details]
+    if subtitle_text is not None:
+        inside += ["", subtitle_text]
     console.print()
     console.print(
         Panel(
-            details if framed else Group(title, "", details, "", subtitle_text),
+            details if framed else Group(*inside),
             title=title if framed else None,
             title_align="left",
             subtitle=subtitle_text if framed else None,
@@ -337,9 +342,10 @@ def outcome_text(
 ) -> Text:
     """The outcome counts, in their order, a deletion named ``deleted_label``.
 
-    A count the action cannot produce is shown only when it is not zero. The
-    ``final`` result names each outcome in full, groups digits, and bolds the
-    accents; the progress line, redrawn as it counts, does none of that.
+    The ``final`` result names only the outcomes that happened, in full, groups
+    digits, and bolds the accents. The progress line, redrawn as it counts,
+    does none of that: it shows every outcome the action can produce, at zero
+    too, so its columns stay put, and another only when it is not zero.
     """
     counts: Mapping[Outcome, int] = {
         "deleted": tally.deleted,
@@ -352,16 +358,16 @@ def outcome_text(
     text = Text(style=colours.body)
     for outcome in OUTCOMES.values:
         count = counts[outcome]
-        if outcome not in words.outcomes and not count:
+        if not count and (final or outcome not in words.outcomes):
             continue
         if text:
             text.append(" · ", style=colours.muted)
         text.append(f"{_label(outcome, deleted_label, final=final)} ")
-        if not count:
-            style = colours.muted
-        elif final:
+        if final:
             style = f"bold {outcome_accent(outcome)}"
-        else:
+        elif count:
             style = outcome_accent(outcome)
+        else:
+            style = colours.muted
         text.append(f"{count:,}" if final else str(count), style=style)
     return text

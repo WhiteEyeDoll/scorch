@@ -12,6 +12,7 @@ import pytest
 from slack_sdk.errors import SlackApiError
 
 from scorch.errors import BrowserUnavailableError, ProviderError, RefusedInputError
+from scorch.providers.events import ApprovalWait, observe_approvals
 from scorch.providers.models import Identity
 from scorch.providers.sign_in import Grant
 from scorch.providers.slack import oauth, scopes
@@ -103,6 +104,23 @@ async def test_authorize_pkce_public_client_exact_contract_and_security_headers(
     assert second.query["state"] != flow.query["state"]
     assert second.query["code_challenge"] != flow.query["code_challenge"]
     second.assert_closed()
+
+
+@pytest.mark.parametrize("failing", [False, True], ids=["shown", "display-fails"])
+async def test_the_wait_for_an_approval_is_reported_until_it_ends(monkeypatch, failing):
+    waits: list[ApprovalWait] = []
+
+    def observe(wait: ApprovalWait) -> None:
+        waits.append(wait)
+        if failing:
+            raise RuntimeError("the display failed")
+
+    flow = BrowserFlow(monkeypatch)
+    with observe_approvals(observe):
+        result = await flow.authorize(authorization_timeout=90.5)
+    assert waits == [ApprovalWait(seconds=91), ApprovalWait()]
+    # A failing display changes nothing about the sign-in.
+    assert result.identity == IDENTITY
 
 
 @pytest.mark.parametrize(

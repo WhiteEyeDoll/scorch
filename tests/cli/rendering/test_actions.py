@@ -99,8 +99,8 @@ def test_a_result_does_not_repeat_plan_context_or_policy(action, described):
         else CleanupResult(eligible=1, deleted=1),
     )
     output = rendered(report, verbose=True)
-    assert "Cleanup result" in output
-    assert "Processed 1 of 1 eligible" in output
+    assert "✓ Finished" in output
+    assert "of 1 eligible" in output
     for label in (
         "Workspace",
         "User",

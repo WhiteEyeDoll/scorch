@@ -104,11 +104,21 @@ async def test_each_conversation_scanned_is_announced_then_reported_as_progress(
         await listed(provider)
     assert events == [
         DiscoveryProgress(
-            step="scan", unit="channels", done=0, total=2, channel_id="id:3"
+            step="scan",
+            unit="channels",
+            done=0,
+            total=2,
+            channel_id="id:3",
+            channel_name="general",
         ),
         DiscoveryNote(kind="reaction_scan", channel_id="id:3"),
         DiscoveryProgress(
-            step="scan", unit="channels", done=1, total=2, channel_id="id:4"
+            step="scan",
+            unit="channels",
+            done=1,
+            total=2,
+            channel_id="id:4",
+            channel_name="random",
         ),
         DiscoveryNote(kind="reaction_scan", channel_id="id:4"),
         DiscoveryProgress(step="scan", unit="channels", done=2, total=2),

@@ -25,7 +25,6 @@ from scorch.application.config import (
 )
 from scorch.application.errors import ApplicationError, add_inclusions
 from scorch.application.pins import (
-    DynamicReferences,
     RenamedEntry,
     WorkspacePins,
     load_pins,
@@ -74,8 +73,7 @@ class PinResolution(Record):
 
     @property
     def pins(self) -> WorkspacePins:
-        """The pins to save: every resolved literal that is not being dropped,
-        and the references found to be sets or patterns."""
+        """The pins to save: every resolved literal that is not being dropped."""
 
         def pinned(list_name: ListName) -> dict[str, str]:
             return {
@@ -86,27 +84,16 @@ class PinResolution(Record):
                 and entry.id is not None
             }
 
-        def dynamic(list_name: ListName) -> tuple[str, ...]:
-            return tuple(
-                entry.reference
-                for entry in self.entries
-                if entry.list == list_name and entry.result == "dynamic"
-            )
-
         return WorkspacePins(
             workspace_id=self.identity.workspace_id,
             include=pinned("include"),
             exclude=pinned("exclude"),
-            dynamic=DynamicReferences(
-                include=dynamic("include"), exclude=dynamic("exclude")
-            ),
         )
 
     @property
     def pending(self) -> bool:
         """Whether the pins differ from the saved record: a pin added or
-        dropped, another workspace's record, and the sets and patterns, which
-        a record from before pins kept them lacks. A workspace without
+        dropped, or another workspace's record. A workspace without
         literal entries is still recorded, so later runs know its lists were
         checked."""
         return self.pins != self.existing

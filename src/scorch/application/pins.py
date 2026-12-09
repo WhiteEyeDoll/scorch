@@ -12,16 +12,16 @@ saved reference to be corrected with ``config`` and pinned again, but keep
 using the ID meanwhile.
 
 A missing file or a missing pin is fine: that reference resolves by name, as
-written. ``pin`` also records the references it found to be sets or patterns,
-which no pin can hold. A pin for a reference no longer in its list, or pins recorded
-for another workspace, are stale and stop the run until ``pin`` is run again.
+written. Sets and patterns are never pinned. A pin for a reference no longer
+in its list, or pins recorded for another workspace, are stale and stop the
+run until ``pin`` is run again.
 """
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Self
 
-from pydantic import Field
+from pydantic import BeforeValidator, Field
 
 from scorch.application.config import (
     LIST_ENTRIES,
@@ -36,7 +36,7 @@ from scorch.application.config import (
     load_yaml_model,
     write_private_yaml,
 )
-from scorch.models import OMIT_NONE, ReadOnlyMap, Record, empty_map
+from scorch.models import ReadOnlyMap, Record, empty_map
 from scorch.providers.models import ChannelReference, OpaqueId
 from scorch.values import unique
 
@@ -47,14 +47,8 @@ _INVALID_FILE = (
 )
 
 
-class DynamicReferences(ConfigModel):
-    """The saved references ``pin`` found to be sets or patterns, per list."""
-
-    include: tuple[ChannelReference, ...] = ()
-    exclude: tuple[ChannelReference, ...] = ()
-
-    def of(self, list_name: ListName) -> tuple[ChannelReference, ...]:
-        return self.include if list_name == "include" else self.exclude
+def _discard(_value: object) -> None:
+    return None
 
 
 class WorkspacePins(ConfigModel):
@@ -63,8 +57,10 @@ class WorkspacePins(ConfigModel):
     workspace_id: OpaqueId
     include: ReadOnlyMap[ChannelReference, OpaqueId] = Field(default_factory=empty_map)
     exclude: ReadOnlyMap[ChannelReference, OpaqueId] = Field(default_factory=empty_map)
-    # None in a record written before pins recorded them.
-    dynamic: Annotated[DynamicReferences | None, OMIT_NONE] = None
+    # The sets and patterns older versions of pin recorded under ``dynamic``:
+    # accepted so that their files stay valid, then discarded, so the section
+    # neither counts as a change nor is written back.
+    dynamic: Annotated[None, BeforeValidator(_discard), Field(exclude=True)] = None
 
     def of(self, list_name: ListName) -> Mapping[ChannelReference, OpaqueId]:
         return self.include if list_name == "include" else self.exclude
@@ -120,19 +116,8 @@ def drop_unconfigured(
             }
             for list_name in LISTS
         }
-        dynamic = pins.dynamic
-        if dynamic is not None:
-            recorded = dynamic
-
-            def still(list_name: ListName) -> tuple[ChannelReference, ...]:
-                saved = settings.of(list_name)
-                return tuple(ref for ref in recorded.of(list_name) if ref in saved)
-
-            dynamic = DynamicReferences(
-                include=still("include"), exclude=still("exclude")
-            )
         dropped = sum(len(pins.of(name)) - len(kept[name]) for name in LISTS)
-        if dropped or dynamic != pins.dynamic:
+        if dropped:
             save_pins(
                 config_dir,
                 selection,
@@ -140,7 +125,6 @@ def drop_unconfigured(
                     workspace_id=pins.workspace_id,
                     include=kept["include"],
                     exclude=kept["exclude"],
-                    dynamic=dynamic,
                 ),
             )
         return dropped

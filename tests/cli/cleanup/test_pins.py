@@ -329,14 +329,14 @@ def _listed(workspace_cli, *args: str) -> dict[tuple[str, str], str]:
 
 @can_pin
 @pytest.mark.parametrize(
-    "dynamic", [{"include": ["project-*"]}, None], ids=["pins", "older-pins"]
+    "dynamic", [None, {"include": ["project-*"]}], ids=["pins", "older-pins"]
 )
 @pytest.mark.parametrize("added_to", ["Include", "Exclude"])
 def test_a_name_saved_after_pin_is_listed_by_name(
     workspace_cli, served, added_to, dynamic
 ):
-    # pin ran before "random" was saved; whether or not it recorded the
-    # pattern, the provider tells the pattern from the name.
+    # pin ran before "random" was saved; whether or not an older pin
+    # recorded the pattern, the provider tells the pattern from the name.
     include = ["general", "project-*"]
     exclude = ["safe"]
     (include if added_to == "Include" else exclude).append("random")
@@ -359,7 +359,7 @@ def test_an_include_override_is_never_pinned(workspace_cli, served):
     # C9 is pinned only as the saved exclusion "safe"; included by its ID,
     # it is listed by ID, not as that pin.
     merge_workspace_settings(include=["general"], exclude=["safe"])
-    write_pins({"general": "C1"}, {"safe": "C9"}, dynamic={})
+    write_pins({"general": "C1"}, {"safe": "C9"})
     override = ("--include", "general", "--include", "C9")
     result = workspace_cli.run(
         "messages", "delete", "--preview", *override, output_format="json"
@@ -404,7 +404,7 @@ def test_an_unreadable_kind_is_listed_as_a_name(workspace_cli, served, provider)
 @can_pin
 def test_an_include_override_by_id_needs_no_pin(workspace_cli, served):
     merge_workspace_settings(include=["general"], exclude=["safe"])
-    write_pins({"general": "C1"}, {"safe": "C9"}, dynamic={})
+    write_pins({"general": "C1"}, {"safe": "C9"})
     result = workspace_cli.run(
         "messages", "delete", "--preview", "--include", "C1", output_format="json"
     )
@@ -414,16 +414,19 @@ def test_an_include_override_by_id_needs_no_pin(workspace_cli, served):
     assert _BY_NAME_HINT not in _plan_text(workspace_cli, "--include", "C1")
 
 
-def test_config_forgets_a_recorded_pattern_it_removes(workspace_cli, served):
-    merge_workspace_settings(include=["general", "project-*"], exclude=["set:x"])
+def test_config_drops_the_sets_and_patterns_an_older_pin_recorded(
+    workspace_cli, served
+):
+    merge_workspace_settings(include=["general", "random"], exclude=["set:x"])
     write_pins(
-        {"general": "C1"},
-        dynamic={"include": ["project-*"], "exclude": ["set:x"]},
+        {"general": "C1", "random": "C2"},
+        dynamic={"include": [], "exclude": ["set:x"]},
     )
     configured = workspace_cli.run(
-        "config", "remove", "include", "project-*", output_format="json"
+        "config", "remove", "include", "random", output_format="json"
     )
     assert configured.exit_code == 0, configured.output
     recorded = yaml.safe_load(PINS_PATH.read_text(encoding="utf-8"))
-    dynamic = recorded["workspaces"]["fake"]["work"]["dynamic"]
-    assert dynamic == {"include": [], "exclude": ["set:x"]}
+    record = recorded["workspaces"]["fake"]["work"]
+    assert record["include"] == {"general": "C1"}
+    assert "dynamic" not in record

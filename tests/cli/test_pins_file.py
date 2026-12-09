@@ -110,6 +110,20 @@ def test_pins_round_trip_privately_as_reference_to_id_maps(tmp_path):
     }
 
 
+def test_the_sets_and_patterns_an_older_pin_recorded_are_read_and_dropped(tmp_path):
+    record = (
+        "workspaces: {fake: {work: {workspace_id: T1, include: {general: C1}, "
+        "dynamic: {include: [project-*], exclude: [set:archived]}}}}\n"
+    )
+    pins_path(tmp_path).write_text(record, encoding="utf-8")
+    loaded = load_pins(tmp_path, WORK)
+    assert loaded == WorkspacePins(workspace_id="T1", include={"general": "C1"})
+    assert loaded is not None
+    save_pins(tmp_path, WORK, loaded)
+    written = yaml.safe_load(pins_path(tmp_path).read_text(encoding="utf-8"))
+    assert "dynamic" not in written["workspaces"][FAKE]["work"]
+
+
 @pytest.mark.parametrize(
     "text",
     [

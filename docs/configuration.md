@@ -114,7 +114,7 @@ Scorch looks up saved channel names on every run, so a channel renamed to a save
 scorch --workspace work pin
 ```
 
-It shows the proposed pins and writes them after you confirm. Without a terminal, or in JSON mode, it writes only with `--no-confirm`. Sets and patterns stay dynamic, and `pin` records them as such. A saved name that matches no channel, or more than one, stops `pin` without writing. From then on, a run sends each pinned entry as its channel ID, so renames do not change what it touches, and Scorch need not list the workspace's channels to find it. `pins.yaml` maps each saved entry, exactly as written in `config.yaml`, to its channel ID:
+It shows the proposed pins and writes them after you confirm. Without a terminal, or in JSON mode, it writes only with `--no-confirm`. Sets and patterns stay dynamic: they are never pinned, and a run expands them each time. A saved name that matches no channel, or more than one, stops `pin` without writing. From then on, a run sends each pinned entry as its channel ID, so renames do not change what it touches, and Scorch need not list the workspace's channels to find it. `pins.yaml` maps each saved entry, exactly as written in `config.yaml`, to its channel ID:
 
 ```yaml
 version: 1
@@ -126,12 +126,11 @@ workspaces:
         general: C0123456789
       exclude:
         protected: C0987654321
-      dynamic:
-        include: [project-*]
-        exclude: []
 ```
 
-When `config` removes entries, it removes their pins too and says how many in its summary; that needs no sign-in, because it can only unpin. An entry saved after `pin` ran has no pin, and a run looks it up by name; the plan lists it under `By name`, and lists every `--include` entry, which is never pinned, under its kind ([preview and confirmation](cli.md#preview-and-confirmation)). Run `pin` again after adding entries: it verifies existing pins by ID, pins new entries, records new sets and patterns, and drops pins for entries removed by hand. If a pinned ID now points at a different channel, it stops without writing.
+A `dynamic` section, which `pin` wrote before v0.2.0 to list the sets and patterns, is still read but ignored, and the next write of `pins.yaml` leaves it out.
+
+When `config` removes entries, it removes their pins too and says how many in its summary; that needs no sign-in, because it can only unpin. An entry saved after `pin` ran has no pin, and a run looks it up by name; the plan lists it under `By name`, and lists every `--include` entry, which is never pinned, under its kind ([preview and confirmation](cli.md#preview-and-confirmation)). Run `pin` again after adding entries: it verifies existing pins by ID, pins new entries, and drops pins for entries removed by hand. If a pinned ID now points at a different channel, it stops without writing.
 
 ### When a pinned channel is renamed
 

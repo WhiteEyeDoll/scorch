@@ -604,8 +604,8 @@ def write_pins(
     dynamic: Mapping[str, Sequence[str]] | None = None,
 ) -> None:
     """Write one workspace's pins.yaml record: reference -> channel ID per list,
-    and, unless ``dynamic`` is None as in an older file, the references ``pin``
-    found to be sets or patterns."""
+    and, unless ``dynamic`` is None, the sets and patterns an older ``pin``
+    recorded."""
 
     def update(data: dict) -> None:
         record = {

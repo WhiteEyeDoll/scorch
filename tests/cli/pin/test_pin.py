@@ -3,7 +3,7 @@
 import pytest
 
 from scorch.application.errors import add_inclusions
-from scorch.application.pins import DynamicReferences, WorkspacePins
+from scorch.application.pins import WorkspacePins
 from scorch.errors import ProviderError
 from scorch.providers.events import (
     DiscoveryProgress,
@@ -35,16 +35,12 @@ from tests.support.setup import saved_files, saved_settings
 def pins(
     include: dict[str, str] | None = None,
     exclude: dict[str, str] | None = None,
-    *,
-    dynamic: DynamicReferences | None = None,
 ) -> WorkspacePins:
-    """The pins.yaml record ``pin`` should leave for the signed-in workspace,
-    with the sets and patterns it found in ``dynamic``."""
+    """The pins.yaml record ``pin`` should leave for the signed-in workspace."""
     return WorkspacePins(
         workspace_id=LABELLED_ME.workspace_id,
         include=include or {},
         exclude=exclude or {},
-        dynamic=dynamic or DynamicReferences(),
     )
 
 
@@ -91,8 +87,9 @@ def test_a_confirmed_pin_writes_pins_and_never_touches_config(
     assert saved_pins() == pins(
         {"general": "C1", "C0123456789": "C0123456789"},
         {"C9": "C9"},
-        dynamic=DynamicReferences(include=("project-*",), exclude=("set:archived",)),
     )
+    # Sets and patterns are never pinned, and nothing about them is written.
+    assert "dynamic" not in PINS_PATH.read_text(encoding="utf-8")
     assert PINS_PATH.stat().st_mode & 0o777 == 0o600
     assert "pinned: 3 pinned · 0 unchanged · 2 dynamic kept · 0 dropped" in (
         " ".join(result.stdout.split())
@@ -128,9 +125,7 @@ def test_json_pin_writes_only_with_no_confirm(workspace_cli, served, skip_confir
         {"list": "include", "id": "C1", "result": "pinned"},
         {"list": "exclude", "result": "dynamic"},
     ]
-    expected = pins(
-        {"general": "C1"}, dynamic=DynamicReferences(exclude=("project-*",))
-    )
+    expected = pins({"general": "C1"})
     assert saved_pins() == (expected if skip_confirmation else None)
     assert_private(result)
 
@@ -269,7 +264,7 @@ def test_pin_starts_over_for_pins_from_another_workspace(
 
 def test_pin_with_nothing_to_change_does_not_write(workspace_cli, served):
     merge_workspace_settings(include=["general", "project-*"])
-    write_pins({"general": "C1"}, dynamic={"include": ["project-*"]})
+    write_pins({"general": "C1"})
     before = saved_files(CONFIG_DIR)
     result = run_json(workspace_cli, "pin", "--no-confirm")
     assert result.exit_code == 0, result.output
@@ -279,7 +274,7 @@ def test_pin_with_nothing_to_change_does_not_write(workspace_cli, served):
 
 def test_a_human_pin_with_nothing_to_change_says_so(workspace_cli, served):
     merge_workspace_settings(include=["general", "project-*"])
-    write_pins({"general": "C1"}, dynamic={"include": ["project-*"]})
+    write_pins({"general": "C1"})
     result = workspace_cli.run("pin", "--no-confirm")
     assert result.exit_code == 0, result.output
     assert (
@@ -318,9 +313,7 @@ def test_pinning_only_dynamic_entries_records_the_workspace(workspace_cli, serve
     result = run_json(workspace_cli, "pin", "--no-confirm")
     assert result.exit_code == 0, result.output
     assert json_output(result)["status"] == "pinned"
-    assert saved_pins() == pins(
-        dynamic=DynamicReferences(include=("project-*",), exclude=("set:archived",))
-    )
+    assert saved_pins() == pins()
     result = run_json(workspace_cli, "messages", "delete", "--preview")
     # Nothing is left to pin, so the run does not say there are no pins.
     assert "unpinned" not in json_output(result)
@@ -328,25 +321,16 @@ def test_pinning_only_dynamic_entries_records_the_workspace(workspace_cli, serve
     assert json_output(result)["status"] == "unchanged"
 
 
-@pytest.mark.parametrize(
-    "recorded",
-    [None, {"include": ["project-*"]}],
-    ids=["record-without-sets", "set-added-since"],
-)
-def test_pin_records_a_set_added_to_existing_pins(workspace_cli, served, recorded):
-    # Only the sets and patterns change: the pins themselves stay as they are.
+def test_pin_reads_the_sets_and_patterns_an_older_pin_recorded_as_no_change(
+    workspace_cli, served
+):
     merge_workspace_settings(include=["general", "project-*"], exclude=["set:archived"])
-    write_pins({"general": "C1"}, dynamic=recorded)
+    write_pins({"general": "C1"}, dynamic={"include": ["project-*"]})
+    before = saved_files(CONFIG_DIR)
     result = run_json(workspace_cli, "pin", "--no-confirm")
     assert result.exit_code == 0, result.output
-    assert json_output(result)["status"] == "pinned"
-    assert saved_pins() == pins(
-        {"general": "C1"},
-        dynamic=DynamicReferences(include=("project-*",), exclude=("set:archived",)),
-    )
-    assert "unpinned" not in json_output(
-        run_json(workspace_cli, "messages", "delete", "--preview")
-    )
+    assert json_output(result)["status"] == "unchanged"
+    assert saved_files(CONFIG_DIR) == before
 
 
 def test_pin_requires_saved_references(workspace_cli, served, provider):

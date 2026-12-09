@@ -105,7 +105,7 @@ def test_scan_without_a_window_fails_with_guidance(workspace_cli, with_reactions
     result = workspace_cli.run("reactions", "remove", "--scan", "--no-confirm")
     assert result.exit_code == 2, result.output
     message = " ".join(result.stderr.split())
-    assert "Pass --older-than, --after, or --before." in message
+    assert "Pass --older-than, --newer-than, --after, or --before." in message
     assert _removed(with_reactions) == []
     assert_private(result)
 

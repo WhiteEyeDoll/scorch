@@ -111,7 +111,8 @@ def _dates_text(report: CleanupReport) -> str:
     """The effective UTC interval: from its start, up to its excluded end."""
     parts: list[str] = []
     if report.start:
-        parts.append(f"From {_instant_text(report.start)}")
+        rolling = f"Newer than {report.newer_than} · " if report.newer_than else ""
+        parts.append(f"{rolling}From {_instant_text(report.start)}")
     if report.end:
         retention = f"Older than {report.older_than} · " if report.older_than else ""
         parts.append(f"{retention}Until {_instant_text(report.end)}")

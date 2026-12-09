@@ -11,7 +11,7 @@ import pytest
 
 from tests.support.cli_harness import command_parameters
 
-_DATES = ["--before", "--after", "--older-than", "--all-dates"]
+_DATES = ["--before", "--after", "--older-than", "--newer-than", "--all-dates"]
 _SCOPE = ["--include", "--exclude"]
 _SAFEGUARDS = ["--preview", "--max-{}", "--no-confirm", "--verbose"]
 _ORDER = {

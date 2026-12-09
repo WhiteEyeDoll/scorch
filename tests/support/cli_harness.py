@@ -126,8 +126,13 @@ def use_consoles(
 
 
 _CLEANUP_COMMANDS = frozenset({"messages", "files", "reactions"})
-_DATE_OPTIONS = ("--before", "--after", "--older-than", "--all-dates")
-_DATE_VARIABLES = ("SCORCH_BEFORE", "SCORCH_AFTER", "SCORCH_OLDER_THAN")
+_DATE_OPTIONS = ("--before", "--after", "--older-than", "--newer-than", "--all-dates")
+_DATE_VARIABLES = (
+    "SCORCH_BEFORE",
+    "SCORCH_AFTER",
+    "SCORCH_OLDER_THAN",
+    "SCORCH_NEWER_THAN",
+)
 
 
 def _runs_cleanup(args: Sequence[str]) -> bool:

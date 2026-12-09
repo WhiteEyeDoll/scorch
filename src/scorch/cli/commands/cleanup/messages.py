@@ -14,12 +14,12 @@ from scorch.cli.commands.options import (
     ExtraExclusions,
     Inclusions,
     PreviewOnly,
+    age_option,
     all_dates_option,
     cap_option,
     cleanup_group,
     date_option,
     no_confirm_option,
-    older_than_option,
     verbose_option,
 )
 from scorch.cli.parsers import Duration
@@ -42,7 +42,8 @@ def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
     exclude: ExtraExclusions = None,
     before: Annotated[datetime | None, date_option(MESSAGES, "before")] = None,
     after: Annotated[datetime | None, date_option(MESSAGES, "after")] = None,
-    older_than: Annotated[Duration | None, older_than_option(MESSAGES)] = None,
+    older_than: Annotated[Duration | None, age_option(MESSAGES, "older")] = None,
+    newer_than: Annotated[Duration | None, age_option(MESSAGES, "newer")] = None,
     all_dates: Annotated[bool, all_dates_option(MESSAGES)] = False,
     redact_on_failure: Annotated[
         bool,
@@ -70,7 +71,8 @@ def redact(  # noqa: PLR0913 - Typer declares one parameter per option.
     exclude: ExtraExclusions = None,
     before: Annotated[datetime | None, date_option(MESSAGES, "before")] = None,
     after: Annotated[datetime | None, date_option(MESSAGES, "after")] = None,
-    older_than: Annotated[Duration | None, older_than_option(MESSAGES)] = None,
+    older_than: Annotated[Duration | None, age_option(MESSAGES, "older")] = None,
+    newer_than: Annotated[Duration | None, age_option(MESSAGES, "newer")] = None,
     all_dates: Annotated[bool, all_dates_option(MESSAGES)] = False,
     delete_on_failure: Annotated[
         bool,

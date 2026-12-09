@@ -1,4 +1,5 @@
-"""--older-than: one UTC cutoff, fixed before signing in, for every subject.
+"""--older-than and --newer-than: one UTC cutoff each, fixed before signing
+in, for every subject.
 
 The tests read the real clock around a run and check that the cutoff the
 report states lies between those readings; the exclusive boundary itself is
@@ -11,7 +12,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from scorch.cleanup import TimeBounds
-from scorch.cli.parsers import parse_older_than
+from scorch.cli.commands.cleanup import request
+from scorch.cli.parsers import parse_duration
 from scorch.errors import ProviderError
 from tests.support.cli_cleanup import (
     CommandSubject,
@@ -44,49 +46,80 @@ def _back(duration: str, delta: timedelta | None) -> Callable[[datetime], dateti
     """How far back ``duration`` reaches from a moment: ``delta``, or the calendar."""
     if delta is not None:
         return lambda moment: moment - delta
-    return parse_older_than(duration).before
+    return parse_duration(duration).before
 
 
 def _assert_cutoff(
-    data: dict, *, earliest: datetime, back: Callable[[datetime], datetime]
+    data: dict,
+    *,
+    earliest: datetime,
+    back: Callable[[datetime], datetime],
+    key: str = "end",
 ) -> datetime:
-    """The report's cutoff: aware, and between the clock readings moved back.
+    """The cutoff behind the report's ``key`` limit: aware, and between the
+    clock readings moved back. A start is the first instant after its cutoff.
 
     The report gives it to the second, so the earlier reading is too.
     """
-    cutoff = datetime.fromisoformat(data["end"])
-    assert cutoff.utcoffset() == timedelta(0)
+    limit = datetime.fromisoformat(data[key])
+    cutoff = limit if key == "end" else limit - timedelta(microseconds=1)
+    assert limit.utcoffset() == timedelta(0)
     assert earliest.replace(microsecond=0) <= cutoff <= back(datetime.now(UTC))
     return cutoff
+
+
+# Each rolling limit: the report key it sets, the item it keeps, and the
+# limits discovery receives from its cutoff, which the limit itself excludes.
+SIDES = {
+    "--older-than": ("end", "older", lambda cutoff: TimeBounds(end=cutoff)),
+    "--newer-than": (
+        "start",
+        "newer",
+        lambda cutoff: TimeBounds(start=cutoff + timedelta(microseconds=1)),
+    ),
+}
 
 
 @every_command
 @pytest.mark.parametrize(("duration", "delta"), DURATIONS)
 @pytest.mark.parametrize("apply", [False, True])
-def test_rolling_retention_uses_one_utc_cutoff(
-    *, workspace_cli, served, provider, command: CommandSubject, duration, delta, apply
+@pytest.mark.parametrize("flag", SIDES)
+def test_rolling_limits_use_one_utc_cutoff(
+    *,
+    workspace_cli,
+    served,
+    provider,
+    command: CommandSubject,
+    duration,
+    delta,
+    apply,
+    flag,
 ):
+    key, kept, bounds = SIDES[flag]
     back = _back(duration, delta)
     earliest = back(datetime.now(UTC))
-    older = command.item("older", earliest - timedelta(microseconds=1))
-    newer = command.item("newer", earliest + MARGIN)
-    command.stock(provider, [older, newer])
+    # Both sides of the cutoff, each farther than a run takes.
+    items = {
+        "older": command.item("older", earliest - MARGIN),
+        "newer": command.item("newer", earliest + MARGIN),
+    }
+    command.stock(provider, list(items.values()))
     result = workspace_cli.run(
-        *command.line("--older-than", duration, "--verbose", apply=apply),
+        *command.line(flag, duration, "--verbose", apply=apply),
         output_format="json",
     )
     assert result.exit_code == 0, result.output
     data = json_output(result)
-    cutoff = _assert_cutoff(data, earliest=earliest, back=back)
-    assert data["older_than"] == duration
-    assert "start" not in data
+    cutoff = _assert_cutoff(data, earliest=earliest, back=back, key=key)
+    assert data[flag.removeprefix("--").replace("-", "_")] == duration
+    assert ({"start", "end"} - {key}).isdisjoint(data)
     assert data["eligible"] == 1
-    assert command.planned_ids(data) == [command.key(older)]
-    # Discovery receives the cutoff itself.
-    assert provider.listings[0].bounds == TimeBounds(end=cutoff)
+    assert command.planned_ids(data) == [command.key(items[kept])]
+    # Discovery receives the limit the cutoff sets.
+    assert provider.listings[0].bounds == bounds(cutoff)
     if apply:
         assert data["result"]["deleted"] == 1
-        assert provider.changes == [command.change_of(older)]
+        assert provider.changes == [command.change_of(items[kept])]
     else:
         assert "result" not in data
         assert provider.changes == []
@@ -149,13 +182,53 @@ def test_message_policies_use_the_same_cutoff(
         ("999999999999999m", "invalid_dates"),
     ],
 )
+@pytest.mark.parametrize("flag", SIDES)
 def test_an_invalid_duration_fails_before_signing_in(
-    *, workspace_cli, served, provider, command: CommandSubject, duration, code
+    *, workspace_cli, served, provider, command: CommandSubject, duration, code, flag
 ):
-    result = workspace_cli.run(
-        *command.line("--older-than", duration), output_format="json"
-    )
+    result = workspace_cli.run(*command.line(flag, duration), output_format="json")
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == code
     assert not served.calls
     assert provider.log == []
+
+
+NOW = datetime(2026, 3, 31, 12, 0, tzinfo=UTC)
+HOUR = timedelta(hours=1)
+
+
+class _FrozenClock(datetime):
+    """``datetime`` whose ``now`` is always ``NOW``, so a cutoff is exact."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return NOW if tz is None else NOW.astimezone(tz)
+
+
+@every_command
+@pytest.mark.parametrize(
+    ("flag", "inside", "outside"),
+    [
+        ("--older-than", NOW - HOUR - timedelta(microseconds=1), NOW - HOUR),
+        ("--newer-than", NOW - HOUR + timedelta(microseconds=1), NOW - HOUR),
+    ],
+)
+def test_a_rolling_limit_excludes_its_cutoff(
+    *,
+    workspace_cli,
+    served,
+    provider,
+    monkeypatch,
+    command: CommandSubject,
+    flag,
+    inside,
+    outside,
+):
+    monkeypatch.setattr(request, "datetime", _FrozenClock)
+    kept = command.item("inside", inside)
+    command.stock(provider, [kept, command.item("outside", outside)])
+    result = workspace_cli.run(
+        *command.line(flag, "1h", "--verbose"), output_format="json"
+    )
+    assert result.exit_code == 0, result.output
+    assert command.planned_ids(json_output(result)) == [command.key(kept)]

@@ -121,6 +121,7 @@ def report_of(
     include: Sequence[str] = INCLUDE,
     exclude: Sequence[str] = (),
     older_than: str | None = None,
+    newer_than: str | None = None,
     participants: Mapping[str, tuple[str, ...]] | None = None,
     selected_by: Mapping[str, str] | None = None,
 ) -> CleanupReport:
@@ -147,6 +148,7 @@ def report_of(
                 workspace_id=ME.workspace_id,
             ),
             older_than=older_than,
+            newer_than=newer_than,
             cap=None,
             participants=participants or {},
             selected_by=selected_by or {},
@@ -170,6 +172,7 @@ def message_report(
     apply: bool = False,
     verbose: bool = False,
     older_than: str | None = None,
+    newer_than: str | None = None,
 ) -> CleanupReport:
     """The report of a message plan in ``channels``, by default general; one
     planted message by default."""
@@ -185,6 +188,7 @@ def message_report(
         apply=apply,
         verbose=verbose,
         older_than=older_than,
+        newer_than=newer_than,
     )
 
 

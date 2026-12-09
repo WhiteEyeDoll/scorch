@@ -27,6 +27,7 @@ from scorch.cli.commands.cleanup.request import CleanupOptions
 from scorch.cli.console import read_confirmation, terminations_cancel
 from scorch.cli.failures import trace_if_unexpected
 from scorch.cli.invocation import CliOptions
+from scorch.cli.parsers import Duration
 from scorch.cli.progress import (
     ChangeDisplay,
     LiveNotes,
@@ -36,6 +37,11 @@ from scorch.cli.progress import (
 from scorch.cli.render.plan import confirmation_prompt, render_plan
 from scorch.cli.reports import CleanupReport, PlanContext
 from scorch.cli.subjects import CleanupSubject
+
+
+def _typed(duration: Duration | None) -> str | None:
+    """A rolling limit as typed, which the report keeps beside its instant."""
+    return None if duration is None else duration.text
 
 
 class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
@@ -80,11 +86,8 @@ class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
             exclude=scope.exclude if scope.include and scope.exclude else None,
             sent=self.prepared.sent,
             reference_kinds=discovery.reference_kinds,
-            older_than=(
-                None
-                if options.dates.older_than is None
-                else options.dates.older_than.text
-            ),
+            newer_than=_typed(options.dates.newer_than),
+            older_than=_typed(options.dates.older_than),
             cap=options.cap,
             participants=discovery.participants,
             selected_by=discovery.selected_by,

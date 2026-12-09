@@ -14,8 +14,8 @@ from typer.models import OptionInfo
 from scorch.cli.parsers import (
     parse_after,
     parse_count,
+    parse_duration,
     parse_instant,
-    parse_older_than,
 )
 from scorch.cli.provider_help import SelectorHelpGroup
 from scorch.cli.subjects import ActionWords, Subject
@@ -75,14 +75,18 @@ def date_option(subject: Subject, side: Literal["before", "after"]) -> OptionInf
     )
 
 
-def older_than_option(subject: Subject) -> OptionInfo:
-    """``--older-than`` for the subject: a duration back from now."""
+def age_option(subject: Subject, side: Literal["older", "newer"]) -> OptionInfo:
+    """``--older-than`` or ``--newer-than`` for the subject: a duration back
+    from now."""
     return typer.Option(
-        "--older-than",
-        envvar="SCORCH_OLDER_THAN",
-        parser=parse_older_than,
+        f"--{side}-than",
+        envvar=f"SCORCH_{side.upper()}_THAN",
+        parser=parse_duration,
         metavar="DURATION",
-        help=f"Only {subject.dated} older than this, such as 30d or 1y.",
+        help=(
+            f"Only {subject.dated} {side} than this, such as "
+            + ("30d or 1y." if side == "older" else "2h or 7d.")
+        ),
     )
 
 

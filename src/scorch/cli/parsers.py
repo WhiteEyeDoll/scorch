@@ -104,7 +104,8 @@ _UNIT = TypeAdapter[DurationUnit](DurationUnit, config=STRICT_ADAPTER_CONFIG)
 
 
 class Duration(Record):
-    """An ``--older-than`` duration: as typed, for the report, and its parts.
+    """An ``--older-than`` or ``--newer-than`` duration: as typed, for the
+    report, and its parts.
 
     Its magnitude is checked only when the cutoff is computed, where a
     duration too long for the calendar is a date error, not a usage error.
@@ -134,7 +135,7 @@ class Duration(Record):
         return moment.replace(year=year, month=month + 1, day=day)
 
 
-def parse_older_than(value: str) -> Duration:
+def parse_duration(value: str) -> Duration:
     match = _DURATION.fullmatch(value)
     if match is None:
         raise OptionError(_DURATION_MESSAGE)
@@ -181,6 +182,11 @@ def parse_instant(value: str) -> datetime:
         raise OptionError(_DATE_LIMIT_MESSAGE) from None
 
 
+def first_after(instant: datetime) -> datetime:
+    """The first instant a limit that excludes ``instant`` leaves in."""
+    return instant + _NEXT_INSTANT
+
+
 def parse_after(value: str) -> datetime:
     """``--after``: the first instant it leaves in, after the date or time it names.
 
@@ -189,6 +195,6 @@ def parse_after(value: str) -> datetime:
     """
     instant = parse_instant(value)
     try:
-        return instant + (_NEXT_INSTANT if "T" in value else _NEXT_DAY)
+        return first_after(instant) if "T" in value else instant + _NEXT_DAY
     except OverflowError:
         raise OptionError("must be earlier than the last supported date.") from None

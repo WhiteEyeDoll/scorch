@@ -39,7 +39,12 @@ def test_a_run_without_dates_is_refused_before_sign_in(
 
 @pytest.mark.parametrize(
     "limit",
-    [("--older-than", "30d"), ("--before", "2030-01-01"), ("--after", "2020-01-01")],
+    [
+        ("--older-than", "30d"),
+        ("--newer-than", "30d"),
+        ("--before", "2030-01-01"),
+        ("--after", "2020-01-01"),
+    ],
     ids=lambda limit: limit[0],
 )
 @every_command

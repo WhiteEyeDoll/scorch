@@ -437,10 +437,11 @@ class CleanupReport(Record):
     exclude: Annotated[tuple[ReferenceEntry, ...] | None, TABLE_ONLY] = None
     # File reports only: which files the run covers.
     files_scope: Annotated[FileScope | None, OMIT_NONE] = None
-    # The UTC date limits: start is included, end excluded. older_than is the
-    # duration as typed, when it set the end.
+    # The UTC date limits: start is included, end excluded. newer_than and
+    # older_than are the durations as typed, when they set the start or end.
     start: Annotated[IsoTimestamp | None, OMIT_NONE] = None
     end: Annotated[IsoTimestamp | None, OMIT_NONE] = None
+    newer_than: Annotated[str | None, OMIT_NONE] = None
     older_than: Annotated[str | None, OMIT_NONE] = None
     # Message reports only: how each message is changed.
     action: Annotated[MessageAction | None, OMIT_NONE] = None
@@ -522,6 +523,7 @@ class PlanContext(Record):
     reference_kinds: ReadOnlyMap[ChannelReference, ReferenceKind] = Field(
         default_factory=empty_map
     )
+    newer_than: str | None
     older_than: str | None
     cap: int | None
     # The names of the other participants of direct messages, by channel ID,
@@ -765,6 +767,7 @@ def plan_report[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
         exclude=exclude,
         start=plan.bounds.start,
         end=plan.bounds.end,
+        newer_than=context.newer_than,
         older_than=context.older_than,
         cap=context.cap,
         channels=channels,

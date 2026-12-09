@@ -118,7 +118,7 @@ _ADVICE: Mapping[FailureMeaning, _Advice] = MappingProxyType(
         ),
         "dates_required": _Advice(
             code="invalid_configuration",
-            hint="Pass --older-than, --after, or --before.",
+            hint="Pass --older-than, --newer-than, --after, or --before.",
         ),
         "other_sign_in_required": _Advice(
             code="invalid_configuration",

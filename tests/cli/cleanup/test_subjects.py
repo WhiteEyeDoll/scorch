@@ -306,8 +306,12 @@ def test_an_invalid_cap_is_a_specific_usage_error(
     ("options", "fragment"),
     [
         (["--before", "2024-01-10", "--older-than", "30d"], "mutually exclusive"),
+        (["--after", "2024-01-10", "--newer-than", "30d"], "mutually exclusive"),
         (["--after", "2024-01-10", "--before", "2024-01-10"], "leave no time"),
+        (["--newer-than", "1d", "--older-than", "7d"], "leave no time"),
+        (["--newer-than", "1d", "--before", "2024-01-10"], "leave no time"),
     ],
+    ids=["before-older", "after-newer", "after-before", "newer-older", "newer-before"],
 )
 def test_invalid_dates_fail_before_sign_in_or_discovery(
     *,

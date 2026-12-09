@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from scorch.cli.parsers import parse_older_than
+from scorch.cli.parsers import parse_duration
 
 
 def _at(year: int, month: int, day: int) -> datetime:
@@ -38,7 +38,7 @@ def _at(year: int, month: int, day: int) -> datetime:
     ],
 )
 def test_a_duration_moves_a_moment_back(duration, moment, cutoff):
-    assert parse_older_than(duration).before(moment) == cutoff
+    assert parse_duration(duration).before(moment) == cutoff
 
 
 @pytest.mark.parametrize(
@@ -52,4 +52,4 @@ def test_a_duration_moves_a_moment_back(duration, moment, cutoff):
 )
 def test_a_calendar_duration_before_year_one_overflows(duration, moment):
     with pytest.raises(OverflowError):
-        parse_older_than(duration).before(moment)
+        parse_duration(duration).before(moment)

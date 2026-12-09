@@ -69,6 +69,20 @@ def test_rolling_retention_shows_exact_end_and_preserves_it_in_json(apply, width
 
 
 @pytest.mark.parametrize("width", [80, 140])
+def test_a_rolling_start_is_shown_with_its_duration_and_reported(width):
+    start = datetime(2026, 10, 6, 12, 34, 56, 1, tzinfo=UTC)
+    report = message_report(bounds=TimeBounds(start=start), newer_than="2h")
+    text = unwrapped(rendered(report, width=width))
+    assert "Newer than 2h · From 2026-10-06 12:34:56 UTC · no upper limit" in text
+    document = report.model_dump(mode="json")
+    assert (document["newer_than"], document["start"]) == (
+        "2h",
+        "2026-10-06T12:34:56.000001+00:00",
+    )
+    assert "older_than" not in document
+
+
+@pytest.mark.parametrize("width", [80, 140])
 @pytest.mark.parametrize(
     ("end", "older_than", "upper"),
     [

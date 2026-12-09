@@ -11,7 +11,7 @@ from scorch.cleanup import TimeBounds
 from scorch.cli.console import interactive
 from scorch.cli.failures import report_error
 from scorch.cli.invocation import CliOptions
-from scorch.cli.parsers import Duration, option_references
+from scorch.cli.parsers import Duration, first_after, option_references
 from scorch.cli.subjects import Subject
 from scorch.models import Record
 from scorch.providers.models import UtcTimestamp
@@ -21,12 +21,14 @@ class DateOptions(Record):
     """The date-limit options as given, checked together by ``time_bounds()``.
 
     ``before`` is the excluded end the option names, and ``after`` the first
-    instant after the date or time it names.
+    instant after the date or time it names. ``older_than`` and
+    ``newer_than`` are their rolling forms, fixed by ``time_bounds()``.
     """
 
     before: UtcTimestamp | None = None
     after: UtcTimestamp | None = None
     older_than: Duration | None = None
+    newer_than: Duration | None = None
     # --all-dates: no limit, chosen explicitly.
     all_dates: bool = False
 
@@ -34,7 +36,8 @@ class DateOptions(Record):
     def limited(self) -> bool:
         """Whether any date limit was given."""
         return any(
-            limit is not None for limit in (self.before, self.after, self.older_than)
+            limit is not None
+            for limit in (self.before, self.after, self.older_than, self.newer_than)
         )
 
 
@@ -100,6 +103,7 @@ def cleanup_options(ctx: typer.Context, own: SubjectOptions) -> CleanupOptions:
             before=given["before"],
             after=given["after"],
             older_than=given["older_than"],
+            newer_than=given["newer_than"],
             all_dates=given["all_dates"],
         ),
         cap=given["cap"],
@@ -112,34 +116,50 @@ def cleanup_options(ctx: typer.Context, own: SubjectOptions) -> CleanupOptions:
 
 
 _NO_TIME_BETWEEN = (
-    "--after and the --before or --older-than limit leave no time between them; "
-    "a date excludes its whole day, a time only itself."
+    "The lower limit, --after or --newer-than, and the upper limit, --before or "
+    "--older-than, leave no time between them; a date excludes its whole day, a "
+    "time only itself."
 )
 
 
-def _end(invocation: CliOptions, dates: DateOptions) -> datetime | None:
-    if dates.before is not None:
-        return dates.before
-    if dates.older_than is None:
-        return None
+def _cutoff(
+    invocation: CliOptions, duration: Duration, now: datetime, *, flag: str
+) -> datetime:
+    """``now`` less ``duration``; a cutoff the calendar cannot hold is a date
+    error."""
     try:
-        return dates.older_than.before(datetime.now(UTC))
+        return duration.before(now)
     except OverflowError:
         report_error(
             invocation.output_format,
             "invalid_dates",
-            "Older-than cutoff is outside the supported date range.",
+            f"The {flag} cutoff is outside the supported date range.",
         )
 
 
+def _limits(invocation: CliOptions, dates: DateOptions) -> TimeBounds:
+    """The limits as given, with each rolling cutoff fixed from one moment;
+    both exclude their own instant."""
+    now = datetime.now(UTC)
+    start = dates.after
+    if dates.newer_than is not None:
+        start = first_after(
+            _cutoff(invocation, dates.newer_than, now, flag="--newer-than")
+        )
+    end = dates.before
+    if dates.older_than is not None:
+        end = _cutoff(invocation, dates.older_than, now, flag="--older-than")
+    return TimeBounds(start=start, end=end)
+
+
 _DATES_REQUIRED = (
-    "Choose the dates: give --older-than, --before, or --after, or --all-dates "
-    "to cover every date."
+    "Choose the dates: give --older-than, --newer-than, --before, or --after, or "
+    "--all-dates to cover every date."
 )
 
 
 def time_bounds(invocation: CliOptions, dates: DateOptions) -> TimeBounds:
-    """Check the date options together and fix the rolling cutoff once.
+    """Check the date options together and fix the rolling cutoffs once.
 
     Every run, a preview too, names its dates: a limit, or --all-dates, which
     no environment variable can give, so an unattended run whose limit went
@@ -153,14 +173,20 @@ def time_bounds(invocation: CliOptions, dates: DateOptions) -> TimeBounds:
             if dates.all_dates
             else _DATES_REQUIRED,
         )
-    if dates.before is not None and dates.older_than is not None:
-        report_error(
-            invocation.output_format,
-            "invalid_dates",
-            "--before and --older-than are mutually exclusive.",
-        )
+    # Each pair names one limit twice: as a date or time, and as a duration
+    # back from now.
+    for fixed, rolling, flags in (
+        (dates.before, dates.older_than, "--before and --older-than"),
+        (dates.after, dates.newer_than, "--after and --newer-than"),
+    ):
+        if fixed is not None and rolling is not None:
+            report_error(
+                invocation.output_format,
+                "invalid_dates",
+                f"{flags} are mutually exclusive.",
+            )
     try:
-        return TimeBounds(start=dates.after, end=_end(invocation, dates))
+        return _limits(invocation, dates)
     except ValidationError as error:
         # The parsers give aware instants, so the one refusal the options can
         # cause is limits that leave no time between them; anything else is a

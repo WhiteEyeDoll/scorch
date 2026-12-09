@@ -123,6 +123,7 @@ def test_action_and_confirmation_flags_read_no_variable(command):
         ("SCORCH_TIMEOUT", "--timeout"),
         ("SCORCH_THEME", "--theme"),
         ("SCORCH_OLDER_THAN", "--older-than"),
+        ("SCORCH_NEWER_THAN", "--newer-than"),
         ("SCORCH_MAX_MESSAGES", "--max-messages"),
         # A flag Click itself reads as a boolean.
         ("SCORCH_VERBOSE", "--verbose"),
@@ -166,6 +167,7 @@ def test_an_invalid_flag_is_not_blamed_on_its_variable(workspace_cli, served):
         "SCORCH_BEFORE",
         "SCORCH_AFTER",
         "SCORCH_OLDER_THAN",
+        "SCORCH_NEWER_THAN",
         "cap",
         "SCORCH_VERBOSE",
         "SCORCH_CONFIG_DIR",

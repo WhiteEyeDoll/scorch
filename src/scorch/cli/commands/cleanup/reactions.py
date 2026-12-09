@@ -13,12 +13,12 @@ from scorch.cli.commands.options import (
     ExtraExclusions,
     Inclusions,
     PreviewOnly,
+    age_option,
     all_dates_option,
     cap_option,
     cleanup_group,
     date_option,
     no_confirm_option,
-    older_than_option,
     verbose_option,
 )
 from scorch.cli.parsers import Duration
@@ -46,7 +46,8 @@ def remove(  # noqa: PLR0913 - Typer declares one parameter per option.
     ] = False,
     before: Annotated[datetime | None, date_option(REACTIONS, "before")] = None,
     after: Annotated[datetime | None, date_option(REACTIONS, "after")] = None,
-    older_than: Annotated[Duration | None, older_than_option(REACTIONS)] = None,
+    older_than: Annotated[Duration | None, age_option(REACTIONS, "older")] = None,
+    newer_than: Annotated[Duration | None, age_option(REACTIONS, "newer")] = None,
     all_dates: Annotated[bool, all_dates_option(REACTIONS)] = False,
     preview: PreviewOnly = False,
     cap: Annotated[int | None, cap_option(REACTIONS)] = None,

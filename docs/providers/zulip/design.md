@@ -136,3 +136,30 @@ After Slack's division of responsibilities:
 | `files.py`, `file_shares.py`, `reactions.py` | Listing and deleting uploads; whether an upload can be taken out of a conversation, and taking it out; reaction scans and removal |
 
 Each limitation is declared beside what causes it, such as `left_channels_unseen` in `catalog.py`, and `provider.py` lists them.
+
+## Tests
+
+Zulip's own suites, beside the shared ones the [test suite](../../testing.md#layout) describes:
+
+| Directory | What it tests | Against |
+| --------- | ------------- | ------- |
+| [`tests/providers/zulip/`](../../../tests/providers/zulip/)                   | Zulip's registration and session safeguards, channel syntax and resolution, identity and the organisation's settings and groups, discovery, files and their shares, reactions, changes and how each answer is judged, error classification | The real `zulip` SDK against `ZulipServer`, a scripted Zulip server on the local server in `tests/support/wire.py`, from the `zulip`, `url`, `client`, and `provider` fixtures in its `conftest.py` |
+| [`tests/scripts/zulip/test_seeding.py`](../../../tests/scripts/zulip/test_seeding.py) | Zulip's live seeding: every item kind recorded as pending before it is sent, unanswered, refused, and unrecordable requests left pending and never repeated, unconfirming answers, Zulip's shapes and their follow-ups, replies in a topic of their own, uploads confirmed linked by their message, the subscribed and unarchived preflight, nothing posted to what is not a channel's ID | `SeedingZulip` in [`support.py`](../../../tests/scripts/zulip/support.py), on the scripted Zulip server: records each request with the manifest on disk |
+| [`tests/scripts/zulip/test_create_test_data.py`](../../../tests/scripts/zulip/test_create_test_data.py) | The test-data command for a Zulip alias: Zulip's seeding chosen by the alias's provider, its references and emoji names refused before any request, the manifest, the recorded account | `SeedingZulip` through the command's `seeding` seam |
+| [`tests/scripts/zulip/test_target.py`](../../../tests/scripts/zulip/test_target.py) | The live suite's Zulip target and `sign-in`: `me`'s credentials saved under the alias from the server's state, the other user required to be someone else, channels made for both members and archived by the owner unless the run keeps them, set-up sent as the person named, and read-backs | The scripted Zulip server through the target's `connect` seam |
+| [`tests/scripts/zulip/test_server.py`](../../../tests/scripts/zulip/test_server.py) | The local Zulip server's command: every service from a pinned image, every password on standard input and never on a command line, the private certificate and state, waits that give up, a running pod refused, and `down` removing everything | A fake podman and a fake server; `fetch` against a loopback HTTP server |
+
+Its test support:
+
+- [`tests/support/zulip.py`](../../../tests/support/zulip.py): `ZulipServer`, a scripted Zulip server that answers each route with a fixed answer or a function of the request (`Sent`), and the answers Zulip sends (`success`, `error`, `rate_limited`, `own_user`, `registered`, `streams`, `members`, `message_row`, `pages`, `by_narrow`, `by_ids`, `attachments`, and others), the credentials a session sends (`credentials`, with `API_KEY`), the signed-in user (`USER_ID`, `REALM_UUID`), and Zulip's `PROFILE`.
+
+Its [channel-selection tests](../../testing.md#channel-selection-regressions):
+
+- [`tests/providers/zulip/test_selectors.py`](../../../tests/providers/zulip/test_selectors.py), [`test_channel_resolution.py`](../../../tests/providers/zulip/test_channel_resolution.py), [`test_literals.py`](../../../tests/providers/zulip/test_literals.py): Zulip's syntax refused before any request, each form and set, names in any case, archived channels, direct messages by user ID, those with users the organisation does not list (such as system bots) only from the user's history, subtraction by ID, what names nothing, and only the listings a selection needs; literals for pins in order, sets and patterns without a request.
+- [`tests/providers/zulip/test_resolution_identity.py`](../../../tests/providers/zulip/test_resolution_identity.py): another account refused before anything is listed, and only the latest resolution's conversations listed.
+
+Run them after a change to its channel selection:
+
+```sh
+uv run pytest tests/providers/zulip/test_selectors.py tests/providers/zulip/test_channel_resolution.py tests/providers/zulip/test_literals.py tests/providers/zulip/test_resolution_identity.py
+```

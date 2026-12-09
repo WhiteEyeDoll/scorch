@@ -4,6 +4,7 @@ A browser session proves its listing with Slack's legacy read grant; the
 private channel each run creates checks that its listing is not filtered.
 """
 
+from integration.cli import planning, preview_of
 from integration.slack.target import SlackTarget
 from integration.support import eventually
 
@@ -24,10 +25,8 @@ def test_patterns_and_sets_select_exactly_the_matching_channels(live: SlackTarge
     for channel in (*matching, outside):
         live.seed(channel, count=1)
     run = eventually(
-        lambda: live.cli(
-            "messages", "delete", "--preview", "--all-dates", "--include", pattern
-        ),
-        lambda run: run.exit_code == 0 and run.report().eligible == 3,
+        lambda: live.cli(*preview_of("messages", pattern)),
+        planning(3),
     )
     assert run.exit_code == 0, run
     preview = run.report()
@@ -43,12 +42,7 @@ def test_patterns_and_sets_select_exactly_the_matching_channels(live: SlackTarge
 
     # A set expands to every conversation of its kind the token can see.
     run = live.cli(
-        "messages",
-        "delete",
-        "--preview",
-        "--all-dates",
-        "--include",
-        "set:private_channels",
+        *preview_of("messages", "set:private_channels"),
         "--exclude",
         "set:archived",
     )
@@ -77,14 +71,7 @@ def test_archived_set_is_expanded_in_both_lists(live: SlackTarget):
     # Excluded, it removes archived channels even when named explicitly. Only
     # the open channel is left to search, whichever the credential.
     run = live.cli(
-        "messages",
-        "delete",
-        "--preview",
-        "--all-dates",
-        "--include",
-        archived,
-        "--include",
-        open_channel,
+        *preview_of("messages", archived, open_channel),
         "--exclude",
         "set:archived",
     )

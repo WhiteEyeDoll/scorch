@@ -1,6 +1,6 @@
 """Messages: every seeded shape previews, redacts and deletes; archives refuse edits."""
 
-from integration.cli import CliRun
+from integration.cli import CliRun, planning, preview_of
 from integration.seeding import SeedPlan
 from integration.slack.target import SlackTarget
 from integration.support import eventually
@@ -13,10 +13,8 @@ def test_shapes_preview_redact_and_delete(live: SlackTarget, channel: Channel):
     created = {item.message_id for item in manifest.confirmed}
     # Search indexes new posts within seconds, but not instantly.
     run = eventually(
-        lambda: live.cli(
-            "messages", "delete", "--preview", "--all-dates", "--include", channel.id
-        ),
-        lambda run: run.exit_code == 0 and run.report().eligible == len(created),
+        lambda: live.cli(*preview_of("messages", channel.id)),
+        planning(len(created)),
     )
     assert run.exit_code == 0, run
     preview = run.report()
@@ -48,10 +46,8 @@ def test_archived_channels_refuse_edits_but_allow_deletion(
 ):
     manifest = live.seed(channel.id, count=3)
     eventually(
-        lambda: live.cli(
-            "messages", "delete", "--preview", "--all-dates", "--include", channel.id
-        ),
-        lambda run: run.exit_code == 0 and run.report().eligible == 3,
+        lambda: live.cli(*preview_of("messages", channel.id)),
+        planning(3),
     )
     live.archive(channel.id)
     # Slack refuses edits there, so a redaction plan leaves the messages out.
@@ -91,10 +87,8 @@ def test_discovery_survives_the_search_index_lag_after_deletions(
     manifest = live.seed(channel.id, count=24)
     timestamps = [item.message_id for item in manifest.confirmed]
     eventually(
-        lambda: live.cli(
-            "messages", "delete", "--preview", "--all-dates", "--include", channel.id
-        ),
-        lambda run: run.exit_code == 0 and run.report().eligible == 24,
+        lambda: live.cli(*preview_of("messages", channel.id)),
+        planning(24),
     )
     for ts in timestamps[:8]:
         assert ts is not None
@@ -105,15 +99,11 @@ def test_discovery_survives_the_search_index_lag_after_deletions(
     probes: list[CliRun] = []
 
     def probe() -> CliRun:
-        run = live.cli(
-            "messages", "delete", "--preview", "--all-dates", "--include", channel.id
-        )
+        run = live.cli(*preview_of("messages", channel.id))
         probes.append(run)
         return run
 
-    run = eventually(
-        probe, lambda run: run.exit_code == 0 and run.report().eligible == 16
-    )
+    run = eventually(probe, planning(16))
     assert run.exit_code == 0, run
     assert run.report().eligible == 16, run
     assert all(probed.exit_code == 0 for probed in probes), probes

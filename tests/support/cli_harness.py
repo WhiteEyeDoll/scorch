@@ -296,16 +296,21 @@ def assert_error(
     code: str,
     message: str | None = None,
     naming: Iterable[str] = (),
+    exit_code: int | None = None,
 ) -> None:
     """The failure a run reports: in JSON, the one error document with ``code``;
     in the table view, on stderr, however the console wrapped it.
 
     ``message`` is the whole message; a contract that only says what the
     message must name, such as the option that fixes it, gives ``naming``.
+    ``exit_code``, when given, is the status the run exits with.
     """
+    if exit_code is not None:
+        assert result.exit_code == exit_code, result.output
     if output_format == "json":
         document = json_output(result)
         assert set(document) == {"version", "error"}
+        assert document["version"] == 1
         assert document["error"]["code"] == code
         shown = document["error"]["message"]
         if message is not None:

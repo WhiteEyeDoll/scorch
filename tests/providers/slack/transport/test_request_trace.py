@@ -13,7 +13,11 @@ from scorch.providers.models import DeleteOutcome
 from scorch.providers.slack import SlackProvider
 from scorch.providers.slack import session as slack_session
 from scorch.providers.transport import RedirectRefusedError
-from tests.providers.slack.transport.support import BODY, server, signed_in
+from tests.providers.slack.transport.support import (
+    BODY,
+    local_client,
+    signed_in,
+)
 from tests.support.slack import COOKIE, TOKEN, TOKEN_AND_COOKIE, message
 from tests.support.wire import RecordedWaits
 
@@ -33,11 +37,7 @@ async def test_an_answer_is_traced_by_method_and_status_only():
         return web.json_response({"ok": True, "text": BODY})
 
     with observe_requests(traces.append):
-        async with (
-            server(handler) as base_url,
-            slack_session.open_client(TOKEN_AND_COOKIE) as client,
-        ):
-            client.base_url = base_url
+        async with local_client(handler, TOKEN_AND_COOKIE) as client:
             await client.conversations_history(channel="C123", cursor="private")
     assert _fields(traces) == [("conversations.history", 200, None, None)]
     assert traces[0].seconds >= 0
@@ -66,11 +66,7 @@ async def test_each_rate_limited_attempt_is_traced_with_its_wait():
         return web.json_response({"ok": True})
 
     with observe_requests(traces.append):
-        async with (
-            server(handler) as base_url,
-            slack_session.open_client(wait=RecordedWaits()) as client,
-        ):
-            client.base_url = base_url
+        async with local_client(handler, wait=RecordedWaits()) as client:
             await client.chat_delete(channel="C123", ts="1.0")
     assert _fields(traces) == [
         ("chat.delete", 429, None, 7),
@@ -88,8 +84,7 @@ async def test_an_ambiguous_wait_is_traced_once_and_refused():
         return response
 
     with observe_requests(traces.append):
-        async with server(handler) as base_url, slack_session.open_client() as client:
-            client.base_url = base_url
+        async with local_client(handler) as client:
             with pytest.raises(ProviderError):
                 await client.chat_delete(channel="C123", ts="1.0")
     assert _fields(traces) == [("chat.delete", 429, None, None)]
@@ -102,8 +97,7 @@ async def test_a_redirect_is_traced_once_with_its_status():
         raise web.HTTPFound("/elsewhere?token=private")
 
     with observe_requests(traces.append):
-        async with server(handler) as base_url, slack_session.open_client() as client:
-            client.base_url = base_url
+        async with local_client(handler) as client:
             with pytest.raises(RedirectRefusedError):
                 await client.auth_test()
     assert _fields(traces) == [("auth.test", 302, None, None)]
@@ -133,8 +127,7 @@ async def test_a_failing_observer_changes_nothing_about_the_request():
     # The request was already sent: the observer's failure must not turn its
     # answer into an error, which would count a change as not attempted.
     with observe_requests(observe):
-        async with server(handler) as base_url, slack_session.open_client() as client:
-            client.base_url = base_url
+        async with local_client(handler) as client:
             assert (await client.chat_delete(channel="C123", ts="1.0"))["ok"]
     assert calls == ["/api/chat.delete"]
 
@@ -148,11 +141,7 @@ def _unbuildable(**fields: object) -> RequestTrace:
 
 
 async def _deleted(handler) -> DeleteOutcome:
-    async with (
-        server(signed_in(handler)) as base_url,
-        slack_session.open_client() as client,
-    ):
-        client.base_url = base_url
+    async with local_client(signed_in(handler)) as client:
         return await SlackProvider(client).delete_message(_MESSAGE)
 
 
@@ -197,8 +186,7 @@ async def test_a_trace_that_cannot_be_built_keeps_a_cancellation(monkeypatch):
 
     monkeypatch.setattr(events, "RequestTrace", _unbuildable)
     with observe_requests(lambda trace: None):
-        async with server(handler) as base_url, slack_session.open_client() as client:
-            client.base_url = base_url
+        async with local_client(handler) as client:
             task = asyncio.create_task(client.auth_test())
             await answered.wait()
             task.cancel()

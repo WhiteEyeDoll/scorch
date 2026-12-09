@@ -3,6 +3,7 @@
 import json
 import os
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -85,11 +86,8 @@ def _target(slack: FakeSlack, suite: Path, *, setup: str | None = None) -> Slack
 
 @pytest.fixture
 def target(slack: FakeSlack, suite: Path) -> Iterator[SlackTarget]:
-    live = _target(slack, suite)
-    try:
+    with closing(_target(slack, suite)) as live:
         yield live
-    finally:
-        live.close()
 
 
 def _released(suite: Path) -> bool:

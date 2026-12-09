@@ -28,6 +28,7 @@ from rich.console import Console
 from typer.testing import Result
 
 from scorch.application.pins import WorkspacePins, load_pins
+from scorch.cli.subjects import subject_named
 from scorch.models import Record
 from scorch.providers import registry
 from scorch.providers.base import ChatProvider
@@ -55,6 +56,7 @@ from tests.support import items
 from tests.support.cli_harness import (
     CliHarness,
     TtyStream,
+    assert_error,
     forbid_provider_requests,
     use_consoles,
 )
@@ -88,6 +90,7 @@ from tests.support.secrets import (
     PRIVATE_FILE_NAME,
     REACTED_TEXT,
     TOKEN,
+    assert_private,
 )
 from tests.support.setup import selection_of
 
@@ -387,10 +390,25 @@ COMMANDS = (
         done_label="Removed",
     ),
 )
+MESSAGES, FILES, REACTIONS = COMMANDS
 # Runs a test once per cleanup command, as its ``command`` argument.
 every_command = pytest.mark.parametrize(
     "command", COMMANDS, ids=[command.name for command in COMMANDS]
 )
+
+
+def assert_unexpected_error(
+    result: Result, output_format: str, *, command: CommandSubject, error_type: str
+) -> None:
+    """``command`` failed with an ``error_type`` it did not expect, named by
+    its type only, with nothing on stdout in the table view and nothing
+    private anywhere."""
+    label = subject_named(command.name).label
+    message = f"{label} failed due to an unexpected error ({error_type})."
+    assert_error(result, output_format, code="unexpected_error", message=message)
+    if output_format != "json":
+        assert result.stdout == ""
+    assert_private(result)
 
 
 def changed(provider: FakeProvider) -> list[str | None]:
@@ -503,6 +521,13 @@ class Served[P: ChatProvider]:
                 await self.on_exit()
 
 
+def assert_untouched[P: FakeProvider](served: Served[P]) -> None:
+    """No provider was built, so none was opened or asked anything."""
+    assert served.calls == []
+    assert served.opened == 0
+    assert served.provider.log == []
+
+
 def serve[P: ChatProvider](provider: P) -> Served[P]:
     """Register ``provider`` as ``fake``, behind the fake's credential checks;
     only inside ``isolated_registry``."""
@@ -567,6 +592,18 @@ def merge_workspace_settings(
         if account is not None:
             sign_in["account"] = dict(account)
         _write_record(provider, workspace, {"store": "file", "sign_in": sign_in})
+
+
+def save_remote_workspace(include: Sequence[str], exclude: Sequence[str] = ()) -> None:
+    """Save the ``remote`` workspace of a provider registered as ``custom``,
+    signed in with an API key, selecting ``include`` without ``exclude``."""
+    merge_workspace_settings(
+        provider="custom",
+        workspace="remote",
+        credentials={"api_key": TOKEN},
+        include=list(include),
+        exclude=list(exclude),
+    )
 
 
 def _write_record(provider: str, workspace: str, record: Mapping[str, object]) -> None:

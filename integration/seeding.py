@@ -12,7 +12,7 @@ edits or deletes data it did not create in the same run.
 
 import json
 import os
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from functools import partial
 from pathlib import Path
@@ -24,6 +24,7 @@ from integration.target import Connect
 from scorch.application.config import WorkspaceSelection, write_private_atomically
 from scorch.errors import ChatError
 from scorch.models import Record
+from scorch.providers.events import Conversation
 from scorch.providers.models import Identity, OpaqueId
 
 
@@ -32,6 +33,9 @@ class SeedError(ChatError):
 
 
 type ItemKind = Literal["message", "reply", "shape", "file", "reaction"]
+# The shapes every provider's seeder posts after its own, in this order: a
+# long message, emoji, mentions of the user, and a link.
+type CommonShape = Literal["long", "emoji", "mentions", "link"]
 type Positive = Annotated[int, Field(gt=0)]
 type Count = Annotated[int, Field(ge=0)]
 
@@ -49,6 +53,21 @@ class SeededChannel(Record):
     channel_id: OpaqueId
     name: str
     count: Positive
+
+    @classmethod
+    def of(cls, channel: Conversation, entry: ChannelCount) -> SeededChannel:
+        """``channel``, resolved from ``entry``'s reference, with its count."""
+        return cls(channel_id=channel.id, name=channel.name, count=entry.count)
+
+
+def require_distinct(requested: Sequence[ChannelCount], ids: Iterable[str]) -> None:
+    """Refuse two of the ``requested`` references that resolved to one of
+    ``ids``, the channels they resolved to."""
+    if len(set(ids)) != len(requested):
+        raise SeedError(
+            "Two channel references resolve to the same channel; use one pair "
+            "per channel."
+        )
 
 
 class SeedPlan(Record):
@@ -234,6 +253,15 @@ class Manifest:
 
     def finish(self, status: Literal["complete", "stopped"]) -> None:
         self._update(status=status)
+
+
+class OwnSeeder[Client]:
+    """What every provider's seeder holds: the client it sends its requests
+    with, and the account they create items as."""
+
+    def __init__(self, client: Client, identity: Identity) -> None:
+        self.client = client
+        self.identity = identity
 
 
 class Seeder(Protocol):

@@ -20,7 +20,7 @@ from pathlib import PurePosixPath
 
 from scorch.models import Record
 from scorch.providers.models import DeleteOutcome, File, FileScope, ShareMessage
-from scorch.providers.resolution import OwnerCheck
+from scorch.providers.resolution import OwnerCheck, require_deletable
 from scorch.providers.zulip.boundary import Seen, call, read, settle
 from scorch.providers.zulip.catalog import Conversation, conversation_of
 from scorch.providers.zulip.errors import adapter_error
@@ -172,8 +172,7 @@ def check_file(file: File) -> None:
     """Refuse, before any request, an upload the listing could not have
     offered: one with an ID no listing gives, or not marked deletable."""
     require_id(file.id, "invalid_file_id")
-    if file.deletable is not True:
-        raise adapter_error("file_not_deletable")
+    require_deletable(file, adapter_error)
 
 
 async def delete_file(

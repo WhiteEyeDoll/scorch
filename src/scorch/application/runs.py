@@ -165,15 +165,14 @@ async def prepare_run(
     )
 
 
-class Discovery[PlanT: (MessagePlan, FilePlan, ReactionPlan)](Record):
-    """A discovered plan, with what a front end shows beside it: the names of
-    the other participants of the direct messages its items are in, which
-    label them; the inclusion, as sent, that selected each of its channels,
-    the first in list order when several did, none when the provider does
-    not say; and how the provider reads each reference the run sent, none
-    when it cannot pin."""
+class PlanLabels(Record):
+    """What a front end shows beside a discovered plan: the names of the
+    other participants of the direct messages its items are in, which label
+    them, by channel ID; the inclusion, as sent, that selected each of its
+    channels, the first in list order when several did, none when the
+    provider does not say; and how the provider reads each reference the
+    run sent, none when it cannot pin."""
 
-    plan: PlanT
     participants: ReadOnlyMap[OpaqueId, tuple[DisplayText, ...]] = Field(
         default_factory=empty_map
     )
@@ -183,6 +182,12 @@ class Discovery[PlanT: (MessagePlan, FilePlan, ReactionPlan)](Record):
     reference_kinds: ReadOnlyMap[ChannelReference, ReferenceKind] = Field(
         default_factory=empty_map
     )
+
+
+class Discovery[PlanT: (MessagePlan, FilePlan, ReactionPlan)](PlanLabels):
+    """A discovered plan, with its labels."""
+
+    plan: PlanT
 
 
 class ChangeObserver(Protocol):

@@ -3,10 +3,9 @@ from datetime import UTC, date, datetime, timedelta, timezone
 import pytest
 from aiohttp import web
 
-from scorch.providers.slack import session as slack_session
 from scorch.providers.slack.message_discovery import discover_messages
 from scorch.providers.slack.provider import SlackProvider
-from tests.providers.slack.transport.support import server
+from tests.providers.slack.transport.support import local_client
 from tests.support.items import excluding
 from tests.support.slack import (
     CONVERSATION,
@@ -59,11 +58,7 @@ async def test_real_sdk_search_date_limits_preserve_resolved_scope(
         assert request.path == "/api/search.messages"
         return web.json_response(search_body([], pages=0))
 
-    async with (
-        server(handler) as base_url,
-        slack_session.open_client(TOKEN_ONLY) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(handler, TOKEN_ONLY) as client:
         provider = SlackProvider(client)
         channel = (await provider.resolve_channels(["C123"]))[0]
         found = await provider.list_messages(
@@ -110,11 +105,7 @@ async def test_lower_limit_is_a_superset_even_if_slack_excludes_the_named_local_
         assert request.path == "/api/conversations.history"
         return web.json_response({"ok": True, "messages": [history_row(just_after)]})
 
-    async with (
-        server(handler) as base_url,
-        slack_session.open_client(TOKEN_ONLY) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(handler, TOKEN_ONLY) as client:
         found = await discover_messages(
             client,
             "U123",
@@ -156,11 +147,7 @@ async def test_real_sdk_restarts_an_inconsistent_search_from_page_one():
         }
         return web.json_response(body)
 
-    async with (
-        server(handler) as base_url,
-        slack_session.open_client(TOKEN_ONLY) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(handler, TOKEN_ONLY) as client:
         waits = RecordedWaits()
         provider = SlackProvider(client, wait=waits)
         channel = (await provider.resolve_channels(["C123"]))[0]

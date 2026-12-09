@@ -5,6 +5,7 @@ import base64
 import json
 import os
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ from scorch.application.config import (
 )
 from scorch.application.credentials import credentials_path
 from scorch.providers.models import Identity
+from tests.scripts.support import configure_suite
 from tests.support.wire import local_server
 from tests.support.zulip import (
     REALM_UUID,
@@ -29,6 +31,7 @@ from tests.support.zulip import (
     ZulipServer,
     error,
     own_user,
+    registered,
     success,
 )
 
@@ -114,11 +117,8 @@ def _target(suite: Path, state_dir: Path, *, keep: bool = False) -> ZulipTarget:
 @pytest.fixture
 def target(suite: Path, state_dir: Path) -> Iterator[ZulipTarget]:
     server.sign_in(state_dir, suite, "local", identify=_me)
-    live = _target(suite, state_dir)
-    try:
+    with closing(_target(suite, state_dir)) as live:
         yield live
-    finally:
-        live.close()
 
 
 def test_sign_in_saves_me_under_the_alias_in_the_credentials_file(
@@ -132,6 +132,15 @@ def test_sign_in_saves_me_under_the_alias_in_the_credentials_file(
     saved = credentials_path(suite).read_text()
     assert "me-key" in saved
     assert "other-key" not in saved
+
+
+def test_sign_in_refuses_an_alias_another_provider_holds(suite: Path, state_dir: Path):
+    configure_suite(suite, "slack", "local")
+    with pytest.raises(server.ServerError, match="saved for another provider"):
+        server.sign_in(state_dir, suite, "local", identify=_me)
+    (saved,) = matching_workspaces(load_config(config_file(suite)), None)
+    assert saved.provider == "slack"
+    assert not credentials_path(suite).exists()
 
 
 def test_sign_in_needs_the_server_s_state_and_the_suite_s_directory(
@@ -195,6 +204,23 @@ def test_the_server_s_members_act_only_beside_someone_else(
     target = _target(suite, state_dir)
     assert target.other_id is None
     target.close()
+
+
+def test_the_server_s_members_act_only_in_the_tested_organisation(
+    suite: Path, state_dir: Path, zulip: ZulipServer
+):
+    # The tested alias is another organisation, such as one on Zulip Cloud,
+    # while the local server is up.
+    server.sign_in(state_dir, suite, "local", identify=_me)
+    zulip.answers["POST /api/v1/register"] = lambda sent: registered(
+        realm_uuid=REALM_UUID if _who(sent) == "me" else "another-realm"
+    )
+    target = _target(suite, state_dir)
+    assert target.other_id is None
+    target.create_channel("elsewhere")
+    target.close()
+    archived = [s for s in zulip.sent if s.route == "DELETE /api/v1/streams/31"]
+    assert [_who(sent) for sent in archived] == ["me"]
 
 
 def test_channels_are_made_for_both_members_and_archived_by_the_owner(

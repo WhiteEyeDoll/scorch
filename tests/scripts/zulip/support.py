@@ -17,6 +17,7 @@ from typing import Any
 from integration.create_test_data import provider_seeding
 from integration.seeding import ProviderSeeding
 from scorch.providers.zulip.session import ZulipClient, ZulipCredentials, open_client
+from tests.scripts.support import manifest_on_disk
 from tests.support.wire import Answer, Request, json_answer
 from tests.support.zulip import (
     Sent,
@@ -123,11 +124,7 @@ class SeedingZulip:
             ),
             None,
         )
-        manifest = (
-            json.loads(self.manifest.read_text())
-            if self.manifest is not None and self.manifest.exists()
-            else None
-        )
+        manifest = manifest_on_disk(self.manifest)
         received = Received(sent, kind, manifest)
         self.received.append(received)
         if self.on_request is not None:

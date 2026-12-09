@@ -194,14 +194,9 @@ def test_duplicate_registration_does_not_replace_selector_help():
     registry.register_provider(
         build_registration("example", FakeProvider, selector_help=_HELP)
     )
+    changed = SelectorHelp(literals="Changed literals.")
     with pytest.raises(RefusedInputError, match=r"^Provider is already registered\.$"):
         registry.register_provider(
-            build_registration(
-                "example",
-                FakeProvider,
-                selector_help=SelectorHelp(
-                    literals="Changed literals.",
-                ),
-            )
+            build_registration("example", FakeProvider, selector_help=changed)
         )
     assert registry.registration_of("example").selector_help is _HELP

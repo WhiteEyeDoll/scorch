@@ -9,12 +9,11 @@ from scorch.errors import ChatError, ProviderError
 from scorch.providers.models import Channel
 from tests.support.cli_cleanup import (
     CleanupProvider,
-    merge_workspace_settings,
+    save_remote_workspace,
     serve_as,
     workspace_provider,
 )
 from tests.support.cli_harness import json_output
-from tests.support.secrets import TOKEN
 
 
 class _Labelling(CleanupProvider):
@@ -49,12 +48,7 @@ def _setup() -> _Labelling:
         Channel(id="C2", name="two", kind="direct"),
     ]
     provider.messages = [provider.messages[0]]
-    merge_workspace_settings(
-        provider="custom",
-        workspace="remote",
-        credentials={"api_key": TOKEN},
-        include=["C1", "C2"],
-    )
+    save_remote_workspace(include=["C1", "C2"])
     return provider
 
 

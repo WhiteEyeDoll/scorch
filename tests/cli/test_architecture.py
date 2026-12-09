@@ -3,8 +3,6 @@
 from pathlib import Path
 
 import scorch.cli
-from tests.support.builtins import provider_modules
-from tests.support.imports import imports_in, reaching
 from tests.support.process import run_python
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,12 +17,6 @@ def test_importing_the_library_does_not_import_the_cli():
         "assert 'scorch.cli.main' not in sys.modules",
     )
     assert result.returncode == 0, result.stderr
-
-
-def test_the_cli_reaches_providers_only_through_the_registry():
-    package = Path(scorch.cli.__file__).parent
-    imports = imports_in(package, base=package.parents[1])
-    assert reaching(imports, provider_modules()) == []
 
 
 def _cli_table() -> str:

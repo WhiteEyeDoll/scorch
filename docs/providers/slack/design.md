@@ -103,3 +103,35 @@ Each reaction carries a `count` of the users who reacted, and Slack may list few
 ## Request trace
 
 Slack's trace runs inside aiohttp's request, where a hook's exception becomes the request's own, so it goes through `trace_request` (`providers/events.py`), which builds a record only while an observer is installed, traces a value it cannot hold as unknown, and never raises ([debug trace](../../design/cleanup-execution.md#presentation-and-privacy)).
+
+## Tests
+
+Slack's own suites, beside the shared ones the [test suite](../../testing.md#layout) describes; [SDK integration](sdk-integration.md#testing) says how they mock and serve the SDK:
+
+| Directory | What it tests | Against |
+| --------- | ------------- | ------- |
+| [`tests/providers/slack/`](../../../tests/providers/slack/)                   | Slack's channel syntax and resolution, channel listing and permissions, identity binding, discovery, files, reactions, changes, error classification | Mocked SDK methods returning real SDK response objects        |
+| [`tests/providers/slack/oauth/`](../../../tests/providers/slack/oauth/)       | PKCE settings, authorization, state and callback validation, token renewal, the callback server's lifetime                      | Mocked exchanges, a fake browser, a local callback server     |
+| [`tests/providers/slack/transport/`](../../../tests/providers/slack/transport/) | What the SDK actually sends: encoding, rate-limit retries, search restarts, redirects, proxies, credentials, cancellation, sessions | The real SDK and aiohttp against local HTTP servers           |
+| [`tests/scripts/slack/test_seeding.py`](../../../tests/scripts/slack/test_seeding.py) | Slack's live seeding, and through it the order and the manifest every provider's seeding shares (`integration/seeding.py`): every item kind recorded as pending before it is sent, unanswered and unrecordable requests left pending and never repeated, unconfirming answers, an existing manifest kept, the joined and unarchived preflight | `FakeSlack` in [`support.py`](../../../tests/scripts/slack/support.py): named SDK-method mocks that record each request with the manifest on disk |
+| [`tests/scripts/slack/test_create_test_data.py`](../../../tests/scripts/slack/test_create_test_data.py) | The test-data command through Slack's seeding: preview by default, `--apply` and its confirmation, the marked directory, the recorded account, option parsing, references refused before any request, saved credentials, failures without credentials, rate-limit notices | `FakeSlack` through the command's `seeding` seam |
+| [`tests/scripts/slack/test_target.py`](../../../tests/scripts/slack/test_target.py) | The live suite's Slack target, and through it the start-up and close every provider's target shares (`integration/target.py`): it holds its own directory, the developer's `SCORCH_*` variables never reach its CLI calls, setup-alias calls use the verified account, an account change stops the call, read-backs cover every page or fail, renames refused by policy, and each CLI document is read into its report model, which refuses anything outside the contract | `FakeSlack` through the target's `connect` seam |
+
+Its test support:
+
+- [`tests/support/slack.py`](../../../tests/support/slack.py): `sdk_response`, the one real `AsyncSlackResponse` builder, and the Slack builders the suites share: SDK errors, payload rows and answers (`file_row`, `file_page`, `file_info`, `users_info`, and `info_by_id` for `conversations.info` by channel ID among them), the JSON bodies of answers for the local-server tests (`auth_test_body`, `search_body`, `file_page_body`), the OAuth exchange's JSON bodies (`oauth_access_body`, `rotated_access_body`), the credentials a session sends (`TOKEN_ONLY`, and `TOKEN_AND_COOKIE` as a browser session's), the signed-in `IDENTITY` (with its labels as `LABELLED_IDENTITY`) and its `#general` as `CHANNEL` and `CONVERSATION`, the arguments a redaction and a listing page send (`redaction_request` and `catalog_request`), a mocked SDK client and `assert_nothing_changed`, which checks it sent no change, `resolve` and `discover` (resolution and message discovery as the provider runs them), `failed_discovery`, which expects discovery to stop with a sanitized error, `search_request`, the arguments of one search, and `redacted_body`, the answer to a redaction, and Slack's `PROFILE`, with the credentials Slack's suites plant in the forms Slack gives them (`TOKEN`, `COOKIE`, `REFRESH_TOKEN`, `ROTATING_TOKEN`, `CLIENT_SECRET`, `AUTHORIZATION_CODE`).
+- [`tests/providers/slack/oauth/support.py`](../../../tests/providers/slack/oauth/support.py): `BrowserFlow`, a fake browser that drives the real loopback sign-in listener, and the fake token exchange.
+- [`tests/providers/slack/transport/support.py`](../../../tests/providers/slack/transport/support.py): local HTTP servers, and `local_client`, a session opened against one.
+
+Its [channel-selection tests](../../testing.md#channel-selection-regressions):
+
+- [`tests/providers/slack/test_channel_selection.py`](../../../tests/providers/slack/test_channel_selection.py), [`test_catalog.py`](../../../tests/providers/slack/test_catalog.py): parsing both lists, invalid syntax, sets, case-sensitive whole-name patterns, subtraction by ID in any order, sorting, unmatched sets and patterns, ambiguous names, archived and unjoined channels, short and empty pages, permission evidence on every page, the verified workspace, strict classification, group direct messages selected by set or ID and searched by ID; `set:all` still needs all four read permissions.
+- [`tests/providers/slack/test_resolution_identity.py`](../../../tests/providers/slack/test_resolution_identity.py): an identity change stops before any message is read, a renamed workspace or user does not, and later resolutions never erase or partially overwrite the recorded identity.
+- [`tests/providers/slack/transport/test_channel_selection.py`](../../../tests/providers/slack/transport/test_channel_selection.py): the real SDK's parameters, permission headers, and credential changes between resolution and discovery, against a local server.
+- [`tests/scripts/slack/test_create_test_data.py`](../../../tests/scripts/slack/test_create_test_data.py): the test-data command, through Slack's seeding, keeps each channel's count after resolution and ignores the saved cleanup channels.
+
+Run them after a change to its channel selection:
+
+```sh
+uv run pytest tests/providers/slack/test_channel_selection.py tests/providers/slack/test_catalog.py tests/providers/slack/test_resolution_identity.py tests/providers/slack/transport/test_channel_selection.py
+```

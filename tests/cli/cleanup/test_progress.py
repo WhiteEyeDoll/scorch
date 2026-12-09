@@ -12,6 +12,7 @@ from rich.console import Console
 from scorch.errors import ProviderError
 from scorch.providers.models import DeleteOutcome
 from tests.support.cli_cleanup import (
+    MESSAGES,
     CleanupProvider,
     CommandSubject,
     ReportingProvider,
@@ -147,7 +148,7 @@ def test_the_line_follows_every_event_to_the_end_of_the_run(
     *, workspace_cli, served, provider, tty_errors, command: CommandSubject, scenario
 ):
     _stock_three(provider, command, scenario)
-    result = workspace_cli.run(command.name, command.change, "--no-confirm")
+    result = workspace_cli.run(*command.line(apply=True))
     assert result.exit_code == int(scenario != "complete"), result.output
     attempted = 3 if scenario == "complete" else 2
     status = STOPS[scenario][1] if scenario in STOPS else "Complete"
@@ -171,9 +172,7 @@ def test_a_json_run_reports_the_events_without_a_line(
     *, workspace_cli, served, provider, tty_errors, command: CommandSubject, scenario
 ):
     items = _stock_three(provider, command, scenario)
-    result = workspace_cli.run(
-        command.name, command.change, "--no-confirm", output_format="json"
-    )
+    result = workspace_cli.run(*command.line(apply=True), output_format="json")
     assert result.exit_code == int(scenario != "complete"), result.output
     data = json_output(result)
     assert tty_errors.getvalue() == ""
@@ -235,7 +234,7 @@ def test_an_interrupted_run_says_it_is_stopping_until_it_has_ended(
     *, workspace_cli, served, provider, tty_errors, command: CommandSubject
 ):
     _stock_three(provider, command, "cancelled")
-    result = workspace_cli.run(command.name, command.change, "--no-confirm")
+    result = workspace_cli.run(*command.line(apply=True))
     assert result.exit_code == 1, result.output
     assert "▶ Stopping; the outcomes so far are kept…" in _drawn(tty_errors)
     assert "▶" not in tty_errors.screen()
@@ -255,10 +254,7 @@ def test_a_verbose_table_run_ends_with_the_time_each_phase_took(
     *, workspace_cli, served, provider, flags, output_format, shown
 ):
     result = workspace_cli.run(
-        "messages",
-        "delete",
-        "--no-confirm",
-        *flags,
+        *MESSAGES.line(*flags, apply=True),
         output_format=output_format,
         terminal_width=120,
     )

@@ -15,12 +15,15 @@ from tests.support.cli_cleanup import (
     CONFIG_DIR,
     CONFIG_PATH,
     CREDENTIALS_PATH,
+    MESSAGES,
     CommandSubject,
     FactoryCall,
     RedactingCleanupProvider,
     Served,
+    assert_untouched,
     every_command,
     merge_workspace_settings,
+    save_remote_workspace,
     serve_as,
     workspace_provider,
 )
@@ -57,7 +60,7 @@ def _move_configuration(directory: Path) -> None:
 
 @every_command
 def test_a_bare_command_shows_its_help_and_reads_nothing(
-    workspace_cli, served: Served, provider, command: CommandSubject
+    workspace_cli, served: Served, command: CommandSubject
 ):
     result = workspace_cli.run(command.name, all_dates=False)
     # Asking what a command does is not an error: the same help as --help.
@@ -65,8 +68,7 @@ def test_a_bare_command_shows_its_help_and_reads_nothing(
     assert result.stdout == workspace_cli.run(command.name, "--help").stdout
     plain = Text.from_ansi(result.stdout).plain
     assert command.change in plain.split()
-    assert served.calls == []
-    assert provider.log == []
+    assert_untouched(served)
 
 
 @every_command
@@ -74,7 +76,7 @@ def test_a_preview_names_no_item(
     workspace_cli, served: Served, provider, command: CommandSubject
 ):
     items = command.stock_keys(provider, "K1", "K2")
-    result = workspace_cli.run(command.name, command.change, "--preview")
+    result = workspace_cli.run(*command.line())
     assert result.exit_code == 0, result.output
     assert "Preview (no changes)" in result.stdout
     assert f"{FAKE}/work" in result.stdout
@@ -96,9 +98,7 @@ def test_a_preview_names_no_item(
 @every_command
 def test_an_empty_plan_is_a_valid_preview(workspace_cli, served, provider, command):
     command.stock(provider, [])
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", output_format="json"
-    )
+    result = workspace_cli.run(*command.line(), output_format="json")
     assert result.exit_code == 0, result.output
     assert json_output(result)["eligible"] == 0
     assert provider.changes == []
@@ -117,15 +117,14 @@ def test_help_documents_the_change_and_its_confirmation(workspace_cli, command):
 
 @every_command
 def test_a_preview_and_no_confirm_are_refused_together_before_sign_in(
-    workspace_cli, served, provider, command
+    workspace_cli, served, command
 ):
     result = workspace_cli.run(
         *command.line("--no-confirm"), output_format="json", all_dates=False
     )
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == "invalid_options"
-    assert served.calls == []
-    assert provider.log == []
+    assert_untouched(served)
 
 
 # What each command's date limits apply to: a reaction is dated by its message.
@@ -134,7 +133,7 @@ DATED = {"messages": "messages", "files": "files", "reactions": "reactions on me
 
 @every_command
 def test_date_help_names_what_the_limits_date(workspace_cli, command):
-    result = workspace_cli.invoke([command.name, command.change, "--preview", "--help"])
+    result = workspace_cli.invoke(command.line("--help"))
     plain = unwrapped(Text.from_ansi(result.stdout).plain)
     dated = DATED[command.name]
     assert f"Only {dated} older than this" in plain
@@ -174,13 +173,7 @@ def test_root_options_and_a_leap_day(workspace_cli, served, provider):
         "custom",
         "--timeout",
         "2.5",
-        "messages",
-        "delete",
-        "--preview",
-        "--include",
-        "random",
-        "--before",
-        "2024-02-29",
+        *MESSAGES.line("--include", "random", "--before", "2024-02-29"),
         output_format="json",
     )
     assert result.exit_code == 0, result.output
@@ -197,9 +190,7 @@ def test_an_explicit_workspace_uses_only_its_own_settings(
 ):
     before = CONFIG_PATH.read_bytes()
     result = workspace_cli.run(
-        "messages",
-        "delete",
-        "--preview",
+        *MESSAGES.line(),
         workspace="personal",
         output_format="json",
     )
@@ -221,14 +212,9 @@ def test_a_workspace_is_chosen_by_its_alias_whatever_its_provider(
 ):
     custom = serve_as("custom", workspace_provider())
     custom.provider.channels.append(Channel(id="R1", name="room/α"))
-    merge_workspace_settings(
-        provider="custom",
-        workspace="remote",
-        credentials={"api_key": TOKEN},
-        include=["room/α"],
-    )
+    save_remote_workspace(include=["room/α"])
     result = workspace_cli.run(
-        "messages", "delete", "--preview", workspace="remote", output_format="json"
+        *MESSAGES.line(), workspace="remote", output_format="json"
     )
     assert result.exit_code == 0, result.output
     assert json_output(result)["provider"] == "custom"
@@ -244,13 +230,7 @@ def test_channel_and_timeout_overrides_are_not_saved(workspace_cli, served, prov
     result = workspace_cli.run(
         "--timeout",
         "1.25",
-        "messages",
-        "delete",
-        "--preview",
-        "--include",
-        "random",
-        "--include",
-        "C1",
+        *MESSAGES.line("--include", "random", "--include", "C1"),
     )
     assert result.exit_code == 0, result.output
     assert provider.resolutions == [Resolution(include=("random", "C1"), exclude=())]
@@ -307,9 +287,7 @@ def test_a_table_preview_ends_with_the_command_that_makes_its_change(
     workspace_cli, served, provider, command: CommandSubject
 ):
     command.stock_keys(provider, "K1")
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", "--exclude", "it's kept"
-    )
+    result = workspace_cli.run(*command.line("--exclude", "it's kept"))
     assert result.exit_code == 0, result.output
     hint, line = result.stdout.splitlines()[-2:]
     assert hint == _CHANGE_HINT

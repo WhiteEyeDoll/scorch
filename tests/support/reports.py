@@ -86,6 +86,18 @@ def sent(
     )
 
 
+def reacted(message_id: str, name: str = "fire", *, on: int = 1) -> Reaction:
+    """Your ``name`` reaction on a message in general sent on day ``on``."""
+    return items.reaction(
+        message_id,
+        name,
+        channel=GENERAL.id,
+        user=ME.user_id,
+        created_at=day(on),
+        text=REACTED_TEXT,
+    )
+
+
 def uploaded(
     identifier: str, *channels: str, size: int | None = 2048, on: int = 1
 ) -> File:
@@ -98,18 +110,6 @@ def uploaded(
         file_type="pdf",
         size=size,
         name=PRIVATE_FILE_NAME,
-    )
-
-
-def reacted(message_id: str, name: str = "fire", *, on: int = 1) -> Reaction:
-    """Your ``name`` reaction on a message in general sent on day ``on``."""
-    return items.reaction(
-        message_id,
-        name,
-        channel=GENERAL.id,
-        user=ME.user_id,
-        created_at=day(on),
-        text=REACTED_TEXT,
     )
 
 

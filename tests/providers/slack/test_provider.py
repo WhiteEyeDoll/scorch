@@ -25,6 +25,7 @@ from tests.support.slack import (
     mock_client,
     sdk_response,
     search_hit,
+    search_request,
 )
 
 
@@ -105,11 +106,7 @@ async def test_dm_search_target_and_authoritative_metadata_exact_utc_time():
     assert found[0].created_at == datetime(2024, 1, 1, 23, 59, 59, 999999, tzinfo=UTC)
     assert found[0].text == "authoritative"
     client.search_messages.assert_awaited_once_with(
-        query="from:<@U123> in:<@U456> before:2024-01-03",
-        sort="timestamp",
-        sort_dir="asc",
-        count=100,
-        page=1,
+        **search_request("from:<@U123> in:<@U456> before:2024-01-03")
     )
     assert await provider.delete_message(found[0]) == "deleted"
     client.chat_delete.assert_awaited_once_with(channel="D123", ts=timestamp)

@@ -8,6 +8,9 @@ from scorch.providers.models import Channel, Identity
 from scorch.providers.values import REDACTION_TEXT
 from tests.support.cli_cleanup import (
     COMMANDS,
+    FILES,
+    MESSAGES,
+    REACTIONS,
     CommandSubject,
     ExpandingSelectors,
     RedactingCleanupProvider,
@@ -25,7 +28,6 @@ from tests.support.secrets import (
 )
 from tests.support.snapshots import steady_duration
 
-MESSAGES, FILES, REACTIONS = COMMANDS
 _DELETE_POLICY = "Delete messages only; no redaction fallback"
 _REDACT_POLICY = "Redact content only; never delete"
 _FALLBACK_POLICY = "Delete; redact content if deletion is refused"
@@ -162,9 +164,7 @@ def test_a_preview_states_the_whole_scope_and_no_policy(
     *, workspace_cli, served, provider, command: CommandSubject, flags
 ):
     _stock(provider, command)
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", *SCOPE_FLAGS, *flags
-    )
+    result = workspace_cli.run(*command.line(*SCOPE_FLAGS, *flags))
     assert result.exit_code == 0, result.output
     _assert_plan_context(result.stdout, command, None)
     assert result.stdout.count("Preview (no changes)") == 1

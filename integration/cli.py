@@ -2,6 +2,7 @@
 printed, for every provider's live tests."""
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -82,3 +83,16 @@ def run_cli(config_dir: Path, alias: str, *args: str) -> CliRun:
         env=dict.fromkeys(scorch_variables(os.environ)),
     )
     return CliRun(exit_code=result.exit_code, stdout=result.stdout)
+
+
+def preview_of(subject: str, *channels: str) -> tuple[str, ...]:
+    """The arguments of a preview of deleting ``subject`` from every date in
+    ``channels``, such as ``messages delete --preview --all-dates --include C1``."""
+    included = (argument for channel in channels for argument in ("--include", channel))
+    return (subject, "delete", "--preview", "--all-dates", *included)
+
+
+def planning(eligible: int) -> Callable[[CliRun], bool]:
+    """Whether a run succeeded and planned ``eligible`` items, for
+    ``eventually``."""
+    return lambda run: run.exit_code == 0 and run.report().eligible == eligible

@@ -9,6 +9,7 @@ command in test_files.py.
 import pytest
 
 from scorch.providers.models import Limitation
+from tests.support.cli_cleanup import MESSAGES
 from tests.support.cli_harness import json_output
 from tests.support.reports import unwrapped
 
@@ -65,11 +66,7 @@ def test_only_a_limitation_marked_for_confirmation_is_repeated_there(
 
 def test_a_plan_with_nothing_to_change_states_no_limitation(workspace_cli, declaring):
     result = workspace_cli.run(
-        "messages",
-        "delete",
-        "--preview",
-        "--before",
-        "2000-01-01",
+        *MESSAGES.line("--before", "2000-01-01"),
         output_format="json",
     )
     data = json_output(result)

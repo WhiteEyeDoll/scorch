@@ -10,6 +10,7 @@ import typer
 
 from scorch.cli.main import app
 from tests.support.cli_cleanup import (
+    MESSAGES,
     CommandSubject,
     every_command,
 )
@@ -53,9 +54,7 @@ def test_root_variables_select_the_workspace_and_the_output(
 
 def test_a_flag_overrides_its_variable(workspace_cli, served):
     result = workspace_cli.run(
-        "messages",
-        "delete",
-        "--preview",
+        *MESSAGES.line(),
         output_format="json",
         env={"SCORCH_WORKSPACE": "missing-alias"},
     )
@@ -97,9 +96,7 @@ def test_no_variable_turns_a_preview_into_a_change(
 ):
     command.stock_keys(provider, "K1")
     result = workspace_cli.run(
-        command.name,
-        command.change,
-        "--preview",
+        *command.line(),
         output_format="json",
         env={variable: "1"},
     )
@@ -133,9 +130,7 @@ def test_an_invalid_variable_is_refused_by_name_without_echoing_its_value(
     workspace_cli, served, variable, flag
 ):
     result = workspace_cli.run(
-        "messages",
-        "delete",
-        "--no-confirm",
+        *MESSAGES.line(apply=True),
         output_format="json",
         env={variable: TOKEN},
     )
@@ -151,9 +146,7 @@ def test_an_invalid_flag_is_not_blamed_on_its_variable(workspace_cli, served):
     result = workspace_cli.run(
         "--timeout",
         "0",
-        "messages",
-        "delete",
-        "--preview",
+        *MESSAGES.line(),
         output_format="json",
         env={"SCORCH_TIMEOUT": "5"},
     )
@@ -184,9 +177,7 @@ def test_an_empty_variable_is_refused_before_sign_in(
     command.stock_keys(provider, "K1")
     name = command.cap_envvar if variable == "cap" else variable
     result = workspace_cli.run(
-        command.name,
-        command.change,
-        "--no-confirm",
+        *command.line(apply=True),
         output_format="json",
         env={name: ""},
     )

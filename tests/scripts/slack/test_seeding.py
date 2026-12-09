@@ -8,7 +8,12 @@ from slack_sdk.errors import SlackApiError
 from integration.seeding import ChannelCount, SeedError, SeedPlan
 from integration.slack.seeding import SHAPES, SlackSeeder
 from scorch.errors import ProviderError
-from tests.scripts.support import assert_every_kind_in_order, read_manifest, seed
+from tests.scripts.support import (
+    assert_every_kind_in_order,
+    assert_stopped_at_the_second,
+    read_manifest,
+    seed,
+)
 
 from .support import CREATIONS, FOLLOW_UPS, IDENTITY, FakeSlack, Request
 
@@ -78,10 +83,7 @@ async def test_an_unanswered_request_stays_pending_and_nothing_follows(
     slack.failures[("chat_postMessage", 2)] = failure
     with pytest.raises((ProviderError, type(failure))):
         await _seed(slack, path, SeedPlan(), count=3)
-    stopped = read_manifest(path)
-    assert stopped["status"] == "stopped"
-    assert [item["number"] for item in stopped["confirmed"]] == [1]
-    assert stopped["pending"]["number"] == 2
+    assert_stopped_at_the_second(path)
     assert len(slack.sent("chat_postMessage")) == 2
 
 

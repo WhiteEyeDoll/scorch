@@ -9,6 +9,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
 from scorch.providers.slack import session as slack_session
+from tests.support.providers import cancel_in_flight
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import COOKIE, TOKEN, TOKEN_AND_COOKIE
 
@@ -88,10 +89,7 @@ async def test_the_callers_exception_passes_unchanged_and_the_session_closes(
     async def operation():
         async with slack_session.open_client():
             if failure == "cancel":
-                task = asyncio.current_task()
-                assert task is not None
-                task.cancel()
-                await asyncio.sleep(0)
+                await cancel_in_flight()
             raise RuntimeError(TOKEN)
 
     with pytest.raises(

@@ -37,9 +37,7 @@ def test_search_retries_are_shown_on_stderr_in_human_mode_only(
 ):
     command.stock_keys(provider, "K1")
     provider.notes["C1"] = ["search_retry", "search_retry"]
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", output_format=output_format
-    )
+    result = workspace_cli.run(*command.line(), output_format=output_format)
     assert result.exit_code == 0, result.output
     if output_format == "table":
         assert result.stderr.count("Retrying…") == 2

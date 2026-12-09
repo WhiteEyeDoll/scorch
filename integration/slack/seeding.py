@@ -16,14 +16,16 @@ from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
 from integration.seeding import (
     ChannelCount,
+    CommonShape,
+    OwnSeeder,
     Posted,
     ProviderSeeding,
     SeededChannel,
     SeedError,
     Uploaded,
+    require_distinct,
 )
 from scorch.models import Array, Record
-from scorch.providers.models import Identity
 from scorch.providers.slack.boundary import ok_response
 from scorch.providers.slack.channel_resolution import resolve_channels
 from scorch.providers.slack.identity import get_identity
@@ -45,19 +47,12 @@ from scorch.providers.slack.validation import (
 from scorch.values import Choice
 
 # Every shape, in the order a channel receives them.
-type Shape = Literal[
-    "nonlatin",
-    "mrkdwn",
-    "long",
-    "emoji",
-    "mentions",
-    "link",
-    "blocks",
-    "attachments",
-    "edited",
-    "pinned",
-    "me_message",
-]
+type Shape = (
+    Literal[
+        "nonlatin", "mrkdwn", "blocks", "attachments", "edited", "pinned", "me_message"
+    ]
+    | CommonShape
+)
 SHAPES = Choice[Shape](Shape).values
 # A second request on a created shape.
 type FollowUp = Literal["edit", "pin"]
@@ -165,15 +160,11 @@ def _attachments(text: str) -> list[dict[str, object]]:
     return [{"color": "#ed822e", "title": "attached", "text": f"{text} attachment"}]
 
 
-class SlackSeeder:
+class SlackSeeder(OwnSeeder[AsyncWebClient]):
     """Slack's creation requests, over a caller-owned SDK client."""
 
     shapes: Sequence[str] = SHAPES
     follow_ups: Mapping[str, str] = _FOLLOW_UPS
-
-    def __init__(self, client: AsyncWebClient, identity: Identity) -> None:
-        self.client = client
-        self.identity = identity
 
     @classmethod
     async def open(cls, client: AsyncWebClient) -> SlackSeeder:
@@ -188,11 +179,7 @@ class SlackSeeder:
             team_id=self.identity.workspace_id,
         )
         channels = selected.items
-        if len({channel.id for channel in channels}) != len(requested):
-            raise SeedError(
-                "Two channel references resolve to the same channel; use one pair "
-                "per channel."
-            )
+        require_distinct(requested, (channel.id for channel in channels))
         seeded = []
         for entry in requested:
             matches = [
@@ -208,11 +195,7 @@ class SlackSeeder:
                 )
             channel = matches[0]
             await self._require_joined(channel.id)
-            seeded.append(
-                SeededChannel(
-                    channel_id=channel.id, name=channel.name, count=entry.count
-                )
-            )
+            seeded.append(SeededChannel.of(channel, entry))
         return seeded
 
     async def _require_joined(self, channel_id: str) -> None:

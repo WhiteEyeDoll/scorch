@@ -36,9 +36,7 @@ def _run_observed(workspace_cli, command: CommandSubject, output_format: str):
     inherited: list[RateLimitWait] = []
     with observe_rate_limits(inherited.append):
         result = workspace_cli.run(
-            command.name,
-            command.change,
-            "--no-confirm",
+            *command.line(apply=True),
             output_format=output_format,
         )
         notify_rate_limit(RateLimitWait(seconds=7))

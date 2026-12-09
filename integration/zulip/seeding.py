@@ -22,11 +22,14 @@ from pydantic import Field, StrictBool, ValidationError
 
 from integration.seeding import (
     ChannelCount,
+    CommonShape,
+    OwnSeeder,
     Posted,
     ProviderSeeding,
     SeededChannel,
     SeedError,
     Uploaded,
+    require_distinct,
 )
 from integration.zulip.target import connect
 from scorch.errors import RefusedInputError
@@ -52,20 +55,19 @@ from scorch.values import Choice
 # Where numbered messages, shapes, and uploads go.
 TOPIC = "scorch test data"
 # Every shape, in the order a channel receives them.
-type Shape = Literal[
-    "nonlatin",
-    "markdown",
-    "code_block",
-    "long",
-    "emoji",
-    "mentions",
-    "link",
-    "spoiler",
-    "poll",
-    "edited",
-    "starred",
-    "me_message",
-]
+type Shape = (
+    Literal[
+        "nonlatin",
+        "markdown",
+        "code_block",
+        "spoiler",
+        "poll",
+        "edited",
+        "starred",
+        "me_message",
+    ]
+    | CommonShape
+)
 SHAPES = Choice[Shape](Shape).values
 # A second request on a created shape.
 type FollowUp = Literal["edit", "star"]
@@ -150,7 +152,7 @@ class _Upload(ZulipPayload):
     url: Annotated[str, Field(pattern=rf"^{_UPLOADS}.+")]
 
 
-class ZulipSeeder:
+class ZulipSeeder(OwnSeeder[ZulipClient]):
     """Zulip's creation requests, over a caller-owned client."""
 
     shapes: Sequence[str] = SHAPES
@@ -159,8 +161,7 @@ class ZulipSeeder:
     def __init__(
         self, client: ZulipClient, identity: Identity, *, full_name: str
     ) -> None:
-        self.client = client
-        self.identity = identity
+        super().__init__(client, identity)
         # Mentions name the user by their full name and ID.
         self.full_name = full_name
 
@@ -181,11 +182,7 @@ class ZulipSeeder:
             parse_references([entry.channel for entry in requested]),
             user_id=int(self.identity.user_id),
         )
-        if len({channel.id for channel in channels if channel}) != len(requested):
-            raise SeedError(
-                "Two channel references resolve to the same channel; use one pair "
-                "per channel."
-            )
+        require_distinct(requested, (channel.id for channel in channels if channel))
         listed = await read(self.client, "users/me/subscriptions", _Subscriptions)
         archived = {item.stream_id: item.is_archived for item in listed.subscriptions}
         seeded = []
@@ -194,11 +191,7 @@ class ZulipSeeder:
                 raise SeedError(
                     "Every target must be an unarchived channel you are subscribed to."
                 )
-            seeded.append(
-                SeededChannel(
-                    channel_id=channel.id, name=channel.name, count=entry.count
-                )
-            )
+            seeded.append(SeededChannel.of(channel, entry))
         return seeded
 
     async def post_message(

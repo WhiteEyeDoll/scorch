@@ -27,6 +27,7 @@ from tests.support.cli_cleanup import (
     Item,
     Served,
     apply_change,
+    assert_untouched,
     changed,
     every_command,
     observer_failed,
@@ -75,9 +76,7 @@ def items(
 def test_a_preview_changes_nothing(
     *, workspace_cli, provider, items, command: CommandSubject
 ):
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", output_format="json"
-    )
+    result = workspace_cli.run(*command.line(), output_format="json")
     assert result.exit_code == 0, result.output
     data = json_output(result)
     assert data["mode"] == "preview"
@@ -134,7 +133,6 @@ def test_a_change_that_cannot_be_confirmed_needs_no_confirm_before_sign_in(
     workspace_cli,
     terminal: Terminal,
     served: Served,
-    provider,
     items,
     command: CommandSubject,
     output_format: str,
@@ -153,9 +151,7 @@ def test_a_change_that_cannot_be_confirmed_needs_no_confirm_before_sign_in(
     naming = (subject_named(command.name).label, "--no-confirm")
     assert_error(result, output_format, code="confirmation_required", naming=naming)
     assert f"Type {command.confirm}" not in result.output
-    assert served.calls == []
-    assert served.opened == 0
-    assert provider.log == []
+    assert_untouched(served)
     assert_private(result)
 
 
@@ -186,9 +182,7 @@ def test_table_preview_lists_items_only_with_verbose(
     *, workspace_cli, provider, items, command: CommandSubject, verbose: bool
 ):
     flags = ["--verbose"] if verbose else []
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", *flags, terminal_width=140
-    )
+    result = workspace_cli.run(*command.line(*flags), terminal_width=140)
     assert result.exit_code == 0, result.output
     subject = subject_named(command.name)
     assert f"2 eligible {command.name}" in result.stdout
@@ -212,9 +206,7 @@ def test_json_lists_items_but_never_their_private_details(
     *, workspace_cli, items, command: CommandSubject, verbose: bool
 ):
     flags = ["--verbose"] if verbose else []
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", *flags, output_format="json"
-    )
+    result = workspace_cli.run(*command.line(*flags), output_format="json")
     assert result.exit_code == 0, result.output
     data = json_output(result)
     field, private = PRIVATE[command.name]
@@ -284,7 +276,6 @@ def test_an_invalid_cap_is_a_specific_usage_error(
     *,
     workspace_cli,
     served: Served,
-    provider,
     items,
     command: CommandSubject,
     value: str,
@@ -297,8 +288,7 @@ def test_an_invalid_cap_is_a_specific_usage_error(
         "code": "usage_error",
         "message": f"{command.cap_flag} must be a positive whole number.",
     }
-    assert served.calls == []
-    assert provider.log == []
+    assert_untouched(served)
 
 
 @every_command
@@ -317,7 +307,6 @@ def test_invalid_dates_fail_before_sign_in_or_discovery(
     *,
     workspace_cli,
     served: Served,
-    provider,
     items,
     command: CommandSubject,
     options: list[str],
@@ -328,8 +317,7 @@ def test_invalid_dates_fail_before_sign_in_or_discovery(
     error = json_output(result)["error"]
     assert error["code"] == "invalid_dates"
     assert fragment in error["message"]
-    assert served.calls == []
-    assert provider.log == []
+    assert_untouched(served)
 
 
 @every_command

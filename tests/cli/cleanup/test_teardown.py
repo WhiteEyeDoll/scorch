@@ -29,6 +29,7 @@ from tests.support.cli_cleanup import (
     Item,
     Served,
     apply_change,
+    assert_unexpected_error,
     changed,
     every_command,
     observer_failed,
@@ -133,19 +134,12 @@ def test_a_preview_teardown_failure_is_sanitized_without_inventing_results(
     served.on_exit = _failing("raw")
     if discovery_failed:
         provider.listing_error = ProviderError("discovery_failed")
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", output_format=output_format
-    )
+    result = workspace_cli.run(*command.line(), output_format=output_format)
     assert result.exit_code == 1, result.output
     assert served.opened == served.closed == 1
-    message = (
-        f"{subject_named(command.name).label} failed due to an unexpected error "
-        "(RuntimeError)."
+    assert_unexpected_error(
+        result, output_format, command=command, error_type="RuntimeError"
     )
-    assert_error(result, output_format, code="unexpected_error", message=message)
-    if output_format != "json":
-        assert result.stdout == ""
-    assert_private(result)
 
 
 @every_command
@@ -154,9 +148,7 @@ def test_a_cancelled_preview_teardown_is_a_cancellation(
     *, workspace_cli, served: Served, items, command: CommandSubject, failure: Failure
 ):
     served.on_exit = _failing(failure)
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", output_format="json"
-    )
+    result = workspace_cli.run(*command.line(), output_format="json")
     assert result.exit_code == 1, result.output
     assert json_output(result)["error"] == {
         "code": "cancelled",

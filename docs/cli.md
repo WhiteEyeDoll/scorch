@@ -10,10 +10,15 @@ Every command, option, and report field. For a guided start read the [README](..
 scorch [ROOT OPTIONS] COMMAND [SUBCOMMAND] [COMMAND OPTIONS]
 ```
 
-Root options select the configuration, workspace, and output style and go before the command. `-h` or `--help` after any command or subcommand shows its options. From a source checkout, prefix commands with `uv run`; `python -m scorch` also works.
+Root options select the configuration, workspace, and output style and go before the command. `-h` or `--help` after any command or subcommand shows its options. From a source checkout, prefix commands with `uv run`; `python -m scorch` also works. For example, preview deleting the messages of workspace `work` older than 30 days, as JSON:
 
 ```sh
 scorch --workspace work --output-format json messages delete --older-than 30d --preview
+```
+
+Show what Slack's provider offers:
+
+```sh
 scorch providers slack
 ```
 

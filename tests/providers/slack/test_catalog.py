@@ -14,6 +14,7 @@ from tests.support.slack import (
     TOKEN,
     api_error,
     assert_no_conversation_read,
+    assert_nothing_changed,
     catalog_request,
     catalog_response,
     conversation_row,
@@ -109,8 +110,7 @@ async def test_named_exclusion_adds_private_scope_proof_only_for_broad_resolutio
         LISTED_CONVERSATION
     ]
     client.search_messages.assert_not_awaited()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 @pytest.mark.parametrize(
@@ -164,8 +164,7 @@ async def test_legacy_or_unrecognized_grants_are_not_assumed_to_prove_broad_acce
     assert "private_scope_sentinel" not in diagnostic
     assert client.token not in diagnostic
     assert_sanitized(caught.value)
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 async def test_the_legacy_read_grant_is_checked_on_each_page():
@@ -201,8 +200,7 @@ async def test_slack_scope_refusal_is_distinct_from_local_scope_evidence_failure
     assert caught.value.fallback != "redact"
     assert_sanitized(caught.value)
     assert client.conversations_list.await_count == 2
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 @pytest.mark.parametrize(
@@ -603,8 +601,7 @@ async def test_broad_sdk_failures_are_sanitized_and_never_return_partial_scope(
     rendered = caplog.text + captured.out + captured.err
     assert TOKEN not in rendered
     assert COOKIE not in rendered
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
     client.session.close.assert_not_awaited()
 
 

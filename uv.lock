@@ -1421,14 +1421,14 @@ requires-dist = [
 dev = [
     { name = "codespell", specifier = ">=2.4.3" },
     { name = "markdown-it-py", specifier = ">=2.2.0" },
-    { name = "pylint", specifier = ">=4.1.4" },
+    { name = "pylint", specifier = ">=4.1.5" },
     { name = "pytest", specifier = ">=8.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.1.0" },
     { name = "pytest-cov", specifier = ">=7.0.0" },
     { name = "pytest-socket", specifier = ">=0.8.0" },
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "syrupy", specifier = ">=5.0.0" },
-    { name = "ty", specifier = ">=0.0.108" },
+    { name = "ty", specifier = ">=0.0.113" },
 ]
 release = [{ name = "pip-audit", specifier = ">=2.10.1" }]
 

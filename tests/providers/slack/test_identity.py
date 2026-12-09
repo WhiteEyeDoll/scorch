@@ -8,6 +8,7 @@ from scorch.providers.slack.scopes import USER_SCOPES
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
     api_error,
+    assert_nothing_changed,
     auth_test,
     mock_client,
     sdk_response,
@@ -100,8 +101,7 @@ async def test_invalid_or_mismatched_profile_stops_without_mutation(user):
         await get_identity(client)
     assert caught.value.outcome != "refused"
     assert_sanitized(caught.value)
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 @pytest.mark.parametrize(

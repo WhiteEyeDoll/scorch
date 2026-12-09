@@ -20,6 +20,7 @@ from scorch.providers.models import Channel, DeleteOutcome
 from scorch.values import Choice
 from tests.support import cli_cleanup
 from tests.support.cli_cleanup import (
+    MESSAGES,
     PinningProvider,
     Served,
     merge_workspace_settings,
@@ -123,15 +124,7 @@ CASES: dict[ErrorCode, Case] = {
         args=("files", "delete", "--preview", "--orphaned", "only", "--everywhere")
     ),
     "invalid_dates": Case(
-        args=(
-            "messages",
-            "delete",
-            "--preview",
-            "--before",
-            "2025-01-01",
-            "--older-than",
-            "1d",
-        )
+        args=(*MESSAGES.line("--before", "2025-01-01", "--older-than", "1d"),)
     ),
     "confirmation_required": Case(args=("messages", "delete")),
     "input_required": Case(

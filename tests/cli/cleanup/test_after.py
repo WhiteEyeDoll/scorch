@@ -10,6 +10,7 @@ from tests.support.cli_cleanup import (
     CONFIG_PATH,
     CommandSubject,
     RedactingCleanupProvider,
+    assert_untouched,
     every_command,
     message,
     workspace_provider,
@@ -111,7 +112,6 @@ def test_an_empty_range_fails_before_reading_the_configuration(
     *,
     workspace_cli,
     served,
-    provider,
     command: CommandSubject,
     output_format,
     after,
@@ -120,21 +120,14 @@ def test_an_empty_range_fails_before_reading_the_configuration(
     # Without a configuration, any later step would fail differently.
     CONFIG_PATH.unlink()
     result = workspace_cli.run(
-        command.name,
-        command.change,
-        "--preview",
-        "--after",
-        after,
-        *upper,
+        *command.line("--after", after, *upper),
         output_format=output_format,
     )
     assert result.exit_code == 2, result.output
     if output_format == "json":
         assert json_output(result)["error"]["code"] == "invalid_dates"
     assert "leave no time" in _error_message(result, output_format)
-    assert not served.calls
-    assert served.opened == 0
-    assert provider.log == []
+    assert_untouched(served)
     assert_private(result)
 
 
@@ -218,14 +211,7 @@ def test_after_and_rolling_retention_use_the_exact_cutoff_as_the_end(
     }
     command.stock(provider, items.values())
     result = workspace_cli.run(
-        command.name,
-        command.change,
-        "--preview",
-        "--after",
-        "2024-02-28",
-        "--older-than",
-        "24h",
-        "--verbose",
+        *command.line("--after", "2024-02-28", "--older-than", "24h", "--verbose"),
         output_format="json",
     )
     assert result.exit_code == 0, result.output
@@ -252,12 +238,7 @@ def test_a_time_at_midnight_still_excludes_only_itself(
     }
     command.stock(provider, items.values())
     result = workspace_cli.run(
-        command.name,
-        command.change,
-        "--preview",
-        "--after",
-        "2024-03-01T00:00Z",
-        "--verbose",
+        *command.line("--after", "2024-03-01T00:00Z", "--verbose"),
         output_format="json",
     )
     assert result.exit_code == 0, result.output
@@ -266,11 +247,9 @@ def test_a_time_at_midnight_still_excludes_only_itself(
 
 @every_command
 def test_a_human_preview_shows_times_in_utc(
-    workspace_cli, served, provider, command: CommandSubject
+    workspace_cli, served, command: CommandSubject
 ):
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", *TIME_FLAGS[:-1]
-    )
+    result = workspace_cli.run(*command.line(*TIME_FLAGS[:-1]))
     assert result.exit_code == 0, result.output
     output = unwrapped(result.stdout)
     assert ("From 2024-02-29 07:30 UTC · Until 2024-02-29 17:00:30 UTC") in output
@@ -281,9 +260,7 @@ def test_a_human_preview_shows_times_in_utc(
 def test_a_human_preview_names_the_lower_bound_and_no_upper_limit(
     workspace_cli, served, provider, command: CommandSubject
 ):
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", "--after", "2023-01-01"
-    )
+    result = workspace_cli.run(*command.line("--after", "2023-01-01"))
     assert result.exit_code == 0, result.output
     output = unwrapped(result.stdout)
     assert "Preview (no changes)" in output
@@ -304,11 +281,7 @@ def test_a_malformed_date_is_a_usage_error_that_hides_the_value(
 ):
     for option in ("--after", "--before"):
         result = workspace_cli.run(
-            command.name,
-            command.change,
-            "--preview",
-            option,
-            value,
+            *command.line(option, value),
             output_format=output_format,
         )
         assert result.exit_code == 2, result.output
@@ -326,11 +299,7 @@ def test_the_last_supported_date_is_a_usage_error(
     workspace_cli, served, command: CommandSubject, output_format
 ):
     result = workspace_cli.run(
-        command.name,
-        command.change,
-        "--preview",
-        "--after",
-        "9999-12-31",
+        *command.line("--after", "9999-12-31"),
         output_format=output_format,
     )
     assert result.exit_code == 2, result.output

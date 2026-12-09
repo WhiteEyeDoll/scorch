@@ -52,11 +52,7 @@ def test_all_dates_cannot_be_combined_with_a_limit(
     *, workspace_cli, served, command: CommandSubject, limit
 ):
     result = workspace_cli.run(
-        command.name,
-        command.change,
-        "--preview",
-        "--all-dates",
-        *limit,
+        *command.line("--all-dates", *limit),
         output_format="json",
     )
     assert result.exit_code == 2, result.output
@@ -68,9 +64,7 @@ def test_all_dates_cannot_be_combined_with_a_limit(
 def test_all_dates_runs_without_limits(
     *, workspace_cli, served, command: CommandSubject
 ):
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", "--all-dates", output_format="json"
-    )
+    result = workspace_cli.run(*command.line("--all-dates"), output_format="json")
     assert result.exit_code == 0, result.output
     data = json_output(result)
     assert "start" not in data

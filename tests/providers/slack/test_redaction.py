@@ -12,6 +12,7 @@ from tests.support.slack import (
     auth_test,
     message,
     mock_client,
+    redacted_body,
     redaction_blocks,
     redaction_request,
     sdk_response,
@@ -22,14 +23,7 @@ SOURCE = "private source content <@U999> https://example.com/"
 
 def updated_response(**changes):
     return sdk_response(
-        {
-            "ok": True,
-            "channel": "C123",
-            "ts": FIRST,
-            "text": REDACTION_TEXT,
-            "message": {"text": REDACTION_TEXT, "user": "U123"},
-            **changes,
-        }
+        redacted_body(message={"text": REDACTION_TEXT, "user": "U123"}) | changes
     )
 
 

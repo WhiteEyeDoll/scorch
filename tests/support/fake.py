@@ -65,6 +65,8 @@ def register_fake(
     fields: tuple[CredentialField, ...] = FAKE_FIELDS,
     approval: BrowserApproval | None = None,
     selector_help: SelectorHelp | None = SELECTOR_HELP,
+    display_name: str = DISPLAY_NAME,
+    platform_limits: tuple[str, ...] = PLATFORM_LIMITS,
 ) -> None:
     """Register ``factory``, which opens ``provider_class`` providers, with
     the fake's metadata unless told otherwise, in place of any registration
@@ -72,9 +74,9 @@ def register_fake(
 
     Its sign-in methods are ``app``, an approval in the browser, when
     ``approval`` is given, then ``token``, ``fields`` typed at prompts, when
-    there are any; the first is the default. Only inside
-    ``isolated_registry``. ``name`` registers the same fake under another
-    name, for a test of several providers.
+    there are any; the first is the default, and with neither it has none.
+    Only inside ``isolated_registry``. ``name`` registers the same fake under
+    another name, for a test of several providers.
     """
     if name in registry.provider_names():
         unregister(name)
@@ -104,10 +106,10 @@ def register_fake(
         build_registration(
             name,
             provider_class,
-            display_name=DISPLAY_NAME,
+            display_name=display_name,
             factory=factory,
             sign_in=methods,
             selector_help=selector_help,
-            platform_limits=PLATFORM_LIMITS,
+            platform_limits=platform_limits,
         )
     )

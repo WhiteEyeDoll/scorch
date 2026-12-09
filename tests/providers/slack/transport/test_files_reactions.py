@@ -6,14 +6,13 @@ import pytest
 from aiohttp import web
 
 from scorch.errors import ProviderError
-from scorch.providers.models import File, FileShare, Reaction, ShareMessage
+from scorch.providers.models import File, Reaction
 from scorch.providers.slack import files as slack_files
-from scorch.providers.slack import session as slack_session
 from scorch.providers.slack.provider import SlackProvider
 from tests.providers.slack.transport.support import (
     BODY,
+    local_client,
     request_params,
-    server,
     signed_in,
 )
 from tests.support.secrets import assert_sanitized
@@ -25,6 +24,7 @@ from tests.support.slack import (
     file_page_body,
     file_row,
     history_row,
+    share_of,
 )
 
 FILE = File(
@@ -82,11 +82,7 @@ async def test_real_sdk_file_deletion_sends_the_id_once_and_reads_the_outcome(
             return web.json_response(UNCHANGED)
         return web.json_response(body)
 
-    async with (
-        server(signed_in(handler)) as base_url,
-        slack_session.open_client(TOKEN_AND_COOKIE) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(signed_in(handler), TOKEN_AND_COOKIE) as client:
         assert await SlackProvider(client).delete_file(FILE) is outcome
     # Re-read right before deleting; the deletion itself is sent once.
     assert [path for path, _, _ in requests] == ["/api/files.info", "/api/files.delete"]
@@ -120,11 +116,7 @@ async def test_real_sdk_file_deletion_failures_stop_or_continue_without_replay(
         headers = {"Location": "/api/elsewhere"} if status == 302 else {}
         return web.json_response(body, status=status, headers=headers)
 
-    async with (
-        server(signed_in(handler)) as base_url,
-        slack_session.open_client(TOKEN_AND_COOKIE) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(signed_in(handler), TOKEN_AND_COOKIE) as client:
         with pytest.raises(ProviderError) as caught:
             await SlackProvider(client).delete_file(FILE)
     assert caught.value.code == code
@@ -150,11 +142,7 @@ async def test_real_sdk_reaction_removal_names_the_exact_target(body, outcome):
         requests.append((request.path, request.method, await request_params(request)))
         return web.json_response(body)
 
-    async with (
-        server(signed_in(handler)) as base_url,
-        slack_session.open_client(TOKEN_AND_COOKIE) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(signed_in(handler), TOKEN_AND_COOKIE) as client:
         assert await SlackProvider(client).delete_reaction(REACTION) is outcome
     assert requests == [
         (
@@ -174,11 +162,7 @@ async def test_real_sdk_reaction_removal_failure_is_sanitized_and_not_replayed()
             {"ok": False, "error": "internal_error", "private": "detail"}, status=500
         )
 
-    async with (
-        server(signed_in(handler)) as base_url,
-        slack_session.open_client(TOKEN_AND_COOKIE) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(signed_in(handler), TOKEN_AND_COOKIE) as client:
         with pytest.raises(ProviderError) as caught:
             await SlackProvider(client).delete_reaction(REACTION)
     assert caught.value.code == "http_error"
@@ -208,11 +192,7 @@ async def test_real_sdk_file_listing_completes_omitted_shares_through_files_info
             }
         )
 
-    async with (
-        server(handler) as base_url,
-        slack_session.open_client(TOKEN_AND_COOKIE) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(handler, TOKEN_AND_COOKIE) as client:
         [found] = await slack_files.list_files(
             client,
             "U123",
@@ -229,19 +209,6 @@ async def test_real_sdk_file_listing_completes_omitted_shares_through_files_info
         "page": "1",
     }
     assert requests[1][1] == {"file": "F0123ABCD"}
-
-
-SHARED = File(
-    id="F0123ABCD",
-    owner_id="U123",
-    created_at=datetime(2024, 1, 1, 12, tzinfo=UTC),
-    channel_ids=("C123", "C999"),
-    share_messages=(
-        ShareMessage(channel_id="C123", message_id="1.0", author_id="U123"),
-        ShareMessage(channel_id="C999", message_id="1.0", author_id="U123"),
-    ),
-    deletable=True,
-)
 
 
 @pytest.mark.parametrize(
@@ -271,12 +238,8 @@ async def test_real_sdk_share_removal_sends_the_files_the_message_keeps(held, se
             {"ok": True, "channel": payload["channel"], "ts": payload["ts"]}
         )
 
-    async with (
-        server(signed_in(handler)) as base_url,
-        slack_session.open_client(TOKEN_AND_COOKIE) as client,
-    ):
-        client.base_url = base_url
-        share = FileShare(file=SHARED, message=SHARED.share_messages[0])
+    async with local_client(signed_in(handler), TOKEN_AND_COOKIE) as client:
+        share = share_of("F0123ABCD")
         assert await SlackProvider(client).remove_file_share(share) == "removed"
     # The SDK joins the IDs into one comma-separated value, empty for none.
     assert updates == [

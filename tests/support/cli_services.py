@@ -14,10 +14,12 @@ from scorch.providers.events import ApprovalWait, notify_approval
 from scorch.providers.models import Identity, ProviderName
 from scorch.providers.sign_in import BrowserApproval, CredentialField, Grant
 from tests.support.cli_cleanup import FactoryCheck, Served
+from tests.support.cli_harness import ConfigDirCli
 from tests.support.fake import FAKE, FAKE_FIELDS, check_credentials, register_fake
 from tests.support.items import LABELLED_ME
 from tests.support.providers import FakeProvider
 from tests.support.registry import unreachable_authorize, unreachable_refresh
+from tests.support.setup import SavedFiles, saved_files
 
 
 class ServedSignIn(Served[FakeProvider]):
@@ -33,6 +35,15 @@ class ServedSignIn(Served[FakeProvider]):
             raise error
 
         self.provider.on_identity = raise_error
+
+
+def assert_nothing_written(
+    cli: ConfigDirCli, served: ServedSignIn, original: SavedFiles
+) -> None:
+    """The command left ``cli``'s configuration directory as ``original`` and
+    built no provider."""
+    assert saved_files(cli.config_dir) == original
+    assert served.calls == []
 
 
 def serve_sign_in(

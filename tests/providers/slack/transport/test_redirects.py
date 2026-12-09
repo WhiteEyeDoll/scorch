@@ -1,9 +1,8 @@
 import pytest
 from aiohttp import web
 
-from scorch.providers.slack import session as slack_session
 from scorch.providers.transport import RedirectRefusedError
-from tests.providers.slack.transport.support import BODY, server
+from tests.providers.slack.transport.support import BODY, local_client, server
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import AUTHORIZATION_CODE, TOKEN, TOKEN_AND_COOKIE
 
@@ -26,11 +25,7 @@ async def test_redirect_trace_blocks_before_any_followup(status, method, cross_o
             location = target + TOKEN if cross_origin else "/api/" + TOKEN
             return web.Response(status=status, headers={"Location": location})
 
-        async with (
-            server(handler) as base_url,
-            slack_session.open_client(TOKEN_AND_COOKIE) as client,
-        ):
-            client.base_url = base_url
+        async with local_client(handler, TOKEN_AND_COOKIE) as client:
             # The raw client raises the session's refusal; the request
             # boundary reports it as redirect_rejected.
             with pytest.raises(RedirectRefusedError) as caught:

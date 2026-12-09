@@ -18,8 +18,10 @@ from tests.support.slack import (
     SECOND,
     THIRD,
     api_error,
+    assert_nothing_changed,
     discover,
     discovery_client,
+    failed_discovery,
     history_response,
     history_row,
     sdk_response,
@@ -72,8 +74,7 @@ async def test_consistent_secondary_pagination_includes_a_partial_last_page(coun
     ]
     assert [item.id for item in await discover(client)] == [FIRST, SECOND, THIRD]
     assert client.search_messages.await_count == 2
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 @pytest.mark.parametrize(("pages", "first", "last"), [(0, 1, 0), (1, 1, 0), (0, 0, 0)])
@@ -143,8 +144,7 @@ async def test_malformed_or_inconsistent_secondary_pagination_stops_before_metad
     assert "private pagination" not in str(caught.value)
     client.conversations_history.assert_not_awaited()
     client.conversations_replies.assert_not_awaited()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 @pytest.mark.parametrize(
@@ -163,8 +163,7 @@ async def test_secondary_search_cap_cannot_be_hidden_by_smaller_primary_totals(
     assert caught.value.outcome != "refused"
     assert caught.value.fallback != "redact"
     client.conversations_history.assert_not_awaited()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 @pytest.mark.parametrize(("count", "per_page"), [(True, 1), (100.0, 100)])
@@ -185,8 +184,7 @@ async def test_secondary_capacity_cannot_normalize_malformed_primary_count(
     assert client.search_messages.await_count == 4
     client.conversations_history.assert_not_awaited()
     client.conversations_replies.assert_not_awaited()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 async def test_secondary_per_page_checks_page_count_when_primary_count_is_absent():
@@ -222,9 +220,8 @@ async def test_invalid_or_truncated_pagination_cannot_make_a_plan(total, pages, 
     client.search_messages.return_value = search_response(
         [search_hit()], total=total, pages=pages, count=count
     )
-    with pytest.raises(ProviderError) as caught:
-        await discover(client)
-    assert caught.value.outcome != "refused"
+    error = await failed_discovery(client)
+    assert error.outcome != "refused"
     client.conversations_history.assert_not_awaited()
 
 
@@ -272,9 +269,7 @@ async def test_invalid_or_truncated_pagination_cannot_make_a_plan(total, pages, 
 async def test_malformed_search_metadata_is_sanitized(data):
     client = discovery_client()
     client.search_messages.return_value = sdk_response(data)
-    with pytest.raises(ProviderError) as caught:
-        await discover(client)
-    assert_sanitized(caught.value)
+    await failed_discovery(client)
 
 
 @pytest.mark.parametrize(
@@ -371,8 +366,7 @@ async def test_lower_limit_narrows_the_search_subject_to_the_same_cap(before):
     ] == [FIRST]
     assert client.search_messages.await_count == 2
     client.conversations_history.assert_awaited_once()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 @pytest.mark.parametrize("before", [None, date(2025, 1, 1)])
@@ -390,8 +384,7 @@ async def test_lower_limit_does_not_bypass_cap_or_hydrate_partial_results(before
     assert "after:2023-11-12" in client.search_messages.await_args.kwargs["query"]
     client.conversations_history.assert_not_awaited()
     client.conversations_replies.assert_not_awaited()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 async def test_exact_decimal_bounds_not_float_or_lexicographic():

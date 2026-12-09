@@ -19,9 +19,10 @@ from tests.support.cli_cleanup import (
     FactoryCall,
     Served,
     merge_workspace_settings,
+    save_remote_workspace,
     serve_as,
 )
-from tests.support.cli_harness import CliHarness, Terminal, json_output
+from tests.support.cli_harness import CliHarness, Terminal, assert_error, json_output
 from tests.support.providers import cancel_in_flight, deletion
 from tests.support.secrets import (
     COOKIE,
@@ -63,12 +64,7 @@ def custom(
         check=_requires_api_key,
     )
     merge_workspace_settings(include=["general"], credentials={"token": OTHER_TOKEN})
-    merge_workspace_settings(
-        provider="custom",
-        workspace="remote",
-        credentials={"api_key": TOKEN},
-        include=["#開発:α", "room/β", "#開発:α"],
-    )
+    save_remote_workspace(include=["#開発:α", "room/β", "#開発:α"])
     return custom
 
 
@@ -167,12 +163,11 @@ def test_the_factorys_own_refusal_is_a_configuration_error(
     )
     result = _run(workspace_cli, "delete", "--preview")
     assert result.exit_code == 2, result.output
-    assert json_output(result) == {
-        "version": 1,
-        "error": {
-            "code": "invalid_configuration",
-            "message": "Custom provider requires an api_key string.",
-        },
-    }
+    assert_error(
+        result,
+        "json",
+        code="invalid_configuration",
+        message="Custom provider requires an api_key string.",
+    )
     assert custom.opened == 0
     assert_private(result)

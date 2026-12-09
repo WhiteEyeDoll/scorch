@@ -10,16 +10,12 @@ from pydantic import ValidationError
 from scorch.cleanup import IneligibleCount, MessageCleanup
 from scorch.errors import ChatError
 from scorch.providers.models import Ineligibility, Message
-from tests.support.items import GENERAL, ME, message
-from tests.support.providers import DeletingRedactingProvider
+from tests.support.items import message
+from tests.support.providers import DeletingRedactingProvider, in_general
 
 
 def provider() -> DeletingRedactingProvider:
-    return DeletingRedactingProvider(
-        identity=ME,
-        channels=[GENERAL],
-        messages=[message("open"), message("archived", editable=False)],
-    )
+    return in_general(message("open"), message("archived", editable=False))
 
 
 @pytest.mark.parametrize(
@@ -56,13 +52,9 @@ PAST_EDIT_LIMIT = Ineligibility(code="edit_limit", message="past editing")
     ],
 )
 async def test_a_plan_says_why_it_cannot_make_its_own_change(action, reasons):
-    fake = DeletingRedactingProvider(
-        identity=ME,
-        channels=[GENERAL],
-        messages=[
-            message("old", reason=PAST_DELETE_LIMIT, edit_reason=PAST_EDIT_LIMIT),
-            message("unknown", reason=PAST_DELETE_LIMIT),
-        ],
+    fake = in_general(
+        message("old", reason=PAST_DELETE_LIMIT, edit_reason=PAST_EDIT_LIMIT),
+        message("unknown", reason=PAST_DELETE_LIMIT),
     )
     plan = await MessageCleanup(fake).discover(["C1"], action=action)
     assert plan.ineligible == 2

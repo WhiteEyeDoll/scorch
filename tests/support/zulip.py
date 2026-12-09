@@ -2,7 +2,7 @@
 server (tests/support/wire.py) and the answers Zulip sends."""
 
 import json
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -415,8 +415,7 @@ async def _open_at(url: str) -> AsyncGenerator[ZulipProvider]:
 
 def _case(
     capability: ProviderCapability,
-    change: Callable[[ZulipProvider], Awaitable[object]],
-    changed: str,
+    item: object,
     *,
     write: str,
     answers: Mapping[str, object] = _ANSWERS,
@@ -427,8 +426,7 @@ def _case(
         respond=server,
         is_write=lambda request: Sent(request).route == write,
         rate_limited=rate_limited(),
-        change=change,
-        changed=changed,
+        item=item,
     )
 
 
@@ -458,28 +456,12 @@ PROFILE = ProviderProfile(
     parse_selection=parse_selection,
     open_at=_open_at,
     changes=(
-        _case(
-            "message_delete",
-            lambda p: p.delete_message(MESSAGE),
-            "deleted",
-            write="DELETE /api/v1/messages/11",
-        ),
-        _case(
-            "message_redact",
-            lambda p: p.redact_message(MESSAGE),
-            "redacted",
-            write="PATCH /api/v1/messages/11",
-        ),
-        _case(
-            "file_delete",
-            lambda p: p.delete_file(ORPHAN),
-            "deleted",
-            write="DELETE /api/v1/attachments/1",
-        ),
+        _case("message_delete", MESSAGE, write="DELETE /api/v1/messages/11"),
+        _case("message_redact", MESSAGE, write="PATCH /api/v1/messages/11"),
+        _case("file_delete", ORPHAN, write="DELETE /api/v1/attachments/1"),
         _case(
             "file_share_remove",
-            lambda p: p.remove_file_share(SHARE),
-            "removed",
+            SHARE,
             write="PATCH /api/v1/messages/11",
             answers={
                 **_ANSWERS,
@@ -487,10 +469,7 @@ PROFILE = ProviderProfile(
             },
         ),
         _case(
-            "reaction_delete",
-            lambda p: p.delete_reaction(REACTION),
-            "deleted",
-            write="DELETE /api/v1/messages/11/reactions",
+            "reaction_delete", REACTION, write="DELETE /api/v1/messages/11/reactions"
         ),
     ),
     resolution=ResolutionCase(

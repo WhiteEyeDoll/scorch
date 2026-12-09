@@ -500,24 +500,32 @@ def sign_in(
         selection = WorkspaceSelection(
             provider="zulip", workspace=alias, settings=WorkspaceConfig()
         )
-        save_sign_in(
-            config_dir,
-            selection,
-            SignIn(
-                method="api-key",
-                account=RecordedAccount.of(account),
-                credentials=credentials,
-            ),
-            preference="file",
-        )
         with directory_lock(config_dir):
             path = config_file(config_dir)
-            config = load_config(path, missing_ok=True)
-            if not matching_workspaces(config, alias):
+            saved = matching_workspaces(load_config(path, missing_ok=True), alias)
+            if any(workspace.provider != "zulip" for workspace in saved):
+                raise ServerError(
+                    f"The alias {alias} is saved for another provider; sign in "
+                    "under a new alias."
+                )
+            save_sign_in(
+                config_dir,
+                selection,
+                SignIn(
+                    method="api-key",
+                    account=RecordedAccount.of(account),
+                    credentials=credentials,
+                ),
+                preference="file",
+            )
+            if not saved:
                 save_config(
                     path,
                     upsert_workspace(
-                        config, "zulip", alias, settings=WorkspaceConfig()
+                        load_config(path, missing_ok=True),
+                        "zulip",
+                        alias,
+                        settings=WorkspaceConfig(),
                     ),
                 )
     finally:

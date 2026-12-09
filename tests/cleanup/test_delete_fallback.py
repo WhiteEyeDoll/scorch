@@ -22,21 +22,20 @@ from scorch.cleanup import (
 from scorch.errors import ChangeKind, ProviderError
 from scorch.models import Record
 from scorch.providers.models import DeleteOutcome, Message, RedactionOutcome
-from tests.support.items import GENERAL, ME, message
+from tests.support.items import message
 from tests.support.providers import (
     Call,
     DeletingRedactingProvider,
     Reply,
     cancel_in_flight,
     deletion,
+    in_general,
     redaction,
 )
 
 
 def provider() -> DeletingRedactingProvider:
-    return DeletingRedactingProvider(
-        identity=ME, channels=[GENERAL], messages=[message("a"), message("b")]
-    )
+    return in_general(message("a"), message("b"))
 
 
 def edit_refused() -> ProviderError:
@@ -66,9 +65,7 @@ async def test_a_message_the_first_change_cannot_reach_starts_with_the_fallback(
     # The service will not let the user make the first change, so the plan
     # keeps the message for the other one, and no request is sent that the
     # service is known to refuse.
-    fake = DeletingRedactingProvider(
-        identity=ME, channels=[GENERAL], messages=[message("a", **flags)]
-    )
+    fake = in_general(message("a", **flags))
     plan = await discovered(fake, action)
     assert ([m.id for m in plan.messages], plan.not_editable) == (["a"], 0)
     await MessageCleanup(fake).apply(plan)
@@ -89,15 +86,11 @@ async def test_each_action_takes_the_messages_the_service_lets_it_change(
 ):
     # a: both; b: editable past a deletion limit; c: deletable, not editable;
     # d: neither, such as a system notice.
-    fake = DeletingRedactingProvider(
-        identity=ME,
-        channels=[GENERAL],
-        messages=[
-            message("a"),
-            message("b", deletable=False, editable=True),
-            message("c", editable=False),
-            message("d", deletable=False),
-        ],
+    fake = in_general(
+        message("a"),
+        message("b", deletable=False, editable=True),
+        message("c", editable=False),
+        message("d", deletable=False),
     )
     plan = await discovered(fake, action)
     assert [m.id for m in plan.messages] == planned
@@ -270,9 +263,7 @@ async def test_a_refused_fallback_is_final(fallback):
 async def test_a_message_the_fallback_cannot_reach_is_sent_no_fallback(fallback):
     # Its refusal, even one marked for the fallback, is recorded like any
     # other, and the run goes on.
-    fake = DeletingRedactingProvider(
-        identity=ME, channels=[GENERAL], messages=[fallback.first_only, message("b")]
-    )
+    fake = in_general(fallback.first_only, message("b"))
     fake.replies[fallback.first("a")] = ProviderError(
         "refused", outcome="refused", fallback=fallback.permits_then
     )

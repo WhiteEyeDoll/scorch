@@ -8,10 +8,15 @@ Read [CONTRIBUTING.md](../CONTRIBUTING.md) first: it covers what to read before 
 
 ## Set up and run the tests
 
-Scorch needs Python 3.14 or newer and [uv](https://docs.astral.sh/uv/):
+Scorch needs Python 3.14 or newer and [uv](https://docs.astral.sh/uv/). Install the locked environment:
 
 ```sh
 uv sync --locked
+```
+
+Then run the test suite:
+
+```sh
 uv run pytest
 ```
 
@@ -19,22 +24,61 @@ The suite never talks to a chat service. `pytest-socket` allows connections only
 
 ## Checks
 
-Each tool is a locked development dependency. The release helper runs the equivalent of these, building into `dist/release-check/`:
+Each tool is a locked development dependency. The [release check](#release-check) runs the equivalent of each command below, building into `dist/release-check/`.
+
+Lint every Python file:
 
 ```sh
 uv run ruff check
+```
+
+Check the formatting:
+
+```sh
 uv run ruff format --check
+```
+
+Check the types:
+
+```sh
 uv run ty check
+```
+
+Look for duplicated code:
+
+```sh
 uv run pylint $(git ls-files --cached --others --exclude-standard '*.py')
+```
+
+Check the spelling:
+
+```sh
 git ls-files -z --cached --others --exclude-standard | xargs -0 uv run codespell
+```
+
+Run the test suite with coverage:
+
+```sh
 uv run pytest --cov --cov-report=term-missing --cov-report=xml
+```
+
+Build the wheel and the source archive:
+
+```sh
 uv build --no-sources
+```
+
+Install each of them in a fresh environment and run the installed CLI:
+
+```sh
 uv run python scripts/check_install.py dist/*.whl dist/*.tar.gz
 ```
 
-Ruff and ty take no directories: they check every Python file Git does not ignore, and `ruff format` also formats the Python examples in Markdown documents. pylint finds no files itself, so it is handed the same ones; it runs only its `duplicate-code` check, because ruff has none, and the [coding conventions](conventions.md#enforcement) say what it compares. codespell is handed every file Git does not ignore, documents, SVG images, and dotfiles such as `.gitignore` included, and skips only the generated lockfile `[tool.codespell]` lists; the helper refuses to run pylint or codespell with an empty file list, which would let them pass without checking anything; a deliberate misspelling in a test, such as a field name that must be refused, carries an inline `codespell:ignore WORD`. `pyproject.toml` selects whole rule families rather than ruff's default set or rules picked one by one, so rules a ruff upgrade adds to a family apply too and are dealt with when they report something. Each rule it leaves out is in its `ignore` list with the reason, or, when only tests, the live suite, or the scripts need it left out, in a per-file exemption for that code; `src` has none. Each family and rule carries a short description. Beyond PEP 8 (pycodestyle and pep8-naming) and import order at 88 columns, the families cover bug patterns, blind `except`, naive datetimes, commented-out code, simplifications, performance, async code, exceptions, pytest usage, security, and typing imports, plus the banned types and the complexity and argument limits of the [coding conventions](conventions.md#enforcement). Coverage counts statements and branches in `src/scorch`, `scripts`, and the live suite's library modules and commands (`integration/directory.py`, `cli.py`, `target.py`, `seeding.py`, and `create_test_data.py`, Slack's `integration/slack/target.py` and `seeding.py`, and Zulip's `integration/zulip/server.py`, `target.py`, and `seeding.py`), including Python subprocesses, and must stay at or above **95%**. Plain `uv run pytest` skips coverage and is faster.
+Ruff and ty take no directories: they check every Python file Git does not ignore, and `ruff format` also formats the Python examples in Markdown documents. pylint finds no files itself, so it is handed the same ones; it runs only its `duplicate-code` check, because ruff has none, and the [coding conventions](conventions.md#enforcement) say what it compares. codespell is handed every file Git does not ignore, documents, SVG images, and dotfiles such as `.gitignore` included, and skips only the generated lockfile `[tool.codespell]` lists; the helper refuses to run pylint or codespell with an empty file list, which would let them pass without checking anything; a deliberate misspelling in a test, such as a field name that must be refused, carries an inline `codespell:ignore WORD`. `pyproject.toml` selects whole rule families rather than ruff's default set or rules picked one by one, so rules a ruff upgrade adds to a family apply too and are dealt with when they report something. Each rule it leaves out is in its `ignore` list with the reason, or, when only tests, the live suite, or the scripts need it left out, in a per-file exemption for that code; `src` has none. Each family and rule carries a short description. Beyond PEP 8 (pycodestyle and pep8-naming) and import order at 88 columns, the families cover bug patterns, blind `except`, naive datetimes, commented-out code, simplifications, performance, async code, exceptions, pytest usage, security, and typing imports, plus the banned types and the complexity and argument limits of the [coding conventions](conventions.md#enforcement). Coverage counts statements and branches in `src/scorch`, `scripts`, and the live suite's library modules and commands (`integration/directory.py`, `cli.py`, `target.py`, `seeding.py`, and `create_test_data.py`, and each provider's live target, seeding, and tools, such as Slack's `integration/slack/target.py` and `seeding.py`, as `[tool.coverage.run]` in `pyproject.toml` lists them), including Python subprocesses, and must stay at or above **95%**. Plain `uv run pytest` skips coverage and is faster.
 
 ## Release check
+
+Run every automated release check from the checkout:
 
 ```sh
 uv run --locked --group release python scripts/check_release.py
@@ -58,20 +102,25 @@ Run one stage with `--stage NAME`; only `all` and `audit` need `--group release`
 
 `uv.lock` pins every version the checks use. The ranges in `pyproject.toml` are what installs from the archives resolve against, so they must be honest:
 
-- Each runtime and test-tool minimum is the lowest version the test suite passes with. The CI job `lowest-dependencies` resolves every direct dependency to its minimum and runs the suite; when it fails, raise the minimum that broke it. Ruff, ty, pylint, codespell, and pip-audit run only at their locked versions, and their findings change between releases, so their minimums are those versions.
-- Upper caps are kept only where Scorch depends on behaviour a release may change, each with its reason beside it: Typer below the next unchecked minor version (the [private Click import](#typers-bundled-click)), `slack-sdk`, `aiohttp`, and `yarl` below their next major version, `zulip` below 0.10, the only release checked, because Zulip's session overrides part of its request handling, `requests` below 3, whose hooks and error types that session uses, and pydantic below 3, because the payload models use `pydantic.MISSING`, which pydantic marks as experimental.
+- Each runtime and test-tool minimum is the lowest version the test suite passes with. The CI job `lowest-dependencies` resolves every direct dependency to its minimum and runs the suite; when it fails, raise the minimum that broke it. Ruff, ty, pylint, codespell, and pip-audit run only at their locked versions, and their findings change between releases, so their minimums are those versions: a lock update that moves one, such as Dependabot's, is followed by raising its minimum by hand.
+- Upper caps are kept only where Scorch depends on behaviour a release may change, each with its reason beside it: Typer below the next unchecked minor version (the [private Click import](#typers-bundled-click)), pydantic below 3, because the payload models use `pydantic.MISSING`, which pydantic marks as experimental, and each provider's SDK and the libraries its session relies on, such as Slack's `slack-sdk`, `aiohttp`, and `yarl` below their next major version, which the transport tests check; a provider's SDK integration notes, under [providers](providers/README.md), give the reasons for its own.
 - Dependabot updates `uv.lock` only, weekly and grouped, and never raises a minimum or a cap; changing one is a deliberate edit. It also groups the workflow's action updates and regenerates their `actions.lock` entries in the same pull request. Both wait a week after a release before proposing it. The uv version in the workflows is raised by hand.
 
-Run the minimum-version tests locally in their own environment, then restore the lock file they rewrite (commit any change of your own to it first):
+Run the minimum-version tests locally in their own environment. They rewrite the lock file, so commit any change of your own to it first:
 
 ```sh
 UV_PROJECT_ENVIRONMENT=.cache/lowest-direct uv run --resolution lowest-direct --upgrade pytest
+```
+
+Then restore the lock file:
+
+```sh
 git restore uv.lock
 ```
 
 ### Typer's bundled Click
 
-The CLI has one escape hatch. Typer vendors Click as the private `typer._click` since 0.26 and does not install the public `click` package, yet the CLI needs Click's `Command`, `Context`, `ParameterSource`, `UsageError`, `BadParameter`, `NoSuchOption`, `NoArgsIsHelpError`, and `HelpFormatter`, which Typer does not re-export. `scorch.cli._click` is the only module that imports them, and `pyproject.toml` caps Typer below 0.30, the first release not checked for them, so a release that moves them cannot break an install. Raise the cap only after checking those eight names in the new release and running the test suite on it; 0.28 and 0.29 were checked that way.
+The CLI has one escape hatch. Typer vendors Click as the private `typer._click` since 0.26, yet the CLI needs Click names Typer does not re-export, such as `Context` and `UsageError`. `scorch.cli._click` is the only module that imports them, and lists them in its `__all__`; `pyproject.toml` caps Typer below 0.30, the first release not checked for them, so a release that moves them cannot break an install. Raise the cap only after checking every name in `scorch.cli._click.__all__` in the new release and running the test suite on it; 0.28 and 0.29 were checked that way. One provider's SDK installs the public `click` package too, but its classes are not Typer's, so catching or subclassing them would miss Typer's own: no Scorch module imports it, and `tests/cli/test_click_imports.py` fails if one does.
 
 ### Versions, release names, and tags
 
@@ -138,10 +187,15 @@ The manifest goes under `.cache/test-data/`, readable only by you, or to the new
 
 These tests are not part of `uv run pytest`. The runner lifts the socket guard, requires an explicit acknowledgement, and clears Scorch's own `SCORCH_*` variables from the suite's environment, so your settings never steer the commands it runs.
 
-The suite runs against its own configuration directory, never yours: by default `scorch-integration` beside your real one (`~/.config/scorch-integration`), or the directory `--config-dir` names. Set it up once, then sign in its aliases there as usual, such as a Slack alias here; the tests choose their own channels, so the aliases need none configured:
+The suite runs against its own configuration directory, never yours: by default `scorch-integration` beside your real one (`~/.config/scorch-integration`), or the directory `--config-dir` names. Set it up once:
 
 ```sh
 uv run python -m scripts.integration_tests --init
+```
+
+Then sign in its aliases there as usual. The tests choose their own channels, so the aliases need none configured. Sign in a Slack alias, for example:
+
+```sh
 scorch --config-dir ~/.config/scorch-integration --workspace sandbox auth login --provider slack --method browser-session
 ```
 
@@ -149,6 +203,11 @@ Then run the suite:
 
 ```sh
 uv run python -m scripts.integration_tests --workspace sandbox --acknowledge-disposable
+```
+
+Run only some of its tests, here those about reactions, stopping at the first failure:
+
+```sh
 uv run python -m scripts.integration_tests --workspace sandbox --acknowledge-disposable -k reactions -x
 ```
 

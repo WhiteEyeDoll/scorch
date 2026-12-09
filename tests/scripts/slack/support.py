@@ -6,7 +6,6 @@ sent. It never checks anything itself; the tests read what it recorded.
 ``seeding`` is Slack's seeding for the test-data command, opening this fake.
 """
 
-import json
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,6 +19,7 @@ from integration.seeding import ProviderSeeding
 from integration.slack.seeding import SEEDING
 from scorch.models import Record
 from scorch.providers.models import Identity
+from tests.scripts.support import manifest_on_disk
 from tests.support.slack import sdk_response
 
 TOKEN = "xoxp-private-seeding-token"
@@ -141,11 +141,7 @@ class FakeSlack:
         channel: str | None = None,
         sent: str | None = None,
     ) -> AsyncSlackResponse:
-        manifest = (
-            json.loads(self.manifest.read_text())
-            if self.manifest is not None and self.manifest.exists()
-            else None
-        )
+        manifest = manifest_on_disk(self.manifest)
         request = Request(method=method, channel=channel, sent=sent, manifest=manifest)
         self.requests.append(request)
         if self.on_request is not None:

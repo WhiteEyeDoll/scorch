@@ -15,6 +15,7 @@ from tests.support.cli_cleanup import (
     CONFIG_PATH,
     RedactingCleanupProvider,
     Served,
+    assert_untouched,
     message,
     serve,
     workspace_provider,
@@ -307,7 +308,7 @@ def test_redaction_never_follows_an_unclassified_or_fatal_refusal(
     ],
 )
 def test_contradicting_options_fail_before_reading_the_configuration(
-    *, workspace_cli, served: Served, provider, output_format, args, code, fragment
+    *, workspace_cli, served: Served, output_format, args, code, fragment
 ):
     # Each fallback is an option of the subcommand it modifies only, and a
     # preview has nothing to confirm.
@@ -324,9 +325,7 @@ def test_contradicting_options_fail_before_reading_the_configuration(
     else:
         message = " ".join(result.stderr.split())
     assert fragment in message
-    assert served.calls == []
-    assert served.opened == 0
-    assert provider.log == []
+    assert_untouched(served)
     assert_private(result)
 
 

@@ -99,10 +99,9 @@ async def resolve_channels(
     catalog = await _catalog(client, selection, team_id)
     return Selected.of(
         subtract(
-            selection.included,
-            selection.excluded,
+            selection,
             matches=lambda selector: _matches(selector, catalog),
-            unmatched=lambda: adapter_error("selector_no_matches"),
+            refused=adapter_error,
         ),
         catalog,
         order=lambda conversation: (conversation.name, conversation.id),

@@ -25,7 +25,7 @@ from scorch.providers.models import (
     RemovalOutcome,
     TimeBounds,
 )
-from scorch.providers.resolution import Resolution
+from scorch.providers.resolution import Resolution, ResolvedProvider
 from scorch.providers.slack import file_shares, files, messages, reactions
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.channel_resolution import (
@@ -45,7 +45,7 @@ from scorch.providers.slack.selectors import (
 from scorch.providers.slack.validation import USER_ID
 
 
-class SlackProvider:
+class SlackProvider(ResolvedProvider[Identity, Conversation]):
     """Provider-neutral operations on a caller-owned Slack SDK client.
 
     Resolution binds the provider to the account ``auth.test`` verifies; every
@@ -102,11 +102,6 @@ class SlackProvider:
             )
         )
 
-    async def first_inclusions(
-        self, channels: Sequence[Channel]
-    ) -> dict[OpaqueId, int]:
-        return self._resolution.first_inclusions(channels)
-
     async def name_participants(
         self, channels: Sequence[Channel]
     ) -> dict[OpaqueId, tuple[str, ...]]:
@@ -152,14 +147,10 @@ class SlackProvider:
         )
 
     async def delete_message(self, message: Message) -> DeleteOutcome:
-        return await messages.delete_message(
-            self._client, message, check_owner=self._resolution.check_owner
-        )
+        return await self._changed(messages.delete_message, self._client, message)
 
     async def redact_message(self, message: Message) -> RedactionOutcome:
-        return await messages.redact_message(
-            self._client, message, check_owner=self._resolution.check_owner
-        )
+        return await self._changed(messages.redact_message, self._client, message)
 
     async def list_files(
         self,
@@ -186,14 +177,10 @@ class SlackProvider:
         )
 
     async def delete_file(self, file: File) -> DeleteOutcome:
-        return await files.delete_file(
-            self._client, file, check_owner=self._resolution.check_owner
-        )
+        return await self._changed(files.delete_file, self._client, file)
 
     async def remove_file_share(self, share: FileShare) -> RemovalOutcome:
-        return await file_shares.remove_file_share(
-            self._client, share, check_owner=self._resolution.check_owner
-        )
+        return await self._changed(file_shares.remove_file_share, self._client, share)
 
     async def list_reactions(
         self,
@@ -214,6 +201,4 @@ class SlackProvider:
         )
 
     async def delete_reaction(self, reaction: Reaction) -> DeleteOutcome:
-        return await reactions.delete_reaction(
-            self._client, reaction, check_owner=self._resolution.check_owner
-        )
+        return await self._changed(reactions.delete_reaction, self._client, reaction)

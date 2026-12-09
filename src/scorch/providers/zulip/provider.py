@@ -22,7 +22,7 @@ from scorch.providers.models import (
     RemovalOutcome,
     TimeBounds,
 )
-from scorch.providers.resolution import Resolution
+from scorch.providers.resolution import Resolution, ResolvedProvider
 from scorch.providers.zulip import (
     catalog,
     channel_resolution,
@@ -44,7 +44,7 @@ from scorch.providers.zulip.selectors import (
 from scorch.providers.zulip.session import ZulipClient
 
 
-class ZulipProvider:
+class ZulipProvider(ResolvedProvider[Account, Conversation]):
     """Zulip's provider over a configured SDK client, which it never closes.
 
     It binds to the account of its first resolution or identity, and refuses
@@ -104,14 +104,10 @@ class ZulipProvider:
         )
 
     async def delete_message(self, message: Message) -> DeleteOutcome:
-        return await messages.delete_message(
-            self._client, message, check_owner=self._resolution.check_owner
-        )
+        return await self._changed(messages.delete_message, self._client, message)
 
     async def redact_message(self, message: Message) -> RedactionOutcome:
-        return await messages.redact_message(
-            self._client, message, check_owner=self._resolution.check_owner
-        )
+        return await self._changed(messages.redact_message, self._client, message)
 
     async def list_files(
         self,
@@ -156,19 +152,13 @@ class ZulipProvider:
         )
 
     async def delete_reaction(self, reaction: Reaction) -> DeleteOutcome:
-        return await reactions.delete_reaction(
-            self._client, reaction, check_owner=self._resolution.check_owner
-        )
+        return await self._changed(reactions.delete_reaction, self._client, reaction)
 
     async def delete_file(self, file: File) -> DeleteOutcome:
-        return await files.delete_file(
-            self._uploads, file, check_owner=self._resolution.check_owner
-        )
+        return await self._changed(files.delete_file, self._uploads, file)
 
     async def remove_file_share(self, share: FileShare) -> RemovalOutcome:
-        return await file_shares.remove_file_share(
-            self._uploads, share, check_owner=self._resolution.check_owner
-        )
+        return await self._changed(file_shares.remove_file_share, self._uploads, share)
 
     async def resolve_exclusions(
         self, exclude: Sequence[ChannelReference]
@@ -196,11 +186,6 @@ class ZulipProvider:
         self, references: Sequence[ChannelReference]
     ) -> list[ReferenceKind]:
         return [selector.reference_kind for selector in parse_references(references)]
-
-    async def first_inclusions(
-        self, channels: Sequence[Channel]
-    ) -> dict[OpaqueId, int]:
-        return self._resolution.first_inclusions(channels)
 
     async def name_participants(
         self, channels: Sequence[Channel]

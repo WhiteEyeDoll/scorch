@@ -208,10 +208,8 @@ async def test_a_stop_reports_the_failed_item_once_as_stopped(
         await subject.engine(provider).apply(plan, on_progress=events.append)
     assert [event.status for event in events] == [
         "starting",
-        subject.changing,
-        subject.changed,
-        subject.changing,
-        "stopped",
+        *(subject.changing, subject.changed),
+        *(subject.changing, "stopped"),
     ]
     assert subject.key(events[-1].item) == "2"
     assert progress_counts(events[-1]) == ProgressCounts(
@@ -241,10 +239,8 @@ async def test_cancellation_inside_a_change_stays_cancellation_and_is_reported_o
     assert not isinstance(caught.value, Exception)
     assert [event.status for event in events] == [
         "starting",
-        subject.changing,
-        subject.changed,
-        subject.changing,
-        "cancelled",
+        *(subject.changing, subject.changed),
+        *(subject.changing, "cancelled"),
     ]
     assert subject.key(events[-1].item) == "2"
     assert progress_counts(events[-1]) == ProgressCounts(

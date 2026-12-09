@@ -5,18 +5,20 @@ sees what it would; a ``*_body`` builder gives local-server tests the same
 JSON. Bodies are deliberately untyped: tests also send what Slack never should.
 """
 
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from aiohttp.client_reqrep import ConnectionKey
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
+from scorch.errors import ProviderError
 from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.models import (
     ALL_DATES,
@@ -51,7 +53,7 @@ from tests.support.builtins import (
     ResolutionCase,
     ShareCase,
 )
-from tests.support.secrets import NEVER_PRINT
+from tests.support.secrets import NEVER_PRINT, assert_sanitized
 from tests.support.wire import Answer, RecordedWaits, Request, json_answer
 
 # The credentials Slack's suites plant, in the forms Slack gives them,
@@ -267,6 +269,17 @@ def search_body(matches, *, total=None, page=1, pages=1, count=None):
     }
 
 
+def search_request(query: str) -> dict[str, Any]:
+    """The ``search.messages`` arguments of a search's first page."""
+    return {
+        "query": query,
+        "sort": "timestamp",
+        "sort_dir": "asc",
+        "count": 100,
+        "page": 1,
+    }
+
+
 def search_response(matches, *, total=None, page=1, pages=1, count=None):
     return sdk_response(
         search_body(matches, total=total, page=page, pages=pages, count=count)
@@ -357,6 +370,31 @@ def redaction_request(channel: str = "C123", ts: str = FIRST) -> dict[str, Any]:
     }
 
 
+def share_of(file_id: str) -> FileShare:
+    """The user's share in C123 of their file ``file_id``, which a message of
+    theirs also shares in C999."""
+    holder = ShareMessage(channel_id="C123", message_id="1.0", author_id="U123")
+    file = File(
+        id=file_id,
+        owner_id="U123",
+        created_at=datetime(2024, 1, 1, 12, tzinfo=UTC),
+        channel_ids=("C123", "C999"),
+        share_messages=(
+            holder,
+            ShareMessage(channel_id="C999", message_id="1.0", author_id="U123"),
+        ),
+        deletable=True,
+    )
+    return FileShare(file=file, message=holder)
+
+
+def redacted_body(
+    channel: str = "C123", ts: str = FIRST, **fields: object
+) -> dict[str, Any]:
+    """The JSON of ``chat.update`` redacting one message, echoing the marker."""
+    return {"ok": True, "channel": channel, "ts": ts, "text": REDACTION_TEXT, **fields}
+
+
 def redaction_blocks(
     text: str = REDACTION_TEXT, **fields: object
 ) -> list[dict[str, object]]:
@@ -402,6 +440,12 @@ def assert_no_conversation_read(client: AsyncMock) -> None:
     client.users_info.assert_not_awaited()
 
 
+def assert_nothing_changed(client: AsyncMock) -> None:
+    """No message was deleted or edited."""
+    client.chat_delete.assert_not_awaited()
+    client.chat_update.assert_not_awaited()
+
+
 async def owned_by_identity(owner: object) -> None:
     """The owner check of a change made without a provider: ``IDENTITY``,
     whom ``mock_client`` signs in as, must own the item."""
@@ -439,12 +483,7 @@ def mock_client() -> AsyncMock:
         {"ok": True, "channel": channel, "ts": ts}
     )
     client.chat_update.side_effect = lambda **kwargs: sdk_response(
-        {
-            "ok": True,
-            "channel": kwargs["channel"],
-            "ts": kwargs["ts"],
-            "text": REDACTION_TEXT,
-        }
+        redacted_body(kwargs["channel"], kwargs["ts"])
     )
     return client
 
@@ -509,6 +548,15 @@ async def discover(
     )
 
 
+async def failed_discovery(client: AsyncWebClient) -> ProviderError:
+    """The error discovering ``IDENTITY``'s messages stops with, which holds
+    no private value."""
+    with pytest.raises(ProviderError) as caught:
+        await discover(client)
+    assert_sanitized(caught.value)
+    return caught.value
+
+
 async def resolve(
     client: AsyncWebClient, include: Sequence[str], *, exclude: Sequence[str] = ()
 ) -> list[Conversation]:
@@ -532,18 +580,14 @@ _ANSWERS: Mapping[str, Mapping[str, object]] = {
     "/api/auth.test": auth_test_body(),
     "/api/users.info": users_info_body(),
     "/api/chat.delete": {"ok": True, "channel": "C123", "ts": FIRST},
-    "/api/chat.update": {
-        "ok": True,
-        "channel": "C123",
-        "ts": FIRST,
-        "text": REDACTION_TEXT,
-        "message": history_row(
+    "/api/chat.update": redacted_body(
+        message=history_row(
             channel="C123",
             text=REDACTION_TEXT,
             blocks=redaction_blocks(),
             attachments=[],
         ),
-    },
+    ),
     "/api/files.info": {"ok": True, "file": _ORPHAN},
     "/api/files.delete": {"ok": True},
     "/api/reactions.remove": {"ok": True},
@@ -580,8 +624,7 @@ async def _open_at(url: str) -> AsyncGenerator[SlackProvider]:
 
 def _case(
     capability: ProviderCapability,
-    change: Callable[[SlackProvider], Awaitable[object]],
-    changed: str,
+    item: object,
     *,
     answers: Mapping[str, Mapping[str, object]] = _ANSWERS,
 ) -> ChangeCase:
@@ -592,8 +635,7 @@ def _case(
         rate_limited=json_answer(
             {"ok": False, "error": "ratelimited"}, 429, **{"Retry-After": "0"}
         ),
-        change=change,
-        changed=changed,
+        item=item,
     )
 
 
@@ -680,20 +722,11 @@ PROFILE = ProviderProfile(
     parse_selection=parse_selection,
     open_at=_open_at,
     changes=(
-        _case("message_delete", lambda p: p.delete_message(message()), "deleted"),
-        _case(
-            "message_redact",
-            lambda p: p.redact_message(message(text="private")),
-            "redacted",
-        ),
-        _case("file_delete", lambda p: p.delete_file(_FILE), "deleted"),
-        _case(
-            "file_share_remove",
-            lambda p: p.remove_file_share(_SHARE),
-            "removed",
-            answers=_SHARE_ANSWERS,
-        ),
-        _case("reaction_delete", lambda p: p.delete_reaction(_REACTION), "deleted"),
+        _case("message_delete", message()),
+        _case("message_redact", message(text="private")),
+        _case("file_delete", _FILE),
+        _case("file_share_remove", _SHARE, answers=_SHARE_ANSWERS),
+        _case("reaction_delete", _REACTION),
     ),
     resolution=ResolutionCase(
         respond=_resolution, references=("general", "set:direct_messages")

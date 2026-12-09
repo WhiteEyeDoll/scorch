@@ -16,10 +16,10 @@ from typing import Protocol
 from scorch.errors import CommonCode, RefusedInputError
 from scorch.models import ReadOnlyMap, Record
 from scorch.providers.events import ResolvedScope, notify_scope
-from scorch.providers.models import Channel, Identity, OpaqueId
+from scorch.providers.models import Channel, File, Identity, OpaqueId
 
-# A provider's own refusal, built when a rule fails.
-type Refusal = Callable[[], Exception]
+# A provider's own error for a code every provider shares, as it reports one.
+type Refused = Callable[[CommonCode], Exception]
 
 # The names of a conversation's other participants (``ParticipantNamer``).
 type Names = tuple[str, ...]
@@ -27,6 +27,25 @@ type Names = tuple[str, ...]
 # A change's check, before any request, that its target's owner is the bound
 # account's user: it raises the provider's refusal for any other value.
 type OwnerCheck = Callable[[object], Awaitable[None]]
+
+
+class OwnedChange[Client, Target, Outcome](Protocol):
+    """A provider's change to one of its targets with ``client``, which runs
+    ``check_owner`` before any change request."""
+
+    def __call__(
+        self, client: Client, target: Target, /, *, check_owner: OwnerCheck
+    ) -> Awaitable[Outcome]: ...
+
+
+class Selection[Selector](Protocol):
+    """A provider's parsed channel selection: its inclusions and exclusions."""
+
+    @property
+    def included(self) -> Sequence[Selector]: ...
+
+    @property
+    def excluded(self) -> Sequence[Selector]: ...
 
 
 def matched[Selector](
@@ -42,30 +61,30 @@ def matched[Selector](
 
 
 def subtract[Selector](
-    included: Sequence[Selector],
-    excluded: Iterable[Selector],
+    selection: Selection[Selector],
     *,
     matches: Callable[[Selector], set[OpaqueId]],
-    unmatched: Refusal,
+    refused: Refused,
 ) -> dict[OpaqueId, int]:
-    """The IDs every inclusion matches, minus those any exclusion matches,
-    each with the position in ``included`` of the first inclusion that
-    matched it.
+    """The IDs every inclusion of ``selection`` matches, minus those any
+    exclusion matches, each with the position among the inclusions of the
+    first one that matched it.
 
-    An inclusion that matches nothing is a mistake and raises ``unmatched``;
+    An inclusion that matches nothing is a mistake, which ``refused`` words
+    as ``selector_no_matches``;
     an exclusion may match nothing. An empty result never means every
     channel (``ChatProvider``), so it is refused; the engine refuses one too
     and stays authoritative. The scope is reported as counts
     (``notify_scope``) before anything is listed in it.
     """
     selected: dict[OpaqueId, int] = {}
-    for position, selector in enumerate(included):
+    for position, selector in enumerate(selection.included):
         found = matches(selector)
         if not found:
-            raise unmatched()
+            raise refused("selector_no_matches")
         for channel_id in found:
             selected.setdefault(channel_id, position)
-    removed = selected.keys() & matched(excluded, matches=matches)
+    removed = selected.keys() & matched(selection.excluded, matches=matches)
     for channel_id in removed:
         del selected[channel_id]
     if not selected:
@@ -143,7 +162,7 @@ class Resolution[Account, Item: Resolved]:
         *,
         read_account: Callable[[], Awaitable[Account]],
         identity_of: Callable[[Account], Identity],
-        refused: Callable[[CommonCode], Exception],
+        refused: Refused,
     ) -> None:
         self._read_account = read_account
         self._identity_of = identity_of
@@ -270,3 +289,33 @@ class Resolution[Account, Item: Resolved]:
             bound = self.bind(self._identity_of(await self._read_account()))
         if owner != bound.user_id:
             raise self._refused("item_owner_mismatch")
+
+
+class ResolvedProvider[Account, Item: Resolved]:
+    """What a provider built on a ``Resolution`` answers from it alone, and
+    how it makes a change only to the bound account's items."""
+
+    _resolution: Resolution[Account, Item]
+
+    async def first_inclusions(
+        self, channels: Sequence[Channel]
+    ) -> dict[OpaqueId, int]:
+        return self._resolution.first_inclusions(channels)
+
+    async def _changed[Client, Target, Outcome](
+        self,
+        change: OwnedChange[Client, Target, Outcome],
+        client: Client,
+        target: Target,
+    ) -> Outcome:
+        """``change`` made to ``target`` with ``client``, refused before any
+        request unless the bound account owns it."""
+        return await change(client, target, check_owner=self._resolution.check_owner)
+
+
+def require_deletable(file: File, refused: Refused) -> None:
+    """Refuse, before any request, a file the listing did not mark
+    deletable. The engine checks it too and stays authoritative; this keeps
+    a direct library call from deleting it."""
+    if file.deletable is not True:
+        raise refused("file_not_deletable")

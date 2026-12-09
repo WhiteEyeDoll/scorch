@@ -9,7 +9,12 @@ from scorch.providers.models import Identity
 from scorch.providers.sign_in import Grant
 from scorch.providers.slack import oauth_tokens
 from scorch.providers.slack import session as slack_session
-from tests.providers.slack.transport.support import BODY, request_params, server
+from tests.providers.slack.transport.support import (
+    BODY,
+    local_client,
+    request_params,
+    server,
+)
 from tests.support.slack import (
     AUTHORIZATION_CODE,
     COOKIE,
@@ -33,11 +38,7 @@ async def test_real_sdk_headers_bodies_and_dummy_cookie_jar():
             {"ok": True}, headers={"Set-Cookie": "unwanted=secret"}
         )
 
-    async with (
-        server(handler) as base_url,
-        slack_session.open_client(TOKEN_AND_COOKIE) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(handler, TOKEN_AND_COOKIE) as client:
         await client.chat_postMessage(channel="C123", text=BODY)
         await client.chat_delete(channel="C123", ts="1700000000.000001")
         assert client.session is not None
@@ -134,11 +135,7 @@ async def test_sdk_logger_does_not_emit_secrets_at_root_or_sdk_debug(caplog):
             headers={"Retry-After": "bad", "Set-Cookie": COOKIE},
         )
 
-    async with (
-        server(handler) as base_url,
-        slack_session.open_client(TOKEN_AND_COOKIE) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(handler, TOKEN_AND_COOKIE) as client:
         with pytest.raises(SlackApiError):
             await client.api_call(
                 "oauth.v2.access",

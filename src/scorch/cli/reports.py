@@ -50,7 +50,7 @@ from scorch.application.config import (
 from scorch.application.credentials import CredentialLocation
 from scorch.application.pinning import PinEntry, PinResult
 from scorch.application.pins import RenamedEntry, SentReferences
-from scorch.application.runs import RunMode
+from scorch.application.runs import PlanLabels, RunMode
 from scorch.application.subjects import SubjectRun
 from scorch.application.workspaces import SavedWorkspace
 from scorch.cleanup import (
@@ -65,9 +65,7 @@ from scorch.cleanup.models import CleanupResult, MessageAction
 from scorch.models import (
     OMIT_FALSY,
     OMIT_NONE,
-    ReadOnlyMap,
     Record,
-    empty_map,
 )
 from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.models import (
@@ -506,8 +504,9 @@ class CleanupReport(Record):
         return workspace_label(self.provider, self.workspace)
 
 
-class PlanContext(Record):
-    """What a run adds to its discovered plan: the request and the saved pins.
+class PlanContext(PlanLabels):
+    """What a run adds to its discovered plan: the request, the saved pins,
+    and the plan's labels.
 
     ``include`` and ``exclude`` are the user's lists as sent, None when the run
     is not scoped by them; ``sent`` says which of them pins sent as IDs.
@@ -519,22 +518,9 @@ class PlanContext(Record):
     include: tuple[ChannelReference, ...] | None
     exclude: tuple[ChannelReference, ...] | None
     sent: SentReferences
-    # How the provider reads each reference sent; none when it cannot pin.
-    reference_kinds: ReadOnlyMap[ChannelReference, ReferenceKind] = Field(
-        default_factory=empty_map
-    )
     newer_than: str | None
     older_than: str | None
     cap: int | None
-    # The names of the other participants of direct messages, by channel ID,
-    # which the table shows in place of their channels' names.
-    participants: ReadOnlyMap[OpaqueId, tuple[DisplayText, ...]] = Field(
-        default_factory=empty_map
-    )
-    # The inclusion, as sent, that selected each channel, by channel ID.
-    selected_by: ReadOnlyMap[OpaqueId, ChannelReference] = Field(
-        default_factory=empty_map
-    )
 
 
 def message_findings(

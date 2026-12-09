@@ -219,3 +219,9 @@ def saved_files(directory: Path) -> SavedFiles:
         )
     )
     return SavedFiles(config=config, credentials=credentials, pins=pins)
+
+
+def seeded_files(directory: Path, *, multiple: bool = False) -> SavedFiles:
+    """``seed_workspace``'s files, to prove what a command did not write."""
+    seed_workspace(directory, multiple=multiple)
+    return saved_files(directory)

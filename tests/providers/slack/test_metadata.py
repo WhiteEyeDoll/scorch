@@ -9,8 +9,10 @@ from tests.support.slack import (
     SECOND,
     THIRD,
     api_error,
+    assert_nothing_changed,
     discover,
     discovery_client,
+    failed_discovery,
     history_response,
     history_row,
     mock_client,
@@ -107,10 +109,8 @@ async def test_malformed_authoritative_fields_fail_closed(row, code, replies):
     if replies:
         client.conversations_history.return_value = history_response([])
     target.return_value = history_response([row])
-    with pytest.raises(ProviderError) as caught:
-        await discover(client)
-    assert caught.value.code == code
-    assert_sanitized(caught.value)
+    error = await failed_discovery(client)
+    assert error.code == code
 
 
 @pytest.mark.parametrize(
@@ -361,9 +361,7 @@ async def test_invalid_pagination_or_rows_fail_even_when_target_present(page, re
         client.conversations_history.return_value = history_response([])
     target = client.conversations_replies if replies else client.conversations_history
     target.return_value = page
-    with pytest.raises(ProviderError) as caught:
-        await discover(client)
-    assert_sanitized(caught.value)
+    await failed_discovery(client)
 
 
 @pytest.mark.parametrize("replies", [False, True])
@@ -383,15 +381,12 @@ async def test_a_malformed_is_limited_flag_fails_even_with_a_valid_target(
             history_response([], response_metadata={"next_cursor": "next"}),
         )
     target.side_effect = pages
-    with pytest.raises(ProviderError) as caught:
-        await discover(client)
-    assert caught.value.code == "invalid_pagination"
-    assert caught.value.outcome != "refused"
-    assert caught.value.fallback != "redact"
+    error = await failed_discovery(client)
+    assert error.code == "invalid_pagination"
+    assert error.outcome != "refused"
+    assert error.fallback != "redact"
     assert target.await_count == len(pages)
-    assert_sanitized(caught.value)
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
     if not replies:
         client.conversations_replies.assert_not_awaited()
 
@@ -431,8 +426,7 @@ async def test_explicit_unlimited_metadata_accepts_verified_target(replies):
     assert len(found) == 1
     assert found[0].id == FIRST
     assert found[0].deletable
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 @pytest.mark.parametrize("replies", [False, True])

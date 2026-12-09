@@ -18,6 +18,7 @@ from scorch.errors import ProviderError
 from tests.support.cli_cleanup import (
     CommandSubject,
     RedactingCleanupProvider,
+    assert_untouched,
     every_command,
     message,
     workspace_provider,
@@ -190,13 +191,12 @@ def test_message_policies_use_the_same_cutoff(
 )
 @pytest.mark.parametrize("flag", SIDES)
 def test_an_invalid_duration_fails_before_signing_in(
-    *, workspace_cli, served, provider, command: CommandSubject, duration, code, flag
+    *, workspace_cli, served, command: CommandSubject, duration, code, flag
 ):
     result = workspace_cli.run(*command.line(flag, duration), output_format="json")
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == code
-    assert not served.calls
-    assert provider.log == []
+    assert_untouched(served)
 
 
 NOW = datetime(2026, 3, 31, 12, 0, tzinfo=UTC)

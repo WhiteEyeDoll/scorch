@@ -64,21 +64,22 @@ def typed_as_protocols(
 
 class EveryProtocol(
     ChatProvider,
-    MessageLister,
-    MessageDeleter,
-    MessageRedactor,
-    FileLister,
-    FileDeleter,
-    FileShareRemover,
-    ReactionLister,
-    ReactionDeleter,
-    LiteralResolver,
     ExclusionResolver,
-    ParticipantNamer,
+    FileDeleter,
+    FileLister,
+    FileShareRemover,
     InclusionMatcher,
+    LiteralResolver,
+    MessageDeleter,
+    MessageLister,
+    MessageRedactor,
+    ParticipantNamer,
+    ReactionDeleter,
+    ReactionLister,
     Protocol,
 ):
-    """A provider that implements every protocol, as the built-in ones do."""
+    """A provider that implements every protocol, as the built-in ones do;
+    the optional ones by name, as ``PROTOCOLS`` lists them only at runtime."""
 
 
 def typed_as_every_protocol(provider: EveryProtocol) -> tuple[object, ...]:

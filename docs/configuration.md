@@ -69,11 +69,21 @@ Each alias under a provider is a separate workspace with its own channels, exclu
 
 ## Choosing channels
 
-The saved `include` list is what the `messages`, `files`, and `reactions` commands clean by default. `config` changes both saved lists the same way, each named by its key: `add` adds entries, `remove` removes entries exactly as saved, `set` replaces the list, and `clear` empties it. Removing an entry that is not saved fails and writes nothing.
+The saved `include` list is what the `messages`, `files`, and `reactions` commands clean by default. `config` changes both saved lists the same way, each named by its key: `add` adds entries, `remove` removes entries exactly as saved, `set` replaces the list, and `clear` empties it. Removing an entry that is not saved fails and writes nothing. Add two channels to `include`:
 
 ```sh
 scorch --workspace work config add include general random
+```
+
+Remove one of them again:
+
+```sh
 scorch --workspace work config remove include random
+```
+
+Print what `include` holds now:
+
+```sh
 scorch --workspace work config get include
 ```
 
@@ -166,20 +176,35 @@ How selections are resolved, for every provider:
 
 ## Configuring without prompts
 
-Each `config` subcommand changes one setting and asks nothing; only a bare `config` prompts, and not in JSON output mode. A workspace's own settings name it; `auth login` adds a workspace without inclusions, and a cleanup needs at least one:
+Each `config` subcommand changes one setting and asks nothing; only a bare `config` prompts, and not in JSON output mode. A workspace's own settings name it; `auth login` adds a workspace without inclusions, and a cleanup needs at least one. Include a set and a pattern:
 
 ```sh
 scorch --workspace work config add include set:public_channels 'project-*'
+```
+
+Protect a channel and a pattern:
+
+```sh
 scorch --workspace work config add exclude protected 'archive-*'
 ```
 
 Each change keeps every setting it does not name. To replace a list, `config set include general` replaces the inclusions in one step; a change that would leave a workspace that has inclusions without any, such as `config clear include`, is refused. `config get` prints one setting for a script to read, such as `config get exclude`, one entry per line.
 
-The request timeout is shared by every workspace, so it takes no workspace, and `--workspace` with it is refused:
+The request timeout is shared by every workspace, so it takes no workspace, and `--workspace` with it is refused. Set it to 45 seconds:
 
 ```sh
 scorch config set timeout 45
+```
+
+Print it:
+
+```sh
 scorch config get timeout
+```
+
+Go back to the default:
+
+```sh
 scorch config unset timeout
 ```
 
@@ -195,10 +220,15 @@ scorch config unset timeout
 
 Keychain backends that store credentials in plain files, such as `keyrings.alt`, do not count as a keychain.
 
-To move credentials between the stores, name the store. For a workspace saved without credentials, such as one in a `config.yaml` copied from another machine, this decides the store its first sign-in uses. `auto` moves saved credentials to the store it picks on this machine, the keychain when one is available, and saves that store; it stays `auto` only while nothing is saved. `config` adds no workspace: the workspace must be saved already, as `auth login` saves it, but it needs no inclusions for this.
+To move credentials between the stores, name the store. For a workspace saved without credentials, such as one in a `config.yaml` copied from another machine, this decides the store its first sign-in uses. `auto` moves saved credentials to the store it picks on this machine, the keychain when one is available, and saves that store; it stays `auto` only while nothing is saved. `config` adds no workspace: the workspace must be saved already, as `auth login` saves it, but it needs no inclusions for this. Move a workspace's credentials into `credentials.yaml`:
 
 ```sh
 scorch --workspace work config set credential-store file
+```
+
+Or into the keychain:
+
+```sh
 scorch --workspace work config set credential-store keychain
 ```
 

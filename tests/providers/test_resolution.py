@@ -20,12 +20,23 @@ class UnmatchedError(Exception):
     """The provider's own refusal of an inclusion that matched nothing."""
 
 
+class Names(Record):
+    """A parsed selection whose selectors are names in ``MATCHES``."""
+
+    included: tuple[str, ...]
+    excluded: tuple[str, ...]
+
+
+def _refused(code: CommonCode) -> Exception:
+    assert code == "selector_no_matches"
+    return UnmatchedError()
+
+
 def scope(included: list[str], excluded: list[str]) -> dict[str, int]:
     return subtract(
-        included,
-        excluded,
+        Names(included=tuple(included), excluded=tuple(excluded)),
         matches=lambda name: set(MATCHES[name]),
-        unmatched=UnmatchedError,
+        refused=_refused,
     )
 
 

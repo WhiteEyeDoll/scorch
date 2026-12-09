@@ -11,6 +11,7 @@ from scorch.cli.debug import DebugTrace
 from scorch.providers.events import DiscoveryProgress, RequestTrace, notify_request
 from tests.support import cli_cleanup
 from tests.support.cli_cleanup import (
+    MESSAGES,
     PinningProvider,
     ReportingProvider,
     serve,
@@ -146,9 +147,7 @@ def test_a_debug_file_holds_the_trace_owner_only_in_json_mode(
     result = workspace_cli.run(
         "--debug-file",
         str(path),
-        "messages",
-        "delete",
-        "--preview",
+        *MESSAGES.line(),
         output_format="json",
     )
     assert result.exit_code == 0, result.output
@@ -171,9 +170,7 @@ def test_a_debug_file_that_is_a_symbolic_link_is_refused(
     result = workspace_cli.run(
         "--debug-file",
         str(link),
-        "messages",
-        "delete",
-        "--preview",
+        *MESSAGES.line(),
         output_format="json",
     )
     assert result.exit_code == 2
@@ -268,9 +265,7 @@ def test_a_run_traces_its_stages_and_decisions_without_ids_or_names(
     result = workspace_cli.run(
         "--debug-file",
         str(path),
-        "messages",
-        "delete",
-        "--no-confirm",
+        *MESSAGES.line(apply=True),
         output_format=output_format,
     )
     assert result.exit_code == 0, result.output

@@ -63,6 +63,11 @@ Both aliases live in the suite's own configuration directory (see [integration t
 
    ```sh
    scorch --config-dir ~/.config/scorch-integration --workspace sandbox-app auth login --provider slack --no-browser
+   ```
+
+   Once it is signed in, check the account it signed in as:
+
+   ```sh
    scorch --config-dir ~/.config/scorch-integration --workspace sandbox-app auth check
    ```
 
@@ -117,6 +122,8 @@ Both aliases live in the suite's own configuration directory (see [integration t
 Configure and sign in an alias for it (for example `sandbox`) the same way as the tested alias.
 
 ## Run the suite
+
+Run it with the tested alias and the setup alias:
 
 ```sh
 uv run python -m scripts.integration_tests --workspace sandbox-app \

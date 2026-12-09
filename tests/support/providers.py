@@ -505,6 +505,14 @@ class DeletingRedactingProvider(MessageDeleting, MessageRedacting):
     """Deletes and redacts messages."""
 
 
+def in_general(*messages: Message) -> DeletingRedactingProvider:
+    """A provider that deletes and redacts, holding my ``messages`` in
+    #general."""
+    return DeletingRedactingProvider(
+        identity=items.ME, channels=[items.GENERAL], messages=list(messages)
+    )
+
+
 class RedactOnlyProvider(MessageRedacting):
     """Redacts messages and cannot delete them."""
 

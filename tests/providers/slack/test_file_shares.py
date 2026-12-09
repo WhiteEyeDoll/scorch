@@ -3,12 +3,9 @@ that shares it is edited to drop it and keep its text, or deleted when it
 holds nothing else, after reading the file and the message again; and
 resolving exclusions on their own."""
 
-from datetime import UTC, datetime
-
 import pytest
 
 from scorch.errors import ProviderError
-from scorch.providers.models import File, FileShare, ShareMessage
 from scorch.providers.slack.file_shares import mark_removable, remove_file_share
 from scorch.providers.slack.files import list_files
 from scorch.providers.slack.provider import SlackProvider
@@ -25,23 +22,11 @@ from tests.support.slack import (
     mock_client,
     owned_by_identity,
     sdk_response,
+    share_of,
 )
 
-HOLDER = ShareMessage(channel_id="C123", message_id="1.0", author_id="U123")
-SHARE = FileShare(
-    file=File(
-        id="F1",
-        owner_id="U123",
-        created_at=datetime(2024, 1, 1, 12, tzinfo=UTC),
-        channel_ids=("C123", "C999"),
-        share_messages=(
-            HOLDER,
-            ShareMessage(channel_id="C999", message_id="1.0", author_id="U123"),
-        ),
-        deletable=True,
-    ),
-    message=HOLDER,
-)
+SHARE = share_of("F1")
+HOLDER = SHARE.message
 
 
 def client_holding(text: str = "see this", files=("F1",), *, holder=None, **row):

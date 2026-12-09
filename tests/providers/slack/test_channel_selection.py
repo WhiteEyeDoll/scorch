@@ -16,6 +16,7 @@ from tests.support.slack import (
     SECOND,
     SESSION_SCOPES,
     THIRD,
+    assert_nothing_changed,
     auth_test,
     catalog_request,
     catalog_response,
@@ -27,6 +28,7 @@ from tests.support.slack import (
     mock_client,
     resolve,
     search_hit,
+    search_request,
     search_response,
 )
 
@@ -129,8 +131,7 @@ async def test_mixed_selectors_deduplicate_and_exclusions_always_win():
         catalog_request(cursor) for cursor in (None, "next=")
     ]
     client.search_messages.assert_not_awaited()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
     client.session.close.assert_not_awaited()
 
 
@@ -411,14 +412,9 @@ async def test_enumerated_dm_reuses_verified_peer_and_own_author_discovery_guard
     )
     assert [(message.id, message.text) for message in messages] == [(FIRST, "verified")]
     client.search_messages.assert_awaited_once_with(
-        query="from:<@U123> in:<@U456>",
-        sort="timestamp",
-        sort_dir="asc",
-        count=100,
-        page=1,
+        **search_request("from:<@U123> in:<@U456>")
     )
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
     client.session.close.assert_not_awaited()
 
 

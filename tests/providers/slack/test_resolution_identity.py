@@ -10,6 +10,7 @@ from tests.support.slack import (
     IDENTITY,
     api_error,
     assert_no_conversation_read,
+    assert_nothing_changed,
     auth_test,
     catalog_response,
     conversation_row,
@@ -18,6 +19,7 @@ from tests.support.slack import (
     mock_client,
     resolve,
     search_hit,
+    search_request,
     users_info,
 )
 
@@ -54,8 +56,7 @@ async def test_cleanup_rejects_resolution_identity_change_before_message_reads(
     client.search_messages.assert_not_awaited()
     client.conversations_history.assert_not_awaited()
     client.conversations_replies.assert_not_awaited()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
     client.session.close.assert_not_awaited()
     assert_sanitized(caught.value)
 
@@ -173,11 +174,7 @@ async def test_matching_broad_refresh_can_update_metadata_without_rebinding_iden
     )
     assert await provider.list_messages(identity_with_labels, [original]) == []
     client.search_messages.assert_awaited_once_with(
-        query="from:<@U123> in:<#C123>",
-        sort="timestamp",
-        sort_dir="asc",
-        count=100,
-        page=1,
+        **search_request("from:<@U123> in:<#C123>")
     )
 
 

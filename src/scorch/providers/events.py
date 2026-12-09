@@ -26,6 +26,7 @@ import re
 from collections.abc import Awaitable, Callable, Generator, Iterable, Sequence
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
+from functools import partial
 from typing import Annotated, Literal, Protocol, Self
 
 from pydantic import Field, TypeAdapter, ValidationError, model_validator
@@ -283,22 +284,14 @@ async def per_channel[Place: Conversation, Item](
     beneath the channel."""
     found: list[Item] = []
     total = len(channels)
+    counted = partial(DiscoveryProgress, step=step, unit="channels", total=total)
     for done, channel in enumerate(channels):
         notify_discovery_progress(
-            DiscoveryProgress(
-                step=step,
-                unit="channels",
-                done=done,
-                total=total,
-                channel_id=channel.id,
-                channel_name=shown_name(channel),
-            )
+            counted(done=done, channel_id=channel.id, channel_name=shown_name(channel))
         )
         found.extend(await read(channel))
     if total:
-        notify_discovery_progress(
-            DiscoveryProgress(step=step, unit="channels", done=total, total=total)
-        )
+        notify_discovery_progress(counted(done=total))
     return found
 
 

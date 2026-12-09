@@ -79,14 +79,15 @@ def _register(
     display_name: str = "Example",
     limits: tuple[str, ...] = (),
 ) -> None:
-    registry.register_provider(
-        build_registration(
-            name,
-            provider_class,
-            display_name=display_name,
-            selector_help=details,
-            platform_limits=limits,
-        )
+    """Register a provider with no sign-in methods, whose factory never runs."""
+    register_fake(
+        unreachable_factory,
+        provider_class=provider_class,
+        name=name,
+        fields=(),
+        selector_help=details,
+        display_name=display_name,
+        platform_limits=limits,
     )
 
 

@@ -14,11 +14,14 @@ from scorch.errors import RefusedInputError
 from scorch.providers.models import Channel, DeleteOutcome
 from tests.support.cli_cleanup import (
     CONFIG_PATH,
+    MESSAGES,
     CleanupProvider,
     CommandSubject,
     ExpandingSelectors,
+    assert_untouched,
     every_command,
     merge_workspace_settings,
+    save_remote_workspace,
     serve_as,
     workspace_provider,
 )
@@ -122,16 +125,8 @@ def test_the_report_keeps_the_selectors_as_given_to_the_provider(
 ):
     mutating = serve_as("custom", workspace_provider(_MutatesArguments))
     command.stock_keys(mutating.provider, "K1")
-    merge_workspace_settings(
-        provider="custom",
-        workspace="remote",
-        credentials={"api_key": TOKEN},
-        include=["general"],
-        exclude=["protected"],
-    )
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", workspace="remote"
-    )
+    save_remote_workspace(include=["general"], exclude=["protected"])
+    result = workspace_cli.run(*command.line(), workspace="remote")
     assert result.exit_code == 0, result.output
     plain = unwrapped(result.stdout)
     # The plan counts the lists, and names the inclusion that selected the
@@ -167,14 +162,13 @@ def test_references_stay_opaque_to_the_cli(workspace_cli, isolated_registry, ove
     )
     flags = [flag for reference in include for flag in ("--include", reference)]
     result = workspace_cli.run(
-        "messages",
-        "delete",
-        "--preview",
-        *(flags if override else []),
-        "--exclude",
-        "!runtime:example.org",
-        "--exclude",
-        "first,second",
+        *MESSAGES.line(
+            *(flags if override else []),
+            "--exclude",
+            "!runtime:example.org",
+            "--exclude",
+            "first,second",
+        ),
         workspace="remote",
         output_format="json",
     )
@@ -201,55 +195,41 @@ def test_exclusions_never_stand_in_for_a_missing_scope(
     merge_workspace_settings(include=[], exclude=["C2"])
     _stock_everywhere(provider, command)
     result = workspace_cli.run(
-        command.name,
-        command.change,
-        *include,
-        "--exclude",
-        "C3",
-        "--no-confirm",
+        *command.line(*include, "--exclude", "C3", apply=True),
         output_format="json",
     )
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == code
-    assert not served.calls
-    assert provider.log == []
+    assert_untouched(served)
     assert_private(result)
 
 
 @every_command
 @pytest.mark.parametrize("reference", ["", "   "])
 def test_a_blank_exclusion_is_refused_not_read_as_clearing_them(
-    *, workspace_cli, served, provider, command: CommandSubject, reference
+    *, workspace_cli, served, command: CommandSubject, reference
 ):
     merge_workspace_settings(exclude=["C2"])
     original = CONFIG_PATH.read_bytes()
     result = workspace_cli.run(
-        command.name,
-        command.change,
-        "--preview",
-        "--exclude",
-        reference,
+        *command.line("--exclude", reference),
         output_format="json",
     )
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == "invalid_options"
-    assert not served.calls
-    assert provider.log == []
+    assert_untouched(served)
     assert CONFIG_PATH.read_bytes() == original
     assert_private(result)
 
 
 @every_command
 def test_a_run_cannot_clear_the_saved_exclusions(
-    workspace_cli, served, provider, command: CommandSubject
+    workspace_cli, served, command: CommandSubject
 ):
     merge_workspace_settings(exclude=["C2"])
     original = CONFIG_PATH.read_bytes()
     result = workspace_cli.run(
-        command.name,
-        command.change,
-        "--preview",
-        "--clear-exclude",
+        *command.line("--clear-exclude"),
         output_format="json",
     )
     assert result.exit_code == 2, result.output
@@ -273,13 +253,7 @@ def test_a_failed_resolution_is_an_error_and_changes_nothing(
     _stock_everywhere(provider, command)
     provider.resolution_error = error
     result = workspace_cli.run(
-        command.name,
-        command.change,
-        "--include",
-        "gen*",
-        "--exclude",
-        "saved*",
-        "--no-confirm",
+        *command.line("--include", "gen*", "--exclude", "saved*", apply=True),
         output_format="json",
     )
     assert result.exit_code != 0, result.output
@@ -298,11 +272,7 @@ def test_exclusions_that_remove_the_whole_scope_stop_the_run(
     merge_workspace_settings(include=["set:public_channels"], exclude=["C1", "C3"])
     _stock_everywhere(provider, command)
     result = workspace_cli.run(
-        command.name,
-        command.change,
-        "--exclude",
-        "C2",
-        "--no-confirm",
+        *command.line("--exclude", "C2", apply=True),
         output_format="json",
     )
     assert result.exit_code == 2, result.output

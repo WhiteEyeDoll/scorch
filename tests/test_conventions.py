@@ -15,12 +15,14 @@ from pydantic import BaseModel
 
 from scorch.application.config import ConfigModel
 from scorch.models import STRICT_ADAPTER_CONFIG, Payload, Record
-from tests.support.imports import scorch_modules
+from tests.support.imports import modules_in, scorch_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 # Every model inherits its configuration from one of these.
 SHARED_BASES = (Record, ConfigModel, Payload)
-SOURCES = ("src/scorch", "scripts", "integration")
+# The scripts and the live suite, beside the package.
+TOOLS = ("scripts", "integration")
+SOURCES = ("src/scorch", *TOOLS)
 
 # Never written in Scorch's own code.
 BANNED = {
@@ -74,16 +76,33 @@ def test_every_shared_base_is_frozen_and_hides_input(
     assert config.get("extra") == extra
 
 
+def _importable(name: str) -> bool:
+    """Whether a tool's module is library code: the live tests and their
+    conftest are left to pytest."""
+    last = name.rsplit(".", 1)[-1]
+    return not last.startswith("test_") and last != "conftest"
+
+
 def _scorch_models() -> list[type[BaseModel]]:
-    """Every model class scorch defines, with every scorch module imported."""
-    for name in scorch_modules():
+    """Every model class Scorch defines, with every module of the package,
+    the scripts, and the live suite's library imported."""
+    names = [
+        *scorch_modules(),
+        *(
+            name
+            for source in TOOLS
+            for name in modules_in(ROOT / source, base=ROOT)
+            if _importable(name)
+        ),
+    ]
+    for name in names:
         importlib.import_module(name)
     found: list[type[BaseModel]] = []
     pending = list(BaseModel.__subclasses__())
     while pending:
         model = pending.pop()
         pending += model.__subclasses__()
-        if model.__module__.split(".")[0] == "scorch" and model not in found:
+        if model.__module__.split(".")[0] in ("scorch", *TOOLS) and model not in found:
             found.append(model)
     return found
 

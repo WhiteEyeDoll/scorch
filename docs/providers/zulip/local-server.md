@@ -36,10 +36,15 @@ To run the live suite against it, set up the suite's own configuration directory
 uv run python -m scripts.integration_tests --init
 ```
 
-Then sign `me` in under an alias in that directory, and run the suite with that alias; the Slack tests skip:
+Then sign `me` in under an alias in that directory:
 
 ```sh
 uv run python -m integration.zulip.server sign-in --workspace zulip-local
+```
+
+Run the suite with that alias; the Slack tests skip:
+
+```sh
 uv run python -m scripts.integration_tests --workspace zulip-local --acknowledge-disposable
 ```
 
@@ -55,11 +60,13 @@ uv run python -m scripts.integration_tests --workspace sandbox --acknowledge-dis
 
 ## Disposable test data
 
-The [test-data command](../../development.md#disposable-test-data), `integration/create_test_data.py`, creates Zulip's items for a Zulip alias of the suite's directory, such as the one `sign-in` saves, through `integration/zulip/seeding.py`. The development guide shows how to run it and lists the safeguards; this section adds Zulip's details. It creates no channels: name one `me` is subscribed to, by its name or its ID. Preview five numbered messages, one of every shape, two replies, two uploads, and a reaction on every numbered message, then create them:
+The [test-data command](../../development.md#disposable-test-data), `integration/create_test_data.py`, creates Zulip's items for a Zulip alias of the suite's directory, such as the one `sign-in` saves, through `integration/zulip/seeding.py`. The development guide shows how to run it and lists the safeguards; this section adds Zulip's details. It creates no channels: name one `me` is subscribed to, by its name or its ID. Preview five numbered messages, one of every shape, two replies, two uploads, and a reaction on every numbered message:
 
 ```sh
 uv run python -m integration.create_test_data --workspace zulip-local general:5 --shapes --threads 2 --files 2 --reactions smile
 ```
+
+Then create them:
 
 ```sh
 uv run python -m integration.create_test_data --workspace zulip-local general:5 --shapes --threads 2 --files 2 --reactions smile --apply

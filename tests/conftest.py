@@ -104,6 +104,17 @@ def _never(reason: str) -> Callable[..., Never]:
 
 
 @pytest.fixture(autouse=True)
+def no_pager() -> Iterator[None]:
+    """Start no pager: ``cat`` names none, so long tables print straight
+    through instead of reaching the developer's pager after a key read. A test
+    of paging sets its own ``PAGER``.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PAGER", "cat")
+        yield
+
+
+@pytest.fixture(autouse=True)
 def fake_keychain() -> Iterator[FakeKeychain]:
     """Replace OS keychain discovery with an in-memory store for every test.
 

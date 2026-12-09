@@ -20,6 +20,6 @@ Scorch reaches each chat service through a provider. What holds for one service 
 | `cleanup.md`         | What the service adds to the cleanup commands, and its limits                                 |
 | `troubleshooting.md` | The service's own codes and messages, and what to do                                          |
 | `library.md`         | Using the provider from Python beyond the registry, when it offers more                       |
-| `design.md`          | How the provider implements the shared contracts                                              |
+| `design.md`          | How the provider implements the shared contracts, and its own test suites                     |
 
 A provider adds pages of its own where it needs them, such as Slack's SDK notes and observed behaviour. [Adding a provider](../design/adding-a-provider.md) lists what a provider must satisfy.

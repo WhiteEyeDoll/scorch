@@ -16,11 +16,21 @@ command -v scorch
 
 The units below assume `~/.local/bin/scorch`, where uv and pipx install it. Use the path `command -v` printed instead. For a source checkout, use the absolute path of its `.venv/bin/python` followed by `-m scorch`; never run `uv run` from a timer.
 
-The examples use Slack's provider (`slack`), workspace `work`, and the default configuration directory. Sign in, choose the channels and exclusions, and preview:
+The examples use Slack's provider (`slack`), workspace `work`, and the default configuration directory. Sign in:
 
 ```sh
 scorch --config-dir ~/.config/scorch --workspace work auth login --provider slack
+```
+
+Choose the channels and exclusions:
+
+```sh
 scorch --config-dir ~/.config/scorch --workspace work config
+```
+
+Preview, as the timer will:
+
+```sh
 scorch --config-dir ~/.config/scorch --workspace work --output-format json messages delete --older-than 30d --preview
 ```
 
@@ -32,6 +42,8 @@ Two things matter for unattended runs:
 - **Renewal.** Even a preview may renew credentials, such as a Slack app's, and save them. It never changes messages.
 
 ## 2. Create the units
+
+Create the directory for your own units:
 
 ```sh
 mkdir -p ~/.config/systemd/user
@@ -106,10 +118,27 @@ systemd-analyze calendar '*-*-* 03:00:00'
 
 ## 3. Run the preview once
 
+Check the units:
+
 ```sh
 systemd-analyze --user verify ~/.config/systemd/user/scorch-work.service ~/.config/systemd/user/scorch-work.timer
+```
+
+Load them:
+
+```sh
 systemctl --user daemon-reload
+```
+
+Run the service once:
+
+```sh
 systemctl --user start scorch-work.service
+```
+
+Read what it printed:
+
+```sh
 journalctl --user-unit=scorch-work.service --since today --no-pager --output=cat
 ```
 
@@ -123,9 +152,21 @@ systemctl --user show scorch-work.service --property=Result --property=ExecMainS
 
 ## 4. Turn on the timer
 
+Start the timer, and start it again at every login:
+
 ```sh
 systemctl --user enable --now scorch-work.timer
+```
+
+Show its next run:
+
+```sh
 systemctl --user list-timers --all scorch-work.timer
+```
+
+Show the timer's and the service's state:
+
+```sh
 systemctl --user status --no-pager scorch-work.timer scorch-work.service
 ```
 
@@ -152,12 +193,27 @@ In the `ExecStart` line in `scorch-work.service`, replace `--preview` with `--no
 
 A preview of a fallback shows exactly what the change will do: preview `redact --delete-on-failure --older-than 30d --preview` before turning it on. `--preview` and `--no-confirm` together are refused, so a unit that adds one without removing the other fails without changing anything. Add `--max-messages COUNT` to stop with `plan_too_large`, without changes, if a run finds more than `COUNT` messages. A unit for `files delete` or `reactions remove` works the same way, with `--max-files` or `--max-reactions`. Read about [what redaction leaves behind](cli.md#redaction) before choosing it.
 
-Check and reload the unit, then turn the timer back on:
+Check the unit:
 
 ```sh
 systemd-analyze --user verify ~/.config/systemd/user/scorch-work.service ~/.config/systemd/user/scorch-work.timer
+```
+
+Reload it:
+
+```sh
 systemctl --user daemon-reload
+```
+
+Turn the timer back on:
+
+```sh
 systemctl --user enable --now scorch-work.timer
+```
+
+Show its next run:
+
+```sh
 systemctl --user list-timers --all scorch-work.timer
 ```
 

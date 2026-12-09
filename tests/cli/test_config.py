@@ -12,6 +12,7 @@ from scorch.application.credentials import credentials_path
 from scorch.cli.commands import config as config_command
 from tests.support.cli_cleanup import update_yaml
 from tests.support.cli_harness import assert_error, json_output
+from tests.support.cli_services import assert_nothing_written
 from tests.support.fake import FAKE
 from tests.support.reports import unwrapped
 from tests.support.secrets import (
@@ -28,6 +29,7 @@ from tests.support.setup import (
     saved_store,
     saved_timeout,
     seed_workspace,
+    seeded_files,
 )
 
 pytestmark = pytest.mark.usefixtures("offline_registry")
@@ -181,16 +183,14 @@ def test_config_adds_no_workspace_and_points_to_signing_in(cli, served, selectio
 
 
 def test_config_ambiguous_selection_does_not_modify_file(cli, served):
-    seed_workspace(cli.config_dir, multiple=True)
-    original = saved_files(cli.config_dir)
+    original = seeded_files(cli.config_dir, multiple=True)
     result = cli.invoke(["config", "add", "include", "new"])
     assert result.exit_code != 0
     assert (
         "choose one ('scorch config list' lists them). Use --workspace."
         in unwrapped(result.output)
     )
-    assert saved_files(cli.config_dir) == original
-    assert served.calls == []
+    assert_nothing_written(cli, served, original)
     assert_private(result)
 
 
@@ -254,8 +254,7 @@ def test_unsetting_the_default_leaves_nothing_to_print(cli, served):
 
 
 def test_the_default_must_name_a_saved_workspace(cli, served):
-    seed_workspace(cli.config_dir)
-    original = saved_files(cli.config_dir)
+    original = seeded_files(cli.config_dir)
     result = cli.run(
         "config", "set", "default", "missing", workspace=None, output_format="json"
     )
@@ -330,11 +329,11 @@ def test_a_bare_config_that_cannot_ask_requires_input(
     before = saved_files(cli.config_dir)
     terminal.stdin = at_terminal
     result = cli.run("config", output_format=output_format)
-    assert result.exit_code == 2, result.output
     assert_error(
         result,
         output_format,
         code="input_required",
+        exit_code=2,
         naming=("cannot ask", "without a terminal", "config add include"),
     )
     assert saved_files(cli.config_dir) == before
@@ -471,12 +470,10 @@ def test_config_escapes_saved_prompt_defaults_without_rewriting_them(
 
 
 def test_config_rejects_blank_channel_without_writes(cli, served):
-    seed_workspace(cli.config_dir)
-    original = saved_files(cli.config_dir)
+    original = seeded_files(cli.config_dir)
     result = cli.invoke(["config", "add", "include", " "])
     assert result.exit_code != 0
-    assert saved_files(cli.config_dir) == original
-    assert served.calls == []
+    assert_nothing_written(cli, served, original)
 
 
 def test_config_reloads_latest_settings_before_save(

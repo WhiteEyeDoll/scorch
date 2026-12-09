@@ -71,19 +71,20 @@ build-backend = "uv_build"
 # uv.lock pins the exact tool versions every check uses. The test tools'
 # minimums are the lowest the lowest-dependencies job passes with. Nothing runs
 # ruff, ty, pylint, codespell, or pip-audit at another version, and their
-# findings change between releases, so their minimums are the locked versions.
+# findings change between releases, so their minimums are the locked versions:
+# a lock update that moves one raises its minimum by hand.
 dev = [
     "codespell>=2.4.3",
     # The release check reads Markdown links with it; Rich installs it too.
     "markdown-it-py>=2.2.0",
-    "pylint>=4.1.4",
+    "pylint>=4.1.5",
     "pytest>=8.2.0",
     "pytest-asyncio>=1.1.0",
     "pytest-cov>=7.0.0",
     "pytest-socket>=0.8.0",
     "ruff>=0.17.6",
     "syrupy>=5.0.0",
-    "ty>=0.0.108",
+    "ty>=0.0.113",
 ]
 release = ["pip-audit>=2.10.1"]
 
@@ -244,10 +245,11 @@ enable = ["duplicate-code"]
 [tool.pylint.reports]
 score = false
 
-# pylint's default length, the "few lines" past which a block is a copy.
-# Imports, signatures, docstrings, and comments repeat legitimately.
+# pylint reports a block longer than this many lines, so four identical lines
+# in two places fail (docs/conventions.md#duplication). Imports, signatures,
+# docstrings, and comments repeat legitimately.
 [tool.pylint.similarities]
-min-similarity-lines = 4
+min-similarity-lines = 3
 ignore-imports = true
 ignore-signatures = true
 ignore-docstrings = true

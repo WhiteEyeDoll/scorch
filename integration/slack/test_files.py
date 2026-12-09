@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
+from integration.cli import planning, preview_of
 from integration.seeding import SeedPlan
 from integration.slack.target import SlackTarget
 from integration.support import eventually
@@ -16,16 +17,8 @@ def test_uploads_are_scoped_then_orphaned_then_deleted(
     # files.list indexes a fresh upload only after roughly half a minute.
     # The JSON report lists the files themselves only with --verbose.
     run = eventually(
-        lambda: live.cli(
-            "files",
-            "delete",
-            "--preview",
-            "--all-dates",
-            "--include",
-            channel.id,
-            "--verbose",
-        ),
-        lambda run: run.exit_code == 0 and run.report().eligible == 2,
+        lambda: live.cli(*preview_of("files", channel.id), "--verbose"),
+        planning(2),
     )
     assert run.exit_code == 0, run
     preview = run.report()
@@ -38,10 +31,8 @@ def test_uploads_are_scoped_then_orphaned_then_deleted(
     # must list all three first (the message and both upload comments): a
     # deletion planned before then misses some and leaves the files shared.
     eventually(
-        lambda: live.cli(
-            "messages", "delete", "--preview", "--all-dates", "--include", channel.id
-        ),
-        lambda run: run.exit_code == 0 and run.report().eligible == 3,
+        lambda: live.cli(*preview_of("messages", channel.id)),
+        planning(3),
     )
     deleted = live.cli(
         "messages", "delete", "--all-dates", "--include", channel.id, "--no-confirm"
@@ -50,10 +41,8 @@ def test_uploads_are_scoped_then_orphaned_then_deleted(
     assert deleted.result().deleted == 3, deleted
     # files.list then drops the removed shares after a lag.
     scoped = eventually(
-        lambda: live.cli(
-            "files", "delete", "--preview", "--all-dates", "--include", channel.id
-        ),
-        lambda run: run.exit_code == 0 and run.report().eligible == 0,
+        lambda: live.cli(*preview_of("files", channel.id)),
+        planning(0),
     )
     assert scoped.exit_code == 0, scoped
     assert scoped.report().eligible == 0, scoped
@@ -104,7 +93,7 @@ def test_uploads_in_several_channels_are_found_and_deleted_together(
         lambda: live.cli(
             "files", "delete", "--preview", "--all-dates", *selection, "--verbose"
         ),
-        lambda run: run.exit_code == 0 and run.report().eligible == 2,
+        planning(2),
     )
     assert run.exit_code == 0, run
     found = run.report().files
@@ -136,10 +125,8 @@ def test_channel_files_and_orphaned_ones_are_deleted_in_one_run(live: SlackTarge
     )
     # Deleting the second channel's messages leaves its upload shared nowhere.
     eventually(
-        lambda: live.cli(
-            "messages", "delete", "--preview", "--all-dates", "--include", emptied
-        ),
-        lambda run: run.exit_code == 0 and run.report().eligible == 2,
+        lambda: live.cli(*preview_of("messages", emptied)),
+        planning(2),
     )
     deleted = live.cli(
         "messages", "delete", "--all-dates", "--include", emptied, "--no-confirm"
@@ -208,15 +195,7 @@ def test_a_file_shared_beyond_the_chosen_channel_is_only_taken_out(
     comment = "*scorch* take-out <https://example.com|probe>"
     file_id = live.upload_shared([chosen, kept], comment=comment)
     run = eventually(
-        lambda: live.cli(
-            "files",
-            "delete",
-            "--preview",
-            "--all-dates",
-            "--include",
-            chosen,
-            "--verbose",
-        ),
+        lambda: live.cli(*preview_of("files", chosen), "--verbose"),
         lambda run: run.exit_code == 0 and run.report().shares_to_remove == 1,
     )
     assert run.exit_code == 0, run

@@ -47,9 +47,7 @@ def test_pinned_ids_go_to_the_provider_and_references_to_the_report(
     command.stock_keys(provider, "K1", "K2")
     merge_workspace_settings(include=["old-general", "project-*"], exclude=["safe"])
     write_pins({"old-general": "C1"}, {"safe": "C9"})
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", output_format="json"
-    )
+    result = workspace_cli.run(*command.line(), output_format="json")
     assert result.exit_code == 0, result.output
     data = json_output(result)
     assert provider.resolutions == [
@@ -61,7 +59,7 @@ def test_pinned_ids_go_to_the_provider_and_references_to_the_report(
     # The saved reference no longer names the channel: it stays in scope by ID
     # and the report asks for the reference to be corrected.
     assert data["renamed"] == [{"list": "include", "id": "C1"}]
-    table = workspace_cli.run(command.name, command.change, "--preview")
+    table = workspace_cli.run(*command.line())
     assert "Pinned channel old-general is now named general" in " ".join(
         table.stdout.split()
     )
@@ -125,13 +123,7 @@ def test_an_include_override_is_sent_as_typed_but_pinned_exclusions_stay(
     merge_workspace_settings(include=["old-general"], exclude=["safe"])
     write_pins({"old-general": "C1"}, {"safe": "C9"})
     result = workspace_cli.run(
-        command.name,
-        command.change,
-        "--preview",
-        "--include",
-        "general",
-        "--include",
-        "old-general",
+        *command.line("--include", "general", "--include", "old-general"),
         output_format="json",
     )
     assert result.exit_code == 0, result.output
@@ -179,9 +171,7 @@ def test_the_plan_counts_its_entries_and_names_what_selected_each_channel(
         exclude=["safe", "C8"],
     )
     write_pins({"old-general": "C1"}, {"safe": "C9"})
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", output_format="json"
-    )
+    result = workspace_cli.run(*command.line(), output_format="json")
     assert result.exit_code == 0, result.output
     assert {channel["id"] for channel in json_output(result)["channels"]} == {
         "C1",
@@ -249,9 +239,7 @@ def test_stale_pins_stop_the_run(
 ):
     merge_workspace_settings(**configured)
     write_pins(**pins)
-    result = workspace_cli.run(
-        command.name, command.change, "--no-confirm", output_format="json"
-    )
+    result = workspace_cli.run(*command.line(apply=True), output_format="json")
     assert result.exit_code == 2, result.output
     error = json_output(result)["error"]
     assert error["code"] == "stale_pins"
@@ -325,9 +313,7 @@ _BY_NAME_HINT = "By name entries follow renames · scorch pin keeps them"
 
 def _plan(workspace_cli, *args: str, command: CommandSubject = COMMANDS[0]) -> str:
     """The table plan of ``command``, messages unless given."""
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", *args, terminal_width=200
-    )
+    result = workspace_cli.run(*command.line(*args), terminal_width=200)
     assert result.exit_code == 0, result.output
     return result.stdout
 

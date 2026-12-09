@@ -74,10 +74,9 @@ def live_run(request: pytest.FixtureRequest) -> LiveRun:
 
 @pytest.fixture(scope="session")
 def live_provider(live_run: LiveRun) -> str | None:
-    """The provider the tested alias is saved under in the suite's directory:
-    the one the run names, or else the only one; None when it is under none,
-    or several and the run names none. Each provider's live tests run only
-    for an alias of their own."""
+    """The provider the tested alias is saved under in the suite's directory,
+    which saves an alias under one provider only; None when it is not saved
+    there. Each provider's live tests run only for an alias of their own."""
     config = load_config(config_file(live_run.config_dir), missing_ok=True)
     owners = [
         name

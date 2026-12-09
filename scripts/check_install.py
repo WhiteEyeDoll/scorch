@@ -15,6 +15,9 @@ from pathlib import Path
 
 # The CLI's exit status for a configuration error (docs/cli.md#errors-and-exit-codes).
 _CONFIGURATION_ERROR = 2
+# A preview that needs a saved workspace, which the probe's missing
+# configuration directory has none of.
+_PREVIEW = ("messages", "delete", "--preview", "--all-dates")
 
 
 def check_install(artifact: Path, work: Path) -> None:
@@ -65,15 +68,7 @@ def check_install(artifact: Path, work: Path) -> None:
             timeout=30,
         )
     report = subprocess.run(
-        [
-            str(scorch),
-            "--config-dir",
-            str(work / "missing"),
-            "messages",
-            "delete",
-            "--preview",
-            "--all-dates",
-        ],
+        [str(scorch), "--config-dir", str(work / "missing"), *_PREVIEW],
         cwd=work,
         env=env,
         capture_output=True,

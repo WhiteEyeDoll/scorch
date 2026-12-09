@@ -22,6 +22,7 @@ from tests.support.slack import (
     THIRD,
     ObserverAbortError,
     api_error,
+    assert_nothing_changed,
     auth_test,
     discovery_client,
     history_response,
@@ -86,8 +87,7 @@ async def test_utc_limits_filter_verified_history_and_replies(
         ] == (timestamps)
     else:
         client.conversations_replies.assert_not_awaited()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 async def test_exact_instant_retention_does_not_drop_same_day_candidates():

@@ -17,10 +17,15 @@ In the commands below, `VERSION` stands for the version in `pyproject.toml`, whi
 
 ## Install the command with uv
 
-With [uv](https://docs.astral.sh/uv/) and Git installed:
+With [uv](https://docs.astral.sh/uv/) and Git installed, install the command from the repository:
 
 ```sh
 uv tool install --python 3.14 git+https://github.com/WhiteEyeDoll/scorch.git
+```
+
+Check that it runs:
+
+```sh
 scorch --help
 ```
 
@@ -32,30 +37,65 @@ To install a tagged version, add `@TAG` to the address, such as `git+https://git
 
 ## Install the command with pipx
 
-With pipx installed and its application directory on `PATH`:
+With pipx installed and its application directory on `PATH`, install the wheel:
 
 ```sh
 pipx install --python python3.14 ./dist/scorch-VERSION-py3-none-any.whl
+```
+
+Check that it runs:
+
+```sh
 scorch --help
 ```
 
 ## Install the library in a virtual environment
 
-With pip, never into the system Python:
+With pip, never into the system Python. Create the environment:
 
 ```sh
 python3.14 -m venv .venv-scorch
+```
+
+Install the wheel into it:
+
+```sh
 .venv-scorch/bin/python -m pip install ./dist/scorch-VERSION-py3-none-any.whl
+```
+
+Check that its dependencies agree:
+
+```sh
 .venv-scorch/bin/python -m pip check
+```
+
+Check that the command runs:
+
+```sh
 .venv-scorch/bin/scorch --help
 ```
 
-With uv:
+With uv, create the environment:
 
 ```sh
 uv venv --python 3.14 .venv-scorch
+```
+
+Install the wheel into it:
+
+```sh
 uv pip install --python .venv-scorch/bin/python ./dist/scorch-VERSION-py3-none-any.whl
+```
+
+Check that its dependencies agree:
+
+```sh
 uv pip check --python .venv-scorch/bin/python
+```
+
+Check that the command runs:
+
+```sh
 .venv-scorch/bin/scorch --help
 ```
 
@@ -117,14 +157,24 @@ The check installs each archive with pip, checks dependency health, runs the com
 
 ## Verify a release
 
-A GitHub release's wheel and source archive come with a `SHA256SUMS` file and a signed build-provenance attestation, which records that a run of this repository's release workflow on the tagged commit produced them. With the [GitHub CLI](https://cli.github.com/) and the downloaded files in the current directory:
+A GitHub release's wheel and source archive come with a `SHA256SUMS` file and a signed build-provenance attestation, which records that a run of this repository's release workflow on the tagged commit produced them. With the [GitHub CLI](https://cli.github.com/) and the downloaded files in the current directory, check the files against `SHA256SUMS`:
 
 ```sh
 sha256sum --check SHA256SUMS
+```
+
+Verify the wheel's attestation:
+
+```sh
 gh attestation verify scorch-VERSION-py3-none-any.whl \
   --repo WhiteEyeDoll/scorch \
   --signer-workflow WhiteEyeDoll/scorch/.github/workflows/release.yml \
   --source-ref refs/tags/vVERSION
+```
+
+Verify the source archive's:
+
+```sh
 gh attestation verify scorch-VERSION.tar.gz \
   --repo WhiteEyeDoll/scorch \
   --signer-workflow WhiteEyeDoll/scorch/.github/workflows/release.yml \
@@ -135,10 +185,15 @@ Each `gh attestation verify` must report a verified attestation; install nothing
 
 ## Container
 
-The [`Containerfile`](../Containerfile) at the repository root builds an image from your checkout with the locked runtime dependencies only. No image is published: you build it by hand. CI builds one only to check that it still builds and that `scorch --version` runs in it without a network. With Podman:
+The [`Containerfile`](../Containerfile) at the repository root builds an image from your checkout with the locked runtime dependencies only. No image is published: you build it by hand. CI builds one only to check that it still builds and that `scorch --version` runs in it without a network. With Podman, build the image:
 
 ```sh
 podman build -t scorch .
+```
+
+Run it with your configuration directory, here to preview a cleanup:
+
+```sh
 podman run --rm -it --userns=keep-id:uid=1000,gid=1000 \
   -v ~/.config/scorch:/home/scorch/.config/scorch:Z \
   scorch --workspace work messages delete --older-than 30d --preview
@@ -157,11 +212,15 @@ podman run --rm -it --userns=keep-id:uid=1000,gid=1000 \
 
 You can do everything in the container, without installing Scorch on the host. A shell function keeps the commands as short as on the host; the example signs in to Slack:
 
-Create the configuration directory and a shell function that runs the container with it:
+Create the configuration directory:
 
 ```sh
 mkdir -p -m 700 ~/.config/scorch
+```
 
+Define a shell function that runs the container with it:
+
+```sh
 scorch-container() {
   podman run --rm -it --userns=keep-id:uid=1000,gid=1000 \
     -v ~/.config/scorch:/home/scorch/.config/scorch:Z \

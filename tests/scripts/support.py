@@ -64,6 +64,21 @@ def read_manifest(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text())
 
 
+def manifest_on_disk(path: Path | None) -> dict[str, Any] | None:
+    """The manifest at ``path`` as a request finds it; None before the
+    first save, or without a manifest."""
+    return read_manifest(path) if path is not None and path.exists() else None
+
+
+def assert_stopped_at_the_second(path: Path) -> None:
+    """The manifest at ``path`` stopped with the first numbered message
+    confirmed and the second pending."""
+    stopped = read_manifest(path)
+    assert stopped["status"] == "stopped"
+    assert [item["number"] for item in stopped["confirmed"]] == [1]
+    assert stopped["pending"]["number"] == 2
+
+
 def assert_every_kind_in_order(path: Path, shapes: Sequence[str]) -> dict[str, Any]:
     """The finished manifest at ``path`` of two messages with one reaction
     each, ``shapes``, two replies, and one upload, in that order."""

@@ -20,7 +20,7 @@ from scorch.providers.models import (
     ShareMessage,
     TimeBounds,
 )
-from scorch.providers.resolution import OwnerCheck
+from scorch.providers.resolution import OwnerCheck, require_deletable
 from scorch.providers.slack.boundary import DELETED, change, read
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.errors import FILE_GONE, AdapterCode, adapter_error
@@ -421,8 +421,7 @@ async def _still_present(client: AsyncWebClient, file: File) -> bool:
 def check_file(file: File) -> None:
     """Refuse, before any request, a file Scorch did not find deletable."""
     check_target(FILE_ID, file.id, file.owner_id)
-    if file.deletable is not True:
-        raise adapter_error("file_not_deletable")
+    require_deletable(file, adapter_error)
 
 
 async def delete_file(

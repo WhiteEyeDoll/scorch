@@ -27,7 +27,7 @@ from tests.support.cli_cleanup import (
     update_yaml,
 )
 from tests.support.cli_harness import json_output
-from tests.support.cli_services import serve_sign_in
+from tests.support.cli_services import assert_nothing_written, serve_sign_in
 from tests.support.fake import FAKE, TOKEN_METHOD
 from tests.support.items import LABELLED_ME
 from tests.support.providers import GET_IDENTITY
@@ -51,6 +51,7 @@ from tests.support.setup import (
     saved_store,
     saved_timeout,
     seed_workspace,
+    seeded_files,
     write_credentials,
 )
 
@@ -68,8 +69,7 @@ def signed_in(values: dict[str, str]) -> SignIn:
 
 
 def test_auth_check_is_noninteractive_read_only_and_only_fetches_identity(cli, served):
-    seed_workspace(cli.config_dir)
-    original = saved_files(cli.config_dir)
+    original = seeded_files(cli.config_dir)
     # Without a terminal, any prompt would cancel the check.
     result = cli.invoke(["--output-format", "json", "--timeout", "7", "auth", "check"])
     assert result.exit_code == 0, result.output
@@ -115,8 +115,7 @@ def test_a_prompt_escapes_its_label_and_keeps_raw_defaults_hidden_as_needed(secr
 
 
 def test_auth_operational_verification_error_exits_one_without_saving(cli, served):
-    seed_workspace(cli.config_dir)
-    original = saved_files(cli.config_dir)
+    original = seeded_files(cli.config_dir)
     served.fail(ProviderError("request_failed", message="Safe operational failure"))
     result = cli.invoke(["auth", "check"])
     assert result.exit_code == 1, result.output
@@ -358,8 +357,7 @@ def test_login_asks_only_for_the_values_not_given(terminal, cli, given):
 
 
 def test_without_asking_only_the_values_given_count(cli, given):
-    seed_workspace(cli.config_dir)  # saved token and cookie
-    original = saved_files(cli.config_dir)
+    original = seeded_files(cli.config_dir)  # saved token and cookie
     result = cli.run("auth", "login", "--account", "acme", output_format="json")
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == "input_required"
@@ -414,15 +412,13 @@ def test_values_a_method_does_not_take_are_refused_before_any_prompt(
 def test_a_saved_workspace_keeps_its_provider(terminal, cli, served):
     # A workspace is selected by its alias alone, so it cannot move to
     # another provider; another alias can.
-    seed_workspace(cli.config_dir)
-    original = saved_files(cli.config_dir)
+    original = seeded_files(cli.config_dir)
     other = next(name for name in registry.provider_names() if name != FAKE)
     terminal.stdin = True
     result = cli.run("auth", "login", "--provider", other, input=f"{TOKEN}\n")
     assert result.exit_code == 2, result.output
     assert "saved for another provider" in unwrapped(result.output)
-    assert saved_files(cli.config_dir) == original
-    assert served.calls == []
+    assert_nothing_written(cli, served, original)
 
 
 @pytest.mark.parametrize(
@@ -536,21 +532,18 @@ def test_auth_reset_clears_optional_cookie_and_requires_fresh_token(
 
 
 def test_auth_reset_does_not_fall_back_to_old_required_token(terminal, cli, served):
-    seed_workspace(cli.config_dir)
-    original = saved_files(cli.config_dir)
+    original = seeded_files(cli.config_dir)
     terminal.stdin = True
     result = cli.invoke(["auth", "reset"], input="\n\n")
     assert result.exit_code == 2
     assert "Required credentials" in result.output
-    assert saved_files(cli.config_dir) == original
-    assert served.calls == []
+    assert_nothing_written(cli, served, original)
     assert_private(result)
 
 
 @pytest.mark.parametrize("check", [False, True])
 def test_auth_failed_verification_does_not_write(*, terminal, cli, served, check):
-    seed_workspace(cli.config_dir)
-    original = saved_files(cli.config_dir)
+    original = seeded_files(cli.config_dir)
     terminal.stdin = True
     served.fail(ProviderError("invalid_auth"))
     result = cli.invoke(["auth", "check" if check else "login"], input=f"{TOKEN}\n\n")
@@ -565,8 +558,7 @@ def test_auth_failed_verification_does_not_write(*, terminal, cli, served, check
 def test_auth_hides_unexpected_provider_and_pydantic_errors(
     *, terminal, cli, served, raw_error
 ):
-    seed_workspace(cli.config_dir)
-    original = saved_files(cli.config_dir)
+    original = seeded_files(cli.config_dir)
     terminal.stdin = True
     if raw_error:
 
@@ -590,22 +582,19 @@ def test_auth_hides_unexpected_provider_and_pydantic_errors(
 
 def test_auth_eof_cancels_without_saving_entered_token(terminal, cli, served):
     # Click's prompt turns both Ctrl-C and end of input into the same abort.
-    seed_workspace(cli.config_dir)
-    original = saved_files(cli.config_dir)
+    original = seeded_files(cli.config_dir)
     terminal.stdin = True
     result = cli.invoke(["auth", "login"], input=f"{TOKEN}\n")
     assert result.exit_code == 1
     # auth writes credentials, never configuration.
     assert "Cancelled; no credentials were saved." in result.output
-    assert saved_files(cli.config_dir) == original
-    assert served.calls == []
+    assert_nothing_written(cli, served, original)
     assert_private(result)
 
 
 @pytest.mark.parametrize("error", [KeyboardInterrupt(), asyncio.CancelledError()])
 def test_auth_verification_cancellation_never_saves(*, terminal, cli, served, error):
-    seed_workspace(cli.config_dir)
-    original = saved_files(cli.config_dir)
+    original = seeded_files(cli.config_dir)
     terminal.stdin = True
     served.fail(error)
     result = cli.invoke(["auth", "login"], input=f"{TOKEN}\n\n")
@@ -692,15 +681,13 @@ def test_auth_invalid_check_never_creates_files(cli, served, args):
 
 
 def test_auth_check_ambiguous_selection_does_not_prompt(cli, served):
-    seed_workspace(cli.config_dir, multiple=True)
-    original = saved_files(cli.config_dir)
+    original = seeded_files(cli.config_dir, multiple=True)
     result = cli.invoke(["auth", "check"])
     assert result.exit_code != 0
     message = " ".join(result.output.split())
     assert "choose one ('scorch config list' lists them). Use --workspace." in message
     assert "config list" in message  # Where to find the aliases.
-    assert saved_files(cli.config_dir) == original
-    assert served.calls == []
+    assert_nothing_written(cli, served, original)
 
 
 def test_auth_check_missing_credentials_does_not_construct_provider(cli, served):
@@ -743,8 +730,7 @@ def test_auth_text_shows_the_account_names_beside_their_ids(
 def test_auth_verification_invalid_configuration_exits_two_without_saving(
     *, terminal, cli, served, check
 ):
-    seed_workspace(cli.config_dir)
-    original = saved_files(cli.config_dir)
+    original = seeded_files(cli.config_dir)
     terminal.stdin = True
     served.fail(RefusedInputError("Invalid provider settings."))
     result = cli.invoke(["auth", "check" if check else "login"], input=f"{TOKEN}\n\n")
@@ -956,8 +942,7 @@ def test_auth_requires_the_cookie_for_a_browser_token(
     result = cli.run("auth", "login", "--provider", FAKE, input="session-token\n\n")
     assert result.exit_code == 2, result.output
     assert "Required credentials are missing" in result.output
-    assert saved_files(cli.config_dir) == original
-    assert served.calls == []
+    assert_nothing_written(cli, served, original)
 
 
 def test_auth_drops_a_saved_cookie_when_the_new_token_does_not_use_one(

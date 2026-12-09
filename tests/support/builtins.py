@@ -6,17 +6,23 @@ read those profiles, so adding a provider changes no shared test.
 """
 
 import importlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
-from typing import Any
+from types import MappingProxyType
+from typing import Any, get_protocol_members
 
 from scorch.errors import CommonCode, ProviderError
 from scorch.models import ReadOnlyMap, Record
 from scorch.providers import registry
 from scorch.providers.base import ChatProvider
-from scorch.providers.capabilities import ProviderCapability
+from scorch.providers.capabilities import CHANGES, ProviderCapability
 from scorch.providers.models import File, Ineligibility
 from tests.support.wire import Answer, Request
+
+# The outcome of each change that succeeded, where it is not "deleted".
+_CHANGED: Mapping[ProviderCapability, str] = MappingProxyType(
+    {"message_redact": "redacted", "file_share_remove": "removed"}
+)
 
 
 class ChangeCase(Record):
@@ -25,6 +31,8 @@ class ChangeCase(Record):
     it (tests/providers/test_provider_rules.py)."""
 
     capability: ProviderCapability
+    # The item the change is made to, as the provider's listing gives it.
+    item: Any
     # Answers the provider's requests, the change succeeding.
     respond: Callable[[Request], Answer]
     # Whether a request is the change itself, which the rules count.
@@ -32,10 +40,17 @@ class ChangeCase(Record):
     # The platform's refusal of a write for a rate limit, with no wait, which
     # it sends before acting on the request.
     rate_limited: Answer
-    # Makes the change on the opened provider and returns its outcome.
-    change: Callable[[Any], Awaitable[object]]
-    # The outcome of the change succeeding, such as "deleted".
-    changed: str
+
+    async def change(self, provider: ChatProvider) -> object:
+        """Make the change on the opened provider and return its outcome."""
+        # The one method of the protocol that implements the change.
+        (method,) = get_protocol_members(CHANGES[self.capability].protocol)
+        return await getattr(provider, method)(self.item)
+
+    @property
+    def changed(self) -> str:
+        """The outcome of the change succeeding, such as "deleted"."""
+        return _CHANGED.get(self.capability, "deleted")
 
 
 class ShareCase(Record):

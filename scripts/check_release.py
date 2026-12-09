@@ -40,6 +40,8 @@ BUILD = ("uv", "build", "--no-sources", "--out-dir", ARTIFACTS)
 _GENERATED = frozenset({"PKG-INFO", "pyproject.toml.orig"})
 # The source archive builds and tests Scorch; pyproject.toml chooses the rest.
 _SOURCE_REQUIRED = ("README.md", "LICENSE", "SECURITY.md", "pyproject.toml", "uv.lock")
+# What tells a type checker the wheel's package carries its own types (PEP 561).
+_TYPED_MARKER = "scorch/py.typed"
 
 
 def _git_files(root: Path, *flags: str) -> tuple[str, ...]:
@@ -112,6 +114,9 @@ def _check_wheel(wheel: Path, project: dict) -> None:
             )
         if dist_info + "/licenses/LICENSE" not in names:
             raise ValueError("Wheel is missing its license")
+        # The classifiers say the package is typed; the marker makes it so.
+        if _TYPED_MARKER not in names:
+            raise ValueError(f"Wheel is missing {_TYPED_MARKER}")
     if (metadata["Name"], metadata["Version"], metadata["Requires-Python"]) != (
         project["name"],
         project["version"],

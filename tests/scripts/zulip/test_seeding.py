@@ -18,7 +18,12 @@ from integration.zulip.seeding import (
 from scorch.errors import ProviderError
 from scorch.providers.events import RATE_LIMITS
 from scorch.providers.zulip.session import ZulipClient, open_client
-from tests.scripts.support import assert_every_kind_in_order, read_manifest, seed
+from tests.scripts.support import (
+    assert_every_kind_in_order,
+    assert_stopped_at_the_second,
+    read_manifest,
+    seed,
+)
 from tests.support.wire import Answer, local_server
 from tests.support.zulip import (
     USER_ID,
@@ -152,10 +157,7 @@ async def test_an_unanswered_or_refused_request_stays_pending_and_nothing_follow
     zulip.answers["message", 2] = answer
     with pytest.raises(ProviderError):
         await _seed(client, path, SeedPlan(), count=3)
-    stopped = read_manifest(path)
-    assert stopped["status"] == "stopped"
-    assert [item["number"] for item in stopped["confirmed"]] == [1]
-    assert stopped["pending"]["number"] == 2
+    assert_stopped_at_the_second(path)
     assert len(zulip.sent("message")) == 2
 
 

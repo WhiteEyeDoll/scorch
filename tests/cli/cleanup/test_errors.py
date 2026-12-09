@@ -27,9 +27,11 @@ from scorch.errors import (
 from scorch.providers.values import RefusedReferenceError
 from tests.support.cli_cleanup import (
     CONFIG_PATH,
+    MESSAGES,
     CleanupProvider,
     CommandSubject,
     Served,
+    assert_unexpected_error,
     every_command,
     merge_workspace_settings,
 )
@@ -161,19 +163,12 @@ def test_date_limits_refused_for_another_reason_are_an_unexpected_error(
 
     monkeypatch.setattr(request, "TimeBounds", refused)
     result = workspace_cli.run(
-        "messages",
-        "delete",
-        "--preview",
-        "--after",
-        "2025-01-01",
+        *MESSAGES.line("--after", "2025-01-01"),
         output_format=output_format,
     )
     assert result.exit_code == 1, result.output
-    assert_error(
-        result,
-        output_format,
-        code="unexpected_error",
-        message="Message cleanup failed due to an unexpected error (ValidationError).",
+    assert_unexpected_error(
+        result, output_format, command=MESSAGES, error_type="ValidationError"
     )
     assert served.calls == []
 
@@ -193,9 +188,7 @@ def test_an_empty_channel_scope_is_refused(
     workspace_cli, served: Served, provider: CleanupProvider, command: CommandSubject
 ):
     merge_workspace_settings(include=[])
-    result = workspace_cli.run(
-        command.name, command.change, "--no-confirm", output_format="json"
-    )
+    result = workspace_cli.run(*command.line(apply=True), output_format="json")
     assert result.exit_code == 2, result.output
     # The workspace's own command to choose its channels.
     assert add_inclusions("work") in json_output(result)["error"]["message"]
@@ -346,7 +339,7 @@ def test_an_unexpected_error_during_a_change_is_uncertain_and_not_printed(
     provider.replies[command.change_of(first)] = ValueError(
         TOKEN + COOKIE + MESSAGE_TEXT
     )
-    result = workspace_cli.run(command.name, command.change, "--no-confirm")
+    result = workspace_cli.run(*command.line(apply=True))
     assert result.exit_code == 1, result.output
     assert len(provider.changes) == 1
     assert served.closed == 1
@@ -363,9 +356,7 @@ def test_credentials_refused_during_a_run_are_an_authentication_failure(
     # Credentials revoked after sign-in surface mid-run; it is a sign-in
     # problem, not a failed cleanup step.
     provider.listing_error = AuthenticationError("token_revoked")
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", output_format="json"
-    )
+    result = workspace_cli.run(*command.line(), output_format="json")
     assert result.exit_code == 1, result.output
     error = json_output(result)["error"]
     assert (error["code"], error["provider_code"]) == (
@@ -382,20 +373,14 @@ def test_a_provider_configuration_error_during_resolution_is_a_usage_error(
     *, workspace_cli, served: Served, provider: CleanupProvider, output_format: str
 ):
     provider.resolution_error = RefusedInputError("Invalid channel reference.")
-    result = workspace_cli.run(
-        "messages", "delete", "--no-confirm", output_format=output_format
+    result = workspace_cli.run(*MESSAGES.line(apply=True), output_format=output_format)
+    assert_error(
+        result,
+        output_format,
+        code="invalid_configuration",
+        message="Invalid channel reference.",
+        exit_code=2,
     )
-    assert result.exit_code == 2, result.output
-    if output_format == "json":
-        assert json_output(result) == {
-            "version": 1,
-            "error": {
-                "code": "invalid_configuration",
-                "message": "Invalid channel reference.",
-            },
-        }
-    else:
-        assert "Invalid channel reference." in result.stderr
     assert provider.changes == []
     assert served.closed == 1
     assert_private(result)
@@ -416,9 +401,7 @@ def test_a_refused_reference_is_repeated_only_in_the_table(
     provider.resolution_error = RefusedReferenceError(
         "planted-reference", before="Invalid fake reference", after="; check it."
     )
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", output_format=output_format
-    )
+    result = workspace_cli.run(*command.line(), output_format=output_format)
     assert result.exit_code == 2, result.output
     if output_format == "json":
         assert json_output(result)["error"] == {
@@ -469,15 +452,11 @@ def test_unexpected_errors_of_a_factory_are_sanitized(
     error_type,
 ):
     register_fake(factory, provider_class=FakeProvider)
-    result = workspace_cli.run(
-        command.name, command.change, "--preview", output_format=output_format
-    )
+    result = workspace_cli.run(*command.line(), output_format=output_format)
     assert result.exit_code == 1, result.output
-    message = f"{_label(command)} failed due to an unexpected error ({error_type})."
-    assert_error(result, output_format, code="unexpected_error", message=message)
-    if output_format != "json":
-        assert result.stdout == ""
-    assert_private(result)
+    assert_unexpected_error(
+        result, output_format, command=command, error_type=error_type
+    )
 
 
 PREPARATION_ERRORS = [

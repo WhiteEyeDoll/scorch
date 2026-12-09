@@ -88,13 +88,18 @@ def _prompted(saved: Sequence[str], *, list_name: ListName) -> ListEdit:
                 style=palette().muted,
             )
         )
-    label = list_name.capitalize()
-    answer = read_answer(
-        f"{label}, adding to the saved list (comma-separated, Enter for none)"
+    # One reference per answer: a provider's reference may hold any
+    # separator, such as a comma, so none is split.
+    label = (
+        f"{list_name.capitalize()}, adding to the saved list "
+        "(one per line, Enter when done)"
     )
-    if not answer.strip():
+    answers: list[str] = []
+    while (answer := read_answer(label)).strip():
+        answers.append(answer)
+    if not answers:
         return ListEdit()
-    return ListEdit(add=_checked(answer.split(","), list_name=list_name))
+    return ListEdit(add=_checked(answers, list_name=list_name))
 
 
 def _save(
@@ -105,10 +110,10 @@ def _save(
     # A workspace starts with its sign-in, which names its provider.
     selection = invocation.saved_workspace()
     if may_prompt:
-        if not interactive():
+        if invocation.output_format == "json" or not interactive():
             raise CliError(
-                "Configuration cannot ask which channels to add without a "
-                f"terminal; {add_inclusions(selection.workspace)}.",
+                "Configuration cannot ask which channels to add in JSON mode or "
+                f"without a terminal; {add_inclusions(selection.workspace)}.",
                 code="input_required",
             )
         render_selector_hint(selection.provider)
@@ -224,8 +229,16 @@ def _shared_saved(
     invocation: CliOptions, key: SharedKey, value: float | str | None
 ) -> None:
     """Save or remove a setting every workspace shares, then print it."""
-    save_shared(invocation.config_dir, key, value)
-    emit(_setting(invocation, key), invocation.output_format)
+    guarded(
+        invocation,
+        _CONFIG_RUN,
+        lambda: save_shared(invocation.config_dir, key, value),
+    )
+    guarded(
+        invocation,
+        _CONFIG_SAVED,
+        lambda: emit(_setting(invocation, key), invocation.output_format),
+    )
 
 
 def _complete_keys(keys: Sequence[str]) -> Callable[[str], list[str]]:
@@ -308,13 +321,7 @@ def config(ctx: typer.Context) -> None:
     """Save a workspace's own settings, or a setting every workspace shares."""
     if ctx.invoked_subcommand is not None:
         return
-    invocation: CliOptions = ctx.obj
-    # In JSON output mode a bare config asks nothing.
-    _change(
-        invocation,
-        WorkspaceEdits,
-        may_prompt=invocation.output_format != "json",
-    )
+    _change(ctx.obj, WorkspaceEdits, may_prompt=True)
 
 
 @config_app.command("list", cls=ScorchCommand)
@@ -445,11 +452,7 @@ def set_value(
             if shared == "timeout"
             else values[0]
         )
-        guarded(
-            invocation,
-            _CONFIG_RUN,
-            lambda: _shared_saved(invocation, shared, value),
-        )
+        _shared_saved(invocation, shared, value)
         return
     store = _parsed(invocation, values[0], parse=CREDENTIAL_STORES.parse, key=key)
     _change(
@@ -486,8 +489,4 @@ def unset(
     """Remove a saved setting."""
     invocation: CliOptions = ctx.obj
     _shared(ctx, invocation, key)
-    guarded(
-        invocation,
-        _CONFIG_RUN,
-        lambda: _shared_saved(invocation, key, None),
-    )
+    _shared_saved(invocation, key, None)

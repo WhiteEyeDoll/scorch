@@ -65,7 +65,27 @@ def test_usage_failures_do_not_echo_private_arguments(
         ),
         (
             ["messages", f"--{PRIVATE_ARGUMENT}"],
-            "the options of messages go after a subcommand",
+            (
+                "messages names what to do with a subcommand, delete or redact, and "
+                "takes its options after it."
+            ),
+        ),
+        # A group's subcommands come first: they change what the option
+        # meant, as config add include changes the inclusions.
+        (
+            ["config", "--include", PRIVATE_ARGUMENT],
+            (
+                "config names what to do with a subcommand, list, show, get, add, "
+                "remove, clear, set, or unset, and takes its options after it. "
+                "--include is an option of messages delete"
+            ),
+        ),
+        (
+            ["config", "--timeout", "45"],
+            (
+                "set, or unset, and takes its options after it. --timeout is an "
+                "option for scorch itself"
+            ),
         ),
         (["messages", PRIVATE_ARGUMENT], "Unknown command."),
         ([PRIVATE_ARGUMENT], "Unknown command."),

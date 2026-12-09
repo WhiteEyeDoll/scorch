@@ -711,8 +711,9 @@ def test_a_missing_browser_points_at_no_browser(browser):
     result = browser.cli.invoke(["auth", "login"], input="\n\n")
     assert result.exit_code == 2
     hint = unwrapped(result.output)
-    assert f"scorch auth login --method {APP_METHOD} --no-browser" in hint
-    assert f"sign in with --method {TOKEN_METHOD}" in hint
+    assert f"approve the {APP_METHOD} sign-in on another device" in hint
+    assert f"sign in with the {TOKEN_METHOD} method" in hint
+    assert hint.endswith("Use --no-browser or --method.")
 
 
 def test_a_single_ctrl_c_at_the_paste_prompt_cancels(browser):
@@ -744,7 +745,8 @@ def test_a_missing_browser_suggests_no_browser_only_when_supported(browser):
     browser.sign_in.error = BrowserUnavailableError("Could not open a browser here.")
     result = browser.cli.invoke(["auth", "login"], input="\n\n")
     assert result.exit_code == 2
-    assert f"sign in with --method {TOKEN_METHOD}" in unwrapped(result.output)
+    hint = unwrapped(result.output)
+    assert f"sign in with the {TOKEN_METHOD} method. Use --method." in hint
     assert "--no-browser" not in result.output
 
 

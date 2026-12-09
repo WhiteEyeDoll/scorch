@@ -412,7 +412,7 @@ def test_interactive_config_hint_is_provider_owned_and_stays_on_stderr(
     replace_config_with_workspace(cli.config_dir, FAKE)
     terminal.stdin = True
     _add_example_help()
-    result = cli.run("config", input="!room/one\n!room/two\n\n")
+    result = cli.run("config", input="!room/one\n\n!room/two\n\n")
     assert result.exit_code == 0, result.output
     assert f"{EXAMPLE_NAME} selectors:" in result.stderr
     assert "scorch providers fake" in result.stderr

@@ -153,13 +153,13 @@ def test_config_enter_preserves_saved_opaque_references_containing_commas(
     assert_private(result)
 
 
-def test_config_interactive_exclusions_are_added_as_a_normalized_comma_list(
+def test_config_interactive_exclusions_are_added_one_per_line_and_normalized(
     *, terminal, cli, served, protected_workspace
 ):
     # The prompt only adds exclusions, like config add; removing any takes
     # config remove or config clear.
     terminal.stdin = True
-    result = cli.run("config", input="\nkeep*, !opaque:keep, keep*\n\n")
+    result = cli.run("config", input="\nkeep*\n !opaque:keep \nkeep*\n\n")
     assert result.exit_code == 0, result.output
     assert saved_settings(cli.config_dir).exclude == (
         "protected",
@@ -168,6 +168,22 @@ def test_config_interactive_exclusions_are_added_as_a_normalized_comma_list(
     )
     assert served.calls == []
     assert_private(result)
+
+
+# References as providers write them, such as Slack's channel name and
+# Zulip's group direct message, whose user IDs a comma separates.
+@pytest.mark.parametrize("reference", ["general", "dm:10,12", "!room:one, two"])
+@pytest.mark.parametrize("list_name", ["include", "exclude"])
+def test_the_config_prompt_saves_each_answer_as_one_reference(
+    *, terminal, cli, served, reference, list_name
+):
+    seed_workspace(cli.config_dir, include=[])
+    terminal.stdin = True
+    answers = f"{reference}\n\n\n" if list_name == "include" else f"\n{reference}\n\n"
+    result = cli.run("config", input=answers)
+    assert result.exit_code == 0, result.output
+    assert getattr(saved_settings(cli.config_dir), list_name) == (reference,)
+    assert served.calls == []
 
 
 @pytest.mark.parametrize(
@@ -206,7 +222,9 @@ def test_auth_check_reports_the_sign_in_not_the_saved_lists(
 
 
 @pytest.mark.parametrize(
-    "flags", [["add", "exclude", "protected"], []], ids=["exclusions", "nothing"]
+    "flags",
+    [["add", "exclude", "protected"], ["clear", "exclude"]],
+    ids=["exclusions", "nothing"],
 )
 def test_config_exclusions_cannot_supply_missing_positive_scope(cli, served, flags):
     # A workspace signed in without inclusions may take exclusions first, but

@@ -77,7 +77,7 @@ scorch --workspace work config remove include random
 scorch --workspace work config get include
 ```
 
-Interactively, a bare `config` shows each saved list and asks for entries to add, as a comma-separated list; Enter adds none. `config show` prints the saved settings without asking or changing anything.
+Interactively, a bare `config` shows each saved list and asks for entries to add, one reference per answer, until an empty answer; Enter alone adds none. `config show` prints the saved settings without asking or changing anything.
 
 For one run, `--include` on a cleanup command replaces the saved list without changing it:
 
@@ -85,7 +85,7 @@ For one run, `--include` on a cleanup command replaces the saved list without ch
 scorch --workspace work messages delete --include general --older-than 30d --preview
 ```
 
-Repeat `--include` for several channels. Flags never split on commas: `--include 'general,random'` is one name, and an invalid one. Only the interactive `config` prompt splits commas.
+Repeat `--include` for several channels. Nothing splits on commas, flags and the `config` prompt alike, because a reference may hold one: `--include 'general,random'` is one name, not two channels.
 
 A run must name at least one channel, and at least one channel must remain after exclusions are applied. Scorch never falls back to "all channels".
 

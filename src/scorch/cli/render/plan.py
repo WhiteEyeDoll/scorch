@@ -42,10 +42,14 @@ _KIND_CELLS: Mapping[ChannelKind, str] = MappingProxyType(
 )
 
 
-def _size_text(report: CleanupReport) -> str:
-    """The size of the files to delete; a share taken out frees nothing."""
+def _size_text(report: CleanupReport) -> str | None:
+    """The size of the files to delete; a share taken out frees nothing, so a
+    plan that deletes no file has none."""
     unknown = report.unknown_sizes
-    if unknown == report.eligible - report.shares_to_remove:
+    deleted = report.eligible - report.shares_to_remove
+    if not deleted:
+        return None
+    if unknown == deleted:
         return "size unknown"
     text = human_size(report.total_size)
     if unknown:
@@ -93,7 +97,8 @@ def _scope_suffix(report: CleanupReport, subject: Subject) -> str:
     if subject.scope_detail == "reacted_messages":
         messages = counted(report.reacted_messages, "message", "messages")
         channels = f" on {messages}{channels}"
-    parts = [_size_text(report)] if subject.scope_detail == "size" else []
+    size = _size_text(report) if subject.scope_detail == "size" else None
+    parts = [] if size is None else [size]
     span = _span_phrase(report, subject.span_verb)
     if span:
         parts.append(span)
@@ -172,18 +177,18 @@ def _file_notes(report: CleanupReport) -> list[str]:
         count = report.kept_in_channels
         notes.append(
             f"{counted(count, 'file stays', 'files stay')} in a chosen channel "
-            "where someone else's message holds it, or one Scorch cannot edit, "
-            "such as a link preview"
+            "where someone else's message holds it, or one Scorch cannot edit"
         )
     notes.extend(_confirmation_warnings(report, limitations=False))
     return notes
 
 
-def _beyond_note(count: int) -> str:
+def _shared_further_note(count: int, where: str) -> str:
+    """That ``count`` files to delete are also shared ``where``, such as "in
+    channels you did not choose", and are removed there too."""
     return (
-        f"{counted(count, 'file is', 'files are')} also shared in channels you "
-        f"did not choose; deleting {word(count, 'it', 'them')} removes "
-        f"{word(count, 'it', 'them')} there too"
+        f"{counted(count, 'file is', 'files are')} also shared {where}; deleting "
+        f"{word(count, 'it', 'them')} removes {word(count, 'it', 'them')} there too"
     )
 
 
@@ -191,14 +196,6 @@ def _taken_out_note(count: int) -> str:
     return (
         f"{counted(count, 'share is', 'shares are')} only taken out of the chosen "
         "channels; those files stay wherever else they are shared"
-    )
-
-
-def _hidden_shares_note(count: int) -> str:
-    return (
-        f"{counted(count, 'file is', 'files are')} also shared where you cannot "
-        f"see; deleting {word(count, 'it', 'them')} removes "
-        f"{word(count, 'it', 'them')} there too"
     )
 
 
@@ -210,15 +207,16 @@ def _confirmation_warnings(
     beyond the chosen channels, and what it leaves there, then the provider's
     limitations marked for it, unless ``limitations`` is false."""
     warnings = [_MAY_DELETE_OTHERS] if report.may_delete_others else []
-    warnings += [
-        note(count)
-        for note, count in (
-            (_beyond_note, report.shared_beyond),
-            (_taken_out_note, report.shares_to_remove),
-            (_hidden_shares_note, report.hidden_shares),
+    if report.shared_beyond:
+        warnings.append(
+            _shared_further_note(report.shared_beyond, "in channels you did not choose")
         )
-        if count
-    ]
+    if report.shares_to_remove:
+        warnings.append(_taken_out_note(report.shares_to_remove))
+    if report.hidden_shares:
+        warnings.append(
+            _shared_further_note(report.hidden_shares, "where you cannot see")
+        )
     if limitations:
         warnings.extend(report.at_confirmation)
     return tuple(warnings)

@@ -115,24 +115,46 @@ class Duration(Record):
     amount: int
     unit: DurationUnit
 
-    def before(self, moment: datetime) -> datetime:
-        """``moment`` moved back by this duration.
-
-        Hours, days, and weeks are fixed lengths. Months and years follow the
-        calendar and keep the time of day and the day of the month; a month
-        too short for that day takes its last day, so 31 March less a month is
-        the last day of February. Taking the last day reaches further back than
-        running over into March would, so a short month never selects more.
-        Raises ``OverflowError`` outside the supported dates.
+    def end_before(self, moment: datetime) -> datetime:
+        """``moment`` moved back by this duration, as the excluded end
+        ``--older-than`` sets: a month too short for the day of the month
+        takes its last day, so 31 March less a month is the last day of
+        February. That is earlier than running over into March would be, so
+        a short month never selects more. Raises ``OverflowError`` outside
+        the supported dates.
         """
+        return self._back(moment, past_month_end="last_day")
+
+    def start_before(self, moment: datetime) -> datetime:
+        """``moment`` moved back by this duration, as the excluded start
+        ``--newer-than`` sets: a month too short for the day of the month
+        gives the start of the month after it, so 31 March less a month is
+        midnight on 1 March. That is later than any day of February would be,
+        so a short month never selects more here either. Raises
+        ``OverflowError`` outside the supported dates.
+        """
+        return self._back(moment, past_month_end="next_month")
+
+    def _back(
+        self, moment: datetime, *, past_month_end: Literal["last_day", "next_month"]
+    ) -> datetime:
+        """``moment`` moved back by this duration. Hours, days, and weeks are
+        fixed lengths. Months and years follow the calendar and keep the time
+        of day and the day of the month; ``past_month_end`` says what a month
+        too short for that day gives."""
         if self.unit in _HOURS:
             return moment - timedelta(hours=self.amount * _HOURS[self.unit])
         months = moment.year * 12 + moment.month - 1 - self.amount * _MONTHS[self.unit]
         year, month = divmod(months, 12)
         if year < MINYEAR:
             raise OverflowError
-        day = min(moment.day, monthrange(year, month + 1)[1])
-        return moment.replace(year=year, month=month + 1, day=day)
+        last_day = monthrange(year, month + 1)[1]
+        if moment.day <= last_day:
+            return moment.replace(year=year, month=month + 1)
+        if past_month_end == "last_day":
+            return moment.replace(year=year, month=month + 1, day=last_day)
+        next_year, next_month = divmod(months + 1, 12)
+        return datetime(next_year, next_month + 1, 1, tzinfo=moment.tzinfo)
 
 
 def parse_duration(value: str) -> Duration:

@@ -25,7 +25,6 @@ from scorch.application.sign_in import (
     SignInRequest,
     Verified,
     check_sign_in,
-    option_name,
     sign_in,
 )
 from scorch.application.workspaces import SavedWorkspace, add_workspace
@@ -48,6 +47,7 @@ from scorch.cli.provider_help import (
 )
 from scorch.cli.reports import SetupOutcome, SetupStatus
 from scorch.cli.theme import palette
+from scorch.cli.wording import option_name
 from scorch.models import Record
 from scorch.providers.registration import Registration
 from scorch.providers.registry import provider_names, registration_of
@@ -128,25 +128,27 @@ class _Prompts(Record):
             instead += f", or sign in with --method {' or '.join(without_approval)}"
         raise _cannot_ask("an approval in the browser", instead)
 
-    def _value(self, field: CredentialField, kept: str) -> str:
-        """A field's value: for a secret with ``--secrets-stdin``, the next
-        line of standard input; else asked for, Enter keeping the saved
-        value. Where no one can be asked, a required field is refused,
-        naming how to give it."""
+    def _value(self, field: CredentialField, kept: str | None) -> str | None:
+        """A field's value: asked for, Enter keeping the saved value. A
+        secret with ``--secrets-stdin`` is the next line of standard input,
+        or at a terminal typed at a hidden prompt, keeping nothing saved.
+        Where no one can be asked, a required field is refused, naming how
+        to give it."""
         if field.secret and self.request.secrets_stdin:
-            return read_line()
+            if not interactive():
+                return read_line() or None
+            # Typed at a terminal, a secret is never echoed: the option then
+            # only starts it from no saved value.
+            kept = None
         if self._can_ask():
-            label = field.label
-            if kept:
-                label += " (Enter to keep existing)"
-            elif not field.required:
-                label += " (optional)"
-            answer = read_answer(
-                label, secret=field.secret, default="" if field.secret else kept
+            return self._asked(field, kept)
+        if field.secret and self.request.secrets_stdin:
+            raise _cannot_ask(
+                "the secret values",
+                "redirect standard input to give them with --secrets-stdin",
             )
-            return answer or kept
         if not field.required:
-            return ""
+            return None
         if field.secret:
             raise _cannot_ask(
                 "the secret values",
@@ -156,6 +158,18 @@ class _Prompts(Record):
         if option in _OWN_OPTIONS:
             raise _cannot_ask("a sign-in value", "run it at a terminal")
         raise _cannot_ask("a sign-in value", f"give it with {option}")
+
+    @staticmethod
+    def _asked(field: CredentialField, kept: str | None) -> str | None:
+        """A field's value typed at its prompt; Enter keeps ``kept``."""
+        label = field.label
+        if kept:
+            label += " (Enter to keep existing)"
+        elif not field.required:
+            label += " (optional)"
+        shown = "" if field.secret or kept is None else kept
+        answer = read_answer(label, secret=field.secret, default=shown)
+        return answer or kept
 
     def _paste(self, link: SignInLink, check: Callable[[str], str | None]) -> None:
         """Show the link and prompt until the provider accepts a pasted address."""

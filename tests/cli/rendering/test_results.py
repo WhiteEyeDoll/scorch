@@ -2,7 +2,7 @@
 
 import pytest
 
-from scorch.cleanup import CleanupResult, MessageAction
+from scorch.cleanup import CleanupResult, FileShareFailure, MessageAction
 from scorch.providers.models import SubjectName
 from tests.support.reports import (
     failure,
@@ -65,6 +65,21 @@ def test_counts_always_render_but_failure_details_require_verbose(subject, verbo
     assert (failure_table(output) != []) == verbose
     assert MESSAGE_TEXT not in output
     assert "general" not in output
+
+
+@pytest.mark.parametrize("share_first", [True, False])
+def test_a_file_runs_failed_files_and_shares_share_one_set_of_columns(share_first):
+    share = FileShareFailure(
+        file_id="F1", channel_id="C1", message_id="1.0", code="denied"
+    )
+    failures = (share, failure("files")) if share_first else (failure("files"), share)
+    result = CleanupResult(eligible=2, failed=2, failures=failures)
+    header, *rows = failure_table(run("files", result))
+    assert header == ["Channel ID", "Message ID", "File ID", "Code"]
+    # Each row stays under its own columns, empty where its kind has none.
+    by_file = {row[2]: row for row in rows}
+    assert by_file["F1"] == ["C1", "1.0", "F1", "denied"]
+    assert by_file["F0"] == ["", "", "F0", "denied"]
 
 
 def test_result_summary_and_failure_table_are_separated_from_other_stages():

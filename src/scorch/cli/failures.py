@@ -33,7 +33,7 @@ from scorch.cli.debug import trace_unexpected
 from scorch.cli.invocation import CliOptions, OutputFormat
 from scorch.cli.output import emit_json
 from scorch.cli.reports import TABLE_ONLY, CodedMessage, ErrorDocument
-from scorch.cli.wording import sentence
+from scorch.cli.wording import option_name, sentence
 from scorch.errors import (
     ChatError,
     FailureMeaning,
@@ -43,6 +43,7 @@ from scorch.errors import (
 )
 from scorch.models import Record
 from scorch.providers.values import RefusedReferenceError
+from scorch.values import prose_list
 
 
 class Failure(CodedMessage):
@@ -55,7 +56,8 @@ class Failure(CodedMessage):
 
     code: ErrorCode
     # The message as the table shows it, when it repeats what the user gave,
-    # such as a refused channel reference; ``message`` says it without that.
+    # such as a refused channel reference, or names what the service named,
+    # such as a workspace; ``message`` says it without that.
     shown: Annotated[str | None, TABLE_ONLY] = None
 
 
@@ -164,14 +166,38 @@ def _provider_code(error: BaseException) -> str | None:
     return error.provider_code if isinstance(error, ApplicationError) else None
 
 
+def _options_advice(error: ApplicationError) -> str:
+    """The application's message, then the options of the settings its
+    advice names: those to give, any one of them, and those to leave out."""
+    message = str(error)
+    advice = error.advice
+    if advice is None:
+        return message
+    if advice.give:
+        given = [option_name(key) for key in advice.give]
+        message += f" Use {prose_list(given, conjunction='or')}."
+    if advice.leave_out:
+        left = [option_name(key) for key in advice.leave_out]
+        message += f" Leave out {prose_list(left, conjunction='and')}."
+    return message
+
+
 def coded_failure(error: CliError | ApplicationError | RefusedInputError) -> Failure:
     """The report of an error that names its code, or of refused inputs."""
     match error:
         case CliError():
             return Failure(code=error.code, message=str(error))
         case ApplicationError():
+            message = _options_advice(error)
+            name = error.workspace_name
+            # The table names the workspace too; JSON, which may be saved or
+            # shared, names it only by the IDs in the message.
+            shown = None if name is None else f"{message} The service calls it {name}."
             return Failure(
-                code=error.code, message=str(error), provider_code=error.provider_code
+                code=error.code,
+                message=message,
+                provider_code=error.provider_code,
+                shown=shown,
             )
         case RefusedReferenceError():
             return Failure(

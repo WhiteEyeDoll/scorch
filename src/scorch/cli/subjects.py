@@ -107,6 +107,8 @@ class Subject(Record):
     ineligible_reason: str
     # How to supply inclusions when none are saved, after "run 'scorch config'".
     scope_hint: str
+    # What its cap counts, after "more than COUNT": every item of the plan.
+    capped: str
     # The --verbose help.
     verbose_help: str
     wording: ReadOnlyMap[MessageAction, ActionWords]
@@ -177,6 +179,7 @@ MESSAGES = CleanupSubject[MessagePlan](
     search_phrase="Searching",
     ineligible_reason=_SYSTEM_OR_HIDDEN,
     scope_hint=_INCLUDE_HINT,
+    capped="eligible messages",
     verbose_help=("List the messages with their text, and each change as it happens."),
     wording={
         "delete": ActionWords(
@@ -257,6 +260,7 @@ FILES = CleanupSubject[FilePlan](
     search_phrase="Listing files",
     ineligible_reason="not deletable, or not fully described by the service",
     scope_hint=", pass --include, or give --orphaned only",
+    capped="files to delete and shares to take out",
     verbose_help=("List the files with their names, and each deletion as it happens."),
     wording={
         "delete": ActionWords(
@@ -300,6 +304,7 @@ REACTIONS = CleanupSubject[ReactionPlan](
     search_phrase="Searching",
     ineligible_reason="not removable, or not fully described by the service",
     scope_hint=_INCLUDE_HINT,
+    capped="eligible reactions",
     verbose_help=(
         "List the reactions with their messages' text, and each removal as it happens."
     ),

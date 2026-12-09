@@ -42,11 +42,15 @@ def provider() -> RedactingCleanupProvider:
     return workspace_provider(RedactingCleanupProvider)
 
 
-def _back(duration: str, delta: timedelta | None) -> Callable[[datetime], datetime]:
-    """How far back ``duration`` reaches from a moment: ``delta``, or the calendar."""
+def _back(
+    duration: str, delta: timedelta | None, *, flag: str
+) -> Callable[[datetime], datetime]:
+    """How far back ``duration`` reaches from a moment as ``flag``'s limit:
+    ``delta``, or the calendar."""
     if delta is not None:
         return lambda moment: moment - delta
-    return parse_duration(duration).before
+    parsed = parse_duration(duration)
+    return parsed.end_before if flag == "--older-than" else parsed.start_before
 
 
 def _assert_cutoff(
@@ -96,7 +100,7 @@ def test_rolling_limits_use_one_utc_cutoff(
     flag,
 ):
     key, kept, bounds = SIDES[flag]
-    back = _back(duration, delta)
+    back = _back(duration, delta, flag=flag)
     earliest = back(datetime.now(UTC))
     # Both sides of the cutoff, each farther than a run takes.
     items = {
@@ -147,7 +151,9 @@ def test_message_policies_use_the_same_cutoff(
     )
     assert result.exit_code == 0, result.output
     data = json_output(result)
-    _assert_cutoff(data, earliest=earliest, back=_back("24h", delta))
+    _assert_cutoff(
+        data, earliest=earliest, back=_back("24h", delta, flag="--older-than")
+    )
     assert data["eligible"] == 1
     # Each policy ends in redacting the older message, and only that one.
     assert (data["result"]["deleted"], data["result"]["redacted"]) == (0, 1)
@@ -205,12 +211,23 @@ class _FrozenClock(datetime):
         return NOW if tz is None else NOW.astimezone(tz)
 
 
+MICROSECOND = timedelta(microseconds=1)
+# A month before NOW, 31 March, falls past the end of February, which has no
+# 31st. Neither side then selects more than a month: the end moves back to
+# the last day of February, and the start forward to the start of March.
+END_OF_FEBRUARY = datetime(2026, 2, 28, 12, 0, tzinfo=UTC)
+START_OF_MARCH = datetime(2026, 3, 1, tzinfo=UTC)
+
+
 @every_command
 @pytest.mark.parametrize(
-    ("flag", "inside", "outside"),
+    ("flag", "duration", "inside", "outside"),
     [
-        ("--older-than", NOW - HOUR - timedelta(microseconds=1), NOW - HOUR),
-        ("--newer-than", NOW - HOUR + timedelta(microseconds=1), NOW - HOUR),
+        ("--older-than", "1h", NOW - HOUR - MICROSECOND, NOW - HOUR),
+        ("--newer-than", "1h", NOW - HOUR + MICROSECOND, NOW - HOUR),
+        ("--older-than", "1m", END_OF_FEBRUARY - MICROSECOND, END_OF_FEBRUARY),
+        ("--newer-than", "1m", START_OF_MARCH + MICROSECOND, START_OF_MARCH),
+        ("--newer-than", "1m", START_OF_MARCH + MICROSECOND, END_OF_FEBRUARY),
     ],
 )
 def test_a_rolling_limit_excludes_its_cutoff(
@@ -221,6 +238,7 @@ def test_a_rolling_limit_excludes_its_cutoff(
     monkeypatch,
     command: CommandSubject,
     flag,
+    duration,
     inside,
     outside,
 ):
@@ -228,7 +246,7 @@ def test_a_rolling_limit_excludes_its_cutoff(
     kept = command.item("inside", inside)
     command.stock(provider, [kept, command.item("outside", outside)])
     result = workspace_cli.run(
-        *command.line(flag, "1h", "--verbose"), output_format="json"
+        *command.line(flag, duration, "--verbose"), output_format="json"
     )
     assert result.exit_code == 0, result.output
     assert command.planned_ids(json_output(result)) == [command.key(kept)]

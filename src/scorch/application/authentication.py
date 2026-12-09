@@ -43,11 +43,13 @@ def check_identity(
     *,
     refusal: str = _OTHER_ACCOUNT,
     code: ApplicationCode = "identity_mismatch",
+    workspace_name: str | None = None,
 ) -> None:
     """Refuse a live account that differs from any recorded ID, with
-    ``refusal`` under ``code``."""
+    ``refusal`` under ``code``, and the live workspace's name when the
+    refusal is about it."""
     if account.conflicts_with(RecordedAccount.of(identity)):
-        raise ApplicationError(refusal, code=code)
+        raise ApplicationError(refusal, code=code, workspace_name=workspace_name)
 
 
 async def live_identity(

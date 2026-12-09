@@ -6,7 +6,8 @@ import pytest
 
 from scorch.application.runs import readable_participants
 from scorch.cleanup import FilePlan, MessagePlan
-from scorch.providers.models import Channel, File
+from scorch.providers.models import Channel, File, FileShare
+from tests.support import items
 from tests.support.fake import FAKE
 from tests.support.items import GENERAL, ME, RANDOM
 from tests.support.reports import (
@@ -77,6 +78,21 @@ def test_file_scope_reports_total_size_and_unknown_sizes():
         "1 eligible file in 1 channel · size unknown · uploaded 2026-01-01 – 2026-01-01"
         in unwrapped(rendered(unknown))
     )
+
+
+def test_a_file_plan_that_only_takes_shares_out_shows_no_size():
+    # A share taken out frees nothing, so there is no size to be unknown.
+    shared = items.file("F1", GENERAL.id, "C9", size=None, held=True)
+    plan = FilePlan(
+        provider=FAKE,
+        identity=ME,
+        channels=(GENERAL,),
+        files=(),
+        shares=(FileShare(file=shared, message=shared.share_messages[0]),),
+    )
+    output = unwrapped(rendered(report_of(plan)))
+    assert "1 share to take out" in output
+    assert "size" not in output
 
 
 def test_reaction_scope_counts_reacted_messages_and_dates_them():

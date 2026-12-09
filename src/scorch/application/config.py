@@ -20,7 +20,12 @@ from pydantic import (
 )
 from yaml.resolver import BaseResolver
 
-from scorch.application.errors import SIGN_IN, ApplicationCode, ApplicationError
+from scorch.application.errors import (
+    SIGN_IN,
+    ApplicationCode,
+    ApplicationError,
+    SettingAdvice,
+)
 from scorch.models import OMIT_FALSY, OMIT_NONE, ReadOnlyMap, Record, empty_map
 from scorch.providers.models import ChannelReference, ProviderName
 from scorch.providers.values import DEFAULT_TIMEOUT, Timeout
@@ -71,9 +76,13 @@ class ConfigError(ApplicationError, ValueError):
     """
 
     def __init__(
-        self, message: str, *, code: ApplicationCode = "invalid_configuration"
+        self,
+        message: str,
+        *,
+        code: ApplicationCode = "invalid_configuration",
+        advice: SettingAdvice | None = None,
     ) -> None:
-        super().__init__(message, code=code)
+        super().__init__(message, code=code, advice=advice)
 
 
 class ConfigModel(BaseModel):
@@ -142,8 +151,7 @@ def _one_provider_per_alias(
 # The refusal of a workspace whose names or settings are invalid.
 INVALID_WORKSPACE = "Invalid provider/workspace name or settings."
 SEVERAL_WORKSPACES = (
-    "Several workspaces are saved; choose one with --workspace "
-    "('scorch config list' lists them)."
+    "Several workspaces are saved; choose one ('scorch config list' lists them)."
 )
 
 
@@ -237,8 +245,9 @@ def default_config_dir() -> Path:
         return Path.home() / ".config" / "scorch"
     except RuntimeError:
         raise ConfigError(
-            "The home directory cannot be determined; pass --config-dir or set "
-            "SCORCH_CONFIG_DIR."
+            "The home directory cannot be determined; choose the configuration "
+            "directory.",
+            advice=SettingAdvice(give=("config_dir",)),
         ) from None
 
 
@@ -272,7 +281,12 @@ OPEN_TO_OTHERS = 0o077
 
 
 def refuse_exposed(
-    path: Path, *, label: str, mode_bits: int, owner_fix: str, exposed_fix: str = ""
+    path: Path,
+    *,
+    label: str,
+    mode_bits: int,
+    owner_fix: str,
+    exposed_fix: str = "",
 ) -> None:
     """Refuse ``path``, the ``label`` such as the "pins file", when another
     user owns it or its mode has any of ``mode_bits``; a missing path is fine.
@@ -281,7 +295,8 @@ def refuse_exposed(
     run deletes, and credentials others can read are exposed. Scorch creates
     its own privately and never changes a mode itself; a copied or hand-made
     one may differ. ``owner_fix`` says what to do about another user's path,
-    and ``exposed_fix`` what else to do after fixing the mode.
+    which a configuration directory of one's own avoids, and ``exposed_fix``
+    what else to do after fixing the mode.
     """
     try:
         status = path.stat()
@@ -292,7 +307,8 @@ def refuse_exposed(
     if status.st_uid != os.getuid():
         raise ConfigError(
             f"The {label} belongs to another user; Scorch uses only your own. "
-            f"{owner_fix}"
+            f"{owner_fix}",
+            advice=SettingAdvice(give=("config_dir",)),
         )
     if status.st_mode & mode_bits:
         can = "read or changed" if mode_bits & 0o044 else "changed"
@@ -305,14 +321,14 @@ def refuse_exposed(
         raise ConfigError(f"{message} {exposed_fix}".rstrip())
 
 
-_OWN_DIRECTORY = "Pass --config-dir with a directory of your own."
-
-
 def check_shared(path: Path, *, label: str) -> None:
     """Refuse the configuration directory, or a file in it that holds no
     credentials, when another user owns it or others can change it."""
     refuse_exposed(
-        path, label=label, mode_bits=CHANGEABLE_BY_OTHERS, owner_fix=_OWN_DIRECTORY
+        path,
+        label=label,
+        mode_bits=CHANGEABLE_BY_OTHERS,
+        owner_fix="Choose a configuration directory of your own.",
     )
 
 
@@ -416,9 +432,10 @@ def observe_lock_waits(callback: Callable[[], None] | None) -> Generator[None]:
         _lock_waits.reset(token)
 
 
+_OTHER_DIRECTORY = SettingAdvice(give=("config_dir",))
 _LOCK_UNAVAILABLE = (
     "Cannot lock the configuration directory; its file system may not support "
-    "locks. Use a local directory with --config-dir."
+    "locks. Choose a local directory."
 )
 
 
@@ -467,7 +484,7 @@ def _acquire(descriptor: int) -> None:
     except BlockingIOError:
         pass
     except OSError:
-        raise ConfigError(_LOCK_UNAVAILABLE) from None
+        raise ConfigError(_LOCK_UNAVAILABLE, advice=_OTHER_DIRECTORY) from None
     else:
         return
     waiting = _lock_waits.get()
@@ -476,7 +493,7 @@ def _acquire(descriptor: int) -> None:
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX)
     except OSError:
-        raise ConfigError(_LOCK_UNAVAILABLE) from None
+        raise ConfigError(_LOCK_UNAVAILABLE, advice=_OTHER_DIRECTORY) from None
 
 
 def sync_directory(path: Path) -> None:
@@ -550,7 +567,7 @@ def write_private_atomically(
 def matching_workspaces(
     config: ScorchConfig, workspace: str | None
 ) -> tuple[WorkspaceSelection, ...]:
-    """The saved workspace that --workspace names, at most one, or without
+    """The saved workspace the alias ``workspace`` names, at most one, or without
     it every saved one; in file order."""
     return tuple(
         WorkspaceSelection(
@@ -566,10 +583,13 @@ def matching_workspaces(
 
 # The refusal of a workspace that is not saved.
 NO_SUCH_WORKSPACE = (
-    f"No matching workspace; run {SIGN_IN} to add one, or check --workspace "
-    "against 'scorch config list'."
+    f"No matching workspace; run {SIGN_IN} to add one, or check the workspace's "
+    "alias against 'scorch config list'."
 )
 
+
+# What a refusal that a workspace named for the command answers advises.
+_NAME_WORKSPACE = SettingAdvice(give=("workspace",))
 
 # The refusal of a default being saved that names no saved workspace.
 DEFAULT_UNKNOWN = (
@@ -580,28 +600,28 @@ DEFAULT_UNKNOWN = (
 # fall-through to another workspace.
 DEFAULT_NOT_SAVED = (
     "The default workspace is no longer saved; choose another with 'scorch "
-    "config set default ALIAS', or name one with --workspace."
+    "config set default ALIAS', or name one for this command."
 )
 
 
 def named_workspace(config: ScorchConfig, workspace: str | None) -> str | None:
-    """The alias --workspace names, else the saved default, which must be
+    """The alias ``workspace`` names, else the saved default, which must be
     saved; None when neither names one."""
     if workspace is not None or config.default is None:
         return workspace
     if not matching_workspaces(config, config.default):
-        raise ConfigError(DEFAULT_NOT_SAVED)
+        raise ConfigError(DEFAULT_NOT_SAVED, advice=_NAME_WORKSPACE)
     return config.default
 
 
 def select_workspace(config: ScorchConfig, workspace: str | None) -> WorkspaceSelection:
-    """The saved workspace --workspace names, else the saved default, else
+    """The saved workspace the alias ``workspace`` names, else the saved default, else
     the only one saved."""
     matches = matching_workspaces(config, named_workspace(config, workspace))
     if not matches:
         raise ConfigError(NO_SUCH_WORKSPACE)
     if len(matches) != 1:
-        raise ConfigError(SEVERAL_WORKSPACES)
+        raise ConfigError(SEVERAL_WORKSPACES, advice=_NAME_WORKSPACE)
     return matches[0]
 
 

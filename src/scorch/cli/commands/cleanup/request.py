@@ -1,5 +1,6 @@
 """What a cleanup command was asked, and the checks made before signing in."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 import typer
@@ -123,12 +124,16 @@ _NO_TIME_BETWEEN = (
 
 
 def _cutoff(
-    invocation: CliOptions, duration: Duration, now: datetime, *, flag: str
+    invocation: CliOptions,
+    back: Callable[[datetime], datetime],
+    now: datetime,
+    *,
+    flag: str,
 ) -> datetime:
-    """``now`` less ``duration``; a cutoff the calendar cannot hold is a date
-    error."""
+    """``now`` moved back by ``back``, a duration's method for the limit it
+    sets; a cutoff the calendar cannot hold is a date error."""
     try:
-        return duration.before(now)
+        return back(now)
     except OverflowError:
         report_error(
             invocation.output_format,
@@ -144,11 +149,11 @@ def _limits(invocation: CliOptions, dates: DateOptions) -> TimeBounds:
     start = dates.after
     if dates.newer_than is not None:
         start = first_after(
-            _cutoff(invocation, dates.newer_than, now, flag="--newer-than")
+            _cutoff(invocation, dates.newer_than.start_before, now, flag="--newer-than")
         )
     end = dates.before
     if dates.older_than is not None:
-        end = _cutoff(invocation, dates.older_than, now, flag="--older-than")
+        end = _cutoff(invocation, dates.older_than.end_before, now, flag="--older-than")
     return TimeBounds(start=start, end=end)
 
 

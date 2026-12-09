@@ -31,7 +31,9 @@ def _refuse(without_approval: Sequence[str]) -> None:
 
 
 def _prompts(
-    value: Callable[[CredentialField, str], str] = lambda field, kept: kept,
+    value: Callable[[CredentialField, str | None], str | None] = lambda field, kept: (
+        kept
+    ),
     *,
     approver: Callable[[Sequence[str]], None] = _refuse,
 ) -> SignInPrompts:
@@ -52,9 +54,9 @@ async def test_only_values_not_given_are_asked_for_starting_from_the_saved_one(
     tmp_path, isolated_registry
 ):
     serve_sign_in()
-    asked: list[tuple[str, str]] = []
+    asked: list[tuple[str, str | None]] = []
 
-    def value(field: CredentialField, kept: str) -> str:
+    def value(field: CredentialField, kept: str | None) -> str:
         asked.append((field.key, kept))
         return COOKIE
 
@@ -62,7 +64,7 @@ async def test_only_values_not_given_are_asked_for_starting_from_the_saved_one(
     verified = await sign_in(
         tmp_path, "work", request, prompts=_prompts(value), timeout=5.0
     )
-    assert asked == [("cookie", "")]
+    assert asked == [("cookie", None)]
     saved = load_sign_in(tmp_path, verified.selection)
     assert saved is not None
     assert dict(saved.credentials) == {"token": TOKEN, "cookie": COOKIE}

@@ -530,8 +530,11 @@ def test_upsert_rejects_malformed_models_without_warnings_or_secret_output(
 
 @pytest.mark.usefixtures("homeless")
 def test_without_a_home_directory_there_is_no_default():
-    with pytest.raises(ConfigError, match="--config-dir"):
+    with pytest.raises(ConfigError) as refused:
         default_config_dir()
+    # The advice names the setting; the CLI words it as --config-dir.
+    assert refused.value.advice is not None
+    assert refused.value.advice.give == ("config_dir",)
 
 
 @pytest.mark.usefixtures("homeless")

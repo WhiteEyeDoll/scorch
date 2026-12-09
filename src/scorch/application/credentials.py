@@ -180,8 +180,8 @@ class _CredentialsRecord(ConfigModel):
     locator: str | None = Field(default=None, pattern=_LOCATOR)
     # The account of a sign-in not held inline: a keychain entry, or one that
     # was given up when the store changed. The entry may be unreadable, as in
-    # a directory copied to another machine, and auth still needs the account
-    # to refuse switching it without --reset.
+    # a directory copied to another machine, and a sign-in still needs the
+    # account to refuse switching it without starting over.
     account: RecordedAccount | None = None
 
     @property
@@ -258,6 +258,25 @@ def _store_backend(preference: CredentialStore) -> KeychainBackend | None:
 
 # Where a sign-in's credentials are kept: in the OS keychain or inline in the file.
 type CredentialLocation = Literal["keychain", "file"]
+
+
+def kept_as(
+    config_dir: Path, selection: WorkspaceSelection, preference: CredentialStore
+) -> bool:
+    """Whether the record already keeps the workspace's credentials as a save
+    under ``preference`` would here, so choosing it would change nothing.
+
+    With credentials saved, that is where ``preference`` resolves on this
+    machine; without any, the preference itself. A keychain this machine
+    lacks is refused, as a save under it is.
+    """
+    location = credential_location(config_dir, selection)
+    if location is None:
+        return store_of(config_dir, selection) == preference
+    resolved: CredentialLocation = (
+        "file" if _store_backend(preference) is None else "keychain"
+    )
+    return resolved == location
 
 
 def check_store(preference: CredentialStore) -> None:

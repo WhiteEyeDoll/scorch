@@ -311,30 +311,57 @@ def _help_of(failed: ClickContext) -> str:
     return " ".join(["scorch", *failed.command_path.split()[1:], "--help"])
 
 
-def _unknown_option(root: ClickContext, failed: ClickContext, flag: str) -> str:
-    """Where an option Scorch does not take here belongs, when it is one of
-    Scorch's own; the option is repeated only then."""
-    # The command as typed after the program's name, such as
-    # "messages delete": names Scorch defines, never a value.
-    command = " ".join(failed.command_path.split()[1:])
+def _subcommand_first(failed: ClickContext, command: str) -> str | None:
+    """For a group below the root, such as ``config``, that a subcommand
+    names what to do, listing them; None for any other command. It comes
+    first: what an option given to a group was meant to change is most
+    likely a subcommand's, as ``config add include`` changes the inclusions."""
+    group = failed.command
+    if not isinstance(group, TyperGroup) or failed.parent is None:
+        return None
+    subcommands = prose_list(group.list_commands(failed), conjunction="or")
+    return (
+        f"{command} names what to do with a subcommand, {subcommands}, and takes "
+        "its options after it."
+    )
+
+
+def _where_it_belongs(
+    root: ClickContext, failed: ClickContext, flag: str, *, command: str
+) -> str | None:
+    """Where an option Scorch takes elsewhere belongs; None for one it does
+    not take anywhere."""
     if failed is not root and flag in _flags(root.command.get_params(root)):
         return (
             f"{flag} is an option for scorch itself; put it before the command, "
-            f"as in: scorch {flag} ... {command}"
+            f"as in: scorch {flag} ... {command}."
         )
     owners = [owner for owner in _commands_taking(root, flag) if owner != command]
-    if owners:
-        here = command if failed is not root else "scorch itself"
-        return (
-            f"{flag} is an option of {prose_list(owners, conjunction='and')}, not "
-            f"of {here}. Use '{_help_of(failed)}' to list the options here."
+    if not owners:
+        return None
+    here = command if failed is not root else "scorch itself"
+    taking = prose_list(owners, conjunction="and")
+    return f"{flag} is an option of {taking}, not of {here}."
+
+
+def _unknown_option(root: ClickContext, failed: ClickContext, flag: str) -> str:
+    """What a group's subcommands do, and where an option Scorch does not
+    take here belongs, when it is one of Scorch's own; the option is
+    repeated only then."""
+    # The command as typed after the program's name, such as
+    # "messages delete": names Scorch defines, never a value.
+    command = " ".join(failed.command_path.split()[1:])
+    said = [
+        sentence
+        for sentence in (
+            _subcommand_first(failed, command),
+            _where_it_belongs(root, failed, flag, command=command),
         )
-    if failed is not root and isinstance(failed.command, TyperGroup):
-        return (
-            f"Unknown option; the options of {command} go after a subcommand. "
-            f"Use 'scorch {command} --help' to list them."
-        )
-    return "Unknown option. Use --help to list the options."
+        if sentence is not None
+    ]
+    if not said:
+        return "Unknown option. Use --help to list the options."
+    return " ".join([*said, f"Use '{_help_of(failed)}' to list the options here."])
 
 
 def _structural_message(ctx: ClickContext, error: UsageError) -> str:

@@ -236,10 +236,10 @@ def _cases() -> list[Case]:
                 "keychain",
             ),
         ),
+        # The store already in use: nothing to move.
         Case(
             state="signed",
             args=(*WS, "config", "set", "credential-store", "file"),
-            writes=True,
         ),
         Case(
             state="keychain",

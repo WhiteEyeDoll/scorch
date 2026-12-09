@@ -185,7 +185,10 @@ def test_config_ambiguous_selection_does_not_modify_file(cli, served):
     original = saved_files(cli.config_dir)
     result = cli.invoke(["config", "add", "include", "new"])
     assert result.exit_code != 0
-    assert "choose one with --workspace" in unwrapped(result.output)
+    assert (
+        "choose one ('scorch config list' lists them). Use --workspace."
+        in unwrapped(result.output)
+    )
     assert saved_files(cli.config_dir) == original
     assert served.calls == []
     assert_private(result)
@@ -294,14 +297,43 @@ def test_config_set_timeout_saves_it_and_unset_removes_it(cli, served):
     assert "timeout" not in cli.config_file.read_text(encoding="utf-8")
 
 
-def test_a_bare_config_requires_a_terminal(cli, served):
+@pytest.mark.parametrize(
+    ("args", "saved"),
+    [(("set", "timeout", "45"), 45), (("unset", "timeout"), None)],
+    ids=["set", "unset"],
+)
+def test_an_interrupt_after_saving_a_shared_setting_says_it_was_saved(
+    *, cli, served, monkeypatch, args, saved
+):
+    seed_workspace(cli.config_dir)
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    # Showing the setting is the step after the save.
+    monkeypatch.setattr(config_command, "emit", interrupt)
+    result = cli.run("config", *args, workspace=None, output_format="table")
+    assert result.exit_code == 1, result.output
+    assert "Cancelled after the configuration was saved." in result.stderr
+    assert saved_timeout(cli.config_dir) == saved
+
+
+@pytest.mark.parametrize(
+    ("output_format", "at_terminal"),
+    [("table", False), ("json", False), ("json", True)],
+)
+def test_a_bare_config_that_cannot_ask_requires_input(
+    *, terminal, cli, served, output_format, at_terminal
+):
+    # JSON mode asks nothing even at a terminal, so it has nothing to do.
     replace_config_with_workspace(cli.config_dir, FAKE)
     before = saved_files(cli.config_dir)
-    result = cli.run("config", output_format="table")
+    terminal.stdin = at_terminal
+    result = cli.run("config", output_format=output_format)
     assert result.exit_code == 2, result.output
     assert_error(
         result,
-        "table",
+        output_format,
         code="input_required",
         naming=("cannot ask", "without a terminal", "config add include"),
     )
@@ -314,7 +346,7 @@ def test_config_interactively_prompts_without_credential_or_network_access(
     replace_config_with_workspace(cli.config_dir, FAKE)
     terminal.stdin = True
     result = cli.invoke(
-        ["--output-format", "table", "config"], input="general, random\n\n"
+        ["--output-format", "table", "config"], input="general\nrandom\n\n\n"
     )
     assert result.exit_code == 0, result.output
     assert saved_settings(cli.config_dir).include == ("general", "random")
@@ -455,15 +487,15 @@ def test_config_reloads_latest_settings_before_save(
 
     # Another command edits config.yaml while each prompt waits; no seam runs
     # code there, so the prompt is replaced.
+    answers = iter(["new-channel", "", ""])
+
     def prompt(label, **kwargs):
         config = load_config(cli.config_file)
         config = upsert_workspace(
             config, FAKE, "added", settings=WorkspaceConfig(include=("side",))
         )
         save_config(cli.config_file, config)
-        if label.startswith("Include"):
-            return "new-channel"
-        return ""
+        return next(answers)
 
     monkeypatch.setattr(config_command, "read_answer", prompt)
     result = cli.invoke(["config"])
@@ -713,9 +745,8 @@ def test_advice_names_only_the_changes_a_list_takes(
         (("remove", "exclude", "random"), "configured"),
         (("set", "credential-store", "file"), "unchanged"),
         (("set", "credential-store", "keychain"), "configured"),
-        ((), "unchanged"),
     ],
-    ids=["saved-entry", "removal", "same-store", "other-store", "bare"],
+    ids=["saved-entry", "removal", "same-store", "other-store"],
 )
 def test_a_change_that_changes_nothing_says_so(cli, served, args, status):
     seed_workspace(cli.config_dir, include=("general",), exclude=("random",))
@@ -724,6 +755,21 @@ def test_a_change_that_changes_nothing_says_so(cli, served, args, status):
     assert result.exit_code == 0, result.output
     assert json_output(result)["status"] == status
     assert (saved_files(cli.config_dir) == before) == (status == "unchanged")
+
+
+@pytest.mark.parametrize("store", ["keychain", "auto"])
+def test_choosing_the_keychain_that_holds_the_sign_in_rewrites_nothing(
+    *, cli, served, fake_keychain, store
+):
+    # The entry the keychain holds stays the one credentials.yaml names.
+    seed_workspace(cli.config_dir, store="keychain")
+    before = saved_files(cli.config_dir)
+    entries = dict(fake_keychain.entries)
+    result = cli.run("config", "set", "credential-store", store, output_format="json")
+    assert result.exit_code == 0, result.output
+    assert json_output(result)["status"] == "unchanged"
+    assert saved_files(cli.config_dir) == before
+    assert fake_keychain.entries == entries
 
 
 def test_the_panel_of_an_unchanged_workspace_says_nothing_changed(cli, served):

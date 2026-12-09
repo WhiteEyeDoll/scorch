@@ -129,7 +129,7 @@ def cap_option(subject: Subject) -> OptionInfo:
         parser=parse_count,
         metavar="COUNT",
         help=(
-            f"Stop before changing anything if more than COUNT {subject.plural} "
+            f"Stop before changing anything if more than COUNT {subject.capped} "
             "are found."
         ),
     )

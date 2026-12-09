@@ -119,7 +119,7 @@ class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
         if options.cap is not None and report.eligible > options.cap:
             # Refuse before any prompt or mutation; the cap is a blast-radius guard.
             raise CliError(
-                f"The plan has {report.eligible:,} eligible {subject.plural}, more "
+                f"The plan has {report.eligible:,} {subject.capped}, more "
                 f"than {subject.cap_flag} {options.cap:,}; no changes were made.",
                 code="plan_too_large",
             )

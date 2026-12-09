@@ -36,12 +36,13 @@ from scorch.application.config import (
 from scorch.application.credentials import (
     KEYCHAIN_SERVICE,
     credential_location,
+    kept_as,
     load_sign_in,
     save_sign_in,
     store_of,
     unreachable_entry,
 )
-from scorch.application.errors import SIGN_IN_AGAIN
+from scorch.application.errors import SIGN_IN_AGAIN, SettingAdvice
 from scorch.application.pins import drop_unconfigured, load_pins
 from scorch.models import Record
 from scorch.providers.models import ChannelReference
@@ -50,8 +51,8 @@ from scorch.providers.values import Timeout
 
 # The refusal of a provider other than the one a saved workspace has.
 ANOTHER_PROVIDER = (
-    "The workspace is saved for another provider; leave out --provider, or "
-    "sign in under a new alias."
+    "The workspace is saved for another provider; keep its provider, or sign "
+    "in under a new alias."
 )
 
 
@@ -95,7 +96,9 @@ def choose_workspace(
         alias = candidates[0].workspace if only else ask_alias()
     for saved in matching_workspaces(config, alias):
         if provider not in (None, saved.provider):
-            raise ConfigError(ANOTHER_PROVIDER)
+            raise ConfigError(
+                ANOTHER_PROVIDER, advice=SettingAdvice(leave_out=("provider",))
+            )
         # An installed provider is required even for an existing workspace.
         registration_of(saved.provider)
         return saved
@@ -283,10 +286,11 @@ def edit_workspace(
         load_pins(config_dir, selection)
         store = store_of(config_dir, selection)
         location = credential_location(config_dir, selection)
+        requested = edits.credential_store
         notice = (
             None
-            if edits.credential_store is None
-            else _move_credentials(config_dir, selection, edits.credential_store)
+            if requested is None or kept_as(config_dir, selection, requested)
+            else _move_credentials(config_dir, selection, requested)
         )
         moved = (
             store_of(config_dir, selection) != store

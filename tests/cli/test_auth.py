@@ -297,6 +297,52 @@ def test_login_takes_every_value_given_without_asking(cli, given, output_format)
     assert_private(result)
 
 
+def test_secrets_given_apart_at_a_terminal_are_typed_hidden_from_nothing_saved(
+    terminal, cli, given
+):
+    # Typed at a terminal, a secret is never echoed, and with the option
+    # Enter keeps no saved one.
+    seed_workspace(cli.config_dir)
+    terminal.stdin = True
+    result = cli.run(
+        "auth",
+        "login",
+        "--account",
+        "acme",
+        "--secrets-stdin",
+        output_format="table",
+        input=f"{TOKEN}\n{COOKIE}\n",
+    )
+    assert result.exit_code == 0, result.output
+    assert "Access token" in result.stderr
+    assert "Enter to keep existing" not in result.stderr
+    assert saved_sign_in(cli.config_dir) == signed_in(
+        {"account": "acme", "token": TOKEN, "cookie": COOKIE}
+    )
+    assert_private(result)
+
+
+def test_secrets_given_apart_in_json_mode_at_a_terminal_need_redirected_input(
+    terminal, cli, given
+):
+    seed_workspace(cli.config_dir)
+    original = saved_files(cli.config_dir)
+    terminal.stdin = True
+    result = cli.run(
+        "auth",
+        "login",
+        "--account",
+        "acme",
+        "--secrets-stdin",
+        output_format="json",
+        input=f"{TOKEN}\n{COOKIE}\n",
+    )
+    assert result.exit_code == 2, result.output
+    assert json_output(result)["error"]["code"] == "input_required"
+    assert saved_files(cli.config_dir) == original
+    assert_private(result)
+
+
 def test_login_asks_only_for_the_values_not_given(terminal, cli, given):
     terminal.stdin = True
     result = cli.run(
@@ -349,7 +395,7 @@ def test_a_sign_in_that_cannot_ask_names_what_to_give_instead(
 @pytest.mark.parametrize(
     ("args", "says"),
     [
-        (["--site", "https://chat.example"], "does not take --site"),
+        (["--site", "https://chat.example"], "Leave out --site."),
         (["--method", SITE_METHOD, "--secrets-stdin"], "takes no secret values"),
     ],
 )
@@ -651,7 +697,7 @@ def test_auth_check_ambiguous_selection_does_not_prompt(cli, served):
     result = cli.invoke(["auth", "check"])
     assert result.exit_code != 0
     message = " ".join(result.output.split())
-    assert "choose one with --workspace" in message
+    assert "choose one ('scorch config list' lists them). Use --workspace." in message
     assert "config list" in message  # Where to find the aliases.
     assert saved_files(cli.config_dir) == original
     assert served.calls == []
@@ -829,7 +875,22 @@ def test_credentials_whose_account_changed_need_reset(
     assert result.exit_code == 2, result.output
     assert "another account" in result.output
     assert RESET_ACCOUNT in unwrapped(result.output)
+    # The table names the workspace the service gave; JSON, which may be
+    # saved or shared, only its IDs.
+    assert f"The service calls it {LABELLED_ME.workspace}." in unwrapped(result.output)
     assert saved_files(cli.config_dir) == original
+    terminal.stdin = False
+    piped = cli.invoke(
+        ["--output-format", "json", "auth", "login", "--secrets-stdin"],
+        input=f"{OLD_TOKEN}\n{COOKIE}\n",
+    )
+    assert piped.exit_code == 2, piped.output
+    error = json_output(piped)["error"]
+    assert error["code"] == "identity_mismatch"
+    assert f"workspace ID {LABELLED_ME.workspace_id}" in error["message"]
+    assert LABELLED_ME.workspace not in piped.output
+    assert saved_files(cli.config_dir) == original
+    terminal.stdin = True
     # ...and --reset records the account the credentials now belong to.
     result = cli.invoke(["auth", "reset"], input=f"{OLD_TOKEN}\n{COOKIE}\n")
     assert result.exit_code == 0, result.output

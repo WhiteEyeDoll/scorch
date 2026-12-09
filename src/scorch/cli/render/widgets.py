@@ -219,14 +219,19 @@ def print_table(
     """Print rows of one record type as a table; empty input says so.
 
     Each field is a column, in field order, headed by ``_header``; a field
-    that is None in the first row is left out, so a record leaves out a
-    column by leaving it unset in every row. ``lines`` rules between rows,
-    for cells that wrap onto several lines.
+    that is None in every row is left out, and a row that leaves a shown
+    field unset has an empty cell there. ``lines`` rules between rows, for
+    cells that wrap onto several lines.
     """
     if not records:
         console.print(Text("No results.", style=palette().muted))
         return
-    columns = list(records[0].model_dump(exclude_none=True))
+    record_type = type(records[0])
+    columns = [
+        column
+        for column in record_type.model_fields
+        if any(getattr(record, column) is not None for record in records)
+    ]
     table = Table(
         box=box.ROUNDED,
         border_style=palette().border,
@@ -240,7 +245,7 @@ def print_table(
         # No column is flexible: a flexible text column would receive only the
         # space left over by unbreakable IDs and timestamps in narrow terminals.
         table.add_column(
-            _header(type(records[0]), column),
+            _header(record_type, column),
             style=_column_style(column),
             justify="right" if column in _NUMERIC_COLUMNS else "left",
             overflow="fold",
@@ -249,7 +254,7 @@ def print_table(
         cells = []
         for column in columns:
             value = getattr(record, column)
-            cell = _cell(value)
+            cell = Text() if value is None else _cell(value)
             if column in _NUMERIC_COLUMNS and value == 0:
                 cell.stylize(f"not bold {palette().muted}")
             cells.append(cell)

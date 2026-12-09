@@ -58,9 +58,11 @@ class ReactionRow(Record):
 class FailureRow(Record):
     """A failed item's row: its identifiers, then what went wrong.
 
-    One run has one kind of item, so a kind column would only repeat; each
-    kind sets only its own identifiers. ``reason`` and ``outcome`` are columns
-    only when the table needs them, and empty in a row without one.
+    Each kind of item sets only its own identifiers; the table shows every
+    identifier some row has, so a file run's failed files and failed shares
+    share one table, each row empty where its kind has no such identifier.
+    ``reason`` and ``outcome`` are columns only when the table needs them,
+    and empty in a row without one.
     """
 
     channel_id: OpaqueId | None = None

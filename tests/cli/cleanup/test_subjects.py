@@ -250,7 +250,7 @@ def test_the_cap_refuses_a_larger_plan_before_any_prompt_or_change(
     assert provider.changes == []
     assert served.opened == served.closed == 1
     # The refusal names the plan's size and the cap it exceeds.
-    naming = (f"2 eligible {command.name}", f"{command.cap_flag} 1")
+    naming = ("The plan has 2 ", f"more than {command.cap_flag} 1")
     assert_error(result, output_format, code="plan_too_large", naming=naming)
     if output_format != "json":
         assert f"Type {command.confirm}" not in result.output

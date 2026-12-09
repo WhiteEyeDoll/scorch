@@ -39,8 +39,9 @@ from scorch.application.credentials import (
 from scorch.application.errors import (
     RESET_ACCOUNT,
     SIGN_IN_AGAIN,
+    ApplicationCode,
     ApplicationError,
-    command,
+    SettingAdvice,
     provider_code,
 )
 from scorch.application.workspaces import choose_workspace
@@ -64,12 +65,6 @@ NO_SIGN_IN = (
     "This provider has no interactive sign-in. Write its credentials into "
     "credentials.yaml, then use auth check."
 )
-
-
-def option_name(key: str) -> str:
-    """The option that gives a credential field's value, such as
-    ``--client-id`` for ``client_id``."""
-    return "--" + key.replace("_", "-")
 
 
 class SignInRequest(Record):
@@ -102,8 +97,8 @@ class SignInPrompts(Record):
 
     ``alias`` asks for the workspace's alias, when none is named or saved,
     and ``provider`` which of the installed providers a new workspace is
-    for. ``value`` gives a method's field that was not given as an option,
-    from the value saved before (``""`` for none): the answer, or ``""`` for
+    for. ``value`` gives a method's field that was not given with the
+    request, from the value saved before, if any: the answer, or None for
     none. ``approver`` refuses when nobody can approve a sign-in in a
     browser; it receives the provider's methods that need no approval, the
     other ways to sign in. ``paste`` shows the link of a sign-in approved on
@@ -115,7 +110,7 @@ class SignInPrompts(Record):
 
     alias: Callable[[], str]
     provider: Callable[[Sequence[str]], str]
-    value: Callable[[CredentialField, str], str]
+    value: Callable[[CredentialField, str | None], str | None]
     approver: Callable[[Sequence[str]], None]
     paste: Callable[[SignInLink, Callable[[str], str | None]], None]
     notice: Callable[[str], None]
@@ -231,33 +226,44 @@ def _chosen_method(registered: Registration, name: str | None) -> SignInMethod:
     return method
 
 
-def _without_browser(registered: Registration, method: SignInMethod) -> str:
-    """What to do when no browser opens: approve elsewhere, or another method."""
+def _without_browser(
+    problem: str,
+    registered: Registration,
+    method: SignInMethod,
+    *,
+    code: ApplicationCode,
+) -> ApplicationError:
+    """The refusal of ``problem`` when no browser opens for ``method``, with
+    what to do instead: approve on another device, or sign in another way."""
     others = [other.name for other in registered.sign_in if other is not method]
-    hints = []
+    hints: list[str] = []
+    give: list[str] = []
     if method.approves_elsewhere:
-        elsewhere = command("auth", "login", "--method", method.name, "--no-browser")
-        hints.append(f"run {elsewhere} to approve on another device")
+        hints.append(f"approve the {method.name} sign-in on another device")
+        give.append("no_browser")
     if others:
-        hints.append(f"sign in with --method {' or '.join(others)}")
-    return f"Instead, {' or '.join(hints)}." if hints else ""
+        hints.append(f"sign in with the {' or '.join(others)} method")
+        give.append("method")
+    message = f"{problem} Instead, {' or '.join(hints)}." if hints else problem
+    return ApplicationError(message, code=code, advice=SettingAdvice(give=tuple(give)))
 
 
 def _check_values(method: SignInMethod, request: SignInRequest) -> None:
     """Refuse values given for another method, and secrets given apart for a
     method that takes none, before any prompt."""
     keys = {field.key for field in method.flow.fields}
-    other = [option_name(key) for key in request.values if key not in keys]
+    other = [key for key in request.values if key not in keys]
     if other:
         raise ApplicationError(
-            f"The {method.name} sign-in does not take {', '.join(other)}.",
+            f"The {method.name} sign-in does not take some of the values given.",
             code="invalid_options",
+            advice=SettingAdvice(leave_out=tuple(other)),
         )
     if request.secrets_stdin and not any(field.secret for field in method.flow.fields):
         raise ApplicationError(
-            f"The {method.name} sign-in takes no secret values; leave out "
-            "--secrets-stdin.",
+            f"The {method.name} sign-in takes no secret values.",
             code="invalid_options",
+            advice=SettingAdvice(leave_out=("secrets_stdin",)),
         )
 
 
@@ -270,7 +276,7 @@ def _fill_fields(
 ) -> None:
     """Fill each applicable field in order, updating ``credentials`` in place.
 
-    A value given as an option counts as it is; the front end gives the
+    A value given with the request counts as it is; the front end gives the
     others. A field that no longer applies, judged by the values before it,
     loses its stale value, and a value given for it is refused.
     """
@@ -278,15 +284,15 @@ def _fill_fields(
         if not field.applies(credentials):
             if field.key in request.values:
                 raise ApplicationError(
-                    f"{option_name(field.key)} does not apply with the values "
-                    "given before it.",
+                    f"{field.label} does not apply with the values given before it.",
                     code="invalid_options",
+                    advice=SettingAdvice(leave_out=(field.key,)),
                 )
             credentials.pop(field.key, None)
             continue
         value = request.values.get(field.key)
         if value is None:
-            value = prompts.value(field, credentials.get(field.key, ""))
+            value = prompts.value(field, credentials.get(field.key))
         if value:
             credentials[field.key] = value
         else:
@@ -377,9 +383,8 @@ async def _verified_sign_in(
 
 
 def _switch_refusal(selection: WorkspaceSelection, identity: Identity) -> str:
-    signed_in = identity.workspace or identity.workspace_id
     return (
-        f"This sign-in is for another account ({signed_in}, workspace ID "
+        f"This sign-in is for another account (workspace ID "
         f"{identity.workspace_id}, user ID {identity.user_id}) than "
         f"{selection.label} was signed in to; no credentials were saved. Sign in "
         f"to the original account, or {RESET_ACCOUNT} to switch this alias."
@@ -402,7 +407,10 @@ def _check_same_account(
     for previous in known:
         if previous is not None:
             check_identity(
-                previous, identity, refusal=_switch_refusal(selection, identity)
+                previous,
+                identity,
+                refusal=_switch_refusal(selection, identity),
+                workspace_name=identity.workspace,
             )
 
 
@@ -441,9 +449,10 @@ async def sign_in(
     flow = method.flow
     _check_values(method, request)
     if request.no_browser and not method.approves_elsewhere:
-        raise ApplicationError(
-            f"The {method.name} sign-in has no approval to move to another device. "
-            f"{_without_browser(registered, method)}",
+        raise _without_browser(
+            f"The {method.name} sign-in has no approval to move to another device.",
+            registered,
+            method,
             code="invalid_options",
         )
     # Secrets in an unavailable store cannot be kept; new ones replace them.
@@ -477,7 +486,9 @@ async def sign_in(
             timeout=timeout,
         )
     except BrowserUnavailableError as error:
-        raise ConfigError(f"{error} {_without_browser(registered, method)}") from None
+        raise _without_browser(
+            str(error), registered, method, code="invalid_configuration"
+        ) from None
     signed_in = await _verified_sign_in(
         selection, grant, method=method.name, timeout=timeout
     )

@@ -234,20 +234,40 @@ def _unprintable(*args: object, **kwargs: object) -> None:
 
 @every_command
 @pytest.mark.parametrize("output_format", ["table", "json"])
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        (OSError(errno.ENOSPC, "No space left on device"), "output_failed"),
+        (RuntimeError("a defect"), "output_failed"),
+        (KeyboardInterrupt(), "cancelled"),
+    ],
+    ids=["stream", "defect", "interrupt"],
+)
 def test_a_report_that_cannot_be_printed_leaves_its_counts_on_stderr(
-    *, workspace_cli, served: Served, provider, command: CommandSubject, output_format
+    *,
+    workspace_cli,
+    served: Served,
+    provider,
+    command: CommandSubject,
+    output_format,
+    failure: BaseException,
+    code: str,
 ):
     items = command.stock_keys(provider, "K1", "K2", "K3")
     provider.replies[command.change_of(items[2])] = ProviderError(
         "denied", outcome="refused"
     )
+
+    def unprintable(*args: object, **kwargs: object) -> None:
+        raise failure
+
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr("scorch.cli.commands.cleanup.flow.emit", _unprintable)
+        patch.setattr("scorch.cli.commands.cleanup.flow.emit", unprintable)
         result = apply_change(workspace_cli, command, output_format=output_format)
     assert result.exit_code == 1, result.output
     assert result.stdout == ""
-    # The counts are exact, not "unknown": only the output failed.
-    assert "output_failed" in result.stderr
+    # The counts are exact, not "unknown": only printing them failed.
+    assert f"({code}); the outcomes were recorded" in result.stderr
     assert f"{command.done_label} 2" in result.stderr
     assert "Failed 1" in result.stderr
     assert "unknown" not in result.stderr

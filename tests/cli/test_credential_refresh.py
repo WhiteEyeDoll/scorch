@@ -1,5 +1,7 @@
 """Renewing a browser sign-in before a command uses it."""
 
+import asyncio
+import signal
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -421,3 +423,38 @@ async def test_a_renewal_that_cannot_be_saved_says_to_sign_in_again(
     assert "run 'scorch auth login'" in message
     assert "nothing was changed" not in message
     assert "new-private" not in message
+
+
+@pytest.mark.parametrize(
+    "sent", [signal.SIGTERM, signal.SIGHUP], ids=lambda sent: signal.Signals(sent).name
+)
+@pytest.mark.parametrize(
+    ("args", "renews"),
+    [
+        (("messages", "delete", "--preview"), True),
+        (("pin", "--no-confirm"), True),
+        (("auth", "check"), False),
+    ],
+    ids=["cleanup", "pin", "auth-check"],
+)
+def test_a_stop_while_signing_in_is_a_cancellation_that_keeps_the_rotation(
+    flow: Flow, monkeypatch: pytest.MonkeyPatch, args, renews: bool, sent
+):
+    # A service manager's stop arrives while the renewed credentials are
+    # being verified, after the old refresh token may have been spent.
+    stops = [sent]
+
+    async def stopped() -> None:
+        # Unhandled, the stop would end the process, and the test run with it.
+        assert signal.getsignal(sent) not in (signal.SIG_DFL, signal.SIG_IGN)
+        if stops:
+            signal.raise_signal(stops.pop())
+            await asyncio.sleep(60)
+
+    flow.served.on_exit = stopped
+    cli = ConfigDirCli(monkeypatch, config_dir=flow.config_dir)
+    result = cli.run(*args, output_format="json")
+    assert json_output(result)["error"]["code"] == "cancelled"
+    assert result.exit_code == 1
+    assert saved(flow) == (NEW if renews else OLD)
+    assert signal.getsignal(sent) == signal.SIG_DFL

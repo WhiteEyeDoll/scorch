@@ -7,7 +7,6 @@ confirmation, and runs it in an event loop whose shutdown cannot lose the
 outcomes it recorded.
 """
 
-import asyncio
 from collections.abc import Coroutine
 from contextlib import AbstractContextManager, nullcontext
 from functools import partial
@@ -24,7 +23,7 @@ from scorch.cleanup import FilePlan, MessagePlan, ReactionPlan
 from scorch.cli import console as consoles
 from scorch.cli.codes import CliError
 from scorch.cli.commands.cleanup.request import CleanupOptions
-from scorch.cli.console import read_confirmation, terminations_cancel
+from scorch.cli.console import read_confirmation, run_terminable
 from scorch.cli.failures import trace_if_unexpected
 from scorch.cli.invocation import CliOptions
 from scorch.cli.parsers import Duration
@@ -159,23 +158,16 @@ class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
         )
 
 
-async def _terminable(operation: Coroutine[object, object, None]) -> None:
-    """``operation``, cancelled by SIGTERM or SIGHUP as by Ctrl-C, so a run
-    that is stopped keeps its known outcomes and reports them."""
-    with terminations_cancel():
-        await operation
-
-
 def run_captured(operation: Coroutine[object, object, None], state: RunState) -> None:
     """Run the command body; a captured result survives runner finalization.
 
-    asyncio.run finalizes the loop after the body returns. A second Ctrl-C often
+    The runner finalizes the loop after the body returns. A second Ctrl-C often
     arrives while the loop waits: it escapes here, and the runner's shutdown
     cancels the run, which the engine records as interrupted. That is not a
     teardown failure. Anything else arriving here with outcomes recorded is.
     """
     try:
-        asyncio.run(_terminable(operation))
+        run_terminable(operation)
     # Uncertain-outcome boundary, as in the application's run_cleanup.
     except BaseException as error:
         if isinstance(error, SystemExit) or state.result is None:

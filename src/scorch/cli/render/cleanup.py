@@ -10,6 +10,7 @@ from rich.text import Text
 
 from scorch.cleanup import CleanupResult
 from scorch.cleanup.models import AnyFailure
+from scorch.cli.codes import ErrorCode
 from scorch.cli.render.items import FailureRow, failure_row
 from scorch.cli.render.plan import render_plan
 from scorch.cli.render.widgets import (
@@ -101,14 +102,22 @@ def _counts_text(report: CleanupReport, result: CleanupResult) -> Text:
     return text.append_text(tail)
 
 
-def unprinted(report: CleanupReport) -> str:
-    """One plain line for a report that could not be printed: the outcomes,
-    exact as recorded, or that nothing changed."""
+def unprinted(report: CleanupReport, code: ErrorCode) -> str:
+    """One plain line for a report that could not be printed, or whose
+    printing was cancelled, under ``code``: the outcomes, exact as recorded,
+    or that nothing changed."""
     result = report.result
-    lead = "The report could not be printed (output_failed)."
+    lead = (
+        "Printing the report was cancelled"
+        if code == "cancelled"
+        else "The report could not be printed"
+    )
     if result is None:
-        return f"{lead} Nothing was changed."
-    return f"{lead} {_counts_text(report, result).plain}"
+        return f"{lead} ({code}). Nothing was changed."
+    return (
+        f"{lead} ({code}); the outcomes were recorded: "
+        f"{_counts_text(report, result).plain}"
+    )
 
 
 def _warning(report: CleanupReport, result: CleanupResult) -> Text | None:
@@ -139,7 +148,8 @@ def _warning(report: CleanupReport, result: CleanupResult) -> Text | None:
     if uncertain or unfinished:
         text.append("Preview again before retrying. ")
     if report.error is not None:
-        # Closing the connection failed after the outcomes were recorded.
+        # Closing the connection, or the display, failed after the outcomes
+        # were recorded.
         text.append(report.error.message)
     text.rstrip()
     return text or None

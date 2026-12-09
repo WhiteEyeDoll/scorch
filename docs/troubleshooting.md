@@ -81,7 +81,7 @@ There is no undo and no rollback. A successful run does not prove that no copy e
 
 ### `output_failed`
 
-The run finished or stopped, but its report could not be printed: the disk is full, or the pipe or file it went to was closed. Scorch then writes one line to standard error with the outcomes, which are exact, and exits with status `1`. Free the space or fix the redirection before the next run; preview again to see what is left.
+The run finished or stopped, but its report could not be printed: the disk is full, the pipe or file it went to was closed, or printing failed otherwise. Scorch then writes one line to standard error with the outcomes, which were recorded and are exact, and exits with status `1`; a Ctrl-C while the report prints does the same with `cancelled`. Next to a `result` in a report, `output_failed` says the progress display failed as it closed, after the outcomes were recorded. Free the space or fix the redirection before the next run; preview again to see what is left.
 
 ### A second Ctrl-C, or `connection_close_failed`
 

@@ -8,7 +8,6 @@ browser, here or on another device. A method's values can also be given as
 options, its secrets on standard input; Scorch asks only for what is left.
 """
 
-import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from types import MappingProxyType
 from typing import Annotated
@@ -37,6 +36,7 @@ from scorch.cli.console import (
     interactive,
     read_answer,
     read_line,
+    run_terminable,
 )
 from scorch.cli.failures import Activity, guarded
 from scorch.cli.invocation import CliOptions, ScorchCommand
@@ -238,7 +238,7 @@ def _sign_in(ctx: typer.Context, request: SignInRequest) -> None:
 
     def signed_in() -> Verified:
         with approvals_shown(console):
-            return asyncio.run(
+            return run_terminable(
                 sign_in(
                     invocation.config_dir,
                     invocation.workspace,
@@ -517,7 +517,7 @@ def check(ctx: typer.Context) -> None:
         guarded(
             invocation,
             _CHECK,
-            lambda: asyncio.run(
+            lambda: run_terminable(
                 check_sign_in(
                     invocation.config_dir,
                     invocation.workspace,

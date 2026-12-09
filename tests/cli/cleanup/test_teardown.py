@@ -18,7 +18,8 @@ from typing import Literal
 import pytest
 
 from scorch.cli.commands.cleanup import execution
-from scorch.cli.failures import CONNECTION_CLOSE_FAILED
+from scorch.cli.failures import CONNECTION_CLOSE_FAILED, DISPLAY_CLOSE_FAILED
+from scorch.cli.failures import Failure as CliFailure
 from scorch.cli.progress import ChangeDisplay
 from scorch.cli.subjects import subject_named
 from scorch.errors import ChatError, ProviderError
@@ -111,8 +112,8 @@ def _expected(execution: Execution) -> dict[str, object]:
     return {"deleted": 0, "failed": 1, "failures": 1}
 
 
-def _close_note(result) -> bool:
-    return CLOSE_ERROR["message"] in unwrapped(result.stdout)
+def _close_note(result, error: CliFailure = CONNECTION_CLOSE_FAILED) -> bool:
+    return error.message in unwrapped(result.stdout)
 
 
 # Provider-context teardown.
@@ -460,7 +461,12 @@ def test_a_progress_teardown_failure_keeps_results_before_the_provider_closes(
     assert len(provider.changes) == 3
     assert result.stdout.count("✓ Finished") == 1
     assert f"{command.done_label} 3" in result.stdout
-    assert _close_note(result)
+    # The display's failure is an output failure; a failure closing the
+    # connection is still told as that.
+    assert _close_note(
+        result,
+        DISPLAY_CLOSE_FAILED if provider_failure is None else CONNECTION_CLOSE_FAILED,
+    )
     assert_private(result)
 
 
@@ -480,7 +486,7 @@ def test_a_stopped_run_keeps_its_failures_through_a_progress_teardown_failure(
     assert result.exit_code == 1, result.output
     assert "Failed 1" in result.stdout
     assert failure_reasons(result.stdout) == ["1 original_failure"]
-    assert _close_note(result)
+    assert _close_note(result, DISPLAY_CLOSE_FAILED)
     assert_private(result)
 
 

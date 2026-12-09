@@ -1,6 +1,5 @@
 """Everything a cleanup command does after checking its own options."""
 
-import asyncio
 import sys
 from contextlib import suppress
 from time import perf_counter
@@ -19,14 +18,21 @@ from scorch.application.runs import (
 )
 from scorch.cleanup import FilePlan, MessagePlan, ReactionPlan, TimeBounds
 from scorch.cli import console as consoles
-from scorch.cli.codes import EXIT_STATUS
+from scorch.cli.codes import EXIT_STATUS, ErrorCode
 from scorch.cli.commands.cleanup.execution import CommandRun, run_captured
 from scorch.cli.commands.cleanup.request import (
     CleanupOptions,
     require_confirmable,
     time_bounds,
 )
-from scorch.cli.failures import CONNECTION_CLOSE_FAILED, Activity, guarded
+from scorch.cli.failures import (
+    CANCELLATIONS,
+    CONNECTION_CLOSE_FAILED,
+    DISPLAY_CLOSE_FAILED,
+    Activity,
+    guarded,
+    trace_if_unexpected,
+)
 from scorch.cli.invocation import CliOptions
 from scorch.cli.output import emit
 from scorch.cli.progress import RunStages
@@ -53,7 +59,7 @@ def _prepared(
         labels=invocation.output_format != "json",
     )
     try:
-        return asyncio.run(
+        return consoles.run_terminable(
             prepare_run(
                 invocation.config_dir,
                 invocation.workspace,
@@ -69,7 +75,7 @@ def _run[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
     run: CommandRun[PlanT], state: RunState[PlanT], invocation: CliOptions
 ) -> CleanupReport:
     """Run the cleanup and return its report: the plan, any outcomes, and a
-    teardown failure after them."""
+    failure closing the connection, or else the display, after them."""
     if invocation.output_format != "json":
         consoles.error_console.print(
             Text(run.subject.discovering, style=palette().muted)
@@ -83,18 +89,22 @@ def _run[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
         report = with_result(report, state.result, interrupted=state.interrupted)
     if state.teardown_failed:
         report = report.model_copy(update={"error": CONNECTION_CLOSE_FAILED})
+    elif state.display_failed:
+        report = report.model_copy(update={"error": DISPLAY_CLOSE_FAILED})
     return report
 
 
 def _print(
     report: CleanupReport, invocation: CliOptions, options: CleanupOptions
 ) -> None:
-    """Print the report, and in a table a preview's change command; when the
-    stream fails, put its counts on standard error.
+    """Print the report, and in a table a preview's change command; when
+    printing fails, put its counts on standard error.
 
-    The outcomes are known exactly, so a full disk or a closed pipe must not
-    turn them into "unknown". A failure on standard error too leaves the exit
-    status to say it.
+    The outcomes are known exactly, so a failure while printing them, such as
+    a full disk, a closed pipe, an interrupt, or a defect, must not turn them
+    into "unknown". A failure on standard error too leaves the exit status to
+    say it. A report without outcomes leaves anything but a failed stream to
+    the command's error boundary.
     """
     try:
         emit(
@@ -105,11 +115,21 @@ def _print(
         )
         if invocation.output_format == "table" and options.change_command:
             render_change_command(report, options.change_command, consoles.console)
-    except OSError:
+    # Output boundary: the recorded outcomes outlive any failure to print them.
+    except BaseException as error:
+        if isinstance(error, SystemExit) or (
+            report.result is None and not isinstance(error, OSError)
+        ):
+            raise
+        if not isinstance(error, OSError):
+            trace_if_unexpected(error)
+        code: ErrorCode = (
+            "cancelled" if isinstance(error, CANCELLATIONS) else "output_failed"
+        )
         with suppress(OSError):
-            sys.stderr.write(f"{unprinted(report)}\n")
+            sys.stderr.write(f"{unprinted(report, code)}\n")
             sys.stderr.flush()
-        raise typer.Exit(EXIT_STATUS["output_failed"]) from None
+        raise typer.Exit(EXIT_STATUS[code]) from None
 
 
 def run_cleanup_command[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
@@ -153,13 +173,9 @@ def run_cleanup_command[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
         update={"duration_seconds": round(perf_counter() - started, 3)}
     )
     # Printing is inside the boundary too: a report that cannot be shown
-    # still ends as a coded error, never a traceback.
-    guarded(
-        invocation,
-        activity,
-        lambda: _print(report, invocation, options),
-        changed_noun=changed_noun,
-    )
+    # still ends as a coded error, never a traceback. Its outcomes, if any,
+    # are recorded, so the failure never says they are unknown.
+    guarded(invocation, activity, lambda: _print(report, invocation, options))
     if table and options.verbose:
         consoles.error_console.print(
             Text(f"Time by phase: {stages.phases()}", style=palette().muted)

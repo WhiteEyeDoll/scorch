@@ -88,7 +88,7 @@ def run_pager(command: Sequence[str], text: str, console: Console) -> None:
         _pinning(command), stdin=subprocess.PIPE, stdout=_output_of(console)
     )
     try:
-        with interruptible(terminations=True):
+        with interruptible():
             if process.stdin is not None:
                 try:
                     process.stdin.write(text.encode("utf-8", errors="replace"))

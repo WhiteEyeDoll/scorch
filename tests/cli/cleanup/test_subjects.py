@@ -555,7 +555,7 @@ def test_ctrl_c_at_the_prompt_cancels_at_once(
             raise typer.Abort from None
         return command.confirm
 
-    monkeypatch.setattr("scorch.cli.console.read_answer", blocking_answer)
+    monkeypatch.setattr(typer, "prompt", blocking_answer)
     terminal.stdin = True
     result = workspace_cli.run(command.name, command.change)
     assert len(interrupted) == 1

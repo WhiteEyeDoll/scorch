@@ -60,8 +60,10 @@ from scorch.values import Choice, DisplayText, readable, unique
 # Whether a run only previews its plan or applies it.
 type RunMode = Literal["preview", "apply"]
 
+# What apply raises when it was cancelled or interrupted.
+_INTERRUPTIONS = (CleanupCancelledError, CleanupInterruptedError)
 # What apply raises once it has recorded the known outcomes on the error.
-_STOPS = (CleanupStoppedError, CleanupCancelledError, CleanupInterruptedError)
+_STOPS = (CleanupStoppedError, *_INTERRUPTIONS)
 # What cancels a run before its first change: a cancelled task, an
 # interrupt, or a person who declined the change.
 _CANCELLATIONS = (asyncio.CancelledError, KeyboardInterrupt, Declined)
@@ -208,7 +210,8 @@ class RunCallbacks[PlanT: (MessagePlan, FilePlan, ReactionPlan)](Record):
     raises to refuse it. ``showing_changes`` is the scope in which the changes
     run, given how many there are; the observer it gives, if any, sees each
     one. ``on_teardown_failure`` is told of a failure the run records instead
-    of raising: closing the provider after the outcomes were recorded.
+    of raising: closing the scope of the changes, or the provider, after the
+    outcomes were recorded.
     """
 
     showing_discovery: Callable[[], AbstractContextManager[object]]
@@ -226,9 +229,12 @@ class RunState[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
     provider-context teardown and the loop's shutdown. ``applying`` is set
     once the engine starts its first change: a failure that escapes after
     that without recorded outcomes cannot say that nothing changed.
+    ``cancellation`` is the cancellation that passed through the run, if
+    any, kept so that a teardown failing after it cannot replace it.
     ``teardown_failed`` says that closing the provider failed or was
-    interrupted after the outcomes were recorded; the outcomes stay as they
-    are.
+    interrupted after the outcomes were recorded, and ``display_failed``
+    that closing the front end's scope of the changes did; the outcomes stay
+    as they are.
     """
 
     def __init__(self) -> None:
@@ -236,7 +242,9 @@ class RunState[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
         self.result: CleanupResult | None = None
         self.interrupted = False
         self.applying = False
+        self.cancellation: BaseException | None = None
         self.teardown_failed = False
+        self.display_failed = False
 
     def discovered(self) -> Discovery[PlanT]:
         """The plan of a run that returned; a run returns only after discovery."""
@@ -264,13 +272,33 @@ async def _apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
     state: RunState[PlanT],
     front: RunCallbacks[PlanT],
 ) -> None:
+    """Apply the plan in the front end's scope of the changes; once that
+    scope has closed, an interrupted run reaches the ``stopping`` stage while
+    it ends."""
+    notify_stage("applying")
+    try:
+        await _apply_shown(subject, provider, plan, state=state, front=front)
+    except _INTERRUPTIONS:
+        notify_stage("stopping")
+        raise
+
+
+async def _apply_shown[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
+    subject: SubjectRun[PlanT],
+    provider: ChatProvider,
+    plan: PlanT,
+    *,
+    state: RunState[PlanT],
+    front: RunCallbacks[PlanT],
+) -> None:
     """Apply the plan with the front end's observer, if any, watching it.
 
-    The outcomes are recorded in ``state`` before the observer's scope
-    closes, so a failure to close it cannot lose them. Once that scope has
-    closed, an interrupted run reaches the ``stopping`` stage while it ends.
+    The outcomes are recorded in ``state`` before the front end's scope
+    closes, and closing it has a boundary of its own: once they are
+    recorded, its failure is the front end's, recorded in ``state`` and told,
+    never taken for how apply ended or for a failure to close the provider.
     """
-    notify_stage("applying")
+    stop: BaseException | None = None
     try:
         with (
             front.showing_changes(subject.size(plan)) as progress,
@@ -288,16 +316,21 @@ async def _apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
                 result = await subject.apply(provider, plan, observe)
             except _STOPS as error:
                 state.record(
-                    error.result,
-                    interrupted=isinstance(
-                        error, (CleanupCancelledError, CleanupInterruptedError)
-                    ),
+                    error.result, interrupted=isinstance(error, _INTERRUPTIONS)
                 )
+                stop = error
                 raise
             state.record(result)
-    except CleanupCancelledError, CleanupInterruptedError:
-        notify_stage("stopping")
-        raise
+    # Output boundary: the front end's scope failed or was interrupted as it
+    # closed. Before any outcome there is nothing to keep, and how apply
+    # ended still ends it.
+    except BaseException as failure:
+        if failure is stop or state.result is None or isinstance(failure, SystemExit):
+            raise
+        state.display_failed = True
+        front.on_teardown_failure(failure)
+        if stop is not None:
+            raise stop from None
 
 
 async def _discover_and_apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
@@ -307,50 +340,71 @@ async def _discover_and_apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
     *,
     front: RunCallbacks[PlanT],
 ) -> None:
-    """Fill ``state`` with the plan, then, when asked, the outcomes."""
+    """Fill ``state`` with the plan, then, when asked, the outcomes; a
+    cancellation is recorded as it passes, before the provider closes."""
+    async with prepared.provider_context as provider:
+        try:
+            await _steps(subject, provider, prepared, state=state, front=front)
+        except _CANCELLATIONS as cancellation:
+            # Recorded where it passes through the run: an error that only
+            # carries one in its context, such as a request timeout, is no
+            # cancellation.
+            state.cancellation = cancellation
+            raise
+
+
+async def _steps[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
+    subject: SubjectRun[PlanT],
+    provider: ChatProvider,
+    prepared: PreparedRun,
+    *,
+    state: RunState[PlanT],
+    front: RunCallbacks[PlanT],
+) -> None:
+    """Discover, authorize, and apply on the opened ``provider``."""
     request = prepared.request
     discovery = prepared.discovery
-    async with prepared.provider_context as provider:
-        if request.mode == "apply":
-            # A provider that cannot make this change is refused before
-            # discovery and the front end's authorization; apply() checks
-            # again.
-            subject.check_changes(provider, discovery)
-        notify_stage("discovering")
-        with front.showing_discovery():
-            plan = await subject.discover(provider, discovery, front.on_note)
-            # Labels are for people to read, and only the channels with an
-            # item to change are labelled.
-            item_channel_ids = set(subject.item_channel_ids(plan))
-            participants = (
-                await _participants(
-                    provider,
-                    [
-                        channel
-                        for channel in plan.channels
-                        if channel.id in item_channel_ids
-                    ],
-                )
-                if request.labels
-                else {}
+    if request.mode == "apply":
+        # A provider that cannot make this change is refused before
+        # discovery and the front end's authorization; apply() checks
+        # again.
+        subject.check_changes(provider, discovery)
+    notify_stage("discovering")
+    with front.showing_discovery():
+        plan = await subject.discover(provider, discovery, front.on_note)
+        # Labels are for people to read, and only the channels with an
+        # item to change are labelled.
+        item_channel_ids = set(subject.item_channel_ids(plan))
+        participants = (
+            await _participants(
+                provider,
+                [
+                    channel
+                    for channel in plan.channels
+                    if channel.id in item_channel_ids
+                ],
             )
-        state.discovery = Discovery[PlanT](
-            plan=plan,
-            participants=participants,
-            selected_by=await _selected_by(provider, discovery.include, plan.channels),
-            reference_kinds=await _reference_kinds(
-                provider, unique([*discovery.include, *discovery.exclude])
-            ),
+            if request.labels
+            else {}
         )
-        # With nothing to change there is nothing to authorize or apply: the
-        # plan is the whole outcome.
-        if request.mode == "preview" or not subject.size(plan):
-            return
-        notify_stage("confirming")
-        if not front.authorize(state.discovery):
-            raise Declined
-        # Outcomes are captured in the caller's state before any teardown.
-        await _apply(subject, provider, plan, state=state, front=front)
+    state.discovery = Discovery[PlanT](
+        plan=plan,
+        participants=participants,
+        selected_by=await _selected_by(provider, discovery.include, plan.channels),
+        reference_kinds=await _reference_kinds(
+            provider, unique([*discovery.include, *discovery.exclude])
+        ),
+    )
+    # With nothing to change there is nothing to authorize or apply: the
+    # plan is the whole outcome.
+    if request.mode == "preview" or not subject.size(plan):
+        return
+    notify_stage("confirming")
+    # Only True confirms: anything else a front end returns declines.
+    if front.authorize(state.discovery) is not True:
+        raise Declined
+    # Outcomes are captured in the caller's state before any teardown.
+    await _apply(subject, provider, plan, state=state, front=front)
 
 
 _CHANNEL_ID = TypeAdapter[str](OpaqueId, config=STRICT_ADAPTER_CONFIG)
@@ -476,16 +530,6 @@ async def _settled(state: RunState, *, teardown_failed: bool) -> None:
         state.mark_teardown_failed()
 
 
-def _cancellation_behind(error: BaseException) -> BaseException | None:
-    """The cancellation ``error`` was raised while handling, if any."""
-    cause = error.__context__
-    while cause is not None:
-        if isinstance(cause, _CANCELLATIONS):
-            return cause
-        cause = cause.__context__
-    return None
-
-
 async def run_cleanup[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
     subject: SubjectRun[PlanT],
     prepared: PreparedRun,
@@ -509,11 +553,11 @@ async def run_cleanup[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
         if isinstance(error, SystemExit):
             raise
         if state.result is None:
-            cancellation = None if state.applying else _cancellation_behind(error)
-            if cancellation is not None:
-                # A teardown failing after the run was cancelled replaces the
-                # cancellation; before any change, the cancellation is the outcome.
-                raise cancellation from None
+            if state.cancellation is not None and not state.applying:
+                # A teardown failing after the run was cancelled would replace
+                # the cancellation; before any change, the cancellation is the
+                # outcome. Once a change began, the failure says so instead.
+                raise state.cancellation from None
             raise
         # Only apply raises a stop, and it is recorded; anything else arriving
         # with outcomes recorded came from the context's teardown.

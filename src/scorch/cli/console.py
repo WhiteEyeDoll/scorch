@@ -4,7 +4,7 @@ import signal
 import sys
 import threading
 import unicodedata
-from collections.abc import Generator
+from collections.abc import Coroutine, Generator
 from contextlib import contextmanager, redirect_stdout, suppress
 from io import TextIOWrapper
 
@@ -142,15 +142,15 @@ def read_answer(label: str, *, default: str = "", secret: bool = False) -> str:
     The label, and a default shown in it, are escaped: either can hold names
     from the service. Click echoes visible input to stdout even when the
     prompt uses stderr, so stdout is redirected for the prompt and stays
-    machine-readable. A single Ctrl-C interrupts the prompt at once, also
-    inside an event loop, as a sign-in's prompts are.
+    machine-readable. A single Ctrl-C, or a termination, interrupts the
+    prompt at once, also inside an event loop, as a sign-in's prompts are.
     """
     # Never put stored secrets in defaults.
     shown = escape_controls(label)
     if default and not secret:
         # Display an escaped copy while Enter still returns the original value.
         shown = f"{shown} [{escape_controls(default)}]"
-    with interruptible(terminations=False), redirect_stdout(error_console.file):
+    with interruptible(), redirect_stdout(error_console.file):
         return typer.prompt(
             shown, default=default, show_default=False, hide_input=secret, err=True
         )
@@ -165,17 +165,34 @@ def read_line() -> str:
     return sys.stdin.readline().rstrip("\r\n")
 
 
-# What a service manager's stop and a closed terminal send. A run treats both
-# as Ctrl-C, so one that is stopped still reports what it changed.
-TERMINATIONS = tuple(
+# What a service manager's stop and a closed terminal send. A command treats
+# both as Ctrl-C, so one that is stopped still reports what it changed.
+_TERMINATIONS = tuple(
     getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)
 )
 
 
+def run_terminable[T](operation: Coroutine[object, object, T]) -> T:
+    """Run ``operation`` in an event loop of its own, which SIGTERM and SIGHUP
+    cancel as Ctrl-C does.
+
+    Every event loop a command runs goes through here, so a stop at any
+    point, signing in or renewing included, ends as a cancellation the
+    command reports, and what an uncertain-outcome boundary keeps, such as a
+    rotated sign-in, is saved instead of lost with the process.
+    """
+
+    async def terminable() -> T:
+        with _terminations_cancel():
+            return await operation
+
+    return asyncio.run(terminable())
+
+
 @contextmanager
-def terminations_cancel() -> Generator[None]:
+def _terminations_cancel() -> Generator[None]:
     """While inside, SIGTERM and SIGHUP cancel the current task, as asyncio's
-    runner does on Ctrl-C; outside a task they keep their default action.
+    runner does on Ctrl-C.
 
     A signal someone set to be ignored, as ``nohup`` does with SIGHUP, or
     given a handler of their own, keeps it. Where the loop cannot handle
@@ -184,7 +201,7 @@ def terminations_cancel() -> Generator[None]:
     loop = asyncio.get_running_loop()
     task = asyncio.current_task()
     installed: list[signal.Signals] = []
-    for sent in TERMINATIONS:
+    for sent in _TERMINATIONS:
         if task is None or signal.getsignal(sent) != signal.SIG_DFL:
             continue
         try:
@@ -200,21 +217,22 @@ def terminations_cancel() -> Generator[None]:
 
 
 @contextmanager
-def interruptible(*, terminations: bool) -> Generator[None]:
-    """Let Ctrl-C, and with ``terminations`` a termination too, interrupt a
-    blocking prompt, even inside ``asyncio.run``.
+def interruptible() -> Generator[None]:
+    """Let Ctrl-C and a termination interrupt a blocking prompt, even inside
+    an event loop, by raising ``KeyboardInterrupt`` in it.
 
-    The runner's SIGINT handler, and ``terminations_cancel``'s, only cancel
-    the main task, which a thread blocked in ``input()`` never notices: the
-    first Ctrl-C would do nothing visible until Enter, and a stop would wait
-    for an answer. Python's default handler raises in the prompt instead.
+    The runner's SIGINT handler, and ``run_terminable``'s for a termination,
+    only cancel the main task, which a thread blocked in ``input()`` never
+    notices: the first Ctrl-C would do nothing visible until Enter, and a
+    stop would wait for an answer. Python's default handler raises in the
+    prompt instead. A termination someone set to be ignored stays ignored.
     """
     if threading.current_thread() is not threading.main_thread():
         yield
         return
     previous = {
         sent: signal.signal(sent, signal.default_int_handler)
-        for sent in (signal.SIGINT, *(TERMINATIONS if terminations else ()))
+        for sent in (signal.SIGINT, *_TERMINATIONS)
         if sent == signal.SIGINT or signal.getsignal(sent) != signal.SIG_IGN
     }
     try:
@@ -228,8 +246,7 @@ def interruptible(*, terminations: bool) -> Generator[None]:
 def read_confirmation(label: str) -> str:
     """A confirmation answer; Ctrl-C or end of input counts as no answer."""
     try:
-        with interruptible(terminations=True):
-            return read_answer(label)
+        return read_answer(label)
     # Cancellation boundary, deliberately not failures.CANCELLATIONS: the
     # prompt blocks without awaiting, so a task's cancellation cannot reach
     # it, and these two are how the person declines to answer.
@@ -256,5 +273,5 @@ def read_key() -> str:
     """One key from the terminal, not echoed; Ctrl-C raises
     ``KeyboardInterrupt`` at once, also inside an event loop, and a
     termination does too."""
-    with interruptible(terminations=True):
+    with interruptible():
         return getchar()

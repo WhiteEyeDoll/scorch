@@ -6,8 +6,8 @@ show the callbacks' contract itself.
 """
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable, Mapping
-from contextlib import asynccontextmanager, nullcontext, suppress
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping
+from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 
 import pytest
 
@@ -31,6 +31,7 @@ from scorch.providers.base import ChatProvider
 from tests.support.fake import FAKE
 from tests.support.items import GENERAL, ME, message
 from tests.support.providers import DeleteOnlyProvider, InclusionMatching, deletion
+from tests.support.subjects import Subject, subjects
 
 _SELECTION = WorkspaceSelection(
     provider=FAKE, workspace="work", settings=WorkspaceConfig(include=("C1",))
@@ -65,10 +66,10 @@ def _prepared(
 
 
 def _front(
-    authorize: Callable[[Discovery[MessagePlan]], bool],
+    authorize: Callable[[Discovery], bool],
     on_teardown_failure: Callable[[BaseException], None] = lambda error: None,
-) -> RunCallbacks[MessagePlan]:
-    return RunCallbacks[MessagePlan](
+) -> RunCallbacks:
+    return RunCallbacks(
         showing_discovery=nullcontext,
         authorize=authorize,
         showing_changes=lambda size: nullcontext(None),
@@ -82,13 +83,15 @@ def _provider() -> DeleteOnlyProvider:
     )
 
 
-async def test_a_declined_change_is_a_cancellation_that_changes_nothing():
+@pytest.mark.parametrize("answer", [False, "DELETE", 1], ids=["no", "text", "truthy"])
+async def test_a_declined_change_is_a_cancellation_that_changes_nothing(answer):
+    # Only True confirms: a front end that answers anything else declines.
     provider = _provider()
     shown: list[int] = []
 
     def decline(discovery: Discovery[MessagePlan]) -> bool:
         shown.append(len(discovery.plan.messages))
-        return False
+        return answer
 
     state = RunState[MessagePlan]()
     with pytest.raises(Declined):
@@ -134,6 +137,133 @@ async def test_a_declined_change_stays_declined_when_closing_then_fails():
         )
     assert provider.changes == []
     assert not state.teardown_failed
+
+
+async def _timed_out() -> ProviderError:
+    """What a provider raises for a request its HTTP client timed out, such
+    as one on aiohttp: the client's timer cancelled the request inside, so
+    the sanitized error's context still holds that cancellation."""
+    try:
+        async with asyncio.timeout(0):
+            await asyncio.sleep(1)
+    except TimeoutError as timeout:
+        # As a sanitizing boundary's ``raise ... from None`` leaves it.
+        error = ProviderError("request_failed")
+        error.__context__ = timeout
+        error.__suppress_context__ = True
+        return error
+    raise AssertionError("the request did not time out")
+
+
+@pytest.mark.parametrize("mode", ["preview", "apply"])
+async def test_a_timeout_that_cancelled_inside_the_client_is_no_cancellation(
+    mode: RunMode,
+):
+    timed_out = await _timed_out()
+    timeout = timed_out.__context__
+    assert timeout is not None
+    assert isinstance(timeout.__context__, asyncio.CancelledError)
+    provider = _provider()
+    provider.listing_error = timed_out
+    state = RunState[MessagePlan]()
+    with pytest.raises(ProviderError) as caught:
+        await run_cleanup(
+            runs.MESSAGES,
+            _prepared(provider, mode=mode),
+            state,
+            front=_front(lambda discovery: True),
+        )
+    assert caught.value is timed_out
+    assert state.cancellation is None
+    assert provider.changes == []
+
+
+class Escape(BaseException):
+    """What a misbehaving provider raises that the engine does not catch."""
+
+
+@contextmanager
+def _cancelled_as_it_closes(size: int) -> Generator[None]:
+    """A scope of the changes whose run is cancelled as it closes."""
+    del size
+    try:
+        yield None
+    finally:
+        raise asyncio.CancelledError
+
+
+async def test_a_failure_after_the_first_change_never_claims_nothing_changed():
+    # The provider escapes the engine mid-change, so no outcome is recorded;
+    # the run is cancelled as the display closes, and then closing fails. The
+    # cancellation that passed must not make the run say nothing changed.
+    provider = _provider()
+    provider.replies[deletion("2")] = Escape()
+    closing = RuntimeError("closing failed")
+    state = RunState[MessagePlan]()
+    front = _front(lambda discovery: True).model_copy(
+        update={"showing_changes": _cancelled_as_it_closes}
+    )
+    with pytest.raises(RuntimeError) as caught:
+        await run_cleanup(
+            runs.MESSAGES, _prepared(provider, closing=closing), state, front=front
+        )
+    assert caught.value is closing
+    assert isinstance(state.cancellation, asyncio.CancelledError)
+    assert state.applying
+    assert state.result is None
+    assert provider.changes == [deletion("1"), deletion("2")]
+
+
+async def test_a_display_that_fails_to_close_is_not_the_connection():
+    provider = _provider()
+    broken = BrokenPipeError()
+    told: list[BaseException] = []
+
+    @contextmanager
+    def failing_display(size: int) -> Generator[None]:
+        del size
+        yield None
+        raise broken
+
+    state = RunState[MessagePlan]()
+    front = _front(lambda discovery: True, told.append).model_copy(
+        update={"showing_changes": failing_display}
+    )
+    await run_cleanup(runs.MESSAGES, _prepared(provider), state, front=front)
+    assert state.result is not None
+    assert state.result.deleted == 2
+    assert state.display_failed
+    assert not state.teardown_failed
+    assert told == [broken]
+
+
+_SUBJECT_RUNS = {
+    "message": runs.MESSAGES,
+    "file": runs.FILES,
+    "reaction": runs.REACTIONS,
+}
+
+
+@subjects
+async def test_a_preview_never_authorizes_or_applies(subject: Subject):
+    provider = subject.provider([1, 2])
+    observer = _Stages()
+
+    def authorize(discovery: Discovery) -> bool:
+        raise AssertionError("a preview asked to authorize a change")
+
+    state = RunState()
+    with observe_stages(observer):
+        await run_cleanup(
+            _SUBJECT_RUNS[subject.name],
+            _prepared(provider, mode="preview"),
+            state,
+            front=_front(authorize),
+        )
+    assert getattr(state.discovered().plan, subject.items_field)
+    assert provider.changes == []
+    assert state.result is None
+    assert "confirming" not in observer.reached
 
 
 def test_a_teardown_failure_is_marked_only_once_outcomes_are_recorded():

@@ -71,6 +71,13 @@ CONNECTION_CLOSE_FAILED = Failure(
     message="Closing the connection failed or was interrupted after execution; "
     "known outcomes are preserved.",
 )
+# The report's error when closing the display of the changes fails after the
+# outcomes were recorded; the connection closed, and the outcomes stay correct.
+DISPLAY_CLOSE_FAILED = Failure(
+    code="output_failed",
+    message="Closing the progress display failed or was interrupted after "
+    "execution; known outcomes are preserved.",
+)
 
 
 class Activity(Record):

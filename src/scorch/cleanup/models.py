@@ -31,6 +31,11 @@ type FailureKind = Literal["message", "file", "file_share", "reaction"]
 # redact it, deleting it when the platform definitively refuses the edit.
 type MessageAction = Literal["delete", "redact", "delete_or_redact", "redact_or_delete"]
 
+# Which of the user's messages a message cleanup covers: those sent, those
+# scheduled to be sent and not sent yet, or both. Only a deletion covers
+# scheduled ones.
+type MessageScope = Literal["sent", "scheduled", "sent_and_scheduled"]
+
 
 class IneligibleCount(Record):
     """How many of a plan's ineligible items the provider gave one reason for."""
@@ -113,6 +118,9 @@ class MessageFailure(ItemFailure):
     kind: Literal["message"] = "message"
     channel_id: OpaqueId
     message_id: OpaqueId
+    # A scheduled message, whose ID the service keeps apart from sent
+    # messages'; serialized only when set.
+    scheduled: Annotated[bool, OMIT_FALSY] = False
 
 
 class FileFailure(ItemFailure):

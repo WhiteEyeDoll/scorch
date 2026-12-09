@@ -29,9 +29,11 @@ from tests.support.slack import (
 )
 
 
-def test_slack_makes_every_change_scorch_makes():
+def test_slack_makes_every_change_scorch_makes_but_deleting_scheduled_messages():
+    # Slack has no public way to read or delete a message scheduled in its app.
     provider = SlackProvider(mock_client())
-    assert all(implements(provider, change) for change in CHANGES)
+    made = {change for change in CHANGES if implements(provider, change)}
+    assert made == set(CHANGES) - {"scheduled_message_delete"}
 
 
 async def test_identity_mapping_and_caller_owned_session():

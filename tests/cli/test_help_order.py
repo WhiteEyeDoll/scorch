@@ -15,7 +15,13 @@ _DATES = ["--before", "--after", "--older-than", "--newer-than", "--all-dates"]
 _SCOPE = ["--include", "--exclude"]
 _SAFEGUARDS = ["--preview", "--max-{}", "--no-confirm", "--verbose"]
 _ORDER = {
-    ("messages", "delete"): [*_SCOPE, *_DATES, "--redact-on-failure", *_SAFEGUARDS],
+    ("messages", "delete"): [
+        *_SCOPE,
+        "--scheduled",
+        *_DATES,
+        "--redact-on-failure",
+        *_SAFEGUARDS,
+    ],
     ("messages", "redact"): [*_SCOPE, *_DATES, "--delete-on-failure", *_SAFEGUARDS],
     ("files", "delete"): [
         *_SCOPE,

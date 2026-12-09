@@ -72,7 +72,8 @@ def marks(content: str) -> frozenset[str]:
 
 async def _check(message: Message, check_owner: OwnerCheck, *, edit: bool) -> int:
     """The message's ID, once it passes every check made before a request:
-    one the listing found the user may delete, or with ``edit``, edit.
+    one the listing found the user may delete, or with ``edit``, edit, and
+    not a scheduled one.
 
     The engine checks the plan before the first change and stays
     authoritative; this keeps a direct call, or an engine regression, from
@@ -80,8 +81,9 @@ async def _check(message: Message, check_owner: OwnerCheck, *, edit: bool) -> in
     """
     require_conversation(message.channel_id)
     message_id = require_id(message.id, "invalid_message_id")
+    # A scheduled message's ID may equal a sent message's.
     allowed = message.can_edit if edit else message.deletable
-    if allowed is not True:
+    if allowed is not True or message.scheduled:
         raise adapter_error("message_not_changeable")
     await check_owner(message.author_id)
     return message_id

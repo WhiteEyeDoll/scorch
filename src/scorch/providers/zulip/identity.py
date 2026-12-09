@@ -30,8 +30,8 @@ class Account(Record):
 
 async def _organisation(client: ZulipClient) -> Realm:
     """``POST /register``'s organisation, the only answer that names its UUID
-    and its settings. It opens an event queue even without events, which is
-    deleted at once."""
+    and its settings, with the user's own. It opens an event queue even
+    without events, which is deleted at once."""
     realm = await read(
         client,
         "register",
@@ -39,7 +39,9 @@ async def _organisation(client: ZulipClient) -> Realm:
         method="POST",
         params={
             "event_types": json.dumps([]),
-            "fetch_event_types": json.dumps(["realm", "realm_user_groups"]),
+            "fetch_event_types": json.dumps(
+                ["realm", "realm_user_groups", "user_settings"]
+            ),
         },
     )
     if realm.queue_id is not None:
@@ -62,9 +64,9 @@ class AccountReader:
     Every read asks ``GET /users/me`` who the credentials act as, so each
     identity check compares the user as the server names it now. The
     organisation is the one the client's site serves, which the client
-    never changes, so its ID, version, settings, and groups are read once
-    and kept: each ``register`` costs a request and an event queue to
-    delete. A failed read keeps nothing.
+    never changes, so its ID, version, settings, and groups, and the bound
+    user's own settings, are read once and kept: each ``register`` costs a
+    request and an event queue to delete. A failed read keeps nothing.
     """
 
     def __init__(self, client: ZulipClient) -> None:
@@ -77,9 +79,7 @@ class AccountReader:
         own = await read(self._client, "users/me", OwnUser)
         if own.is_bot:
             raise adapter_error("bot_unsupported")
-        if self._organisation is None:
-            self._organisation = await _organisation(self._client)
-        realm = self._organisation
+        realm = await self._realm()
         if realm.zulip_feature_level < MINIMUM_FEATURE_LEVEL:
             raise adapter_error("server_too_old")
         if not realm.realm_uuid:
@@ -98,3 +98,14 @@ class AccountReader:
             ),
             permissions=permissions,
         )
+
+    async def drafts_synced(self) -> bool:
+        """Whether the server keeps the user's drafts, which it then lists;
+        read with the organisation, once."""
+        realm = await self._realm()
+        return realm.user_settings.enable_drafts_synchronization
+
+    async def _realm(self) -> Realm:
+        if self._organisation is None:
+            self._organisation = await _organisation(self._client)
+        return self._organisation

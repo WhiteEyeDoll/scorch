@@ -61,7 +61,7 @@ from scorch.cleanup import (
     MessagePlan,
     ReactionPlan,
 )
-from scorch.cleanup.models import CleanupResult, MessageAction
+from scorch.cleanup.models import CleanupResult, MessageAction, MessageScope
 from scorch.models import (
     OMIT_FALSY,
     OMIT_NONE,
@@ -254,7 +254,11 @@ class MessageEntry(Record):
 
     channel_id: OpaqueId
     message_id: OpaqueId
+    # When it was sent, or for a scheduled message, when it is to be sent.
     created_at: IsoTimestamp
+    # A message scheduled and not sent yet, whose ID the service keeps apart
+    # from sent messages'.
+    scheduled: Annotated[bool, OMIT_FALSY] = False
     text: Annotated[str | None, TABLE_ONLY] = None
 
 
@@ -273,6 +277,8 @@ class FileEntry(Record):
     # Shares the service counts but does not place; left out when none or
     # not known.
     hidden_shares: Annotated[int | None, OMIT_FALSY] = None
+    # The user's unsent messages that link it; left out when none.
+    unsent_shares: Annotated[int, OMIT_FALSY] = 0
     # Only in verbose reports, and only in the table.
     name: Annotated[str | None, TABLE_ONLY] = None
 
@@ -441,8 +447,10 @@ class CleanupReport(Record):
     end: Annotated[IsoTimestamp | None, OMIT_NONE] = None
     newer_than: Annotated[str | None, OMIT_NONE] = None
     older_than: Annotated[str | None, OMIT_NONE] = None
-    # Message reports only: how each message is changed.
+    # Message reports only: how each message is changed, and whether the
+    # run covers sent messages, scheduled ones, or both.
     action: Annotated[MessageAction | None, OMIT_NONE] = None
+    messages_scope: Annotated[MessageScope | None, OMIT_NONE] = None
     # The most items the run may change, when a cap was given.
     cap: Annotated[int | None, OMIT_NONE] = None
     # What discovery found.
@@ -469,9 +477,14 @@ class CleanupReport(Record):
     shares_to_remove: Annotated[int, OMIT_FALSY] = 0
     shared_beyond: Annotated[int, OMIT_FALSY] = 0
     kept_in_channels: Annotated[int, OMIT_FALSY] = 0
-    # Eligible files also shared where the service does not say, which a
-    # deletion removes from there too.
+    # Eligible files also shared where the service does not say, or linked
+    # from the user's unsent messages, which a deletion removes from there
+    # too.
     hidden_shares: Annotated[int, OMIT_FALSY] = 0
+    unsent_shares: Annotated[int, OMIT_FALSY] = 0
+    # Message reports only: of the eligible messages, those scheduled and
+    # not sent yet.
+    scheduled: Annotated[int, OMIT_FALSY] = 0
     scanned: Annotated[bool, OMIT_FALSY] = False
     history_limited: Annotated[bool, OMIT_FALSY] = False
     limitations: Annotated[tuple[CodedMessage, ...], OMIT_FALSY] = ()
@@ -531,6 +544,8 @@ def message_findings(
     return report.model_copy(
         update={
             "action": plan.action,
+            "messages_scope": plan.messages_scope,
+            "scheduled": sum(1 for message in plan.messages if message.scheduled),
             "may_delete_others": plan.identity.may_delete_others is True,
             "not_editable": plan.not_editable,
             "stale_candidates": plan.stale_candidates,
@@ -540,6 +555,7 @@ def message_findings(
                     channel_id=message.channel_id,
                     message_id=message.id,
                     created_at=message.created_at,
+                    scheduled=message.scheduled,
                     text=message.text,
                 )
                 for message in plan.messages
@@ -567,6 +583,7 @@ def _file_entries(plan: FilePlan) -> tuple[FileEntry, ...]:
             channel_ids=file.channel_ids,
             remove_from=unique(remove_from.get(file.id, ())),
             hidden_shares=file.hidden_shares,
+            unsent_shares=file.unsent_shares,
             name=file.name,
         )
         for file in (*plan.files, *partly.values())
@@ -595,6 +612,7 @@ def file_findings(
             ),
             "kept_in_channels": plan.kept_in_channels,
             "hidden_shares": sum(1 for file in plan.files if file.hidden_shares),
+            "unsent_shares": sum(1 for file in plan.files if file.unsent_shares),
             "total_size": sum(sizes),
             "unknown_sizes": len(plan.files) - len(sizes),
             "orphaned": sum(1 for file in plan.files if not file.channel_ids),

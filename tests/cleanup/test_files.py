@@ -230,6 +230,15 @@ async def test_hidden_shares_never_skip_a_file_and_the_largest_count_is_kept(
         assert (plan.shared_elsewhere, plan.ineligible) == (0, 0)
 
 
+async def test_a_share_in_an_unsent_message_seen_in_any_version_counts():
+    for provider in either_order(
+        file("F1", "C1", "C2"), file("F1", "C1", "C2", unsent_shares=1)
+    ):
+        plan = await FileCleanup(provider).discover(["C1", "C2"])
+        assert plan.files == ()
+        assert plan.shared_elsewhere == 1
+
+
 async def test_skipped_files_are_counted_once_however_often_they_are_listed():
     provider = provider_of(
         [file("F1", "C1", "C2", "C3"), file("F2", "C1", "C2", deletable=False)]
@@ -496,14 +505,60 @@ async def test_a_take_out_limitation_is_stated_only_on_a_plan_that_takes_out(
         assert provider.changes == []
 
 
-def test_only_a_file_limitation_can_depend_on_taking_files_out():
+@pytest.mark.parametrize("condition", ["taken_out", "orphaned"])
+def test_only_a_file_limitation_can_depend_on_a_file_condition(condition):
     with pytest.raises(ValidationError):
         Limitation(
             code="take_out_gap",
             message="Taking a file out leaves something behind",
             subjects=frozenset({"files", "messages"}),
-            condition="taken_out",
+            condition=condition,
         )
+
+
+_ORPHAN_GAP = Limitation(
+    code="orphan_gap",
+    message="Some files listed as orphaned are not",
+    subjects=frozenset({"files"}),
+    condition="orphaned",
+)
+
+
+@pytest.mark.parametrize(
+    ("files_scope", "stated"),
+    [("channels", False), ("orphaned", True), ("channels_and_orphaned", True)],
+)
+async def test_an_orphan_limitation_is_stated_only_on_a_plan_of_orphaned_files(
+    files_scope: FileScope, stated
+):
+    provider = provider_of([file("F1", "C1")])
+    provider.limitations = (_ORPHAN_GAP,)
+    include = [] if files_scope == "orphaned" else ["C1"]
+    plan = await FileCleanup(provider).discover(include, files_scope=files_scope)
+    assert plan.limitations == ((_ORPHAN_GAP,) if stated else ())
+
+
+async def test_a_file_in_an_unsent_message_is_never_orphaned():
+    # A provider that lists it as orphaned anyway does not get it planned.
+    provider = provider_of([file("F1"), file("F2", unsent_shares=1)])
+    plan = await FileCleanup(provider).discover(files_scope="orphaned")
+    assert [f.id for f in plan.files] == ["F1"]
+    assert (plan.ineligible, plan.shared_elsewhere) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("reach", "deleted", "taken_out"),
+    [("selected", [], ["F1"]), ("everywhere", ["F1"], [])],
+)
+async def test_a_file_in_an_unsent_message_is_shared_beyond_the_selection(
+    reach, deleted, taken_out
+):
+    # Scorch cannot take a file out of a message not sent yet: it is only
+    # taken out of the selected channels, unless the plan reaches everywhere.
+    provider = removing([file("F1", "C1", held=True, unsent_shares=1)])
+    plan = await FileCleanup(provider).discover(["C1"], reach=reach)
+    assert [f.id for f in plan.files] == deleted
+    assert [s.file.id for s in plan.shares] == taken_out
 
 
 async def test_exclusions_are_resolved_only_after_the_provider_passes_its_checks():

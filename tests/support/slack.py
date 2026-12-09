@@ -421,8 +421,10 @@ def message(
     author_id: str = "U123",
     deletable: bool = True,
     text: str = "",
+    scheduled: bool = False,
 ) -> Message:
-    """The user's message at ``timestamp`` in #general, validated like any."""
+    """The user's message at ``timestamp`` in #general, validated like any;
+    ``scheduled`` makes it one to be sent then."""
     return Message(
         id=timestamp,
         channel_id=channel_id,
@@ -430,6 +432,7 @@ def message(
         created_at=datetime(2023, 11, 14, 22, 13, 20, 1, tzinfo=UTC),
         deletable=deletable,
         text=text,
+        scheduled=scheduled,
     )
 
 

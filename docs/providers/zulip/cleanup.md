@@ -15,6 +15,7 @@ What Zulip adds to the cleanup commands, and its limits. Every plan states the l
 - A redaction replaces the text, but Zulip keeps the original in the message's edit history, which other members can read; a plan that redacts says so. A message edited since the preview is left as it is (`message_changed`).
 - A message someone moved to another channel since the preview is left where it is now, deleted or redacted in neither (`message_moved`), even when the channel it moved to is one you chose.
 - Deleting the last message that links an upload deletes the upload too; a plan that deletes such a message says so.
+- `messages delete --scheduled only` or `also` deletes your scheduled messages, those Zulip has not sent yet, to be sent in the chosen channels and direct messages, within the date limits on their send time. One sent, deleted, or rescheduled to another conversation since the preview is left as it is: already gone, or `message_moved`. Deleting one does not delete the uploads it links. Drafts are never deleted.
 
 ## Files
 
@@ -26,7 +27,8 @@ What Zulip adds to the cleanup commands, and its limits. Every plan states the l
 - Zulip counts links from messages you cannot see, such as in private channels you are not in, without saying where. Your uploads are yours to delete, so such an upload is not skipped: the plan counts it, and deleting it breaks those links too.
 - Once an upload has been linked in a public channel, every member of the organisation can open it, and keeps that access after the link is taken out, while the upload exists. Only deleting the upload ends it.
 - `--orphaned only` finds uploads no message you can see links, including ones never posted. One linked only in messages you cannot see is among them: deleting it breaks those links, and the plan counts and warns about them.
-- Zulip does not report links in scheduled messages and drafts. An upload only they link counts as orphaned, and deleting any upload breaks such links, so a scheduled message later posts a link to nothing. Every file plan says so, and so does the confirmation.
+- Zulip's list of uploads does not name scheduled messages or drafts that link them, so Scorch reads your scheduled messages, and your drafts when Zulip keeps them (the setting that syncs drafts across devices, on by default), and counts their links to an upload. An upload they link is never orphaned: it is only taken out of the chosen channels, and with `--everywhere` it is deleted, after the plan and the confirmation say how many such uploads it deletes, and those messages later post a link to nothing.
+- Other people's scheduled messages and drafts, and drafts Zulip does not keep, cannot be read. An upload only they link counts as orphaned, and deleting any upload breaks such links. Every file plan says so, and so does the confirmation.
 - Date limits apply to when an upload was made; an upload made outside them is left out before its messages are read.
 
 ## Reactions

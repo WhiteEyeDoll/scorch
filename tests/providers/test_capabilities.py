@@ -9,6 +9,7 @@ def test_provider_capability_vocabulary_has_stable_string_values():
     assert Choice[ProviderCapability](ProviderCapability).values == (
         *stable.split(),
         "file_share_remove",
+        "scheduled_message_delete",
     )
 
 

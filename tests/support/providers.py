@@ -41,10 +41,13 @@ from scorch.providers.models import (
 from tests.support import items
 from tests.support.fake import FAKE
 
-type ListOperation = Literal["list_messages", "list_files", "list_reactions"]
+type ListOperation = Literal[
+    "list_messages", "list_scheduled_messages", "list_files", "list_reactions"
+]
 type ChangeOperation = Literal[
     "delete_message",
     "redact_message",
+    "delete_scheduled_message",
     "delete_file",
     "remove_file_share",
     "delete_reaction",
@@ -94,6 +97,10 @@ def deletion(message_id: str) -> Call:
 
 def redaction(message_id: str) -> Call:
     return Call(operation="redact_message", target=message_id)
+
+
+def scheduled_deletion(message_id: str) -> Call:
+    return Call(operation="delete_scheduled_message", target=message_id)
 
 
 def file_deletion(file_id: str) -> Call:
@@ -309,7 +316,8 @@ class FakeProvider(CoreProvider):
         *,
         bounds: TimeBounds = ALL_DATES,
     ) -> list[Message]:
-        """Lists channel by channel, logging one listing for each."""
+        """Lists channel by channel, logging one listing for each; scheduled
+        messages are left to ``ScheduledListing``."""
         found: list[Message] = []
         for channel in channels:
             listing = Listing(
@@ -319,7 +327,8 @@ class FakeProvider(CoreProvider):
             found.extend(
                 message
                 for message in self.messages
-                if self._returns(
+                if not message.scheduled
+                and self._returns(
                     message.channel_id == channel.id, message.created_at, listing
                 )
             )
@@ -337,6 +346,38 @@ class MessageRedacting(FakeProvider):
     async def redact_message(self, message: Message) -> RedactionOutcome:
         reply = await self._change(redaction(message.id), message, "redacted")
         return cast("RedactionOutcome", reply)
+
+
+class ScheduledListing(CoreProvider):
+    async def list_scheduled_messages(
+        self,
+        identity: Identity,
+        channels: Sequence[Channel],
+        *,
+        bounds: TimeBounds = ALL_DATES,
+    ) -> list[Message]:
+        """The scheduled ones of its messages, in one listing of every
+        channel."""
+        listing = Listing(
+            operation="list_scheduled_messages",
+            channel_ids=tuple(channel.id for channel in channels),
+            bounds=bounds,
+        )
+        self._listed(listing)
+        return [
+            message
+            for message in self.messages
+            if message.scheduled
+            and self._returns(
+                message.channel_id in listing.channel_ids, message.created_at, listing
+            )
+        ]
+
+
+class ScheduledDeleting(CoreProvider):
+    async def delete_scheduled_message(self, message: Message) -> DeleteOutcome:
+        reply = await self._change(scheduled_deletion(message.id), message, "deleted")
+        return cast("DeleteOutcome", reply)
 
 
 class FileListing(CoreProvider):
@@ -511,6 +552,12 @@ def in_general(*messages: Message) -> DeletingRedactingProvider:
     return DeletingRedactingProvider(
         identity=items.ME, channels=[items.GENERAL], messages=list(messages)
     )
+
+
+class SchedulingProvider(
+    MessageDeleting, MessageRedacting, ScheduledListing, ScheduledDeleting
+):
+    """Deletes and redacts messages, and lists and deletes scheduled ones."""
 
 
 class RedactOnlyProvider(MessageRedacting):

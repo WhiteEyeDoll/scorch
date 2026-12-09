@@ -42,8 +42,8 @@ type ZulipOnlyCode = Literal[
     "change_refused",
     # The message was edited since the plan, so redacting it was refused.
     "message_changed",
-    # The message was moved to another conversation since the plan, so it
-    # was not changed there.
+    # The message was moved to another conversation since the plan, or a
+    # scheduled one set to be sent to another, so it was not changed.
     "message_moved",
     # The channel listing named one channel twice.
     "repeated_channel",
@@ -107,7 +107,8 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         ),
         "message_moved": (
             "The message was moved to another conversation after the plan was "
-            "made; it was left as it is"
+            "made, or a scheduled one set to be sent to another; it was left as "
+            "it is"
         ),
         "channel_not_found": (
             "No Zulip channel, or no user of a direct message, matches a name or "
@@ -201,6 +202,9 @@ MUTATIONS: Mapping[ProviderCapability, MutationRules] = MappingProxyType(
         "message_delete": MutationRules(fallback="redact"),
         "message_redact": MutationRules(denials=_EDITED, fallback="delete"),
         "file_delete": MutationRules(),
+        # Deleting a scheduled message that is gone, sent or deleted, or that
+        # is someone else's, is refused as any other request is.
+        "scheduled_message_delete": MutationRules(),
         # The upload stays linked there; no other change takes it out.
         "file_share_remove": MutationRules(denials=_EDITED),
         # Removing a reaction that is gone; on a message that is gone, Zulip

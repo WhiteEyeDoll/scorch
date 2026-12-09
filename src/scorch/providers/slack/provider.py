@@ -58,6 +58,7 @@ class SlackProvider(ResolvedProvider[Identity, Conversation]):
     name: ProviderName = "slack"
     limitations: tuple[Limitation, ...] = (
         files.UNREPORTED_SHARES,
+        files.UNSENT_ATTACHMENTS,
         reactions.SCAN_THREADS,
     )
 

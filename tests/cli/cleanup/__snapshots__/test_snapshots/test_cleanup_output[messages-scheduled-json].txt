@@ -1,0 +1,43 @@
+exit code: 1
+--- stdout ---
+{
+  "version": 1,
+  "mode": "apply",
+  "subject": "messages",
+  "provider": "fake",
+  "identity": {
+    "user_id": "me",
+    "workspace_id": "ws"
+  },
+  "action": "delete",
+  "messages_scope": "scheduled",
+  "channels": [
+    {
+      "id": "C1",
+      "count": 1
+    }
+  ],
+  "eligible": 1,
+  "oldest": "2023-11-15T22:13:20+00:00",
+  "newest": "2023-11-15T22:13:20+00:00",
+  "scheduled": 1,
+  "result": {
+    "eligible": 1,
+    "deleted": 0,
+    "redacted": 0,
+    "already_gone": 0,
+    "failed": 1,
+    "unattempted": 0,
+    "failures": [
+      {
+        "kind": "message",
+        "code": "cant_delete_message",
+        "channel_id": "C1",
+        "message_id": "opaque:3/α",
+        "scheduled": true
+      }
+    ]
+  },
+  "duration_seconds": 0.0
+}
+--- stderr ---

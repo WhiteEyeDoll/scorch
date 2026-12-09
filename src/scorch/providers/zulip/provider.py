@@ -31,6 +31,7 @@ from scorch.providers.zulip import (
     message_discovery,
     messages,
     reactions,
+    scheduled,
 )
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.errors import adapter_error
@@ -65,7 +66,9 @@ class ZulipProvider(ResolvedProvider[Account, Conversation]):
     def __init__(self, client: ZulipClient) -> None:
         self._client = client
         self._accounts = AccountReader(client)
-        self._uploads = files.Uploads(client)
+        self._uploads = files.Uploads(
+            client, drafts_synced=self._accounts.drafts_synced
+        )
         self._resolution = Resolution[Account, Conversation](
             read_account=self._accounts.read,
             identity_of=lambda account: account.identity,
@@ -107,6 +110,26 @@ class ZulipProvider(ResolvedProvider[Account, Conversation]):
     async def delete_message(self, message: Message) -> DeleteOutcome:
         return await self._changed(messages.delete_message, self._client, message)
 
+    async def list_scheduled_messages(
+        self,
+        identity: Identity,
+        channels: Sequence[Channel],
+        *,
+        bounds: TimeBounds = ALL_DATES,
+    ) -> list[Message]:
+        listing = await self._resolution.listing(identity, channels)
+        return await scheduled.list_scheduled_messages(
+            self._client,
+            listing.conversations,
+            user_id=int(identity.user_id),
+            bounds=bounds,
+        )
+
+    async def delete_scheduled_message(self, message: Message) -> DeleteOutcome:
+        return await self._changed(
+            scheduled.delete_scheduled_message, self._client, message
+        )
+
     async def redact_message(self, message: Message) -> RedactionOutcome:
         return await self._changed(messages.redact_message, self._client, message)
 
@@ -120,7 +143,7 @@ class ZulipProvider(ResolvedProvider[Account, Conversation]):
     ) -> list[File]:
         listing = await self._resolution.listing(identity, channels)
         uploads = await files.list_uploads(
-            self._client,
+            self._uploads,
             listing.conversations,
             user_id=int(identity.user_id),
             files_scope=files_scope,

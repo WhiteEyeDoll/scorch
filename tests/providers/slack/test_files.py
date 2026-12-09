@@ -10,6 +10,7 @@ from scorch.providers.slack.files import (
     NOT_AN_UPLOAD,
     SHARES_INCOMPLETE,
     UNREPORTED_SHARES,
+    UNSENT_ATTACHMENTS,
     delete_file,
     list_files,
 )
@@ -540,3 +541,15 @@ def test_slack_declares_unreported_shares_as_a_files_limitation_shown_at_confirm
     assert UNREPORTED_SHARES.subjects == frozenset({"files"})
     assert UNREPORTED_SHARES.at_confirmation
     assert "private conversations you are not a member of" in UNREPORTED_SHARES.message
+
+
+def test_slack_declares_unsent_attachments_on_plans_of_orphaned_files():
+    # A file attached in Slack's app to a scheduled message or a draft has no
+    # share Slack reports, so it is listed as orphaned.
+    provider = SlackProvider(mock_client())
+    assert UNSENT_ATTACHMENTS in provider.limitations
+    assert (
+        UNSENT_ATTACHMENTS.subjects,
+        UNSENT_ATTACHMENTS.condition,
+        UNSENT_ATTACHMENTS.at_confirmation,
+    ) == (frozenset({"files"}), "orphaned", True)

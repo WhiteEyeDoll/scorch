@@ -12,13 +12,17 @@ no message the user can see links is orphaned, hidden shares or not.
 Right before a deletion, ``Uploads`` judges the upload again, from a listing
 at most ``LISTING_LIFETIME`` seconds old and its linking messages read again.
 
-The listing names sent messages only: an upload linked only from a scheduled
-message or a draft has none, so it is orphaned, and deleting any upload
+The listing names sent messages only. The user's own scheduled messages and,
+when the server keeps them, drafts are read too, and those whose content
+holds an upload's address are its unsent shares: Scorch cannot take it out
+of them, so they keep it from being orphaned and share it beyond any
+channels. Other people's, and drafts the server does not keep, cannot be
+read: an upload only they link counts as orphaned, and deleting any upload
 leaves their links pointing at nothing (``UNLISTED_LINKS``).
 """
 
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
@@ -39,21 +43,25 @@ from scorch.providers.zulip.history import by_ids
 from scorch.providers.zulip.payloads import (
     Attachment,
     Attachments,
+    Drafts,
     Fetched,
     MessageRow,
 )
+from scorch.providers.zulip.scheduled import scheduled_rows
 from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.validation import require_id
 
 # An upload's listing names only the sent messages that link it, never a
-# scheduled message or a draft (docs/providers/zulip/behaviour.md), and
-# nothing else tells an upload they link apart: every file plan states it,
-# and so does the confirmation.
+# scheduled message or a draft (docs/providers/zulip/behaviour.md). The
+# user's own scheduled messages and synced drafts are read, but nothing tells
+# an upload other people's, or drafts the server does not keep, link apart:
+# every file plan states it, and so does the confirmation.
 UNLISTED_LINKS = Limitation(
     code="scheduled_and_draft_links_unseen",
     message=(
-        "Links in scheduled messages and drafts are not reported: an upload only "
-        "they link counts as orphaned, and deleting an upload breaks their links"
+        "Links in other people's scheduled messages and drafts, and in your "
+        "drafts Zulip does not keep, are not reported: an upload only they link "
+        "counts as orphaned, and deleting an upload breaks their links"
     ),
     subjects=frozenset({"files"}),
     at_confirmation=True,
@@ -70,6 +78,15 @@ def _created(attachment: Attachment) -> datetime:
     return datetime.fromtimestamp(seconds, UTC)
 
 
+class Listed(Record):
+    """The user's uploads as the server lists them, and the content of each
+    of the user's unsent messages the server keeps: their scheduled messages
+    and synced drafts."""
+
+    attachments: tuple[Attachment, ...]
+    unsent: tuple[str, ...]
+
+
 class Upload(Record):
     """An upload as the server lists it now: its listing, the file, and the
     messages linking it that the user can see, as read."""
@@ -79,8 +96,17 @@ class Upload(Record):
     linking: tuple[MessageRow, ...]
 
 
-async def _upload(client: ZulipClient, attachment: Attachment, user_id: int) -> Upload:
+async def _upload(
+    client: ZulipClient,
+    attachment: Attachment,
+    *,
+    user_id: int,
+    unsent: Iterable[str],
+) -> Upload:
     linking = await by_ids(client, attachment.message_ids, Fetched[MessageRow])
+    # Any mention of the upload's address counts, so a link is never missed
+    # for its form.
+    address = f"/user_uploads/{attachment.path_id}"
     shares = tuple(
         ShareMessage(
             channel_id=conversation_of(row),
@@ -98,6 +124,7 @@ async def _upload(client: ZulipClient, attachment: Attachment, user_id: int) -> 
         channel_ids=tuple(sorted({share.channel_id for share in shares})),
         share_messages=shares,
         hidden_shares=len(set(attachment.message_ids) - seen),
+        unsent_shares=sum(1 for content in unsent if address in content),
         deletable=True,
         file_type=suffix or None,
         size=attachment.size,
@@ -106,17 +133,29 @@ async def _upload(client: ZulipClient, attachment: Attachment, user_id: int) -> 
     return Upload(attachment=attachment, file=file, linking=linking)
 
 
-async def _attachments(client: ZulipClient) -> list[Attachment]:
+async def _attachments(client: ZulipClient) -> tuple[Attachment, ...]:
     listed = await read(client, "attachments", Attachments)
     if len({attachment.id for attachment in listed.attachments}) != len(
         listed.attachments
     ):
         raise adapter_error("repeated_file")
-    return list(listed.attachments)
+    return listed.attachments
+
+
+async def _unsent(
+    client: ZulipClient, drafts_synced: Callable[[], Awaitable[bool]]
+) -> tuple[str, ...]:
+    """The content of the user's scheduled messages, and of their drafts
+    when the server keeps them; it refuses to list drafts it does not."""
+    contents = [row.content for row in await scheduled_rows(client)]
+    if await drafts_synced():
+        drafts = await read(client, "drafts", Drafts)
+        contents.extend(draft.content for draft in drafts.drafts)
+    return tuple(contents)
 
 
 async def list_uploads(
-    client: ZulipClient,
+    uploads: Uploads,
     conversations: Iterable[Conversation],
     *,
     user_id: int,
@@ -127,24 +166,32 @@ async def list_uploads(
     within ``bounds``, each with every share. An upload made outside them is
     left out before its linking messages are read."""
     channels = frozenset(conversation.id for conversation in conversations)
+    listed = await uploads.listing()
     found = []
-    for attachment in await _attachments(client):
+    for attachment in listed.attachments:
         if not bounds.contains(_created(attachment)):
             continue
-        upload = await _upload(client, attachment, user_id)
+        upload = await _upload(
+            uploads.client, attachment, user_id=user_id, unsent=listed.unsent
+        )
         if upload.file.in_listing(files_scope, channels):
             found.append(upload)
     return found
 
 
 async def current_upload(
-    client: ZulipClient, planned: File, listed: Iterable[Attachment]
+    client: ZulipClient, planned: File, listed: Listed
 ) -> Upload | None:
     """The upload as ``listed`` names it, with its linking messages read
     now, or None when the listing does not have it."""
-    for attachment in listed:
+    for attachment in listed.attachments:
         if str(attachment.id) == planned.id:
-            current = await _upload(client, attachment, int(planned.owner_id))
+            current = await _upload(
+                client,
+                attachment,
+                user_id=int(planned.owner_id),
+                unsent=listed.unsent,
+            )
             if current.file.created_at != planned.created_at:
                 # Not the upload the plan found: nothing can be judged.
                 raise adapter_error("invalid_file")
@@ -167,30 +214,45 @@ class Uploads:
     upload from a listing at most ``LISTING_LIFETIME`` seconds old, and
     reads the upload's linking messages again by ID right before, which
     places a message moved since in its new channel and counts one the user
-    can no longer see as a hidden share. Taking an upload out of a message,
-    and telling a refused change from one already gone, list it afresh.
+    can no longer see as a hidden share. Each listing reads the user's
+    unsent messages too. Taking an upload out of a message, and telling a
+    refused change from one already gone, list it afresh.
 
-    Mutable, because it keeps the latest listing; ``clock`` gives the
+    Mutable, because it keeps the latest listing; ``drafts_synced`` says
+    whether the server keeps the user's drafts, and ``clock`` gives the
     seconds a listing's age is measured in.
     """
 
     def __init__(
-        self, client: ZulipClient, *, clock: Callable[[], float] = time.monotonic
+        self,
+        client: ZulipClient,
+        *,
+        drafts_synced: Callable[[], Awaitable[bool]],
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.client = client
+        self._drafts_synced = drafts_synced
         self._clock = clock
-        self._listed: tuple[Attachment, ...] = ()
+        self._listed = Listed(attachments=(), unsent=())
         self._listed_at: float | None = None
 
-    async def fresh(self) -> tuple[Attachment, ...]:
-        """The uploads as the server lists them now."""
-        # Its age counts from before the request, the safe side.
+    async def listing(self) -> Listed:
+        """The uploads, and the unsent messages, as the server lists them
+        now, without keeping the listing for the deletions."""
+        return Listed(
+            attachments=await _attachments(self.client),
+            unsent=await _unsent(self.client, self._drafts_synced),
+        )
+
+    async def fresh(self) -> Listed:
+        """The listing as the server gives it now, kept for the deletions."""
+        # Its age counts from before the requests, the safe side.
         started = self._clock()
-        self._listed = tuple(await _attachments(self.client))
+        self._listed = await self.listing()
         self._listed_at = started
         return self._listed
 
-    async def recent(self) -> tuple[Attachment, ...]:
+    async def recent(self) -> Listed:
         """The uploads as listed at most ``LISTING_LIFETIME`` seconds ago."""
         listed_at = self._listed_at
         if listed_at is None or self._clock() - listed_at >= LISTING_LIFETIME:

@@ -76,6 +76,20 @@ UNREPORTED_SHARES = Limitation(
     subjects=frozenset({"files"}),
     at_confirmation=True,
 )
+# A file attached in Slack's app to a message scheduled there, or to a draft,
+# has no share Slack reports, and neither message can be read
+# (docs/providers/slack/behaviour.md), so it cannot be told from an orphaned
+# file: every plan of orphaned files states it, and so does the confirmation.
+UNSENT_ATTACHMENTS = Limitation(
+    code="unsent_attachments_orphaned",
+    message=(
+        "Files attached to messages scheduled in Slack's app, or to drafts, have "
+        "no shares Slack reports, so they are listed as orphaned"
+    ),
+    subjects=frozenset({"files"}),
+    at_confirmation=True,
+    condition="orphaned",
+)
 
 
 class ShareEntry(SlackPayload):

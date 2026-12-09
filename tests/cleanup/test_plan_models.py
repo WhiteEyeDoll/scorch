@@ -35,6 +35,7 @@ CANARY = "PRIVATE_FAILURE_CANARY"
                 "channels",
                 "messages",
                 "action",
+                "messages_scope",
                 "stale_candidates",
                 "history_limited",
                 "not_editable",

@@ -380,7 +380,7 @@ def test_a_file_shared_beyond_the_chosen_channels_is_only_taken_out(
         ).stdout
     )
     assert "1 eligible file to delete · 2 shares to take out" in shown
-    assert "is only taken out of the chosen ones (--everywhere deletes it)" in shown
+    assert "is only taken out of them (--everywhere deletes it)" in shown
     assert f"2 shares are {TAKEN_OUT}" in shown
     assert "general (taken out), C9" in shown
 

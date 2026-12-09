@@ -158,6 +158,7 @@ PLANNED = file("F1", "C1", "C2", hidden_shares=1)
         (file("F1", "C1", "C2", "C3", hidden_shares=1), True),
         (file("F1", "C1", "C2", hidden_shares=2), True),
         (file("F1", "C1", "C2", hidden_shares=1, deletable=False), True),
+        (file("F1", "C1", "C2", hidden_shares=1, unsent_shares=1), True),
     ],
     ids=[
         "same",
@@ -166,10 +167,20 @@ PLANNED = file("F1", "C1", "C2", hidden_shares=1)
         "new-share",
         "more-hidden-shares",
         "no-longer-deletable",
+        "more-unsent-shares",
     ],
 )
 def test_a_file_read_again_changed_when_its_deletion_reaches_further(current, changed):
     assert current.changed_since(PLANNED) is changed
+
+
+@pytest.mark.parametrize(
+    ("current", "beyond"),
+    [(file("F1", "C1"), False), (file("F1", "C1", unsent_shares=1), True)],
+    ids=["selected-only", "also-unsent"],
+)
+def test_a_share_in_an_unsent_message_is_beyond_any_channels(current, beyond):
+    assert current.shared_beyond(frozenset({"C1"})) is beyond
 
 
 def test_hidden_shares_a_plan_could_not_count_are_more_than_it_counted():
@@ -190,6 +201,8 @@ def test_a_listing_returns_the_files_its_scope_covers(files_scope, listed):
         "elsewhere": file("F2", "C9"),
         "orphaned": file("F3"),
         "hidden-only": file("F4", hidden_shares=2),
+        # In an unsent message only: never orphaned.
+        "unsent-only": file("F5", unsent_shares=1),
     }
     assert {
         name

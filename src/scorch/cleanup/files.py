@@ -10,6 +10,8 @@ stays wherever else it is shared; with ``reach="everywhere"`` it is deleted
 whole too, unless an excluded channel holds it. Shares the service counts but
 does not place (``File.hidden_shares``) cannot be judged by scope; the file
 stays the user's to delete, and the plan carries the count for the warning.
+Links from the user's own unsent messages (``File.unsent_shares``) lie
+beyond every selection, as a share in a channel outside it does.
 """
 
 from collections.abc import Awaitable, Callable, Hashable, Iterable, Sequence
@@ -155,7 +157,7 @@ def _reconcile(versions: Sequence[FileItem]) -> FileItem | None:
     Listings through different channels can describe the same file at different
     moments. Shares and their messages are the union of everything observed,
     each message judged from every version of it (``_share_messages``),
-    hidden shares the largest count, deletability needs every version to
+    hidden and unsent shares the largest count, deletability needs every version to
     agree, and a file whose identity-level facts differ is unverifiable
     (None). Listings return files only.
     """
@@ -185,6 +187,7 @@ def _reconcile(versions: Sequence[FileItem]) -> FileItem | None:
                 ),
                 default=None,
             ),
+            "unsent_shares": max(version.unsent_shares for version in files),
             "deletable": all(version.deletable for version in files),
             # A version that is not deletable says why, if any does.
             "ineligible_reason": next(
@@ -352,7 +355,16 @@ def _reason(_plan: FilePlan, item: FileItem) -> Ineligibility | None:
     return item.ineligible_reason if isinstance(item, File) else None
 
 
-_TAKES_OUT: frozenset[LimitationCondition] = frozenset({"always", "taken_out"})
+def _conditions(plan: FilePlan) -> frozenset[LimitationCondition]:
+    """The limitation conditions ``plan`` meets: whether it takes files out
+    of channels, and whether it covers orphaned files."""
+    met = set(ALWAYS)
+    if plan.shares:
+        met.add("taken_out")
+    if plan.files_scope != "channels":
+        met.add("orphaned")
+    return frozenset(met)
+
 
 _FILES = SubjectRules[FileItem, FilePlan](
     noun="file",
@@ -369,7 +381,7 @@ _FILES = SubjectRules[FileItem, FilePlan](
     collects_notes=False,
     failure=_failure,
     reason=_reason,
-    conditions=lambda plan: _TAKES_OUT if plan.shares else ALWAYS,
+    conditions=_conditions,
 )
 
 

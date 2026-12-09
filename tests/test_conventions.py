@@ -131,9 +131,12 @@ def test_the_strict_adapter_configuration_hides_input() -> None:
 
 _LIMITS = ("C901", "PLR0913", "PLR0915", "PLR0917")
 _TYPER_EXEMPTION = "# noqa: PLR0913 - Typer declares one parameter per option."
+_DISCOVERY_EXEMPTION = (
+    "# noqa: PLR0913 - An engine's discover takes one keyword per discovery option."
+)
 
 
-def test_only_typer_commands_skip_the_size_limits() -> None:
+def test_only_typer_commands_and_discovery_skip_the_size_limits() -> None:
     skipped = [
         f"{_relative(path)}:{number}"
         for path in _sources()
@@ -141,10 +144,15 @@ def test_only_typer_commands_skip_the_size_limits() -> None:
         if "noqa" in line
         and any(rule in line for rule in _LIMITS)
         and not (line.endswith(_TYPER_EXEMPTION) and line.lstrip().startswith("def "))
+        and not (
+            line.endswith(_DISCOVERY_EXEMPTION)
+            and line.lstrip().startswith("async def discover(")
+        )
     ]
     assert skipped == [], (
         "Split these functions instead of silencing the limit; only a Typer "
-        "command may exceed the argument count (docs/conventions.md)."
+        "command or an engine's discover may exceed the argument count "
+        "(docs/conventions.md)."
     )
 
 

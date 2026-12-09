@@ -11,6 +11,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from scorch.cleanup import MessageScope
 from scorch.cli.pager import show_tables
 from scorch.cli.render.items import item_rows
 from scorch.cli.render.widgets import (
@@ -85,6 +86,8 @@ def _channels_phrase(report: CleanupReport) -> str:
     if report.files_scope == "channels_and_orphaned":
         orphaned = report.orphaned
         return f" · {report.eligible - orphaned:,} in {where} · {orphaned:,} orphaned"
+    if report.messages_scope == "sent_and_scheduled":
+        return f" in {where} · {report.scheduled:,} scheduled"
     return f" in {where}"
 
 
@@ -99,7 +102,9 @@ def _scope_suffix(report: CleanupReport, subject: Subject) -> str:
         channels = f" on {messages}{channels}"
     size = _size_text(report) if subject.scope_detail == "size" else None
     parts = [] if size is None else [size]
-    span = _span_phrase(report, subject.span_verb)
+    # Scheduled messages are dated by when they are to be sent.
+    verb = "to be sent" if report.messages_scope == "scheduled" else subject.span_verb
+    span = _span_phrase(report, verb)
     if span:
         parts.append(span)
     return channels + "".join(f" · {part}" for part in parts)
@@ -217,6 +222,10 @@ def _confirmation_warnings(
         warnings.append(
             _shared_further_note(report.hidden_shares, "where you cannot see")
         )
+    if report.unsent_shares:
+        warnings.append(
+            _shared_further_note(report.unsent_shares, "in messages not sent yet")
+        )
     if limitations:
         warnings.extend(report.at_confirmation)
     return tuple(warnings)
@@ -332,23 +341,40 @@ def _add_request_rows(details: Table, report: CleanupReport) -> None:
                 "can see, from the whole workspace"
             ),
         )
+    if report.messages_scope is not None and report.messages_scope != "sent":
+        details.add_row("Messages", Text(_MESSAGES_SCOPES[report.messages_scope]))
     # Said only where a file reaches beyond the chosen channels.
     if report.file_reach is not None and (
-        report.shares_to_remove or report.shared_beyond
+        report.shares_to_remove or report.shared_beyond or report.unsent_shares
     ):
         details.add_row("Reach", Text(_REACH[report.file_reach]))
+
+
+# Which messages a run covers besides the ones sent in these channels.
+_MESSAGES_SCOPES: Mapping[MessageScope, str] = MappingProxyType(
+    {
+        "sent": "Sent in these channels",
+        "scheduled": (
+            "Scheduled · your messages scheduled to be sent in these channels, "
+            "not sent yet"
+        ),
+        "sent_and_scheduled": (
+            "Sent in these channels, and those you scheduled to be sent there"
+        ),
+    }
+)
 
 
 # What happens to a file also shared in channels outside the chosen ones.
 _REACH: Mapping[FileReach, str] = MappingProxyType(
     {
         "selected": (
-            "A file also shared in channels you did not choose is only taken out "
-            "of the chosen ones (--everywhere deletes it)"
+            "A file also shared beyond the chosen channels is only taken out of "
+            "them (--everywhere deletes it)"
         ),
         "everywhere": (
-            "A file also shared in channels you did not choose is deleted there "
-            "too, unless an excluded channel holds it"
+            "A file also shared beyond the chosen channels is deleted there too, "
+            "unless an excluded channel holds it"
         ),
     }
 )

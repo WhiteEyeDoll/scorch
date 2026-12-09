@@ -23,6 +23,7 @@ from tests.support.zulip import (
     MESSAGE,
     ORPHAN,
     REACTION,
+    SCHEDULED,
     SHARE,
     Sent,
     ZulipServer,
@@ -32,6 +33,8 @@ from tests.support.zulip import (
     error,
     message_row,
     rate_limited,
+    scheduled,
+    scheduled_row,
     stream,
     streams,
     success,
@@ -97,6 +100,7 @@ SUBJECTS = {
         malformed=(
             *_MALFORMED_MESSAGES,
             ({"deletable": False, "editable": True}, "message_not_changeable"),
+            ({"scheduled": True}, "message_not_changeable"),
         ),
         theirs={"author_id": "10"},
     ),
@@ -110,6 +114,7 @@ SUBJECTS = {
         malformed=(
             *_MALFORMED_MESSAGES,
             ({"editable": False}, "message_not_changeable"),
+            ({"scheduled": True}, "message_not_changeable"),
         ),
         theirs={"author_id": "10"},
         edits=True,
@@ -183,6 +188,25 @@ SUBJECTS = {
             ({"deletable": False}, "reaction_not_removable"),
         ),
         theirs={"user_id": "10"},
+    ),
+    "scheduled_message_delete": Subject(
+        operation="delete_scheduled_message",
+        target=SCHEDULED,
+        route="DELETE /api/v1/scheduled_messages/5",
+        changed="deleted",
+        fallback=None,
+        # The scheduled messages are listed again before one is deleted, too.
+        read_back=ReadBack(
+            route="GET /api/v1/scheduled_messages",
+            present=scheduled(scheduled_row(5)),
+            gone=scheduled(),
+        ),
+        malformed=(
+            *_MALFORMED_MESSAGES,
+            ({"scheduled": False}, "message_not_changeable"),
+            ({"deletable": False}, "message_not_changeable"),
+        ),
+        theirs={"author_id": "10"},
     ),
 }
 

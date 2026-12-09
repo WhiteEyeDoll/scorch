@@ -43,6 +43,7 @@ _CHANGE_WORDS: Mapping[ProviderCapability, str] = MappingProxyType(
         "file_delete": "delete",
         "file_share_remove": "take out of channels",
         "reaction_delete": "remove",
+        "scheduled_message_delete": "delete scheduled",
     }
 )
 

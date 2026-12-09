@@ -38,6 +38,8 @@ def test_the_shared_fakes_implement_the_protocols_they_stand_in_for():
         message_lister=redacting,
         deleter=redacting,
         redactor=redacting,
+        scheduled_lister=redacting,
+        scheduled_deleter=redacting,
         file_lister=redacting,
         file_deleter=redacting,
         share_remover=redacting,

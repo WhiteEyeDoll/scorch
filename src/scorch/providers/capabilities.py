@@ -34,6 +34,7 @@ type ProviderCapability = Literal[
     "reaction_delete",
     "file_delete",
     "file_share_remove",
+    "scheduled_message_delete",
 ]
 
 
@@ -68,9 +69,10 @@ class MessageDeleter(Protocol):
     item may use outcome="refused", and only it may name a fallback. Never
     send an uncertain change again.
 
-    Before any request, a message the plan did not mark ``deletable`` is
-    refused with ``message_not_changeable``, so a provider never changes a
-    message its own listing did not offer.
+    Before any request, a message the plan did not mark ``deletable``, and a
+    scheduled one, which only ``ScheduledMessageDeleter`` changes, is refused
+    with ``message_not_changeable``, so a provider never changes a message
+    its own listing did not offer.
     """
 
     async def delete_message(self, message: Message) -> DeleteOutcome: ...
@@ -87,6 +89,44 @@ class MessageRedactor(Protocol):
     """
 
     async def redact_message(self, message: Message) -> RedactionOutcome: ...
+
+
+@runtime_checkable
+class ScheduledMessageLister(Protocol):
+    """Optional discovery of the messages the user scheduled to be sent in
+    the resolved channels and has not sent yet, each ``Message.scheduled``.
+
+    Each names the conversation it is to be sent to as its channel and the
+    time it is to be sent as ``created_at``, which the date limits apply
+    to; it returns those in ``channels``, no narrower than ``bounds``. The
+    listing is read-only, complete or failing, and returns only the
+    identity's own scheduled messages; drafts are never listed.
+    """
+
+    async def list_scheduled_messages(
+        self,
+        identity: Identity,
+        channels: Sequence[Channel],
+        *,
+        bounds: TimeBounds = ALL_DATES,
+    ) -> list[Message]: ...
+
+
+@runtime_checkable
+class ScheduledMessageDeleter(Protocol):
+    """Optional deletion of one scheduled message before it is sent; it has
+    no fallback.
+
+    Before any request, a message that is not scheduled, or that the plan
+    did not mark ``deletable``, is refused with ``message_not_changeable``.
+    Right before the change, the provider reads the user's scheduled
+    messages again: one no longer among them is ``"already_gone"``, and one
+    now to be sent to another conversation is refused, as it may be one the
+    plan left out or excluded. The same sanitized error and no-replay rules
+    as message deletion apply.
+    """
+
+    async def delete_scheduled_message(self, message: Message) -> DeleteOutcome: ...
 
 
 @runtime_checkable
@@ -202,7 +242,7 @@ class FileDeleter(Protocol):
     reads the file again and refuses it with
     ProviderError("file_changed", outcome="refused") when it changed since
     the plan as ``File.changed_since`` says: it now has a share the plan did
-    not show, more hidden shares than the plan counted, or is no longer
+    not show, more hidden or unsent shares than the plan counted, or is no longer
     deletable, as a file whose share list the provider cannot read in full
     is. A re-read that disagrees on the file itself, or fails, stops the
     run. Returns ``"already_gone"`` for a missing file and follows the same
@@ -282,6 +322,9 @@ CHANGES: Mapping[ProviderCapability, Change] = MappingProxyType(
     {
         "message_delete": Change(protocol=MessageDeleter, subject="messages"),
         "message_redact": Change(protocol=MessageRedactor, subject="messages"),
+        "scheduled_message_delete": Change(
+            protocol=ScheduledMessageDeleter, subject="messages"
+        ),
         "file_delete": Change(protocol=FileDeleter, subject="files"),
         "file_share_remove": Change(protocol=FileShareRemover, subject="files"),
         "reaction_delete": Change(protocol=ReactionDeleter, subject="reactions"),
@@ -297,6 +340,7 @@ SUBJECT_LISTERS: Mapping[SubjectName, type] = MappingProxyType(
 # and the reads that serve the application around a cleanup.
 READ_PROTOCOLS: tuple[type, ...] = (
     *SUBJECT_LISTERS.values(),
+    ScheduledMessageLister,
     LiteralResolver,
     ExclusionResolver,
     ParticipantNamer,

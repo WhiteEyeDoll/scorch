@@ -4,7 +4,7 @@ preview the deletion."""
 from collections.abc import Mapping
 from datetime import datetime
 from types import MappingProxyType
-from typing import Annotated, Literal
+from typing import Annotated
 
 import typer
 
@@ -14,6 +14,7 @@ from scorch.cli.commands.cleanup.request import cleanup_options
 from scorch.cli.commands.options import (
     ExtraExclusions,
     Inclusions,
+    OnlyOrAlso,
     PreviewOnly,
     age_option,
     all_dates_option,
@@ -21,19 +22,18 @@ from scorch.cli.commands.options import (
     cleanup_group,
     date_option,
     no_confirm_option,
+    only_or_also_option,
     verbose_option,
 )
 from scorch.cli.failures import report_error
 from scorch.cli.invocation import CliOptions
-from scorch.cli.parsers import Duration, OptionChoice
+from scorch.cli.parsers import Duration
 from scorch.cli.provider_help import SelectorHelpCommand
 from scorch.cli.subjects import FILES
 from scorch.providers.models import FileScope
 
 # --orphaned: your files shared nowhere you can see, only or also.
-type OrphanedFiles = Literal["only", "also"]
-_ORPHANED = OptionChoice[OrphanedFiles](OrphanedFiles)
-_FILES_SCOPES: Mapping[OrphanedFiles | None, FileScope] = MappingProxyType(
+_FILES_SCOPES: Mapping[OnlyOrAlso | None, FileScope] = MappingProxyType(
     {None: "channels", "only": "orphaned", "also": "channels_and_orphaned"}
 )
 
@@ -49,15 +49,11 @@ def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
     include: Inclusions = None,
     exclude: ExtraExclusions = None,
     orphaned: Annotated[
-        OrphanedFiles | None,
-        typer.Option(
+        OnlyOrAlso | None,
+        only_or_also_option(
             "--orphaned",
-            parser=_ORPHANED.parse,
-            metavar=_ORPHANED.metavar,
-            help=(
-                "Clean up your uploads shared in no channel you can see: only "
-                "those, or those as well."
-            ),
+            "Clean up your uploads shared in no channel you can see: only "
+            "those, or those as well.",
         ),
     ] = None,
     before: Annotated[datetime | None, date_option(FILES, "before")] = None,

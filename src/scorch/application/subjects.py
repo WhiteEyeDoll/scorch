@@ -19,6 +19,7 @@ from scorch.cleanup import (
     MessageAction,
     MessageCleanup,
     MessagePlan,
+    MessageScope,
     ReactionCleanup,
     ReactionPlan,
     TimeBounds,
@@ -37,6 +38,7 @@ class SubjectOptions(Record):
     others."""
 
     action: MessageAction = "delete"
+    messages_scope: MessageScope = "sent"
     files_scope: FileScope = "channels"
     file_reach: FileReach = "selected"
     scan: bool = False
@@ -99,9 +101,10 @@ MESSAGES = SubjectRun[MessagePlan](
         exclude=request.exclude,
         on_note=on_note,
         action=request.own.action,
+        messages_scope=request.own.messages_scope,
     ),
     check_changes=lambda provider, request: MessageCleanup(provider).check_changes(
-        request.own.action
+        request.own.action, request.own.messages_scope
     ),
     item_channel_ids=lambda plan: tuple(
         message.channel_id for message in plan.messages

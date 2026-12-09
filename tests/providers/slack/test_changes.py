@@ -102,6 +102,7 @@ _MESSAGE_REFUSALS = (
     ({"channel_id": "C123 "}, "invalid_channel_id"),
     ({"author_id": "B123"}, "invalid_user_id"),
     ({"deletable": False}, "message_not_changeable"),
+    ({"scheduled": True}, "message_not_changeable"),
 )
 SUBJECTS = (
     Subject(

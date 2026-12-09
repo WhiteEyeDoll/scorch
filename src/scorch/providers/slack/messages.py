@@ -21,12 +21,13 @@ _BLOCK_ID_LENGTH = 255
 
 def _check_target(message: Message, *, edit: bool) -> None:
     """Refuse, before any request, a message Scorch did not find it may
-    delete, or with ``edit``, edit."""
+    delete, or with ``edit``, edit, and a scheduled one, which Slack's
+    provider never lists."""
     check_target(
         CHANNEL_ID, message.channel_id, message.author_id, message_id=message.id
     )
     allowed = message.can_edit if edit else message.deletable
-    if allowed is not True:
+    if allowed is not True or message.scheduled:
         raise adapter_error("message_not_changeable")
 
 

@@ -6,6 +6,7 @@ accept an intended change.
 """
 
 from collections.abc import Callable
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -13,11 +14,13 @@ from syrupy.assertion import SnapshotAssertion
 
 from scorch.errors import ProviderError
 from tests.support.cli_cleanup import (
+    CREATED_AT,
     CleanupProvider,
     RedactingCleanupProvider,
     add_files,
     add_reactions,
     merge_workspace_settings,
+    message,
     workspace_provider,
     write_pins,
 )
@@ -26,6 +29,7 @@ from tests.support.providers import (
     file_deletion,
     reaction_removal,
     redaction,
+    scheduled_deletion,
 )
 from tests.support.secrets import assert_private
 from tests.support.snapshots import render_result, steady_duration
@@ -79,6 +83,17 @@ def _reaction_refused(provider: CleanupProvider) -> None:
     )
 
 
+def _scheduled(provider: CleanupProvider) -> None:
+    """Alice's two sent messages, and one she scheduled to be sent a day
+    later, which the service refuses to delete."""
+    provider.messages.append(
+        message(3, created_at=CREATED_AT + timedelta(days=1), scheduled=True)
+    )
+    provider.replies[scheduled_deletion("opaque:3/α")] = ProviderError(
+        "cant_delete_message", outcome="refused"
+    )
+
+
 def _edit_refused(provider: CleanupProvider) -> None:
     provider.replies[redaction("opaque:1/α")] = ProviderError(
         "edit_window_closed", outcome="refused", fallback="delete"
@@ -129,6 +144,15 @@ CASES = [
         [*WORK, "messages", "redact", "--delete-on-failure", "--no-confirm"],
         _edit_refused,
         redacts=True,
+    ),
+    # Scheduled messages: with the sent ones, and alone, their deletion refused.
+    *both(
+        "messages-with-scheduled",
+        ["messages", "delete", "--preview", "--scheduled", "also", "--verbose"],
+        _scheduled,
+    ),
+    *both(
+        "messages-scheduled", ["messages", *DELETE, "--scheduled", "only"], _scheduled
     ),
     # Files: scoped and orphaned plans, and a partial failure.
     *both("files-preview", ["files", "delete", "--preview"], add_files),

@@ -22,6 +22,9 @@ from tests.support.zulip import (
     error,
     members,
     message_row,
+    registered,
+    scheduled,
+    scheduled_row,
     stream,
     streams,
     success,
@@ -31,6 +34,8 @@ ME = Identity(user_id=str(USER_ID), workspace_id=REALM_UUID)
 ATTACHMENTS = "GET /api/v1/attachments"
 MESSAGES = "GET /api/v1/messages"
 DELETE = "DELETE /api/v1/attachments/1"
+SCHEDULED = "GET /api/v1/scheduled_messages"
+DRAFTS = "GET /api/v1/drafts"
 # Messages that link uploads: in general (3), random (4), a direct message,
 # and one the user cannot see (99).
 ROWS = [
@@ -272,9 +277,13 @@ async def test_a_refused_deletion_is_judged_from_a_fresh_listing(provider, zulip
     assert await provider.delete_file(second) == "already_gone"
 
 
+async def _synced() -> bool:
+    return True
+
+
 async def test_a_listing_serves_deletions_for_its_lifetime_only(client, zulip):
     now = [0.0]
-    uploads = Uploads(client, clock=lambda: now[0])
+    uploads = Uploads(client, drafts_synced=_synced, clock=lambda: now[0])
     for seconds in (0.0, LISTING_LIFETIME - 0.1, LISTING_LIFETIME, 15.0):
         now[0] = seconds
         await uploads.recent()
@@ -298,3 +307,68 @@ async def test_an_upload_made_outside_the_dates_is_left_out_unread(provider, zul
         json.loads(s.params["message_ids"]) for s in zulip.sent if s.route == MESSAGES
     ]
     assert asked == [[12]]
+
+
+def linking(attachment_id: int) -> str:
+    """A link to upload ``attachment_id`` of LISTED."""
+    [listed] = [entry for entry in LISTED if entry["id"] == attachment_id]
+    return f"[file](/user_uploads/{listed['path_id']})"
+
+
+def drafts(*contents: str) -> dict[str, object]:
+    """``GET /drafts``: the user's synced drafts in general, holding
+    ``contents``."""
+    return success(
+        count=len(contents),
+        drafts=[
+            {
+                "id": index,
+                "type": "stream",
+                "to": [3],
+                "topic": "private topic",
+                "content": content,
+                "timestamp": SENT,
+            }
+            for index, content in enumerate(contents, 1)
+        ],
+    )
+
+
+async def test_links_in_scheduled_messages_and_drafts_are_unsent_shares(
+    provider, zulip
+):
+    zulip.answers[SCHEDULED] = scheduled(
+        scheduled_row(1, content=linking(1)), scheduled_row(2, [10], content=linking(5))
+    )
+    zulip.answers[DRAFTS] = drafts(linking(1), "no link")
+    files = {
+        f.id: f for f in await listed(provider, ["general"], "channels_and_orphaned")
+    }
+    # Upload 5 is linked only from a scheduled message: not orphaned, and
+    # nowhere in the selected channels either.
+    assert {key: f.unsent_shares for key, f in files.items()} == {
+        "1": 2,
+        "2": 0,
+        "4": 0,
+    }
+
+
+async def test_drafts_the_server_does_not_keep_are_not_read(provider, zulip):
+    zulip.answers["POST /api/v1/register"] = registered(
+        user_settings={"enable_drafts_synchronization": False}
+    )
+    zulip.answers[DRAFTS] = error("BAD_REQUEST", "drafts are not synced")
+    [orphan] = await listed(provider, [], "orphaned")
+    assert (orphan.id, orphan.unsent_shares) == ("5", 0)
+    assert DRAFTS not in zulip.routes()
+
+
+async def test_an_upload_linked_from_a_message_scheduled_since_the_plan_is_kept(
+    provider, zulip
+):
+    file = await planned(provider)
+    zulip.answers[SCHEDULED] = scheduled(scheduled_row(1, content=linking(1)))
+    with pytest.raises(ProviderError) as caught:
+        await provider.delete_file(file)
+    assert (caught.value.code, caught.value.outcome) == ("file_changed", "refused")
+    assert DELETE not in zulip.routes()

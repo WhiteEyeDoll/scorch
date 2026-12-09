@@ -58,11 +58,13 @@ def message(
     reason: Ineligibility | None = None,
     edit_reason: Ineligibility | None = None,
     marks: frozenset[str] = frozenset(),
+    scheduled: bool = False,
 ) -> Message:
     """A message; ``reason`` makes it not deletable, and ``edit_reason`` not
     editable, for that reason. Whether it may be edited follows deletion
     unless ``editable`` or ``edit_reason`` says otherwise. ``marks`` are the
-    provider's limitation codes deleting it meets."""
+    provider's limitation codes deleting it meets; ``scheduled`` makes it
+    one to be sent at its time."""
     return Message(
         id=identifier,
         channel_id=channel,
@@ -74,6 +76,7 @@ def message(
         not_editable_reason=edit_reason,
         text=text,
         marks=marks,
+        scheduled=scheduled,
     )
 
 
@@ -89,6 +92,7 @@ def file(
     name: str | None = None,
     reason: Ineligibility | None = None,
     hidden_shares: int | None = None,
+    unsent_shares: int = 0,
     held: bool = False,
     others: tuple[str, ...] = (),
 ) -> File:
@@ -108,6 +112,7 @@ def file(
         if held
         else (),
         hidden_shares=hidden_shares,
+        unsent_shares=unsent_shares,
         deletable=deletable and reason is None,
         ineligible_reason=reason,
         file_type=file_type,

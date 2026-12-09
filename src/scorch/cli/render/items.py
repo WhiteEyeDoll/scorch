@@ -23,6 +23,10 @@ from scorch.providers.models import File, FileShare, Message, OpaqueId, Reaction
 # Written for a person: IDs and full ISO timestamps stay in the JSON report,
 # and the channel list above already maps channel names to IDs.
 
+# After a scheduled message's time, which is when it is to be sent, and its
+# ID in a failure's row.
+_SCHEDULED = " (scheduled)"
+
 
 class MessageRow(Record):
     """A message in the verbose plan table."""
@@ -82,7 +86,8 @@ def _message_rows(report: CleanupReport, names: Mapping[str, str]) -> list[ItemR
     return [
         MessageRow(
             channel=names.get(message.channel_id, message.channel_id),
-            sent_at=compact_timestamp(message.created_at),
+            sent_at=compact_timestamp(message.created_at)
+            + (_SCHEDULED if message.scheduled else ""),
             text=message.text or "",
         )
         for message in report.messages or ()
@@ -110,6 +115,11 @@ def _file_rows(report: CleanupReport, names: Mapping[str, str]) -> list[ItemRow]
                     *(
                         [f"{file.hidden_shares:,} where you cannot see"]
                         if file.hidden_shares
+                        else []
+                    ),
+                    *(
+                        [f"{file.unsent_shares:,} in messages not sent yet"]
+                        if file.unsent_shares
                         else []
                     ),
                 ]
@@ -164,7 +174,8 @@ def failure_row(
         case MessageFailure():
             return FailureRow(
                 channel_id=failure.channel_id,
-                message_id=failure.message_id,
+                message_id=failure.message_id
+                + (_SCHEDULED if failure.scheduled else ""),
                 code=failure.code,
                 reason=reason,
                 outcome=outcome,

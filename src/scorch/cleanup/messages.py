@@ -1,30 +1,42 @@
-"""Provider-neutral discovery, deletion, and redaction of the user's own messages."""
+"""Provider-neutral discovery, deletion, and redaction of the user's own messages,
+and deletion of the ones they scheduled and have not sent yet."""
 
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from functools import partial
 from types import MappingProxyType
-from typing import Annotated
+from typing import Annotated, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from scorch.cleanup._engine import (
     ALWAYS,
     Cleanup,
     DiscoveryNotes,
+    Scope,
     SubjectRules,
     Triage,
     Verdict,
     agreed,
-    every_item,
 )
 from scorch.cleanup._execution import ChangeOperations, Operation, Step, first_step
 from scorch.cleanup._validation import RefusingChoice, checked_arguments
-from scorch.cleanup.models import FailureCause, MessageAction, MessageFailure, Plan
+from scorch.cleanup.models import (
+    FailureCause,
+    MessageAction,
+    MessageFailure,
+    MessageScope,
+    Plan,
+)
+from scorch.errors import ChatError
+from scorch.providers.base import ChatProvider
 from scorch.providers.capabilities import (
     MessageDeleter,
     MessageLister,
     MessageRedactor,
+    ScheduledMessageDeleter,
+    ScheduledMessageLister,
 )
+from scorch.providers.conformance import conforms
 from scorch.providers.events import DiscoveryNote
 from scorch.providers.models import (
     ALL_DATES,
@@ -38,14 +50,23 @@ from scorch.values import unique_by
 
 
 def _key(message: Message) -> Hashable:
-    return (message.channel_id, message.id)
+    # A scheduled message's ID may equal a sent message's.
+    return (message.channel_id, message.id, message.scheduled)
+
+
+# The actions whose first change is a deletion: the only ones that cover
+# scheduled messages, which can only be deleted.
+_DELETES_FIRST: frozenset[MessageAction] = frozenset({"delete", "delete_or_redact"})
+_SCHEDULED_NEEDS_DELETION = "Only a message deletion covers scheduled messages."
 
 
 class MessagePlan(Plan):
     """A provider-bound discovery snapshot, not proof of complete chat history.
 
-    ``action`` is how ``apply()`` changes the messages; discovery chose them
-    for it.
+    ``action`` is how ``apply()`` changes the sent messages; discovery chose
+    them for it. ``messages_scope`` says whether the plan covers the user's
+    sent messages, their scheduled ones, or both; a scheduled message is only
+    ever deleted, without a fallback.
     """
 
     channels: tuple[Channel, ...] = Field(min_length=1)
@@ -54,6 +75,7 @@ class MessagePlan(Plan):
         unique_by(_key, "A message cleanup plan holds each message once."),
     ]
     action: MessageAction = "delete"
+    messages_scope: MessageScope = "sent"
     # Discovery notes: search hits that authoritative reads showed to be gone,
     # and whether the platform hid older history.
     stale_candidates: int = Field(default=0, ge=0)
@@ -62,8 +84,15 @@ class MessagePlan(Plan):
     # refuses to edit them where they are (Slack: archived channels).
     not_editable: int = Field(default=0, ge=0)
 
+    @model_validator(mode="after")
+    def _scheduled_only_deleted(self) -> Self:
+        if self.messages_scope != "sent" and self.action not in _DELETES_FIRST:
+            raise ValueError(_SCHEDULED_NEEDS_DELETION)
+        return self
+
 
 ACTIONS = RefusingChoice[MessageAction](MessageAction, label="message action")
+MESSAGE_SCOPES = RefusingChoice[MessageScope](MessageScope, label="message scope")
 
 
 _DELETE = Operation[Message](
@@ -82,6 +111,20 @@ _REDACT = Operation[Message](
     refusal="This provider does not support message redaction.",
     kind="redact",
 )
+# A scheduled message is deleted before it is sent; nothing else is done to
+# one, so its deletion has no fallback.
+_DELETE_SCHEDULED = ChangeOperations(
+    first=Operation[Message](
+        capability="scheduled_message_delete",
+        find=lambda provider: (
+            provider.delete_scheduled_message
+            if isinstance(provider, ScheduledMessageDeleter)
+            else None
+        ),
+        refusal="This provider does not support deleting scheduled messages.",
+        kind="delete",
+    )
+)
 
 # Each action's change. A fallback runs only after a definitive refusal the
 # provider marks for it; deleting after a refused edit is a step up, so only
@@ -96,15 +139,30 @@ _CHANGES: Mapping[MessageAction, ChangeOperations[Message]] = MappingProxyType(
 )
 
 
+def _checked_scope(action: object, messages_scope: object) -> MessageScope:
+    """``messages_scope`` once checked against ``action``, or ``ChatError``."""
+    scope = MESSAGE_SCOPES.checked(messages_scope)
+    if scope != "sent" and ACTIONS.checked(action) not in _DELETES_FIRST:
+        raise ChatError(_SCHEDULED_NEEDS_DELETION)
+    return scope
+
+
 def _subject_verdict(plan: MessagePlan) -> Callable[[Message], Verdict]:
     selected = frozenset(channel.id for channel in plan.channels)
-    action = plan.action
+    action, scope = plan.action, plan.messages_scope
 
     def verdict(message: Message) -> Verdict:
         # Each action needs what the service lets the user do: a deletion
         # needs ``deletable``, a redaction ``can_edit``, and an action with a
-        # fallback either one, for the step that can.
+        # fallback either one, for the step that can. A scheduled message
+        # is only ever deleted.
         if message.channel_id not in selected:
+            return "outside"
+        if message.scheduled:
+            if scope == "sent":
+                return "outside"
+            return "planned" if message.deletable else "ineligible"
+        if scope == "scheduled":
             return "outside"
         deletable, editable = message.deletable, message.can_edit
         if action == "delete":
@@ -128,17 +186,21 @@ def _reason(plan: MessagePlan, message: Message) -> Ineligibility | None:
 
 
 def _deleted(plan: MessagePlan) -> tuple[Message, ...]:
-    """The messages ``plan`` may delete: with an action that deletes, first
-    or as the fallback, each the service lets the user delete."""
+    """The sent messages ``plan`` may delete: with an action that deletes,
+    first or as the fallback, each the service lets the user delete."""
     if plan.action == "redact":
         return ()
-    return tuple(message for message in plan.messages if message.deletable)
+    return tuple(
+        message
+        for message in plan.messages
+        if message.deletable and not message.scheduled
+    )
 
 
 def _conditions(plan: MessagePlan) -> frozenset[LimitationCondition]:
     """The limitation conditions ``plan`` meets: whether it may delete a
-    message, and whether it may redact one, which it does, first or as the
-    fallback, only to a message the service lets the user edit."""
+    sent message, and whether it may redact one, which it does, first or as
+    the fallback, only to a message the service lets the user edit."""
     met = set(ALWAYS)
     if _deleted(plan):
         met.add("deletes")
@@ -161,8 +223,11 @@ def _discovered(
 
 
 def _failure(message: Message, cause: FailureCause) -> MessageFailure:
-    return MessageFailure.of(
+    failure = MessageFailure.of(
         cause, channel_id=message.channel_id, message_id=message.id
+    )
+    return (
+        failure.model_copy(update={"scheduled": True}) if message.scheduled else failure
     )
 
 
@@ -188,39 +253,71 @@ _MESSAGES = SubjectRules[Message, MessagePlan](
 )
 
 
+def _sent_steps(
+    provider: ChatProvider, action: MessageAction
+) -> Callable[[Message], Step[Message]]:
+    """How ``action`` changes each sent message, bound to ``provider`` now,
+    the fallback included, so a change it cannot make is refused before
+    the first one."""
+    change = _CHANGES[action]
+    if change.fallback is None:
+        first = first_step(provider, change)
+        return lambda _message: first
+    both = first_step(provider, change)
+    delete = first_step(provider, _CHANGES["delete"])
+    redact = first_step(provider, _CHANGES["redact"])
+
+    def step(message: Message) -> Step[Message]:
+        # Only a message the service lets the user both delete and edit is
+        # sent the first change with its fallback. Any other is sent the one
+        # change it allows, without a fallback, so no request goes out that
+        # the service is known to refuse.
+        if message.deletable and message.can_edit:
+            return both
+        return delete if message.deletable else redact
+
+    return step
+
+
+def _steps(
+    provider: ChatProvider, action: MessageAction, scope: MessageScope
+) -> Callable[[Message], Step[Message]]:
+    """How a plan of ``action`` over ``scope`` changes each message, every
+    change it needs bound to ``provider`` now."""
+    sent = None if scope == "scheduled" else _sent_steps(provider, action)
+    scheduled = None if scope == "sent" else first_step(provider, _DELETE_SCHEDULED)
+
+    def step(message: Message) -> Step[Message]:
+        if message.scheduled and scheduled is not None:
+            return scheduled
+        if not message.scheduled and sent is not None:
+            return sent(message)
+        # Unreachable for the plan's own messages, which its scope admits;
+        # refused rather than guessed.
+        raise ChatError("Invalid message cleanup plan.")
+
+    return step
+
+
 class MessageCleanup(Cleanup[Message, MessagePlan]):
     _rules = _MESSAGES
 
     def _steps(self, plan: MessagePlan) -> Callable[[Message], Step[Message]]:
-        change = _CHANGES[plan.action]
-        if change.fallback is None:
-            return every_item(self.provider, change)
-        # Bound now, the fallback included, so a change the provider cannot
-        # make is refused before the first one.
-        both = first_step(self.provider, change)
-        delete = first_step(self.provider, _CHANGES["delete"])
-        redact = first_step(self.provider, _CHANGES["redact"])
+        return _steps(self.provider, plan.action, plan.messages_scope)
 
-        def step(message: Message) -> Step[Message]:
-            # Only a message the service lets the user both delete and edit
-            # is sent the first change with its fallback. Any other is sent
-            # the one change it allows, without a fallback, so no request
-            # goes out that the service is known to refuse.
-            if message.deletable and message.can_edit:
-                return both
-            return delete if message.deletable else redact
-
-        return step
-
-    def check_changes(self, action: MessageAction = "delete") -> None:
+    def check_changes(
+        self, action: MessageAction = "delete", messages_scope: MessageScope = "sent"
+    ) -> None:
         """Refuse, with ``ChatError``, a provider that cannot make ``action``'s
-        changes, its fallback included, before anything is discovered.
+        changes, its fallback included, or delete scheduled messages when
+        ``messages_scope`` covers them, before anything is discovered.
 
         ``apply()`` checks again before the first change.
         """
-        first_step(self.provider, _CHANGES[ACTIONS.checked(action)])
+        action = ACTIONS.checked(action)
+        _steps(self.provider, action, _checked_scope(action, messages_scope))
 
-    async def discover(
+    async def discover(  # noqa: PLR0913 - An engine's discover takes one keyword per discovery option.
         self,
         include: Sequence[str],
         *,
@@ -228,9 +325,12 @@ class MessageCleanup(Cleanup[Message, MessagePlan]):
         exclude: Sequence[str] = (),
         on_note: Callable[[DiscoveryNote], None] | None = None,
         action: MessageAction = "delete",
+        messages_scope: MessageScope = "sent",
     ) -> MessagePlan:
         """Discover within the provider's final scope and exclusive UTC bounds,
-        for ``action``, which the plan records for ``apply()``.
+        for ``action``, which the plan records for ``apply()``:
+        the sent messages, the scheduled ones, or both, as ``messages_scope``
+        says. The bounds apply to a scheduled message's send time.
 
         ``on_note`` receives every provider discovery note synchronously, as it
         happens; the plan records only the stale-candidate and limited-history
@@ -238,12 +338,38 @@ class MessageCleanup(Cleanup[Message, MessagePlan]):
         """
         arguments = checked_arguments(include, exclude, bounds, noun="message")
         action = ACTIONS.checked(action)
-        lister = self._reader(MessageLister)
+        scope = _checked_scope(action, messages_scope)
+        lister = None if scope == "scheduled" else self._reader(MessageLister)
+        scheduled = None if scope == "sent" else self._scheduled_reader()
+
+        async def listing(found: Scope) -> list[Message]:
+            listed: list[Message] = []
+            if lister is not None:
+                listed.extend(
+                    await lister.list_messages(
+                        found.identity, found.channels, bounds=arguments.bounds
+                    )
+                )
+            if scheduled is not None:
+                listed.extend(
+                    await scheduled.list_scheduled_messages(
+                        found.identity, found.channels, bounds=arguments.bounds
+                    )
+                )
+            return listed
+
         return await self._discover(
             arguments,
-            lambda scope: lister.list_messages(
-                scope.identity, scope.channels, bounds=arguments.bounds
+            listing,
+            draft=partial(
+                MessagePlan, messages=(), action=action, messages_scope=scope
             ),
-            draft=partial(MessagePlan, messages=(), action=action),
             on_note=on_note,
         )
+
+    def _scheduled_reader(self) -> ScheduledMessageLister:
+        """The provider as the read that lists scheduled messages, or
+        ``ChatError`` before any request."""
+        if not conforms(self.provider, ScheduledMessageLister):
+            raise ChatError("This provider does not support scheduled messages.")
+        return self.provider

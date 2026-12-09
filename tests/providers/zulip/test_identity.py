@@ -43,6 +43,7 @@ async def test_the_account_and_its_organisation_by_their_ids():
     assert json.loads(register.params["fetch_event_types"]) == [
         "realm",
         "realm_user_groups",
+        "user_settings",
     ]
     [dropped] = [sent for sent in server.sent if sent.route == "DELETE /api/v1/events"]
     assert dropped.params == {"queue_id": "queue-1"}

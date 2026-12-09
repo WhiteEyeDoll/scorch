@@ -77,6 +77,8 @@ from tests.support.providers import (
     MessageRedacting,
     ReactionListing,
     ReactionRemoving,
+    ScheduledDeleting,
+    ScheduledListing,
     deletion,
     file_deletion,
     reaction_removal,
@@ -140,11 +142,16 @@ class _ReactionCleanup(ReactionListing, ReactionRemoving):
 
 
 class CleanupProvider(
-    MessageDeleting, _FileCleanup, _ReactionCleanup, InclusionMatching
+    MessageDeleting,
+    ScheduledListing,
+    ScheduledDeleting,
+    _FileCleanup,
+    _ReactionCleanup,
+    InclusionMatching,
 ):
-    """Deletes messages and files, takes files out of channels, removes
-    reactions, resolves exclusions, says which inclusion selected each
-    channel, and declares ``UNREPORTED_SHARES``."""
+    """Deletes messages, scheduled ones too, and files, takes files out of
+    channels, removes reactions, resolves exclusions, says which inclusion
+    selected each channel, and declares ``UNREPORTED_SHARES``."""
 
 
 class _NoMessageDeletion(FakeProvider, _FileCleanup, _ReactionCleanup):
@@ -226,14 +233,17 @@ def message(
     text: str = MESSAGE_TEXT,
     channel: str = "C1",
     created_at: datetime = CREATED_AT,
+    scheduled: bool = False,
 ) -> Message:
-    """Alice's message ``opaque:<index>/α`` in general."""
+    """Alice's message ``opaque:<index>/α`` in general; ``scheduled`` makes
+    it one she scheduled to be sent at ``created_at``."""
     return items.message(
         f"opaque:{index}/α",
         channel,
         author=LABELLED_ME.user_id,
         created_at=created_at,
         text=text,
+        scheduled=scheduled,
     )
 
 

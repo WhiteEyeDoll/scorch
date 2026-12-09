@@ -103,6 +103,7 @@ def registered(**fields: object) -> dict[str, object]:
         "realm_allow_message_editing": True,
         "realm_message_content_edit_limit_seconds": None,
         "realm_user_groups": ROLE_GROUPS,
+        "user_settings": {"enable_drafts_synchronization": True},
     }
     return success(**(defaults | fields))
 
@@ -114,6 +115,12 @@ ANSWERS: Mapping[str, object] = {
     "GET /api/v1/users/me": own_user(),
     "POST /api/v1/register": registered(),
     "DELETE /api/v1/events": success(),
+}
+# The user's scheduled messages and synced drafts, which every upload listing
+# reads too: none.
+UNSENT: Mapping[str, object] = {
+    "GET /api/v1/scheduled_messages": success(scheduled_messages=[]),
+    "GET /api/v1/drafts": success(count=0, drafts=[]),
 }
 
 
@@ -134,12 +141,12 @@ class Sent:
 
 
 class ZulipServer:
-    """Answers each route from ``answers``, ANSWERS for the rest, and records
-    what it received. An answer may be an ``Answer``, a JSON body, or a
+    """Answers each route from ``answers``, ANSWERS and UNSENT for the rest,
+    and records what it received. An answer may be an ``Answer``, a JSON body, or a
     callable taking the request, for answers that change."""
 
     def __init__(self, answers: Mapping[str, object] | None = None) -> None:
-        self.answers = {**ANSWERS, **(answers or {})}
+        self.answers = {**ANSWERS, **UNSENT, **(answers or {})}
         self.sent: list[Sent] = []
 
     def __call__(self, request: Request) -> Answer:
@@ -308,6 +315,30 @@ def attachments(*listed: dict[str, object]) -> dict[str, object]:
     return success(attachments=list(listed))
 
 
+def scheduled_row(
+    scheduled_id: int,
+    to: int | list[int] = 3,
+    *,
+    content: str = "private message text",
+    at: int = SENT,
+) -> dict[str, object]:
+    """One of ``GET /scheduled_messages``: the test user's message to be sent
+    at ``at`` to channel ``to``, or to the users ``to`` lists."""
+    return {
+        "scheduled_message_id": scheduled_id,
+        "type": "private" if isinstance(to, list) else "stream",
+        "to": to,
+        "content": content,
+        "rendered_content": "<p>private message text</p>",
+        "scheduled_delivery_timestamp": at,
+        "failed": False,
+    }
+
+
+def scheduled(*rows: dict[str, object]) -> dict[str, object]:
+    return success(scheduled_messages=list(rows))
+
+
 def by_ids(rows: list[dict[str, object]]) -> object:
     """``GET /messages`` by ID: the rows among those asked for, as the
     messages the user can see."""
@@ -381,6 +412,8 @@ SHARE = FileShare(
     ),
     message=_HELD,
 )
+# The test user's message 5, scheduled to be sent in general at SENT.
+SCHEDULED = MESSAGE.model_copy(update={"id": "5", "scheduled": True})
 # The test user's thumbs up on message 11 in general, sent at SENT + 11.
 REACTION = Reaction(
     channel_id="id:3",
@@ -470,6 +503,16 @@ PROFILE = ProviderProfile(
         ),
         _case(
             "reaction_delete", REACTION, write="DELETE /api/v1/messages/11/reactions"
+        ),
+        _case(
+            "scheduled_message_delete",
+            SCHEDULED,
+            write="DELETE /api/v1/scheduled_messages/5",
+            answers={
+                **_ANSWERS,
+                "GET /api/v1/scheduled_messages": scheduled(scheduled_row(5)),
+                "DELETE /api/v1/scheduled_messages/5": success(),
+            },
         ),
     ),
     resolution=ResolutionCase(

@@ -76,13 +76,20 @@ class UserGroup(ZulipPayload):
     direct_subgroup_ids: Array[ZulipId]
 
 
+class UserSettings(ZulipPayload):
+    """The signed-in user's settings in ``POST /register``: whether the
+    server keeps their drafts."""
+
+    enable_drafts_synchronization: bool
+
+
 class Realm(ZulipPayload):
     """``POST /register``: the organisation, from the server's feature level
     on, who may delete and edit messages, and until when, with the user
-    groups those settings name; a time limit of None is none. It opens an
-    event queue, ``queue_id``. ``realm_uuid`` arrived with Zulip Server 12.0,
-    so a server older than that has none; the provider refuses one older
-    than 13.0 anyway."""
+    groups those settings name; a time limit of None is none; and the
+    signed-in user's settings. It opens an event queue, ``queue_id``.
+    ``realm_uuid`` arrived with Zulip Server 12.0, so a server older than
+    that has none; the provider refuses one older than 13.0 anyway."""
 
     queue_id: str | None = None
     zulip_feature_level: int
@@ -94,6 +101,7 @@ class Realm(ZulipPayload):
     realm_allow_message_editing: bool
     realm_message_content_edit_limit_seconds: int | None
     realm_user_groups: Array[UserGroup]
+    user_settings: UserSettings
 
 
 class Stream(ZulipPayload):
@@ -209,3 +217,36 @@ class Attachments(ZulipPayload):
     """``GET /attachments``: every upload of the user's, in one answer."""
 
     attachments: Array[Attachment]
+
+
+class ScheduledRow(ZulipPayload):
+    """One of ``GET /scheduled_messages``: a message the user scheduled and
+    has not sent yet, its content, when it is to be sent, and where: a
+    channel's ID for a channel message, or the recipients' user IDs, without
+    the user's own unless it is to themselves, for a direct message."""
+
+    scheduled_message_id: ZulipId
+    type: str
+    to: ZulipId | Array[ZulipId]
+    content: str
+    scheduled_delivery_timestamp: EpochSeconds
+
+
+class ScheduledMessages(ZulipPayload):
+    """``GET /scheduled_messages``: every message the user scheduled and has
+    not sent yet, in one answer."""
+
+    scheduled_messages: Array[ScheduledRow]
+
+
+class Draft(ZulipPayload):
+    """One of ``GET /drafts``: a draft's content."""
+
+    content: str
+
+
+class Drafts(ZulipPayload):
+    """``GET /drafts``: every draft the server keeps for the user, in one
+    answer."""
+
+    drafts: Array[Draft]

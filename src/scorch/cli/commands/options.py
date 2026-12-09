@@ -12,6 +12,7 @@ import typer
 from typer.models import OptionInfo
 
 from scorch.cli.parsers import (
+    OptionChoice,
     parse_after,
     parse_count,
     parse_duration,
@@ -101,6 +102,19 @@ def all_dates_option(subject: Subject) -> OptionInfo:
         help=(
             f"Cover {subject.dated} of every date; a run needs this or a date limit."
         ),
+    )
+
+
+# Whether a cleanup covers a further kind of item only, or as well as the
+# items in its channels, as files' --orphaned and messages' --scheduled do.
+type OnlyOrAlso = Literal["only", "also"]
+_ONLY_OR_ALSO = OptionChoice[OnlyOrAlso](OnlyOrAlso)
+
+
+def only_or_also_option(flag: str, summary: str) -> OptionInfo:
+    """An option such as ``--orphaned only|also``; ``summary`` is its help."""
+    return typer.Option(
+        flag, parser=_ONLY_OR_ALSO.parse, metavar=_ONLY_OR_ALSO.metavar, help=summary
     )
 
 

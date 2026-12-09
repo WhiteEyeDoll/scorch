@@ -9,9 +9,14 @@ from unittest.mock import MagicMock
 
 from scorch.providers.zulip.provider import ZulipProvider
 from scorch.providers.zulip.session import ZulipClient
-from tests.support.protocols import PROTOCOLS, typed_as_every_protocol
+from tests.support.protocols import (
+    PROTOCOLS,
+    typed_as_every_protocol,
+    typed_as_scheduling,
+)
 
 
 def test_the_zulip_provider_is_typed_as_every_protocol():
-    views = typed_as_every_protocol(ZulipProvider(MagicMock(spec=ZulipClient)))
+    provider = ZulipProvider(MagicMock(spec=ZulipClient))
+    views = (*typed_as_every_protocol(provider), *typed_as_scheduling(provider))
     assert len(views) == len(PROTOCOLS)

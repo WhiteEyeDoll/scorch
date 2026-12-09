@@ -214,12 +214,11 @@ class Message(Record):
     # deleting this message meets, such as Zulip's for a message that links
     # an upload, which goes with its last linking message.
     marks: frozenset[SafeCode] = frozenset()
-
-    @property
-    def can_edit(self) -> bool:
-        """Whether a redaction may edit it: ``editable``, or ``deletable``
-        when the provider could not tell."""
-        return self.deletable if self.editable is None else self.editable
+    # A message the user scheduled to be sent, not yet sent: ``channel_id``
+    # is the conversation it is to be sent to, ``created_at`` when, and
+    # ``id`` the service's ID for the scheduled message, which may equal a
+    # sent message's. It can only be deleted (``ScheduledMessageDeleter``).
+    scheduled: bool = False
 
     @property
     def edit_reason(self) -> Ineligibility | None:
@@ -229,6 +228,14 @@ class Message(Record):
         if self.editable is None:
             return self.ineligible_reason
         return self.not_editable_reason
+
+    @property
+    def can_edit(self) -> bool:
+        """Whether a redaction may edit it: ``editable``, or ``deletable``
+        when the provider could not tell; never a scheduled message."""
+        if self.scheduled:
+            return False
+        return self.deletable if self.editable is None else self.editable
 
     @model_validator(mode="after")
     def _reason_matches(self) -> Self:
@@ -260,14 +267,17 @@ class ShareMessage(Record):
 
 
 class File(Record):
-    """An upload of the user's; ``channel_ids`` are its shares (empty = orphaned).
+    """An upload of the user's; ``channel_ids`` are its shares (none, and no
+    ``unsent_shares``: orphaned).
 
     The shares have no default: whether a file may be deleted depends on all
     of them, so a provider states them, even when there are none. A file with
     ``hidden_shares`` has others the service counts but does not place; it
-    may still be deleted, and plans warn about them. ``share_messages`` are
-    the messages that hold its shares, when the provider can say: every one
-    in every conversation of ``channel_ids``, or none at all.
+    may still be deleted, and plans warn about them. One with
+    ``unsent_shares`` is shared beyond any selection of channels.
+    ``share_messages`` are the messages that hold its shares, when the
+    provider can say: every one in every conversation of ``channel_ids``, or
+    none at all.
     """
 
     id: OpaqueId
@@ -278,6 +288,13 @@ class File(Record):
     # messages the user cannot see: deleting the file removes it from them
     # too. None when the provider cannot tell.
     hidden_shares: int | None = Field(default=None, ge=0)
+    # The user's own messages not sent yet that link it, which the service
+    # reports, such as Zulip's synced drafts and scheduled messages. No
+    # channel selection holds them, and no change takes the file out of
+    # them, so they share it beyond the selected channels and it is never
+    # orphaned: only a plan reaching everywhere deletes it, which removes it
+    # from them too.
+    unsent_shares: int = Field(default=0, ge=0)
     share_messages: Annotated[tuple[ShareMessage, ...], AfterValidator(unique)] = ()
     # Adapters must distinguish deletable uploads from placeholders or external refs.
     deletable: bool
@@ -308,17 +325,21 @@ class File(Record):
         """Whether a listing of ``files_scope`` over the selected ``channels``
         returns this file (``FileLister``): for ``channels``, one shared in
         any of them; for ``orphaned``, one shared nowhere the service
-        places, hidden shares or not; for ``channels_and_orphaned``, either."""
+        places, hidden shares or not, and in no unsent message; for
+        ``channels_and_orphaned``, either."""
         if not self.channel_ids:
-            return files_scope != "channels"
+            return files_scope != "channels" and not self.unsent_shares
         return files_scope != "orphaned" and any(
             channel in channels for channel in self.channel_ids
         )
 
     def shared_beyond(self, channels: Container[OpaqueId]) -> bool:
         """Whether a share of this file the service places is outside the
-        selected ``channels``, so a deletion would reach beyond them."""
-        return any(channel not in channels for channel in self.channel_ids)
+        selected ``channels``, or in an unsent message, so a deletion would
+        reach beyond them."""
+        return bool(self.unsent_shares) or any(
+            channel not in channels for channel in self.channel_ids
+        )
 
     def held_in(self, channels: Container[OpaqueId]) -> list[ShareMessage]:
         """The messages that hold this file in the selected ``channels``."""
@@ -329,14 +350,15 @@ class File(Record):
     def changed_since(self, planned: File) -> bool:
         """Whether this file, read again right before its deletion, is no
         longer the one ``planned`` was judged as (``FileDeleter``): it has a
-        share the plan did not show, more hidden shares than the plan
-        counted, or is no longer deletable, as a file whose share list the
-        provider cannot read in full is. A plan that could not count hidden
-        shares counted none."""
+        share the plan did not show, more hidden or unsent shares than the
+        plan counted, or is no longer deletable, as a file whose share list
+        the provider cannot read in full is. A plan that could not count
+        hidden shares counted none."""
         return (
             not self.deletable
             or not set(self.channel_ids) <= set(planned.channel_ids)
             or (self.hidden_shares or 0) > (planned.hidden_shares or 0)
+            or self.unsent_shares > planned.unsent_shares
         )
 
 
@@ -411,13 +433,22 @@ type SubjectName = Literal["messages", "files", "reactions"]
 # Which plans of its subjects a limitation applies to: all of them
 # (``always``); only reaction plans whose items were found by scanning history
 # instead of the platform's index (``scanned``); only file plans that take
-# files out of channels instead of deleting them (``taken_out``); only
-# message plans that may delete one of their messages (``deletes``), or
-# redact one (``redacts``); or only message plans that may delete a message
-# the provider marked with the limitation's code (``deletes_marked``).
+# files out of channels instead of deleting them (``taken_out``), or that
+# cover orphaned files (``orphaned``); only message plans that may delete one
+# of their sent messages (``deletes``), or redact one (``redacts``); or only
+# message plans that may delete a sent message the provider marked with the
+# limitation's code (``deletes_marked``).
 type LimitationCondition = Literal[
-    "always", "scanned", "taken_out", "deletes", "redacts", "deletes_marked"
+    "always",
+    "scanned",
+    "taken_out",
+    "orphaned",
+    "deletes",
+    "redacts",
+    "deletes_marked",
 ]
+# The conditions only file plans meet.
+_FILE_CONDITIONS: frozenset[LimitationCondition] = frozenset({"taken_out", "orphaned"})
 # The conditions only message plans meet.
 _MESSAGE_CONDITIONS: frozenset[LimitationCondition] = frozenset(
     {"deletes", "redacts", "deletes_marked"}
@@ -445,8 +476,10 @@ class Limitation(Record):
         # silently never show.
         if self.condition == "scanned" and self.subjects != {"reactions"}:
             raise ValueError("Only reaction plans record a scan.")
-        if self.condition == "taken_out" and self.subjects != {"files"}:
-            raise ValueError("Only file plans take files out of channels.")
+        if self.condition in _FILE_CONDITIONS and self.subjects != {"files"}:
+            raise ValueError(
+                "Only file plans take files out of channels or cover orphaned files."
+            )
         if self.condition in _MESSAGE_CONDITIONS and self.subjects != {"messages"}:
             raise ValueError("Only message plans delete or redact messages.")
         return self

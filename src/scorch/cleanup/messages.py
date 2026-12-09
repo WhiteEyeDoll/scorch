@@ -137,7 +137,8 @@ def _deleted(plan: MessagePlan) -> tuple[Message, ...]:
 
 def _conditions(plan: MessagePlan) -> frozenset[LimitationCondition]:
     """The limitation conditions ``plan`` meets: whether it may delete a
-    message, and whether it may redact one."""
+    message, and whether it may redact one, which it does, first or as the
+    fallback, only to a message the service lets the user edit."""
     met = set(ALWAYS)
     if _deleted(plan):
         met.add("deletes")
@@ -191,16 +192,25 @@ class MessageCleanup(Cleanup[Message, MessagePlan]):
     _rules = _MESSAGES
 
     def _steps(self, plan: MessagePlan) -> Callable[[Message], Step[Message]]:
-        first = every_item(self.provider, _CHANGES[plan.action])
-        if plan.action == "delete_or_redact":
-            # A message the service will not let the user delete starts with
-            # the redaction, instead of a deletion it is known to refuse.
-            redact = every_item(self.provider, _CHANGES["redact"])
-            return lambda message: (first if message.deletable else redact)(message)
-        if plan.action == "redact_or_delete":
-            delete = every_item(self.provider, _CHANGES["delete"])
-            return lambda message: (first if message.can_edit else delete)(message)
-        return first
+        change = _CHANGES[plan.action]
+        if change.fallback is None:
+            return every_item(self.provider, change)
+        # Bound now, the fallback included, so a change the provider cannot
+        # make is refused before the first one.
+        both = first_step(self.provider, change)
+        delete = first_step(self.provider, _CHANGES["delete"])
+        redact = first_step(self.provider, _CHANGES["redact"])
+
+        def step(message: Message) -> Step[Message]:
+            # Only a message the service lets the user both delete and edit
+            # is sent the first change with its fallback. Any other is sent
+            # the one change it allows, without a fallback, so no request
+            # goes out that the service is known to refuse.
+            if message.deletable and message.can_edit:
+                return both
+            return delete if message.deletable else redact
+
+        return step
 
     def check_changes(self, action: MessageAction = "delete") -> None:
         """Refuse, with ``ChatError``, a provider that cannot make ``action``'s

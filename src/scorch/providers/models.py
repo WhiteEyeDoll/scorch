@@ -424,7 +424,7 @@ _MESSAGE_CONDITIONS: frozenset[LimitationCondition] = frozenset(
 
 class Limitation(Record):
     """Something a provider cannot check or do, stated on every plan of its
-    subjects that has something to change and meets its ``condition``.
+    subjects that meets its ``condition``, an empty one included.
 
     ``at_confirmation`` asks for it to be repeated wherever an application
     asks for the change to be confirmed. The engine decides which plans meet

@@ -36,7 +36,7 @@ Code, CLI output, and documents use these terms with these meanings.
 | Message action       | What `messages` does to each message (`MessageAction`): `delete`, `redact`, `delete_or_redact`, or `redact_or_delete`; chosen by the change subcommand and its fallback flag. |
 | Taken out            | What happens to a file also shared beyond the selected channels: each of the user's messages that shares it in a selected channel loses it (`FileShare`, outcome `removed`), and the file stays everywhere else. `--everywhere` deletes such a file whole instead, unless an excluded channel holds it. |
 | Hidden share         | A share of a file that the service counts but does not place (`File.hidden_shares`), such as Zulip's link from a message the user cannot see. It does not keep a file out of a plan; the plan counts such files and warns at confirmation. |
-| Limitation           | Something a provider declares it cannot check or do (`Limitation`), such as Slack's unreported file shares; every plan of its subjects with something to change that meets its `condition` (always; only a scanned reaction plan; only a file plan that takes files out of channels; only a message plan that may delete a message, or redact one; or only a message plan that may delete a message the provider marked with the limitation's code) states it, and `apply()` refuses a plan that does not state the current declaration. |
+| Limitation           | Something a provider declares it cannot check or do (`Limitation`), such as Slack's unreported file shares; every plan of its subjects that meets its `condition` (always; only a scanned reaction plan; only a file plan that takes files out of channels; only a message plan that may delete a message, or redact one; or only a message plan that may delete a message the provider marked with the limitation's code) states it, an empty plan included, and `apply()` refuses a plan that does not state the current declaration. The CLI shows a plan's limitations where it has something to change. |
 | Capability           | A `ProviderCapability`, the name of a change and of the operation protocol that makes it; a provider that implements the protocol supports it, checked before any change. |
 
 **Changes and outcomes**
@@ -44,13 +44,13 @@ Code, CLI output, and documents use these terms with these meanings.
 | Term                 | Meaning                                                                                                                                   |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Deleted              | A confirmed deletion; for reactions, a confirmed removal.                                                                                |
-| Redacted             | A confirmed edit that replaced the text with the marker.                                                                                  |
+| Redacted             | An edit the provider confirmed replaced the planned content of that exact message with the marker.                                                                                  |
 | Marker               | The fixed text redaction writes over a message (`REDACTION_TEXT`); redaction is an edit, not erasure.                                   |
 | Already gone         | An item the service reports missing when it is changed (Slack: `message_not_found`, `file_not_found`, `no_reaction`, and similar); counted apart from deleted and failed. |
 | Failed               | A recorded failure with a sanitized code; `uncertain` when the change's outcome is unknown. |
 | Unattempted          | An item never tried because the run stopped first; not a failure.                                                                         |
 | Definitive refusal   | A refusal whose code the provider knows to mean "nothing changed" (`ProviderError` with `outcome="refused"`); the only failure that lets a run continue. |
-| Fallback             | The second change a message action allows after a definitive refusal that the provider marks with `ProviderError.fallback`: redact after a refused deletion, or delete after a refused edit. |
+| Fallback             | The second change a message action allows, for a message the service lets the user both delete and edit, after a definitive refusal that the provider marks with `ProviderError.fallback`: redact after a refused deletion, or delete after a refused edit. |
 | Uncertain            | A failure whose change was sent but neither confirmed nor refused, so it may have happened: a timeout, a lost connection, an answer the provider cannot classify or that does not confirm the target, or a cancellation in flight (`interrupted`). Recorded with `uncertain: true`, it stops the run, and the change is never sent again. |
 
 **Sign-in and errors**

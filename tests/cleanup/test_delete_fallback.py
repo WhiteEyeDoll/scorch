@@ -21,7 +21,7 @@ from scorch.cleanup import (
 )
 from scorch.errors import ChangeKind, ProviderError
 from scorch.models import Record
-from scorch.providers.models import DeleteOutcome, RedactionOutcome
+from scorch.providers.models import DeleteOutcome, Message, RedactionOutcome
 from tests.support.items import GENERAL, ME, message
 from tests.support.providers import (
     Call,
@@ -125,6 +125,8 @@ class Fallback(Record):
     permits_first: ChangeKind
     # An outcome of the other operation: no valid answer to ``first``.
     wrong_outcome: DeleteOutcome | RedactionOutcome
+    # A message the service lets the user change with ``first`` only.
+    first_only: Message
 
 
 FALLBACKS = [
@@ -137,6 +139,8 @@ FALLBACKS = [
             permits_first="delete",
             # The deletion answering as a redaction.
             wrong_outcome="redacted",
+            # Such as one in an archived channel.
+            first_only=message("a", editable=False),
         ),
         id="redaction",
     ),
@@ -149,6 +153,8 @@ FALLBACKS = [
             permits_first="redact",
             # The redaction answering as a deletion.
             wrong_outcome="deleted",
+            # Such as one past a deletion limit.
+            first_only=message("a", deletable=False, editable=True),
         ),
         id="deletion",
     ),
@@ -257,4 +263,21 @@ async def test_a_refused_fallback_is_final(fallback):
     ]
     assert result.failures == (
         MessageFailure(channel_id="C1", message_id="a", code="refused_too"),
+    )
+
+
+@pytest.mark.parametrize("fallback", FALLBACKS)
+async def test_a_message_the_fallback_cannot_reach_is_sent_no_fallback(fallback):
+    # Its refusal, even one marked for the fallback, is recorded like any
+    # other, and the run goes on.
+    fake = DeletingRedactingProvider(
+        identity=ME, channels=[GENERAL], messages=[fallback.first_only, message("b")]
+    )
+    fake.replies[fallback.first("a")] = ProviderError(
+        "refused", outcome="refused", fallback=fallback.permits_then
+    )
+    result = await run(fake, fallback.action)
+    assert fake.changes == [fallback.first("a"), fallback.first("b")]
+    assert result.failures == (
+        MessageFailure(channel_id="C1", message_id="a", code="refused"),
     )

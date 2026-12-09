@@ -42,7 +42,7 @@ from scorch.providers.capabilities import (
     FileLister,
     FileShareRemover,
 )
-from scorch.providers.conformance import implements
+from scorch.providers.conformance import conforms, implements
 from scorch.providers.models import (
     ALL_DATES,
     Channel,
@@ -217,15 +217,12 @@ class _Rules:
         ]
 
     def file(self, file: File) -> Verdict:
-        # Scope first, as for messages: a file outside it is never counted as
-        # ineligible.
-        plan = self.plan
-        if not file.channel_ids:
-            if plan.files_scope == "channels":
-                return "outside"
-        elif plan.files_scope == "orphaned":
+        # Scope first, as for messages: a file the plan's listing would not
+        # return, such as one with no share in a selected channel, is outside
+        # whatever the reach, and never counted as ineligible.
+        if not file.in_listing(self.plan.files_scope, self.selected):
             return "outside"
-        elif file.shared_beyond(self.selected):
+        if file.shared_beyond(self.selected):
             return self._shared_elsewhere(file)
         return "planned" if file.deletable else "ineligible"
 
@@ -405,23 +402,20 @@ class FileCleanup(Cleanup[FileItem, FilePlan]):
     def _removes_shares(self) -> bool:
         return implements(self.provider, "file_share_remove")
 
-    async def _protected(
+    def _exclusion_resolver(
         self, arguments: DiscoveryArguments, reach: FileReach
-    ) -> tuple[OpaqueId, ...]:
-        """The excluded channels' IDs, for a plan that reaches everywhere."""
+    ) -> ExclusionResolver | None:
+        """The provider as the resolver of the exclusions a plan reaching
+        everywhere protects, None when it needs none, or ``ChatError`` before
+        any request."""
         if reach != "everywhere" or not arguments.exclude:
-            return ()
-        if not isinstance(self.provider, ExclusionResolver):
+            return None
+        if not conforms(self.provider, ExclusionResolver):
             raise ChatError(
                 "This provider cannot resolve exclusions, which a file cleanup "
                 "that reaches beyond the selected channels needs."
             )
-        excluded = provided_all(
-            await self.provider.resolve_exclusions(list(arguments.exclude)),
-            Channel,
-            noun="channel",
-        )
-        return unique(channel.id for channel in excluded)
+        return self.provider
 
     async def discover(
         self,
@@ -451,13 +445,20 @@ class FileCleanup(Cleanup[FileItem, FilePlan]):
         if orphaned_only and arguments.include:
             raise ChatError("Orphaned-file discovery takes no channel scope.")
         lister = self._reader(FileLister)
+        resolver = self._exclusion_resolver(arguments, reach)
         # Resolved once the provider has passed the engine's checks, as every
         # request is: right before the listing.
         protected: tuple[OpaqueId, ...] = ()
 
         async def listing(scope: Scope) -> list[File]:
             nonlocal protected
-            protected = await self._protected(arguments, reach)
+            if resolver is not None:
+                excluded = provided_all(
+                    await resolver.resolve_exclusions(list(arguments.exclude)),
+                    Channel,
+                    noun="channel",
+                )
+                protected = unique(channel.id for channel in excluded)
             return await lister.list_files(
                 scope.identity,
                 scope.channels,

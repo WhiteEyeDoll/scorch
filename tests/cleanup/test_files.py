@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from scorch.cleanup import FileCleanup, FilePlan, FileScope, TimeBounds
 from scorch.errors import ChatError
-from scorch.providers.models import File, FileShare, Limitation
+from scorch.providers.models import Channel, File, FileShare, Limitation
 from scorch.values import Choice
 from tests.support.fake import FAKE
 from tests.support.items import GENERAL, ME, OTHER, RANDOM, file, share_message
@@ -350,11 +350,48 @@ async def test_reaching_everywhere_deletes_whole_files_except_from_excluded_chan
     assert (Call(operation="resolve_exclusions") in provider.log) is bool(exclude)
 
 
-async def test_reaching_everywhere_needs_a_provider_that_resolves_exclusions():
-    provider = provider_of([file("F1", "C1", "C3")])
+class _MisshapenResolver(FileProvider):
+    """Has a ``resolve_exclusions`` Scorch cannot call."""
+
+    def resolve_exclusions(self) -> list[Channel]:
+        raise AssertionError
+
+
+@pytest.mark.parametrize("provider_class", [FileProvider, _MisshapenResolver])
+async def test_reaching_everywhere_needs_a_provider_that_resolves_exclusions(
+    provider_class,
+):
+    provider = provider_class(
+        identity=ME, channels=(GENERAL, RANDOM, OTHER), files=[file("F1", "C1", "C3")]
+    )
     with pytest.raises(ChatError, match="cannot resolve exclusions"):
         await FileCleanup(provider).discover(["C1"], exclude=["C3"], reach="everywhere")
-    assert provider.listings == []
+    # Refused before any request, as every missing read is.
+    assert provider.log == []
+
+
+@pytest.mark.parametrize("reach", ["selected", "everywhere"])
+async def test_a_file_shared_only_outside_the_selection_is_outside_whatever_the_reach(
+    reach,
+):
+    outside = file("F2", "C3", held=True)
+    provider = removing([file("F1", "C1", held=True), outside])
+    plan = await FileCleanup(provider).discover(["C1"], reach=reach)
+    # A plan handed to apply() with it is refused before any change.
+    with pytest.raises(ChatError, match="contains ineligible"):
+        await FileCleanup(provider).apply(
+            plan.model_copy(update={"files": (*plan.files, outside)})
+        )
+    # Nor does a provider that returns it plan or count it: the engine owns
+    # the final scope.
+    provider.overshare = True
+    overshared = await FileCleanup(provider).discover(["C1"], reach=reach)
+    assert (overshared.files, overshared.shares, overshared.shared_elsewhere) == (
+        plan.files,
+        (),
+        0,
+    )
+    assert provider.changes == []
 
 
 async def test_a_provider_that_cannot_take_files_out_skips_them():

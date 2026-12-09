@@ -1,6 +1,6 @@
 # Zulip provider design
 
-[Observed behaviour](behaviour.md) · [SDK integration](sdk-integration.md) · [Local server](local-server.md) · [Adding a provider](../../design/adding-a-provider.md) · [Architecture](../../design/architecture.md) · [Cleanup execution](../../design/cleanup-execution.md)
+[Zulip](README.md) · [Observed behaviour](behaviour.md) · [SDK integration](sdk-integration.md) · [Local server](local-server.md) · [Adding a provider](../../design/adding-a-provider.md) · [Architecture](../../design/architecture.md) · [Cleanup execution](../../design/cleanup-execution.md)
 
 This note is the Zulip provider's design, as [adding a provider](../../design/adding-a-provider.md#how-one-is-added) asks: the SDK, authentication, identity, the supported scope, the endpoint behaviour classification relies on, and what stays unsupported. It is written against Zulip Server 13.3 and the observations in [observed behaviour](behaviour.md); the [SDK decisions](sdk-integration.md) cover the transport.
 
@@ -8,9 +8,9 @@ This note is the Zulip provider's design, as [adding a provider](../../design/ad
 
 It covers what Slack's provider does, with the same changes: `message_delete`, `message_redact`, `file_delete`, `file_share_remove`, and `reaction_delete`, with message, file, and reaction discovery, literal resolution for pins, exclusions resolved on their own, and labels for direct messages.
 
-It supports Zulip Server 13.0 and later (feature level 517): the release it was tested against, the local server's 13.3 having the same feature level. `realm_uuid`, its workspace ID, arrived with 12.0. An older server is refused when the provider opens, with a code that names the minimum version.
+It supports Zulip Server 13.0 and later (feature level 517): the release it was tested against, the local server's 13.3 having the same feature level. `realm_uuid`, its workspace ID, arrived with 12.0. An older server is refused at the first account check, before anything is resolved or listed, as `server_too_old`.
 
-Unsupported at first: selecting topics inside a channel, scheduled messages and drafts, a browser sign-in (see [open questions](sdk-integration.md#open-questions)), and messages the user can no longer see, such as in private channels they left.
+Unsupported: selecting topics inside a channel, scheduled messages and drafts, a browser sign-in (see [open questions](sdk-integration.md#open-questions)), and messages the user can no longer see, such as in private channels they left.
 
 ## Sign-in and credentials
 
@@ -21,7 +21,7 @@ Zulip's one sign-in method, `api-key`, takes the credentials as options, `--site
 | `site` | No | The organisation's address, such as `https://chat.example.com`; `https` only |
 | `email` | No | The account's login email |
 | `api_key` | Yes | The account's API key, from Zulip's *Personal settings › Account & privacy* |
-| `ca_file` | No, optional | A CA certificate file for a server whose certificate the system does not trust, such as a self-hosted one |
+| `ca_file` | No, optional | A CA certificate file for a server whose certificate the system does not trust, such as a self-hosted one; it is then the only trust for the server |
 
 The factory checks them without a request or a file read: an `https` address with no path beyond the organisation's, an email with an `@`, an API key without spaces, and a full path for `ca_file`. A `ca_file` that does not exist is refused when the provider's context opens, before any request (`request_failed`). A bot's API key acts as the bot, which can neither find nor change the user's messages, and is refused once identity shows a bot.
 
@@ -49,7 +49,7 @@ A reference that starts with `id:` or `dm:` is always one of those forms, so a c
 
 ## Message discovery
 
-For each channel, one `GET /messages` narrow by `sender` and the channel (`channel` or `dm`), read from the oldest message, or from the time bounds' start through `anchor=date`, to `found_newest`, each page anchored on the previous last ID. The narrow is a database query, not the full-text index, so the listing is itself the authoritative read: no search proposes candidates here. A page that does not advance or a missing flag stops discovery, and so does a row from another sender or conversation (`invalid_message`). `history_limited`, which the server sets where it hides older history from the user, is noted on the plan instead, once per conversation, as Slack's hidden history is: the user can neither see nor change what is hidden, and the rest is listed in full. Reaction scans and the listing of direct messages read their narrows the same way.
+For each channel, one `GET /messages` narrow by `sender` and the channel (`channel` or `dm`), read from the oldest message, or from the time bounds' start through `anchor=date`, to `found_newest`, or to the first page that reaches the bounds' end, each later page anchored on the previous last ID without `anchor_date`. Both limits rely on IDs rising with send times ([observed](behaviour.md#messages-and-channels)). The narrow is a database query, not the full-text index, so the listing is itself the authoritative read: no search proposes candidates here. A page that does not advance or a missing flag stops discovery, and so does a row from another sender or conversation (`invalid_message`). `history_limited`, which the server sets where it hides older history from the user, is noted on the plan instead, once per conversation, as Slack's hidden history is: the user can neither see nor change what is hidden, and the rest is listed in full. Reaction scans and the listing of direct messages read their narrows the same way.
 
 The settings come with the account the listing verifies, from the organisation the provider read once: the organisation's groups and time limits, and its user groups, whose subgroups decide membership. Each message is `deletable` unless its channel is archived, where Zulip refuses every change of a message or a reaction to everyone, the owner included ([observed](behaviour.md#messages-and-channels)); the user is in the organisation's or the channel's group allowed to delete anyone's messages, which lifts the time limit; or else in either's group allowed to delete their own, and the message is within the delete limit. `editable` needs editing allowed, the edit limit, and a channel that is not archived; it does not depend on deletion, so a redaction reaches a message past the deletion limit while the edit limit allows it. A message that is not editable carries its own reason (`archived_channel`, `editing_not_permitted`, or `edit_time_limit` naming the limit), which a redact-only plan counts instead of the deletion's. A message that is not deletable carries its reason (`archived_channel`, `deletion_not_permitted`, or `delete_time_limit` naming the limit), which the plan counts and its Notes row shows: on an organisation with Zulip's defaults, "15 older than the organization's 10-minute limit for deleting your own messages". Each conversation read is reported as discovery progress.
 
@@ -82,9 +82,9 @@ A message change and a reaction removal name only the message's ID, which Zulip 
 
 ## Files
 
-`GET /attachments` lists the user's uploads in one answer, each with every message that references it. The provider reads those messages back by ID, a hundred at a time, to learn their conversations:
+`GET /attachments` lists the user's uploads in one answer, each with every message that references it and when it was made; an upload made outside the time bounds is left out before its messages are read. The provider reads those messages back by ID, a hundred at a time, to learn their conversations:
 
-- An upload with no references the user can see is orphaned, including one linked only where the user cannot see, which is counted as hidden shares.
+- An upload with no references the user can see is orphaned, including one linked only where the user cannot see, which is counted as hidden shares, and one linked only from scheduled messages or drafts, which the listing does not name ([observed](behaviour.md#changes)).
 - An upload whose referencing messages are all readable is shared in their conversations.
 - A reference the user cannot read, such as another user's message in a private channel, has no channel the plan can name. Zulip lets the owner delete the upload all the same ([observed](behaviour.md#changes)), so the provider counts such references as the upload's hidden shares; the upload stays deletable, and the plan warns about them.
 
@@ -104,20 +104,19 @@ Zulip has no index of the user's reactions. Discovery always scans, with or with
 | `deleted_messages_restorable` | messages | plans that may delete a message (`deletes`) | Server admins can restore deleted messages for 30 days |
 | `edit_history_kept` | messages | plans that may redact a message (`redacts`) | Edit history keeps redacted text, visible to members |
 | `uploads_follow_messages` | messages | plans that may delete a message that links an upload (`deletes_marked`) | Deleting a message also deletes uploads only it links |
-| `public_uploads_stay_open` | files | plans that take uploads out (`taken_out`) | An upload once linked in a public channel stays open to every member; taking it out removes only the link |
+| `scheduled_and_draft_links_unseen` | files | every plan, and the confirmation | Links in scheduled messages and drafts are not reported: an upload only they link counts as orphaned, and deleting an upload breaks their links |
+| `public_uploads_stay_open` | files | plans that take uploads out (`taken_out`), and the confirmation | An upload once linked in a public channel stays open to every member; taking it out removes only the link |
 
 `left_channels_unseen` is on every plan: naming a private channel you left is refused at resolution, but a set or pattern misses it without a sign, and a plan does not record how its channels were matched. Message discovery marks each message whose content holds an upload's address, `/user_uploads/`, with `uploads_follow_messages` (`Message.marks`): which link is an upload's last is not known from one message, so every message that links one is marked.
 
-## Shared contract changes it made
+## Shared contracts it relies on
 
-Each changed shared code, agreed before it was made:
-
-- **Reaction identity** (done). `Reaction.emoji_id` identifies the emoji, because one user can hold two same-named reactions on one message in Zulip; Slack's provider sets it to the name, and Zulip's to the reaction type and emoji code.
-- **Why an item is not eligible** (done). A provider may give a not-deletable message, file, or reaction an `Ineligibility`, and the plan counts them by reason; Zulip's names the time limits and archived channels. A reaction is deletable unless its provider marks it, because Zulip refuses to remove one in an archived channel.
-- **Messages as an optional read** (done). `list_messages` is the `MessageLister` read protocol, like files' and reactions'.
-- **Shared behaviour tests** (done). `tests/providers/test_provider_rules.py` holds every built-in provider to one write per change, an answer it cannot read leaving the change uncertain, observers notified only before a request is sent again, and a file whose shares it cannot all place deletable only when it counts the others as hidden shares; Zulip's profile supplies its harness.
-- **Gone or hidden** (done). `item_unverifiable` is a code every provider shares, for an item a read no longer returns but cannot tell gone from hidden from the user, as Zulip's reads by ID cannot, or from left out of an incomplete answer, as Slack's share lists may be: such an item is refused, never counted as already gone.
-- **Proxy selection** (done). `environment_proxy` in `providers/transport.py` picks the environment proxy for an address and honours `NO_PROXY`; both providers' transports use it.
+- **Reaction identity.** `Reaction.emoji_id` identifies the emoji, because one user can hold two same-named reactions on one message; Zulip's provider sets it to the reaction type and emoji code.
+- **Why an item is not eligible.** A not-deletable message, file, or reaction carries an `Ineligibility`, and the plan counts them by reason; Zulip's names the time limits and archived channels. A reaction is deletable unless its provider marks it, as Zulip's marks one in an archived channel.
+- **Messages as an optional read.** `list_messages` is the `MessageLister` read protocol, like files' and reactions'.
+- **Shared behaviour tests.** `tests/providers/test_provider_rules.py` holds every built-in provider to one write per change, an answer it cannot read leaving the change uncertain, observers notified only before a request is sent again, and a file whose shares it cannot all place deletable only when it counts the others as hidden shares; Zulip's profile supplies its harness.
+- **Gone or hidden.** `item_unverifiable`, a code every provider shares, refuses an item a read no longer returns but cannot tell gone from hidden from the user, as Zulip's reads by ID cannot; it is never counted as already gone.
+- **Proxy selection.** `environment_proxy` in `providers/transport.py` picks the environment proxy for an address and honours `NO_PROXY`.
 
 ## Modules
 
@@ -127,7 +126,7 @@ After Slack's division of responsibilities:
 | --- | --- |
 | `provider.py` | Composes the rest into `ZulipProvider`, and binds it to one account |
 | `session.py`, `boundary.py`, `registration.py` | The configured SDK client and its safeguards; the one request boundary, threads, rate-limit waits, answers parsed into payload models, and what a change's answer means by its rules; the factory and registration |
-| `payloads.py`, `validation.py`, `errors.py` | Answer models; the shapes of Zulip's IDs, in answers and as Scorch writes them; codes, messages, and the refusal table (`MUTATIONS`), how each change's answers are judged |
+| `payloads.py`, `validation.py`, `errors.py` | Answer models, with the bounds of the times, sizes, and emoji names they hold; the shapes of Zulip's IDs, in answers and as Scorch writes them; codes, messages, and the refusal table (`MUTATIONS`), how each change's answers are judged |
 | `identity.py`, `settings.py`, `groups.py` | The account, the organisation, the minimum version; who may delete and edit what, and until when, and what an archived channel refuses everyone; the user groups a user is in |
 | `selectors.py`, `selector_help.py`, `catalog.py`, `channel_resolution.py` | Channel syntax and its help, channel and direct message listing, subtraction by ID |
 | `people.py` | Users' names, and the labels of direct messages made from them |
@@ -146,7 +145,7 @@ Zulip's own suites, beside the shared ones the [test suite](../../testing.md#lay
 | [`tests/providers/zulip/`](../../../tests/providers/zulip/)                   | Zulip's registration and session safeguards, channel syntax and resolution, identity and the organisation's settings and groups, discovery, files and their shares, reactions, changes and how each answer is judged, error classification | The real `zulip` SDK against `ZulipServer`, a scripted Zulip server on the local server in `tests/support/wire.py`, from the `zulip`, `url`, `client`, and `provider` fixtures in its `conftest.py` |
 | [`tests/scripts/zulip/test_seeding.py`](../../../tests/scripts/zulip/test_seeding.py) | Zulip's live seeding: every item kind recorded as pending before it is sent, unanswered, refused, and unrecordable requests left pending and never repeated, unconfirming answers, Zulip's shapes and their follow-ups, replies in a topic of their own, uploads confirmed linked by their message, the subscribed and unarchived preflight, nothing posted to what is not a channel's ID | `SeedingZulip` in [`support.py`](../../../tests/scripts/zulip/support.py), on the scripted Zulip server: records each request with the manifest on disk |
 | [`tests/scripts/zulip/test_create_test_data.py`](../../../tests/scripts/zulip/test_create_test_data.py) | The test-data command for a Zulip alias: Zulip's seeding chosen by the alias's provider, its references and emoji names refused before any request, the manifest, the recorded account | `SeedingZulip` through the command's `seeding` seam |
-| [`tests/scripts/zulip/test_target.py`](../../../tests/scripts/zulip/test_target.py) | The live suite's Zulip target and `sign-in`: `me`'s credentials saved under the alias from the server's state, the other user required to be someone else, channels made for both members and archived by the owner unless the run keeps them, set-up sent as the person named, and read-backs | The scripted Zulip server through the target's `connect` seam |
+| [`tests/scripts/zulip/test_target.py`](../../../tests/scripts/zulip/test_target.py) | The live suite's Zulip target and `sign-in`: `me`'s credentials saved under the alias from the server's state, the other user required to be someone else, channels made for both members, a channel that already exists refused rather than adopted, and archived by the owner unless the run keeps them, set-up sent as the person named, and read-backs | The scripted Zulip server through the target's `connect` seam |
 | [`tests/scripts/zulip/test_server.py`](../../../tests/scripts/zulip/test_server.py) | The local Zulip server's command: every service from a pinned image, every password on standard input and never on a command line, the private certificate and state, waits that give up, a running pod refused, and `down` removing everything | A fake podman and a fake server; `fetch` against a loopback HTTP server |
 
 Its test support:

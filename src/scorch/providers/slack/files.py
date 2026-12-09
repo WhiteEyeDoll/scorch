@@ -367,8 +367,9 @@ async def list_files(
     the channels too. Otherwise, for several channels, that listing is used
     when its pages and share re-reads take no more requests than there are
     channels; past that, each channel is listed, and a file shared in several
-    of them is listed once per channel. Progress is reported per page or per
-    channel.
+    of them is returned once, unless its listings disagree, which the engine
+    reconciles: so its share messages are judged once. Progress is reported
+    per page or per channel.
     """
     selected = frozenset(conversation.id for conversation in conversations)
     scope = _Wanted(user_id=user_id, selected=selected, bounds=bounds)
@@ -381,11 +382,12 @@ async def list_files(
         )
     if every is not None:
         return [file for file in every if file.in_listing(files_scope, selected)]
-    return await per_channel(
+    listed = await per_channel(
         conversations,
         lambda conversation: _list(client, scope, channel_id=conversation.id),
         step="search",
     )
+    return list(unique(listed))
 
 
 def _needs_messages(file: File, selected: frozenset[str]) -> bool:

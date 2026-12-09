@@ -18,14 +18,14 @@ A bot's API key is refused (`bot_unsupported`): a bot can neither find nor chang
 scorch --workspace work auth login --provider zulip
 ```
 
-Scorch asks for:
+Zulip's one sign-in method, `api-key`, signs in with your account's API key. Scorch asks for:
 
 | Prompt | What to enter |
 | --- | --- |
 | Zulip organization address | The address you open Zulip at, such as `https://chat.example.com`: `https://`, the host, and nothing after it |
 | Your Zulip login email | The email you sign in to Zulip with |
 | Your Zulip API key | In Zulip, open **Personal settings**, then **Account & privacy**, and choose **Manage your API key**. Zulip asks for your password before it shows the key |
-| CA certificate file | Only for a self-hosted server whose certificate your system does not trust, such as one with a self-signed certificate: the full path of the certificate that signed it. Press Enter otherwise |
+| CA certificate file | Only for a self-hosted server whose certificate your system does not trust, such as one with a self-signed certificate: the full path of the certificate that signed it, which Scorch then trusts for the server instead of your system's certificates. Press Enter otherwise |
 
 Scorch asks the server who the key belongs to, shows the account and organisation, and saves the credentials in your operating system's keychain when one is available, otherwise in `~/.config/scorch/credentials.yaml`, privately. The certificate path is not a secret and is stored with them. `work` is a name you choose; [configuration](../../configuration.md#the-configuration-directory) describes the files.
 

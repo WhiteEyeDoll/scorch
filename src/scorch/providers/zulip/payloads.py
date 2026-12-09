@@ -1,15 +1,26 @@
 """Models of the Zulip answers the provider reads: only the fields it uses.
 
 Every ID in them is a ``ZulipId``, so an answer naming an ID Zulip could not
-have sent, such as 0, is invalid.
+have sent, such as 0, is invalid; so is a time no date can hold, a negative
+size, or an emoji name with spaces, which the records built from them refuse.
 """
 
 from typing import Annotated, Literal
 
-from pydantic import BeforeValidator, Field, JsonValue
+from pydantic import BeforeValidator, Field, JsonValue, StrictInt
 
 from scorch.models import Array, Payload
+from scorch.providers.models import EmojiName
 from scorch.providers.zulip.validation import ZulipId
+
+# The last second a date can hold, 9999-12-31 23:59:59 UTC, since the epoch.
+_LAST_SECOND = 253402300799
+# A time in seconds since the epoch, from the epoch to the last date.
+EpochSeconds = Annotated[StrictInt, Field(ge=0, le=_LAST_SECOND)]
+# The same time in seconds or in milliseconds, which an upload's may be.
+EpochSecondsOrMilliseconds = Annotated[
+    StrictInt, Field(ge=0, le=_LAST_SECOND * 1000 + 999)
+]
 
 
 class ZulipPayload(Payload):
@@ -134,8 +145,8 @@ class Row(Identified):
     message names its channel; a direct message lists its participants."""
 
     type: str
-    # When it was sent, in seconds since the epoch.
-    timestamp: int
+    # When it was sent.
+    timestamp: EpochSeconds
     stream_id: ZulipId | None = None
     display_recipient: Array[Recipient] | str
 
@@ -151,7 +162,7 @@ class ReactionRow(ZulipPayload):
     """One reaction on a message: its emoji, by name, code, and type, and
     the user who reacted."""
 
-    emoji_name: str
+    emoji_name: EmojiName
     emoji_code: str
     reaction_type: str
     user_id: ZulipId
@@ -184,10 +195,10 @@ class Attachment(ZulipPayload):
 
     id: ZulipId
     name: str
-    size: int
+    size: Annotated[StrictInt, Field(ge=0)]
     # When it was uploaded, in seconds since the epoch; Zulip's reference
     # says milliseconds, which a value this large would be.
-    create_time: int
+    create_time: EpochSecondsOrMilliseconds
     message_ids: Array[ZulipId]
     # Where it is stored: the part of its address after ``/user_uploads/``,
     # which every link to it holds.

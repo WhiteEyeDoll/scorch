@@ -59,9 +59,9 @@ class Conversation(Record):
     def where(self, user_id: int) -> Term:
         """The narrow term for this conversation, as ``user_id`` sees it."""
         if self.stream_id is not None:
-            return {"operator": "channel", "operand": self.stream_id}
-        others = [person for person in self.participants if person != user_id]
-        return {"operator": "dm", "operand": others or [user_id]}
+            return Term(operator="channel", operand=self.stream_id)
+        others = tuple(person for person in self.participants if person != user_id)
+        return Term(operator="dm", operand=others or (user_id,))
 
     def holds(self, row: Row) -> bool:
         """Whether ``row`` is a message of this conversation."""
@@ -128,7 +128,7 @@ async def list_channels(client: ZulipClient) -> list[Conversation]:
 async def list_direct_messages(client: ZulipClient, user_id: int) -> list[Conversation]:
     """Every direct message in the user's history."""
     rows = await read_narrow(
-        client, [{"operator": "is", "operand": "dm"}], Page[Row], channel_id=None
+        client, [Term(operator="is", operand="dm")], Page[Row], channel_id=None
     )
     found: dict[str, Conversation] = {}
     for row in rows:

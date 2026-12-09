@@ -42,9 +42,10 @@ def validate_credentials(credentials: Mapping[str, str]) -> SlackCredentials:
             "A Slack browser-session token (xoxc-) needs its matching d cookie."
         )
     # A bot token acts as the app, so it can neither find nor change the
-    # user's own messages; auth.test refuses one without this prefix.
+    # user's own messages; auth.test refuses one without this prefix. The
+    # refusal is the input's, worded and coded as auth.test's is.
     if token.startswith("xoxb-"):
-        raise adapter_error("bot_token_unsupported")
+        raise RefusedInputError(str(adapter_error("bot_token_unsupported")))
     return SlackCredentials(token=token, cookie=cookie)
 
 

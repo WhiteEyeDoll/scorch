@@ -1,6 +1,6 @@
 # SDK integration decisions
 
-[Design](design.md) · [Observed behaviour](behaviour.md) · [Slack's SDK decisions](../slack/sdk-integration.md) · [Execution safety](../../design/cleanup-execution.md)
+[Zulip](README.md) · [Design](design.md) · [Observed behaviour](behaviour.md) · [Slack's SDK decisions](../slack/sdk-integration.md) · [Execution safety](../../design/cleanup-execution.md)
 
 How Zulip's provider uses the official [`zulip`](https://pypi.org/project/zulip/) Python SDK, where Scorch adds its own safeguards, and why. The session and the request boundary are `providers/zulip/session.py` and `boundary.py`; the [design](design.md) covers the rest. These decisions were made against `zulip` 0.9.1, the only release checked, which `pyproject.toml` allows by keeping `zulip` below 0.10, and `requests` 2.34; the tests in `tests/providers/zulip/` check them with the real SDK against a local server. Each section states a decision, then the reason.
 
@@ -24,12 +24,12 @@ This adds `zulip` and what it requires: `requests` (with `urllib3`, `idna`, `cha
 | --- | --- | --- |
 | Configuration file | `config_file` names a path that cannot exist | `~/.zuliprc` and `ZULIP_CONFIG` are never read |
 | Server, email, API key | Always passed | The environment's `ZULIP_SITE`, `ZULIP_EMAIL`, and `ZULIP_API_KEY` are never read |
-| Certificate verification | `insecure=False`; the session verifies against the credentials' CA file, or the default trust without one; `cert_bundle` is always passed, the CA file or `requests`' own bundle | Verification can never be turned off, and an unset `cert_bundle` would read `ZULIP_CERT_BUNDLE` |
+| Certificate verification | `insecure=False`; the session verifies HTTPS through an adapter whose SSL context is Python's default, the system's trusted certificates as Slack's session uses them, or one that trusts only the credentials' CA file; `cert_bundle` is always passed, the CA file or `requests`' own bundle, which nothing then reads | Verification can never be turned off; `requests` would otherwise trust `certifi`'s bundle instead of the system's, so a certificate a machine trusts would work for one provider and not the other; an unset `cert_bundle` would read `ZULIP_CERT_BUNDLE` |
 | Client certificates | None on the session | An unset `client_cert` reads `ZULIP_CERT` and `ZULIP_CERT_KEY`, and no value means none: a `ZULIP_CERT` naming a missing file stops the constructor before any request, reported as `request_failed` |
 | Environment credentials | `trust_env=False` on the session | `requests` would otherwise use `.netrc`, `REQUESTS_CA_BUNDLE`, and the proxy variables on its own |
 | Proxy routing | The scheme's environment proxy for the server's address, unless `NO_PROXY` exempts it, set once on the session | Keeps proxy support without `trust_env`, as Slack's provider does |
 | User-Agent | `Scorch`, set on the session | The SDK's adds the operating system's distribution and version |
-| Logging and output | `verbose=False`; the `zulip` logger isolated and disabled | The SDK prints retry progress when verbose and warns through its logger |
+| Logging and output | `verbose=False`; the `zulip` logger disabled and kept from propagating, for the whole process, as the SDK's logger is module-level and no client takes one of its own | The SDK prints retry progress when verbose and warns through its logger |
 
 A test builds a client with every such variable and a `~/.zuliprc` present, and checks that none reaches a request.
 
@@ -41,8 +41,8 @@ The factory's context creates the client and its `requests` session, and closes 
 | --- | --- | --- |
 | Timeouts | Every request passes Scorch's timeout through `call_endpoint(timeout=...)`; `open_client` checks the timeout again before building anything | The named methods always wait 15 seconds; library callers open the client without the registry, which checks it first |
 | Redirects | Refused by a response hook, which closes the response, before any follow-up request | `requests` follows redirects for every method; credentials and changes must never go to another address, and a redirect answering a change leaves it uncertain |
-| Request trace | The response hook records the status and `Retry-After` of the request in flight; the boundary sends the trace from the event loop once the thread returns, named by the endpoint's first part and the method, such as `messages.delete` | The SDK returns neither, and observers run on the event loop. The constructor's request is the one not traced |
-| Cookies | None kept between requests | The API authenticates every request with the API key |
+| Request trace | The response hook records the status and `Retry-After` of the request in flight; the boundary sends the trace from the event loop once the thread returns, named by the endpoint's parts but its IDs and the method, such as `messages.delete` for a message's deletion and `messages.reactions.delete` for a reaction's removal | The SDK returns neither, and observers run on the event loop. The constructor's request is the one not traced |
+| Cookies | None stored or sent: the session's cookie policy allows no domain | The API authenticates every request with the API key, and a cookie a proxy in front of the server set would otherwise be sent back |
 
 The named methods do not take a timeout, so the provider calls each endpoint through `call_endpoint` with the same path and parameters the named method would send. The SDK's request loop, authentication, and encoding stay the SDK's.
 
@@ -61,5 +61,4 @@ The SDK does not wait out a rate limit. The provider retries an answer with code
 
 ## Open questions
 
-- **Trusted certificates.** `requests` trusts `certifi`'s bundle by default, where Slack's provider trusts the system's store. Decide whether Zulip's provider uses the system store too, through an `HTTPAdapter` with its own SSL context, so that a certificate a machine trusts works the same for both providers.
-- **Sign-in.** Zulip has no third-party OAuth. Its desktop app's sign-in returns an API key after a browser login, through a one-time key the app supplies. Whether Scorch can use it, as `auth`'s browser sign-in, is left for after the provider works with a pasted API key.
+- **Sign-in.** Zulip has no third-party OAuth. Its desktop app's sign-in returns an API key after a browser login, through a one-time key the app supplies. Whether Scorch can use it for a browser sign-in is open.

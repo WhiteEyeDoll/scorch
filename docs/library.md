@@ -30,7 +30,7 @@ async def preview(credentials: Mapping[str, str]):
 print(provider_names())  # Registered names, including "slack".
 ```
 
-`create_provider` validates the name, the credentials, and the timeout (finite and positive; 30 seconds when omitted) before returning, and raises `RefusedInputError` on any problem; the network is touched only when the context is entered. Inside the context, a provider converts a failure of its own session setup into a sanitized error, such as `request_failed`, and does the same for a failure to close it, which it never ignores, so the CLI can report that closing failed after a run's outcomes (`connection_close_failed`). Exceptions raised by your code pass through unchanged, and the session still closes.
+`create_provider` validates the name, the credentials, and the timeout (finite and positive; 30 seconds when omitted) before returning, and raises `RefusedInputError` for any input it refuses, such as an unknown name, a timeout out of range, or credentials the provider refuses before any request; the network is touched only when the context is entered. Inside the context, a provider converts a failure of its own session setup into a sanitized error, such as `request_failed`, and does the same for a failure to close it, which it never ignores, so the CLI can report that closing failed after a run's outcomes (`connection_close_failed`). Exceptions raised by your code pass through unchanged, and the session still closes.
 
 ## Discover a plan
 

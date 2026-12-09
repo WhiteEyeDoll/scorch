@@ -26,6 +26,8 @@ What Zulip adds to the cleanup commands, and its limits. Every plan states the l
 - Zulip counts links from messages you cannot see, such as in private channels you are not in, without saying where. Your uploads are yours to delete, so such an upload is not skipped: the plan counts it, and deleting it breaks those links too.
 - Once an upload has been linked in a public channel, every member of the organisation can open it, and keeps that access after the link is taken out, while the upload exists. Only deleting the upload ends it.
 - `--orphaned only` finds uploads no message you can see links, including ones never posted. One linked only in messages you cannot see is among them: deleting it breaks those links, and the plan counts and warns about them.
+- Zulip does not report links in scheduled messages and drafts. An upload only they link counts as orphaned, and deleting any upload breaks such links, so a scheduled message later posts a link to nothing. Every file plan says so, and so does the confirmation.
+- Date limits apply to when an upload was made; an upload made outside them is left out before its messages are read.
 
 ## Reactions
 
@@ -35,3 +37,4 @@ Zulip keeps no list of your reactions, so `reactions` always reads each selected
 
 - Zulip limits how fast one account may send requests. Scorch waits when the server asks it to, up to a minute at a time; a longer wait stops the run (`ratelimited`).
 - A conversation with a very long history takes several pages to read; Scorch stops rather than work from a part of it (`pagination_limit`). Narrow the dates.
+- Date limits rely on Zulip giving messages IDs in the order they are sent, so a read starts at the first message from the start date and ends after the end date. History whose IDs do not follow its send times could be missed at either end.

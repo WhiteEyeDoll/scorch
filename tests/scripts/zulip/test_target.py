@@ -237,6 +237,22 @@ def test_channels_are_made_for_both_members_and_archived_by_the_owner(
     assert _who(archived) == "owner"
 
 
+def test_a_channel_that_already_exists_is_refused_not_adopted(
+    suite: Path, state_dir: Path, zulip: ZulipServer
+):
+    # An earlier run with the same tag kept it: subscribing joins it.
+    zulip.answers["POST /api/v1/users/me/subscriptions"] = success(
+        subscribed={}, already_subscribed={str(USER_ID): ["scorch-it-t1-kept"]}
+    )
+    server.sign_in(state_dir, suite, "local", identify=_me)
+    target = _target(suite, state_dir)
+    with pytest.raises(SeedError, match="already exists"):
+        target.create_channel("kept")
+    target.close()
+    assert "GET /api/v1/get_stream_id" not in zulip.routes()
+    assert "DELETE /api/v1/streams/31" not in zulip.routes()
+
+
 def test_a_kept_run_archives_nothing(suite: Path, state_dir: Path, zulip: ZulipServer):
     server.sign_in(state_dir, suite, "local", identify=_me)
     live = _target(suite, state_dir, keep=True)

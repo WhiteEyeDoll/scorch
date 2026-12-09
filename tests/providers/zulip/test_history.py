@@ -8,14 +8,15 @@ import pytest
 
 from scorch.errors import ProviderError
 from scorch.providers.events import DiscoveryNote, observe_discovery_notes
+from scorch.providers.models import TimeBounds
 from scorch.providers.zulip import history
-from scorch.providers.zulip.history import read_narrow
+from scorch.providers.zulip.history import Term, read_narrow
 from scorch.providers.zulip.payloads import Page, Row
 from tests.support.items import excluding
 from tests.support.zulip import dm_row, pages, success
 
 ROUTE = "GET /api/v1/messages"
-NARROW = [{"operator": "is", "operand": "dm"}]
+NARROW = [Term(operator="is", operand="dm")]
 
 
 async def test_every_page_is_read_from_the_last_message_on(client, zulip):
@@ -29,7 +30,7 @@ async def test_every_page_is_read_from_the_last_message_on(client, zulip):
         ("5", "false"),
         ("13", "false"),
     ]
-    assert json.loads(sent[0]["narrow"]) == NARROW
+    assert json.loads(sent[0]["narrow"]) == [{"operator": "is", "operand": "dm"}]
     assert sent[0]["num_before"] == "0"
     assert sent[0]["apply_markdown"] == "false"
 
@@ -107,3 +108,34 @@ async def test_a_stop_ends_the_reading_after_the_page_that_reaches_it(client, zu
     # The second page reaches it: the rows after it are not read.
     assert [row.id for row in found] == [1, 2, 3, 4]
     assert zulip.routes().count(ROUTE) == 2
+
+
+async def test_a_read_from_a_date_anchors_its_later_pages_on_messages_alone(
+    client, zulip, monkeypatch
+):
+    monkeypatch.setattr(history, "PAGE_SIZE", 2)
+    # As the server pages: the first page from the date holds the message it
+    # starts at besides two after it, and a full last page is not reported
+    # as the newest, the empty page after it is.
+    answers = iter(
+        [
+            success(messages=[dm_row(n, 9) for n in (1, 2, 3)], found_newest=False),
+            success(messages=[dm_row(n, 9) for n in (4, 5)], found_newest=False),
+            success(messages=[], found_newest=True),
+        ]
+    )
+    zulip.answers[ROUTE] = lambda sent: next(answers)
+    start = datetime(2023, 11, 14, tzinfo=UTC)
+    found = await read_narrow(
+        client, NARROW, Page[Row], channel_id=None, bounds=TimeBounds(start=start)
+    )
+    assert [row.id for row in found] == [1, 2, 3, 4, 5]
+    sent = [s.params for s in zulip.sent if s.route == ROUTE]
+    assert [
+        (params["anchor"], params.get("anchor_date"), params.get("include_anchor"))
+        for params in sent
+    ] == [
+        ("date", start.isoformat(), None),
+        ("3", None, "false"),
+        ("5", None, "false"),
+    ]

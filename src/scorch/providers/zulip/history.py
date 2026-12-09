@@ -1,17 +1,25 @@
 """Reading a narrow of ``GET /messages`` to its end, page by page.
 
-Each page is anchored on the previous page's last message, which it leaves
-out, and the server says when the newest message is reached. A listing that
-does not advance, a missing flag, or a row out of order stops the read
-rather than return what only looks complete. History the server hides, as
-on a plan that limits it, is noted and the read goes on: the user cannot
-see, or change, what it hides, and the rest is listed in full.
+The first page starts at the oldest message, or at the first message sent
+from the time bounds' start; each later page is anchored on the previous
+page's last message, which it leaves out, and the server says when the
+newest message is reached. A listing that does not advance, a missing flag,
+or a row out of order stops the read rather than return what only looks
+complete. History the server hides, as on a plan that limits it, is noted
+and the read goes on: the user cannot see, or change, what it hides, and
+the rest is listed in full.
+
+Both time bounds rest on message IDs rising with the times messages were
+sent, as the server assigns them (docs/providers/zulip/behaviour.md): the
+start's anchor skips every message with a smaller ID, and the read ends
+after the first page that reaches the end.
 """
 
 import json
 from collections.abc import Sequence
 from typing import Any
 
+from scorch.models import Record
 from scorch.providers.events import DiscoveryNote, notify_discovery_note
 from scorch.providers.models import ALL_DATES, OpaqueId, TimeBounds
 from scorch.providers.zulip.boundary import Seen, read
@@ -26,8 +34,13 @@ PAGE_LIMIT = 1000
 # Messages one read by ID asks for.
 _BATCH = 100
 
-# One operator of a narrow, such as ``{"operator": "is", "operand": "dm"}``.
-type Term = dict[str, Any]
+
+class Term(Record):
+    """One operator of a narrow, such as ``is`` ``dm``: what it filters by,
+    and the user, the channel, the participants, or the word it names."""
+
+    operator: str
+    operand: int | str | tuple[int, ...]
 
 
 async def read_narrow[Item: Row](
@@ -47,19 +60,23 @@ async def read_narrow[Item: Row](
     ``channel_id``, the conversation the narrow reads, or None for one that
     reads every conversation."""
     found: list[Item] = []
-    request: dict[str, Any] = {
-        "narrow": json.dumps(list(narrow)),
-        "anchor": "oldest",
+    asked: dict[str, Any] = {
+        "narrow": json.dumps([term.model_dump(mode="json") for term in narrow]),
         "num_before": 0,
         "num_after": PAGE_SIZE,
         "apply_markdown": "false",
     }
     start, stop = bounds.start, bounds.end
-    if start is not None:
-        request |= {"anchor": "date", "anchor_date": start.isoformat()}
+    # The first page from a date includes the message it starts at, so it
+    # holds up to one row more than the pages after it.
+    anchor: dict[str, str] = (
+        {"anchor": "oldest"}
+        if start is None
+        else {"anchor": "date", "anchor_date": start.isoformat()}
+    )
     limited = False
     for _ in range(PAGE_LIMIT):
-        answer = await read(client, "messages", page, params=request)
+        answer = await read(client, "messages", page, params=asked | anchor)
         if answer.history_limited and not limited:
             limited = True
             notify_discovery_note(
@@ -80,8 +97,11 @@ async def read_narrow[Item: Row](
             return found
         if not rows:
             # The newest is not reached, yet nothing came: it would never end.
+            # A full last page is not reported as the newest; the empty page
+            # after it is.
             raise adapter_error("invalid_pagination")
-        request |= {"anchor": str(ids[-1]), "include_anchor": "false"}
+        # The anchor is now a message, so the date no longer applies.
+        anchor = {"anchor": str(ids[-1]), "include_anchor": "false"}
     raise adapter_error("pagination_limit")
 
 

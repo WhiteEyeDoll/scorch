@@ -5,8 +5,9 @@ request is described. The scopes each request needs are in ``scopes``.
 A refusal of the run's inputs or setup before any request
 (``RefusedInputError``), such as malformed credentials or an unsupported
 installation, is worded where it is raised. A bot token is the exception: its
-prefix refuses it before any request, and ``auth.test`` refuses one without
-that prefix, so both refusals are the one ``bot_token_unsupported``.
+prefix refuses it before any request, as a ``RefusedInputError`` worded and
+coded as ``bot_token_unsupported``, which ``auth.test`` reports for one
+without that prefix.
 
 Scorch's own codes are ``AdapterCode``: the codes every provider shares
 (``CommonCode``) and Slack's own (``SlackOnlyCode``), each with one message in
@@ -334,8 +335,7 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "redirect_rejected": "Slack's answer redirected elsewhere; Scorch refused it",
         "reaction_not_removable": "The reaction is not one Scorch may remove",
         "reaction_scan_needs_dates": (
-            "This credential cannot read Slack's reaction index, and scanning channel "
-            "history for reactions needs a date limit"
+            "Scanning channel history for reactions needs a date limit"
         ),
         "repeated_cursor": "Slack repeated a page of a listing",
         "repeated_file": "Slack listed the same file twice",

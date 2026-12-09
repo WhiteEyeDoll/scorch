@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from scorch.errors import ChatError, ProviderError, RefusedInputError
+from scorch.errors import ChatError, RefusedInputError
 from scorch.providers import registry
 from scorch.providers.sign_in import BrowserApproval, EnteredValues
 from scorch.providers.slack import oauth, registration
@@ -79,9 +79,8 @@ def test_a_missing_token_is_refused_as_one_and_not_for_a_cookie(credentials):
 def test_a_bot_token_is_refused_before_any_client_exists(token, monkeypatch):
     constructor = MagicMock()
     monkeypatch.setattr(registration, "open_client", constructor)
-    with pytest.raises(ProviderError, match="bot_token_unsupported") as caught:
+    with pytest.raises(RefusedInputError, match="bot_token_unsupported") as caught:
         registry.create_provider("slack", {"token": token})
-    assert caught.value.meaning == "setup_required"
     assert "private-bot-token" not in str(caught.value)
     constructor.assert_not_called()
 

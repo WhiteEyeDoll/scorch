@@ -58,7 +58,7 @@ def _listed(selector: Selector, catalog: Catalog) -> bool:
 
 
 def _named(selector: Selector, catalog: Catalog) -> set[str]:
-    wanted = selector.value.casefold()
+    wanted = selector.written.casefold()
     found = {
         conversation.id
         for conversation in catalog.conversations.values()

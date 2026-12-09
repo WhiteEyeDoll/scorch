@@ -9,13 +9,17 @@ explicitly (docs/providers/zulip/sdk-integration.md).
 """
 
 import asyncio
+import logging
+import ssl
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from http.cookiejar import DefaultCookiePolicy
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 import requests
+import requests.adapters
 import requests.auth
 import requests.certs
 import zulip
@@ -34,6 +38,8 @@ _NO_CONFIG_FILE = "/nonexistent/scorch/zuliprc"
 USER_AGENT = "Scorch"
 # The HTTP statuses of a redirect.
 _REDIRECTS = range(300, 400)
+# A cookie policy that allows no domain, so no cookie is stored or sent.
+_NO_COOKIES = DefaultCookiePolicy(allowed_domains=())
 
 
 class ZulipCredentials(Record):
@@ -77,6 +83,49 @@ def _on_response(response: requests.Response, *args: Any, **kwargs: Any) -> None
         raise RedirectRefusedError
 
 
+class _Trust(requests.adapters.HTTPAdapter):
+    """Verifies the server with Python's default context: the system's
+    trusted certificates, as Slack's session does, or the given CA file
+    alone. ``requests`` would otherwise trust ``certifi``'s bundle."""
+
+    def __init__(self, ca_file: Path | None) -> None:
+        # Set first: the adapter builds its pool manager while it is built.
+        self._context = ssl.create_default_context(
+            cafile=None if ca_file is None else str(ca_file)
+        )
+        super().__init__()
+
+    def init_poolmanager(
+        self, connections: int, maxsize: int, block: bool = False, **pool_kwargs: Any
+    ) -> None:
+        super().init_poolmanager(
+            connections, maxsize, block, ssl_context=self._context, **pool_kwargs
+        )
+
+    def proxy_manager_for(self, proxy: str, **proxy_kwargs: Any) -> Any:
+        return super().proxy_manager_for(
+            proxy, ssl_context=self._context, **proxy_kwargs
+        )
+
+    @override
+    def cert_verify(self, conn: Any, url: str, verify: Any, cert: Any) -> None:
+        super().cert_verify(conn, url, verify, cert)
+        # ``requests`` names its own bundle here, which the connection would
+        # add to the context's trust.
+        conn.ca_certs = None
+        conn.ca_cert_dir = None
+
+
+def _silence_sdk_logger() -> None:
+    """Disable the SDK's ``zulip`` logger, which it warns through, and keep
+    its records from the root logger a caller may configure. The logger is
+    the process's own, the SDK's module-level one, so this holds for every
+    client in the process."""
+    logger = logging.getLogger("zulip")
+    logger.disabled = True
+    logger.propagate = False
+
+
 class ZulipClient(zulip.Client):
     """``zulip.Client`` whose session is Scorch's, and whose construction
     request waits ``timeout`` seconds like every other. ``wait`` waits out a
@@ -95,6 +144,7 @@ class ZulipClient(zulip.Client):
         self.timeout = timeout
         self.wait = wait
         self.session = None
+        _silence_sdk_logger()
         try:
             super().__init__(
                 email=credentials.email,
@@ -103,7 +153,7 @@ class ZulipClient(zulip.Client):
                 config_file=_NO_CONFIG_FILE,
                 insecure=False,
                 # Always one, as an unset bundle reads ZULIP_CERT_BUNDLE; the
-                # session's own trust is what verifies the server.
+                # session's own trust (_Trust) is what verifies the server.
                 cert_bundle=str(credentials.ca_file or requests.certs.where()),
                 retry_on_errors=False,
                 verbose=False,
@@ -124,10 +174,13 @@ class ZulipClient(zulip.Client):
         session.auth = requests.auth.HTTPBasicAuth(
             self.credentials.email, self.credentials.api_key
         )
-        ca_file = self.credentials.ca_file
-        session.verify = True if ca_file is None else str(ca_file)
+        session.verify = True
+        session.mount("https://", _Trust(self.credentials.ca_file))
         # No client certificate, whatever ZULIP_CERT says.
         session.cert = None
+        # The API key authenticates every request: no cookie is kept, as one
+        # a proxy in front of the server set would be sent back.
+        session.cookies.set_policy(_NO_COOKIES)
         session.headers["User-Agent"] = USER_AGENT
         proxy = environment_proxy(self.credentials.site)
         if proxy is not None:

@@ -78,11 +78,19 @@ _LONGEST_NAME = 60
 
 class Selector(Record):
     """One reference, parsed: ``value`` is a name, a pattern, or a set as
-    written, and ``ids`` a channel's ID or a direct message's participants."""
+    written, None for a selector by IDs, and ``ids`` a channel's ID or a
+    direct message's participants."""
 
     kind: SelectorKind
-    value: str = ""
+    value: str | None = None
     ids: tuple[int, ...] = ()
+
+    @property
+    def written(self) -> str:
+        """The name, pattern, or set as written."""
+        if self.value is None:
+            raise ValueError("A selector by IDs has no name.")
+        return self.value
 
     @property
     def broad(self) -> bool:
@@ -98,7 +106,7 @@ class Selector(Record):
     def kinds(self) -> frozenset[ChannelKind]:
         """The kinds of conversation a set or pattern can match."""
         if self.kind == "set":
-            return SETS[self.value].kinds
+            return SETS[self.written].kinds
         return CHANNEL_KINDS if self.kind == "pattern" else frozenset()
 
     def matches(self, conversation: Conversation) -> bool:
@@ -108,9 +116,9 @@ class Selector(Record):
         if conversation.kind not in self.kinds:
             return False
         if self.kind == "set":
-            archived = SETS[self.value].archived
+            archived = SETS[self.written].archived
             return archived is None or conversation.archived == archived
-        parts = self.value.casefold().split("*")
+        parts = self.written.casefold().split("*")
         pattern = ".*".join(re.escape(part) for part in parts)
         return (
             re.fullmatch(pattern, conversation.name.casefold(), re.DOTALL) is not None

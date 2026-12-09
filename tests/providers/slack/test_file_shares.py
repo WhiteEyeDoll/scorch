@@ -98,12 +98,15 @@ async def test_a_message_holding_nothing_but_the_file_is_deleted():
         # Slack lists the share, but the message holds the file some other
         # way, as a forward may.
         client_holding(files=("F2",)),
+        # No blocks, and a link an edit of the text alone would break.
+        client_holding(text="see <https://example.test|this>"),
     ],
     ids=[
         "no-text-other-files",
         "thread-reply",
         "broadcast-reply",
         "not-among-its-files",
+        "link-without-blocks",
     ],
 )
 async def test_a_message_scorch_does_not_edit_is_refused_unsent(client):
@@ -266,6 +269,40 @@ async def test_a_listing_without_share_messages_is_completed_for_partly_chosen_f
             ),
             False,
         ),
+        # A forward made in Slack's app: no text, no files or blocks of its
+        # own, and the forwarded message, its upload included, attached.
+        (
+            history_row(
+                "1.0",
+                text="",
+                attachments=[
+                    {
+                        "is_share": True,
+                        "text": "forwarded text",
+                        "blocks": [{"type": "rich_text", "elements": []}],
+                        "files": [{"id": "F1"}],
+                    }
+                ],
+            ),
+            False,
+        ),
+        # A link in text without blocks: an edit would leave its markup.
+        (
+            history_row(
+                "1.0", text="see <https://example.test|this>", files=[{"id": "F1"}]
+            ),
+            False,
+        ),
+        # The same link with its blocks, which the edit sends back.
+        (
+            history_row(
+                "1.0",
+                text="see <https://example.test|this>",
+                blocks=[{"type": "rich_text", "elements": []}],
+                files=[{"id": "F1"}],
+            ),
+            True,
+        ),
         # Other files and no text: Scorch does not choose between them.
         (history_row("1.0", text="", files=[{"id": "F1"}, {"id": "F2"}]), False),
         # Someone else's message.
@@ -279,6 +316,9 @@ async def test_a_listing_without_share_messages_is_completed_for_partly_chosen_f
         "edited",
         "deleted",
         "preview",
+        "forward",
+        "link-without-blocks",
+        "link-with-blocks",
         "other-files",
         "someone-else",
         "reply",

@@ -17,7 +17,7 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from scorch.errors import FailureOutcome, ProviderError
-from scorch.models import Payload
+from scorch.models import Payload, ReadOnlyMap, Record
 from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.events import (
     RATE_LIMITS,
@@ -48,9 +48,11 @@ RATE_LIMITED = "RATE_LIMIT_HIT"
 
 
 def _operation(endpoint: str, method: Method) -> str:
-    """The request as a trace names it, such as ``messages.delete``: the
-    endpoint's first part and the method, never an ID or a parameter."""
-    return f"{endpoint.split('/', 1)[0]}.{method.lower()}"
+    """The request as a trace names it: the endpoint's parts but its IDs,
+    and the method, such as ``messages.reactions.delete`` for removing a
+    reaction from a message; never an ID or a parameter."""
+    parts = [part for part in endpoint.split("/") if part and not part.isdigit()]
+    return ".".join([*parts, method.lower()])
 
 
 def _trace(
@@ -115,6 +117,14 @@ def _parsed[Model: Payload](
         raise adapter_error("invalid_response", outcome=outcome) from None
 
 
+class _Answered(Record):
+    """The server's answer to one request: what every answer holds, read
+    once, and the whole JSON body, which a read parses into its model."""
+
+    reply: Reply
+    body: ReadOnlyMap[str, Any]
+
+
 async def _answered(
     client: ZulipClient,
     endpoint: str,
@@ -122,9 +132,9 @@ async def _answered(
     method: Method,
     params: Mapping[str, Any] | None,
     outcome: FailureOutcome,
-) -> dict[str, Any]:
-    """The server's JSON answer to one request, after at most
-    ``RATE_LIMITS.waits`` waits, once ``Reply`` reads it.
+) -> _Answered:
+    """The server's answer to one request, after at most
+    ``RATE_LIMITS.waits`` waits.
 
     ``outcome`` is how a failure without an answer counts: ``uncertain`` for a
     change. The server refuses a rate-limited request before acting on it, so
@@ -138,7 +148,7 @@ async def _answered(
         )
         answer = _parsed(Reply, body, outcome=outcome)
         if answer.code != RATE_LIMITED:
-            return body
+            return _Answered(reply=answer, body=body)
         delay = RATE_LIMITS.seconds(answer.retry_after)
         if delay is None or waited == RATE_LIMITS.waits:
             # The server refused it before acting, so nothing changed.
@@ -158,10 +168,10 @@ async def call(
     """The server's answer to one request, after at most
     ``RATE_LIMITS.waits`` waits; ``outcome`` is how a failure without an
     answer counts, ``uncertain`` for a change."""
-    body = await _answered(
+    answered = await _answered(
         client, endpoint, method=method, params=params, outcome=outcome
     )
-    return _parsed(Reply, body, outcome=outcome)
+    return answered.reply
 
 
 async def read[Model: Payload](
@@ -173,13 +183,12 @@ async def read[Model: Payload](
     params: Mapping[str, Any] | None = None,
 ) -> Model:
     """A read's successful answer, parsed into ``model``."""
-    body = await _answered(
+    answered = await _answered(
         client, endpoint, method=method, params=params, outcome="stopped"
     )
-    answer = _parsed(Reply, body, outcome="stopped")
-    if answer.result != "success":
-        raise refusal(answer.code)
-    return _parsed(model, body, outcome="stopped")
+    if answered.reply.result != "success":
+        raise refusal(answered.reply.code)
+    return _parsed(model, dict(answered.body), outcome="stopped")
 
 
 async def settle(

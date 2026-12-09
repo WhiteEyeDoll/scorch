@@ -1,7 +1,7 @@
-"""The sign-in contract between a provider and the CLI.
+"""The sign-in contract between a provider and a front end.
 
 A provider declares its sign-in methods: each has a name, a one-line summary,
-and a flow of a kind the CLI runs, values typed at prompts
+and a flow of a kind a front end runs, values typed at prompts
 (``EnteredValues``) or an approval in the browser (``BrowserApproval``). Both
 produce a ``Grant``. Kept apart from the registry, which registers the
 shipped providers on import, so a provider's sign-in code can import these
@@ -19,7 +19,8 @@ from scorch.providers.models import Credentials, Identity, UtcTimestamp
 from scorch.values import DisplayText, unique_by
 
 # A credential value's key: lowercase letters and digits, words joined by
-# underscores, such as "client_id"; the CLI names its option after it.
+# underscores, such as "client_id"; a front end may name its own input after
+# it.
 _CREDENTIAL_KEY = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
 
 
@@ -65,15 +66,16 @@ CredentialFields = Annotated[
 
 
 class PastedSignIn(Protocol):
-    """One browser sign-in approved on another device (``auth METHOD --no-browser``).
+    """One browser sign-in approved on another device, whose browser ends on
+    an address the person pastes back.
 
     ``url`` is the approval link to show, ``redirect_uri`` the address the
     browser will be sent to, and ``valid_for`` how many seconds the attempt
-    lasts. ``check(pasted)`` runs synchronously, so the CLI prompts outside the
-    event loop: it returns None once the pasted address is usable, a safe hint
-    to show before asking again, or raises ``ChatError`` when the attempt must
-    end. ``finish(timeout)`` then exchanges it for credentials, once. The
-    provider never prints or prompts.
+    lasts. ``check(pasted)`` runs synchronously, so a front end can prompt
+    outside the event loop: it returns None once the pasted address is usable,
+    a safe hint to show before asking again, or raises ``ChatError`` when the
+    attempt must end. ``finish(timeout)`` then exchanges it for credentials,
+    once. The provider never prints or prompts.
     """
 
     url: str
@@ -91,8 +93,8 @@ class Grant(Record):
     ``credentials`` are the provider's own: its factory receives exactly
     these. ``expires_at`` is when the access token stops working, None if it
     never does. ``identity`` is the account the platform named while signing
-    in, if it did; the CLI refuses a grant whose account differs from the one
-    ``get_identity`` then reports.
+    in, if it did; a grant whose account differs from the one
+    ``get_identity`` then reports is refused.
     """
 
     credentials: Credentials = Field(repr=False)
@@ -112,12 +114,13 @@ class BrowserApproval(Record):
 
     ``authorize`` receives the entered ``fields`` (app settings such as a
     client ID) and returns a grant whose credentials keep any of them a later
-    sign-in or renewal needs. ``refresh`` is awaited before every later
-    command with the saved grant, ``identity`` being the recorded account; it
-    returns the grant unchanged until a renewal is due, then the renewed one
-    for the same account. ``start_pasted`` is optional: a provider that can
-    finish sign-in from a pasted redirect address lets the approval happen in
-    a browser on another device.
+    sign-in or renewal needs. ``refresh`` is awaited with the saved grant,
+    ``identity`` being the recorded account, each time the provider is opened
+    with it, such as for a cleanup run; it returns the grant unchanged until a
+    renewal is due, then the renewed one for the same account.
+    ``start_pasted`` is optional: a provider that can finish sign-in from a
+    pasted redirect address lets the approval happen in a browser on another
+    device.
     """
 
     fields: CredentialFields

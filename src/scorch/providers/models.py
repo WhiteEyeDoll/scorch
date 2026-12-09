@@ -7,7 +7,6 @@ from pydantic import (
     AwareDatetime,
     BeforeValidator,
     Field,
-    field_validator,
     model_validator,
 )
 from pydantic_core import PydanticCustomError
@@ -43,6 +42,16 @@ def _checked_id(value: str) -> str:
             "Identifiers must be nonempty and contain no control characters."
         )
     return value
+
+
+def _emoji_name(value: str) -> str:
+    if has_controls(value) or any(char.isspace() for char in value):
+        raise ValueError("Emoji names contain no whitespace or controls.")
+    return value
+
+
+# An emoji's name, its shortcode: nonempty, without whitespace or controls.
+EmojiName = Annotated[str, Field(min_length=1), AfterValidator(_emoji_name)]
 
 
 def _checked_reference(value: str) -> str:
@@ -370,7 +379,7 @@ class Reaction(Record):
     message_id: OpaqueId
     user_id: OpaqueId
     emoji_id: OpaqueId
-    name: str = Field(min_length=1)
+    name: EmojiName
     created_at: UtcTimestamp
     # Whether the service lets the user remove it. A user's own reaction
     # usually is, so it is unless the provider marks it, such as False in
@@ -381,13 +390,6 @@ class Reaction(Record):
     # The reacted message's text can be as private as any message body; empty
     # when the message has none. Kept out of the record's repr.
     text: str = Field(default="", repr=False)
-
-    @field_validator("name")
-    @classmethod
-    def validate_name(cls, value: str) -> str:
-        if has_controls(value) or any(char.isspace() for char in value):
-            raise ValueError("Reaction names contain no whitespace or controls.")
-        return value
 
     @model_validator(mode="after")
     def _reason_matches(self) -> Self:

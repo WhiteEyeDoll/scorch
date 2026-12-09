@@ -13,7 +13,7 @@ from scorch.providers.events import per_channel
 from scorch.providers.models import ALL_DATES, Message, TimeBounds
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.errors import adapter_error
-from scorch.providers.zulip.history import read_narrow
+from scorch.providers.zulip.history import Term, read_narrow
 from scorch.providers.zulip.messages import marks
 from scorch.providers.zulip.payloads import MessageRow, Page
 from scorch.providers.zulip.session import ZulipClient
@@ -36,7 +36,7 @@ async def list_messages(
         rows = await read_narrow(
             client,
             [
-                {"operator": "sender", "operand": user_id},
+                Term(operator="sender", operand=user_id),
                 conversation.where(user_id),
             ],
             Page[MessageRow],

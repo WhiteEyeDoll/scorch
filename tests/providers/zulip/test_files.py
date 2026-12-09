@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import pytest
 
 from scorch.errors import ProviderError
-from scorch.providers.models import File, Identity
+from scorch.providers.models import File, Identity, TimeBounds
 from scorch.providers.zulip.files import LISTING_LIFETIME, Uploads
 from scorch.providers.zulip.provider import ZulipProvider
 from tests.support.zulip import (
@@ -280,3 +280,21 @@ async def test_a_listing_serves_deletions_for_its_lifetime_only(client, zulip):
         await uploads.recent()
     # Listed at 0 and at 10 seconds, which serves 15 too.
     assert zulip.routes().count(ATTACHMENTS) == 2
+
+
+async def test_an_upload_made_outside_the_dates_is_left_out_unread(provider, zulip):
+    zulip.answers[ATTACHMENTS] = attachments(
+        attachment(1, 11, create_time=SENT - 1), attachment(2, 12, create_time=SENT)
+    )
+    channels = await provider.resolve_channels(["general", "random"])
+    found = await provider.list_files(
+        ME,
+        channels,
+        files_scope="channels",
+        bounds=TimeBounds(start=datetime.fromtimestamp(SENT, UTC)),
+    )
+    assert [file.id for file in found] == ["2"]
+    asked = [
+        json.loads(s.params["message_ids"]) for s in zulip.sent if s.route == MESSAGES
+    ]
+    assert asked == [[12]]

@@ -7,11 +7,13 @@ the file wherever else it is shared (docs/providers/slack/behaviour.md). The
 edit sends the message's text and its rich-text blocks back with its other
 files, so only this file goes and the formatting stays: from the text alone,
 Slack rebuilds the blocks and turns a link into its literal markup
-(docs/providers/slack/behaviour.md). A message that holds nothing but the
-file is deleted instead, which also works in an archived channel, where
-Slack refuses edits.
+(docs/providers/slack/behaviour.md). So a message without blocks, which only
+older history holds, is left alone when its text holds markup, such as a
+link. A message that holds nothing but the file is deleted instead, which
+also works in an archived channel, where Slack refuses edits.
 """
 
+import re
 from collections.abc import Sequence
 
 from pydantic import MISSING, JsonValue, StrictStr
@@ -34,6 +36,10 @@ from scorch.providers.slack.payloads import (
     SlackTimestamp,
 )
 from scorch.providers.slack.validation import CHANNEL_ID, check_message_id
+
+# Slack's markup in a message's text, such as a link, <https://...|label>, or
+# a mention: Slack writes a literal "<" as "&lt;".
+_MARKUP = re.compile(r"<[^<>]+>")
 
 
 class _Attached(SlackPayload):
@@ -85,9 +91,13 @@ def _refused(holder: _Holder, file_id: str) -> bool:
     """Whether Scorch leaves ``holder`` alone rather than take the file out
     with it: a thread reply also sent to the conversation, the one reply its
     history holds; a message that does not hold the file among its own
-    files, as a link preview or a forward holds it; or one with other files
-    and no text, whose files Scorch does not choose between."""
+    files, as a link preview or a forward holds it; one with other files
+    and no text, whose files Scorch does not choose between; or one without
+    blocks whose text holds markup, which an edit would turn into its
+    literal text."""
     if holder.thread_ts not in (MISSING, holder.ts):
+        return True
+    if holder.blocks is MISSING and _MARKUP.search(holder.text):
         return True
     others = [attached.id for attached in holder.files if attached.id != file_id]
     return len(others) == len(holder.files) or (not holder.text and bool(others))

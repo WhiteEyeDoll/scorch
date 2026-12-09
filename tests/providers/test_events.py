@@ -257,6 +257,12 @@ def test_a_trace_holds_what_it_cannot_name_as_unknown():
         (True, None),
         (None, None),
         (float("nan"), None),
+        (10**400, None),
+        ("1" + "0" * 400, None),
+        ("1_0", None),
+        (" 5 ", None),
+        ("1e1", None),
+        ("٥", None),
     ],
 )
 def test_a_wait_in_seconds_is_rounded_up_within_the_longest(value, seconds):

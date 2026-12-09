@@ -5,15 +5,18 @@ The real SDK runs against the local server in tests/support/wire.py.
 """
 
 import base64
+import logging
 from pathlib import Path
 
 import pytest
+import requests.certs
 
 from scorch.errors import ProviderError
+from scorch.providers.zulip.boundary import call
 from scorch.providers.zulip.session import USER_AGENT, open_client
 from tests.support.secrets import assert_sanitized
-from tests.support.wire import Answer, local_server
-from tests.support.zulip import API_KEY, EMAIL, ZulipServer, credentials
+from tests.support.wire import TEST_CA, Answer, json_answer, local_server, server_tls
+from tests.support.zulip import API_KEY, EMAIL, ZulipServer, credentials, success
 
 PLANTED_KEY = "planted-environment-api-key"
 
@@ -51,7 +54,6 @@ async def test_only_the_given_credentials_and_scorchs_settings_are_used():
             session = client.session
             assert session is not None
             assert session.trust_env is False
-            assert session.verify is True
             assert session.cert is None
             assert session.proxies == {}
     # The constructor's own request already went out through Scorch's session.
@@ -61,13 +63,71 @@ async def test_only_the_given_credentials_and_scorchs_settings_are_used():
     assert sent.headers["user-agent"] == USER_AGENT
 
 
-async def test_a_ca_file_is_the_only_trust(tmp_path: Path):
-    ca_file = tmp_path / "ca.crt"
-    ca_file.write_text("pem")
+def certifi_first() -> str:
+    """The first certificate of the bundle requests trusts by default: a
+    real authority, which never signed the tests' server."""
+    bundle = Path(requests.certs.where()).read_text()
+    begin, end = "-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----"
+    return bundle[bundle.index(begin) : bundle.index(end)] + end + "\n"
+
+
+@pytest.mark.parametrize(
+    ("system", "given", "trusted"),
+    [
+        (True, None, True),
+        (False, None, False),
+        (False, "test", True),
+        # A CA file is the only trust: the system's is set aside.
+        (True, "other", False),
+    ],
+    ids=["system", "untrusted", "ca-file", "ca-file-alone"],
+)
+async def test_the_server_is_verified_against_the_systems_trust_or_the_ca_file(
+    monkeypatch, tmp_path: Path, system, given, trusted
+):
+    for name, pem in {"test": TEST_CA, "other": certifi_first()}.items():
+        (tmp_path / f"{name}.pem").write_text(pem)
+    # The system's trusted certificates, as OpenSSL finds them: the tests'
+    # CA, or none at all. requests' own bundle never holds it.
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    system_file = tmp_path / ("test.pem" if system else "none.pem")
+    monkeypatch.setenv("SSL_CERT_FILE", str(system_file))
+    monkeypatch.setenv("SSL_CERT_DIR", str(empty))
+    ca_file = None if given is None else tmp_path / f"{given}.pem"
+    with local_server(ZulipServer(), tls=server_tls(tmp_path)) as url:
+        opened = open_client(credentials(url, ca_file=ca_file), timeout=5)
+        if trusted:
+            async with opened as client:
+                assert client.zulip_version == "13.3"
+        else:
+            with pytest.raises(ProviderError, match="request_failed"):
+                async with opened:
+                    pass
+
+
+async def test_no_cookie_is_kept_between_requests():
+    server = ZulipServer(
+        {
+            "GET /api/v1/server_settings": json_answer(
+                success(zulip_version="13.3", zulip_feature_level=517),
+                **{"Set-Cookie": "proxy=planted; Path=/"},
+            )
+        }
+    )
+    with local_server(server) as url:
+        async with open_client(credentials(url), timeout=5) as client:
+            await call(client, "users/me", method="GET")
+    assert [sent.headers.get("cookie") for sent in server.sent] == [None, None]
+
+
+async def test_the_sdks_logger_records_nothing(caplog):
     with local_server(ZulipServer()) as url:
-        async with open_client(credentials(url, ca_file=ca_file), timeout=5) as client:
-            assert client.session is not None
-            assert client.session.verify == str(ca_file)
+        async with open_client(credentials(url), timeout=5):
+            pass
+    with caplog.at_level(logging.DEBUG):
+        logging.getLogger("zulip").warning("planted SDK warning")
+    assert caplog.records == []
 
 
 async def test_the_environment_proxy_is_chosen_for_the_server_only(monkeypatch):

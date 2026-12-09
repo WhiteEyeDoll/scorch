@@ -436,3 +436,26 @@ async def test_each_step_is_reported_before_its_first_request():
         "conversations.history",
         "confirm 1",
     ]
+
+
+async def test_a_file_listed_in_several_channels_has_its_share_messages_read_once():
+    client = discovery_client([])
+    client.conversations_history.return_value = history_response(
+        [history_row("1.0", files=[{"id": "F2"}])]
+    )
+
+    def files_list(*, channel, **kwargs):
+        if channel is None:
+            many = [file_row(f"F{n}", ("C999",)) for n in range(100)]
+            return file_page(many, total=300, pages=3)
+        # Shared in both selected channels and beyond: listed for each.
+        return file_page([file_row("F2", ("C123", "C456", "C999"))])
+
+    client.files_list.side_effect = files_list
+    plan = await FileCleanup(SlackProvider(client)).discover(["C123", "C456"])
+    assert [(s.file.id, s.message.channel_id) for s in plan.shares] == [
+        ("F2", "C123"),
+        ("F2", "C456"),
+    ]
+    # One read of each of its messages in the selected channels.
+    assert client.conversations_history.await_count == 2

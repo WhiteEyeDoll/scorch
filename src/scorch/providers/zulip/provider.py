@@ -58,6 +58,7 @@ class ZulipProvider(ResolvedProvider[Account, Conversation]):
         messages.RESTORABLE,
         messages.EDIT_HISTORY,
         messages.UPLOADS_FOLLOW,
+        files.UNLISTED_LINKS,
         file_shares.PUBLIC_UPLOADS_STAY_OPEN,
     )
 
@@ -117,14 +118,13 @@ class ZulipProvider(ResolvedProvider[Account, Conversation]):
         files_scope: FileScope,
         bounds: TimeBounds = ALL_DATES,
     ) -> list[File]:
-        # Uploads have no date filter; the engine filters by date exactly.
-        del bounds
         listing = await self._resolution.listing(identity, channels)
         uploads = await files.list_uploads(
             self._client,
             listing.conversations,
             user_id=int(identity.user_id),
             files_scope=files_scope,
+            bounds=bounds,
         )
         # The settings come with the account the listing verified.
         return await file_shares.mark_removable(

@@ -18,6 +18,7 @@ since the plan is refused, as a message change is (``messages.require_in_place``
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import Literal
 
 from scorch.providers.events import DiscoveryNote, notify_discovery_note, per_channel
 from scorch.providers.models import ALL_DATES, DeleteOutcome, Reaction, TimeBounds
@@ -25,19 +26,21 @@ from scorch.providers.resolution import OwnerCheck
 from scorch.providers.zulip.boundary import call, settle
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.errors import adapter_error
-from scorch.providers.zulip.history import message_seen, read_narrow
+from scorch.providers.zulip.history import Term, message_seen, read_narrow
 from scorch.providers.zulip.messages import require_in_place
 from scorch.providers.zulip.payloads import Page, ReactedRow
 from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.settings import read_only
 from scorch.providers.zulip.validation import require_conversation, require_id
+from scorch.values import Choice
 
 # The kinds of emoji Zulip reacts with: Unicode, the organisation's own, and
 # Zulip's extra ones.
-_REACTION_TYPES = frozenset({"unicode_emoji", "realm_emoji", "zulip_extra_emoji"})
+type ReactionType = Literal["unicode_emoji", "realm_emoji", "zulip_extra_emoji"]
+_REACTION_TYPES = Choice[ReactionType](ReactionType)
 
 
-def _emoji_id(reaction_type: str, emoji_code: str) -> str:
+def _emoji_id(reaction_type: ReactionType, emoji_code: str) -> str:
     return f"{reaction_type}:{emoji_code}"
 
 
@@ -53,14 +56,15 @@ def _reactions(
     for reaction in row.reactions:
         if reaction.user_id != user_id:
             continue
-        if reaction.reaction_type not in _REACTION_TYPES or not reaction.emoji_code:
+        reaction_type = _REACTION_TYPES.find(reaction.reaction_type)
+        if reaction_type is None or not reaction.emoji_code:
             raise adapter_error("invalid_response")
         found.append(
             Reaction(
                 channel_id=conversation.id,
                 message_id=str(row.id),
                 user_id=str(user_id),
-                emoji_id=_emoji_id(reaction.reaction_type, reaction.emoji_code),
+                emoji_id=_emoji_id(reaction_type, reaction.emoji_code),
                 name=reaction.emoji_name,
                 created_at=sent,
                 deletable=refused is None,
@@ -87,7 +91,7 @@ async def list_reactions(
         rows = await read_narrow(
             client,
             [
-                {"operator": "has", "operand": "reaction"},
+                Term(operator="has", operand="reaction"),
                 conversation.where(user_id),
             ],
             Page[ReactedRow],
@@ -103,10 +107,11 @@ async def list_reactions(
     return await per_channel(conversations, scan, step="scan")
 
 
-def _emoji(reaction: Reaction) -> tuple[str, str]:
+def _emoji(reaction: Reaction) -> tuple[ReactionType, str]:
     """The reaction's type and code, or a refusal before any request."""
-    reaction_type, _, emoji_code = reaction.emoji_id.partition(":")
-    if reaction_type not in _REACTION_TYPES or not emoji_code:
+    written, _, emoji_code = reaction.emoji_id.partition(":")
+    reaction_type = _REACTION_TYPES.find(written)
+    if reaction_type is None or not emoji_code:
         raise adapter_error("invalid_emoji_id")
     return reaction_type, emoji_code
 

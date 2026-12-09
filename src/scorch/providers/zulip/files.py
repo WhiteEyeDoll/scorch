@@ -11,6 +11,10 @@ no message the user can see links is orphaned, hidden shares or not.
 
 Right before a deletion, ``Uploads`` judges the upload again, from a listing
 at most ``LISTING_LIFETIME`` seconds old and its linking messages read again.
+
+The listing names sent messages only: an upload linked only from a scheduled
+message or a draft has none, so it is orphaned, and deleting any upload
+leaves their links pointing at nothing (``UNLISTED_LINKS``).
 """
 
 import time
@@ -19,7 +23,14 @@ from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
 from scorch.models import Record
-from scorch.providers.models import DeleteOutcome, File, FileScope, ShareMessage
+from scorch.providers.models import (
+    DeleteOutcome,
+    File,
+    FileScope,
+    Limitation,
+    ShareMessage,
+    TimeBounds,
+)
 from scorch.providers.resolution import OwnerCheck, require_deletable
 from scorch.providers.zulip.boundary import Seen, call, read, settle
 from scorch.providers.zulip.catalog import Conversation, conversation_of
@@ -33,6 +44,20 @@ from scorch.providers.zulip.payloads import (
 )
 from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.validation import require_id
+
+# An upload's listing names only the sent messages that link it, never a
+# scheduled message or a draft (docs/providers/zulip/behaviour.md), and
+# nothing else tells an upload they link apart: every file plan states it,
+# and so does the confirmation.
+UNLISTED_LINKS = Limitation(
+    code="scheduled_and_draft_links_unseen",
+    message=(
+        "Links in scheduled messages and drafts are not reported: an upload only "
+        "they link counts as orphaned, and deleting an upload breaks their links"
+    ),
+    subjects=frozenset({"files"}),
+    at_confirmation=True,
+)
 
 # A creation time this large is in milliseconds.
 _MILLISECONDS = 10**11
@@ -96,11 +121,16 @@ async def list_uploads(
     *,
     user_id: int,
     files_scope: FileScope,
+    bounds: TimeBounds,
 ) -> list[Upload]:
-    """The user's uploads that ``files_scope`` covers, each with every share."""
+    """The user's uploads that ``files_scope`` covers and that were made
+    within ``bounds``, each with every share. An upload made outside them is
+    left out before its linking messages are read."""
     channels = frozenset(conversation.id for conversation in conversations)
     found = []
     for attachment in await _attachments(client):
+        if not bounds.contains(_created(attachment)):
+            continue
         upload = await _upload(client, attachment, user_id)
         if upload.file.in_listing(files_scope, channels):
             found.append(upload)

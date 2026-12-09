@@ -317,6 +317,10 @@ def notify_request(trace: RequestTrace) -> None:
 type Wait = Callable[[float], Awaitable[None]]
 
 
+# A wait written as text: digits, and an optional fraction.
+_SECONDS = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+
+
 class RateLimits(Record):
     """How far a provider waits out a platform's rate limit: at most
     ``waits`` waits for one request, each of at most ``longest`` seconds.
@@ -334,13 +338,19 @@ class RateLimits(Record):
     def seconds(self, value: object) -> int | None:
         """``value``, a number of seconds or its text, rounded up to whole
         seconds, as a platform that states fractions of a second asks for a
-        wait; None when it is not a number from 0 to ``longest``."""
-        if isinstance(value, bool):
-            return None
-        try:
-            seconds = float(value) if isinstance(value, (int, float, str)) else math.nan
-        except ValueError:
-            return None
+        wait; None when it is not a number from 0 to ``longest``, or text
+        other than its digits with an optional fraction."""
+        match value:
+            case bool():
+                return None
+            # An integer is compared as it is: one too large for a float
+            # would not convert.
+            case int() | float():
+                seconds = value
+            case str() if _SECONDS.fullmatch(value):
+                seconds = float(value)
+            case _:
+                return None
         if not 0 <= seconds <= self.longest:
             return None
         return math.ceil(seconds)

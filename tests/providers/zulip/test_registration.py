@@ -107,6 +107,9 @@ def test_the_provider_states_each_limitation_once_on_the_plans_it_concerns():
         ("deleted_messages_restorable", "deletes"),
         ("edit_history_kept", "redacts"),
         ("uploads_follow_messages", "deletes_marked"),
+        # The listing names no scheduled message or draft that links an
+        # upload, so one only they link looks orphaned.
+        ("scheduled_and_draft_links_unseen", "always"),
         ("public_uploads_stay_open", "taken_out"),
     ]
 

@@ -19,16 +19,28 @@ from scorch.providers.events import (
     observe_requests,
 )
 from scorch.providers.zulip.boundary import call, read
-from scorch.providers.zulip.payloads import OwnUser, Reply
+from scorch.providers.zulip.payloads import (
+    Attachments,
+    MessageRow,
+    OwnUser,
+    Page,
+    ReactedRow,
+    Reply,
+)
 from scorch.providers.zulip.session import ZulipClient, open_client
 from tests.support.secrets import assert_sanitized
 from tests.support.wire import Answer, local_server
 from tests.support.zulip import (
     ZulipServer,
+    attachment,
+    attachments,
     credentials,
+    emoji,
     error,
+    message_row,
     own_user,
     rate_limited,
+    reacted_row,
     success,
 )
 
@@ -167,6 +179,43 @@ async def test_an_id_zulip_could_not_have_sent_makes_the_answer_invalid(
         await read(client, "users/me", OwnUser)
 
 
+@pytest.mark.parametrize(
+    ("endpoint", "model", "answer"),
+    [
+        (
+            "messages",
+            Page[MessageRow],
+            success(
+                messages=[message_row(1) | {"timestamp": 10**30}], found_newest=True
+            ),
+        ),
+        (
+            "messages",
+            Page[MessageRow],
+            success(messages=[message_row(1) | {"timestamp": -1}], found_newest=True),
+        ),
+        (
+            "messages",
+            Page[ReactedRow],
+            success(messages=[reacted_row(1, emoji("thumbs up"))], found_newest=True),
+        ),
+        ("attachments", Attachments, attachments(attachment(1) | {"size": -1})),
+        (
+            "attachments",
+            Attachments,
+            attachments(attachment(1, create_time=10**30)),
+        ),
+    ],
+    ids=["far-future", "before-the-epoch", "spaced-emoji", "negative-size", "time"],
+)
+async def test_a_value_no_record_can_hold_makes_the_answer_invalid(
+    client, zulip, endpoint, model, answer
+):
+    zulip.answers[f"GET /api/v1/{endpoint}"] = answer
+    with pytest.raises(ProviderError, match="invalid_response"):
+        await read(client, endpoint, model)
+
+
 async def test_each_request_is_traced_by_its_endpoint_and_method_only(client, zulip):
     answering(zulip, rate_limited(0), success())
     traces: list[RequestTrace] = []
@@ -195,3 +244,21 @@ async def test_a_status_http_does_not_define_is_traced_as_unknown(client, zulip)
     with observe_requests(traces.append):
         assert (await delete(client)).result == "success"
     assert [(t.operation, t.status) for t in traces] == [("messages.delete", None)]
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "operation"),
+    [
+        ("messages/11/reactions", "messages.reactions.delete"),
+        ("attachments/1", "attachments.delete"),
+        ("users/me", "users.me.delete"),
+    ],
+)
+async def test_a_request_is_traced_by_every_part_of_its_endpoint_but_its_ids(
+    client, zulip, endpoint, operation
+):
+    zulip.answers[f"DELETE /api/v1/{endpoint}"] = success()
+    traces: list[RequestTrace] = []
+    with observe_requests(traces.append):
+        await call(client, endpoint, method="DELETE")
+    assert [trace.operation for trace in traces] == [operation]

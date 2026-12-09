@@ -20,12 +20,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
+from pydantic import Field
+
 from integration.support import LiveRun
 from integration.target import Connect, LiveTarget
 from integration.zulip.server import credentials_of, default_state_dir, load_state
 from scorch.application.credentials import SignIn
 from scorch.errors import ChatError, ProviderError
-from scorch.models import Array, Record
+from scorch.models import Array, ReadOnlyMap, Record, empty_map
 from scorch.providers.models import Channel, Identity
 from scorch.providers.zulip import catalog
 from scorch.providers.zulip.boundary import Method, read
@@ -55,6 +57,13 @@ class _Posted(ZulipPayload):
     """A message the suite sent."""
 
     id: int
+
+
+class _Subscribed(ZulipPayload):
+    """The answer to subscribing: who already was, by each user, a channel
+    that existed before the request among those named."""
+
+    already_subscribed: ReadOnlyMap[str, Array[str]] = Field(default_factory=empty_map)
 
 
 class _Created(ZulipPayload):
@@ -190,12 +199,17 @@ class ZulipTarget(LiveTarget[ZulipClient]):
     # -- channels -------------------------------------------------------------
 
     def create_channel(self, suffix: str, *, private: bool = False) -> Channel:
-        """A new channel of the run, which ``members`` are in."""
+        """A new channel of the run, which ``members`` are in.
+
+        Subscribing also joins a channel that exists, such as one an earlier
+        run with this tag kept: the answer names its members as already
+        subscribed, and the run refuses it rather than adopt it and archive
+        it when it closes."""
         name = f"scorch-it-{self.tag}-{suffix}".lower()
-        self.request(
+        subscribed = self.request(
             "me",
             "users/me/subscriptions",
-            Reply,
+            _Subscribed,
             method="POST",
             params={
                 "subscriptions": json.dumps([{"name": name}]),
@@ -203,6 +217,10 @@ class ZulipTarget(LiveTarget[ZulipClient]):
                 "invite_only": json.dumps(private),
             },
         )
+        if any(subscribed.already_subscribed.values()):
+            raise SeedError(
+                f"The channel {name} already exists; use another tag, or archive it."
+            )
         channel_id = self.request(
             "me", "get_stream_id", _Created, params={"stream": name}
         ).stream_id

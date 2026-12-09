@@ -14,7 +14,7 @@ from typing import Any
 
 from scorch.providers.events import DiscoveryNote, notify_discovery_note
 from scorch.providers.models import ALL_DATES, OpaqueId, TimeBounds
-from scorch.providers.zulip.boundary import read
+from scorch.providers.zulip.boundary import Seen, read
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.payloads import Fetched, Identified, Page, Row
 from scorch.providers.zulip.session import ZulipClient
@@ -110,7 +110,9 @@ async def by_ids[Item: Identified](
     return tuple(found)
 
 
-async def message_gone(client: ZulipClient, message_id: int) -> bool:
-    """Whether a read by ID leaves the message out: it is gone, or hidden
-    from the user."""
-    return not await by_ids(client, [message_id], Fetched[Identified])
+async def message_seen(client: ZulipClient, message_id: int) -> Seen:
+    """Whether a read by ID returns the message. One it leaves out may be
+    gone or hidden from the user, as in a private channel they left, which
+    the read cannot tell apart, so it is never taken for gone."""
+    found = await by_ids(client, [message_id], Fetched[Identified])
+    return "there" if found else "unseen"

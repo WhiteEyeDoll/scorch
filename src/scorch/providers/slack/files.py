@@ -79,14 +79,12 @@ UNREPORTED_SHARES = Limitation(
 
 
 class ShareEntry(SlackPayload):
-    """One message that shares a file in a conversation: its timestamp, who
-    shared it, and its thread when it is a reply. Each is optional: a file
-    whose entries leave one out is simply not one whose shares Scorch can
-    take out."""
+    """One message that shares a file in a conversation: its timestamp and
+    who shared it. Each is optional: a file whose entries leave one out is
+    simply not one whose shares Scorch can take out."""
 
     ts: SlackTimestamp | MISSING = MISSING
     share_user_id: UserId | MISSING = MISSING
-    thread_ts: SlackTimestamp | MISSING = MISSING
 
 
 # ``{"public": {"C…": [entry, ...]}, "private": {...}}``: a file's share

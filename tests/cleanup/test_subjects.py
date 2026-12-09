@@ -27,12 +27,12 @@ from tests.support.providers import (
     FakeProvider,
     other_parameters,
 )
-from tests.support.subjects import changes, planned, subjects
+from tests.support.subjects import changes, every_change, planned, subjects
 
 NOT_DELETABLE = Ineligibility(code="archived", message="in an archived channel")
 
 
-@subjects
+@every_change
 async def test_a_refusal_keeps_the_providers_own_words(subject):
     provider, plan = await planned(subject)
     provider.replies[subject.change("1")] = ProviderError(
@@ -51,7 +51,7 @@ async def test_a_refusal_keeps_the_providers_own_words(subject):
 
 
 @pytest.mark.parametrize("where", ["request", "observer"])
-@subjects
+@every_change
 async def test_a_keyboard_interrupt_ends_apply_keeping_the_known_outcomes(
     subject, where
 ):
@@ -59,7 +59,7 @@ async def test_a_keyboard_interrupt_ends_apply_keeping_the_known_outcomes(
     provider, plan = await planned(subject)
 
     def observer(event):
-        if where == "observer" and event.status == "deleted":
+        if where == "observer" and event.status == subject.changed:
             raise KeyboardInterrupt
 
     if where == "request":
@@ -67,13 +67,14 @@ async def test_a_keyboard_interrupt_ends_apply_keeping_the_known_outcomes(
     with pytest.raises(CleanupInterruptedError) as caught:
         await subject.engine(provider).apply(plan, on_progress=observer)
     result = caught.value.result
+    changed = getattr(result, subject.changed)
     if where == "request":
         assert provider.changes == changes(subject, "1", "2")
-        assert (result.deleted, result.failed) == (1, 1)
+        assert (changed, result.failed) == (1, 1)
         assert result.failures == (subject.failure("2", "interrupted", True),)
     else:
         assert provider.changes == changes(subject, "1")
-        assert (result.deleted, result.failed) == (1, 0)
+        assert (changed, result.failed) == (1, 0)
 
 
 async def suspending_forever() -> NoReturn:

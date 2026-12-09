@@ -133,15 +133,19 @@ type CommonCode = Literal[
     "selector_no_matches",
     "channel_identity_mismatch",
     "channel_not_resolved",
-    # Checks right before a change: a file shared somewhere new, an item the
-    # plan did not mark as one Scorch may change, one another user owns, or a
-    # share held by a message Scorch does not edit.
+    # Checks right before a change: a file whose shares changed so that the
+    # change would do what the plan did not show, an item the plan did not
+    # mark as one Scorch may change, one another user owns, a share held by a
+    # message Scorch does not edit, or an item a read no longer returns where
+    # the read cannot tell one gone from one hidden from the user or left out
+    # of an incomplete answer, which is refused rather than counted as gone.
     "file_changed",
     "file_not_deletable",
     "message_not_changeable",
     "reaction_not_removable",
     "item_owner_mismatch",
     "share_not_removable",
+    "item_unverifiable",
     # A channel, message, file, or emoji ID that is malformed, which Scorch
     # then could not have found: in a change's target, and for some, in an
     # answer.

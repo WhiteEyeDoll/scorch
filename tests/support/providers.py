@@ -564,6 +564,7 @@ class ProgressCounts(Record):
     processed: int = 0
     deleted: int = 0
     redacted: int = 0
+    removed: int = 0
     already_gone: int = 0
     failed: int = 0
 
@@ -573,6 +574,7 @@ def progress_counts(progress: CleanupProgress) -> ProgressCounts:
         processed=progress.processed,
         deleted=progress.deleted,
         redacted=progress.redacted,
+        removed=progress.removed,
         already_gone=progress.already_gone,
         failed=progress.failed,
     )
@@ -585,7 +587,11 @@ def assert_progress_invariants(
         assert type(event) is CleanupProgress
         assert event.eligible == eligible
         assert event.processed == (
-            event.deleted + event.redacted + event.already_gone + event.failed
+            event.deleted
+            + event.redacted
+            + event.removed
+            + event.already_gone
+            + event.failed
         )
         assert 0 <= event.processed <= event.eligible
         assert all(
@@ -595,6 +601,7 @@ def assert_progress_invariants(
                 event.processed,
                 event.deleted,
                 event.redacted,
+                event.removed,
                 event.already_gone,
                 event.failed,
             )

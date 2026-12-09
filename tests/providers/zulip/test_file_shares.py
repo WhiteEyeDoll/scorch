@@ -12,7 +12,8 @@ import pytest
 from scorch.cleanup import FileCleanup
 from scorch.errors import ProviderError
 from scorch.providers.models import File, FileShare, ShareMessage
-from scorch.providers.zulip.file_shares import without_links
+from scorch.providers.zulip.file_shares import UPLOAD_REMOVED, without_links
+from tests.support.wire import Answer
 from tests.support.zulip import (
     SENT,
     USER_ID,
@@ -36,6 +37,7 @@ REGISTER = "POST /api/v1/register"
 RANDOM = stream(4, "random")
 PATH = upload_path(1)
 LINK = f"[report](/user_uploads/{PATH})"
+ADDRESS = f"https://chat.example/user_uploads/{PATH}"
 EDIT = "PATCH /api/v1/messages/11"
 DELETE = "DELETE /api/v1/messages/11"
 HELD = ShareMessage(channel_id="id:3", message_id="11", author_id=str(USER_ID))
@@ -79,16 +81,54 @@ def zulip() -> ZulipServer:
     ("content", "kept"),
     [
         (f"see {LINK} here", "see  here"),
-        (f"![pic](https://chat.example/user_uploads/{PATH}) and text", "and text"),
-        (f"https://chat.example/user_uploads/{PATH}\n\nnotes", "notes"),
+        (f"![pic]({ADDRESS}) and text", "and text"),
+        (f'[report]({ADDRESS} "title") and text', "and text"),
+        (f"{ADDRESS}\n\nnotes", "notes"),
+        (f"{ADDRESS}?download=1 and <{ADDRESS}>", "and"),
         (f"{LINK}\n{LINK}", ""),
+        (f"```quote\n{LINK}\n```", "```quote\n\n```"),
+        # A longer address that begins with the upload's is another's.
+        (f"{LINK} {ADDRESS}.bak", None),
+        # Zulip links an address only with its scheme.
+        (f"{LINK} /user_uploads/{PATH}", None),
         (f"`/user_uploads/{PATH}` in code", None),
         ("no link at all", None),
     ],
-    ids=["markdown", "image-with-host", "bare", "only-links", "elsewhere", "none"],
+    ids=[
+        "markdown",
+        "image-with-host",
+        "titled",
+        "bare",
+        "bare-with-query-and-brackets",
+        "only-links",
+        "quoted",
+        "longer-address",
+        "unlinked-address",
+        "only-in-code",
+        "none",
+    ],
 )
 def test_every_link_to_the_upload_is_taken_out(content, kept):
     assert without_links(content, PATH) == kept
+
+
+@pytest.mark.parametrize(
+    ("code", "kept"),
+    [
+        (f"```\ncurl {ADDRESS}?x=1\n```", "```\ncurl {removed}\n```"),
+        (
+            f"~~~~ python\nx = '/user_uploads/{PATH}'\n~~~~",
+            "~~~~ python\nx = '{removed}'\n~~~~",
+        ),
+        (f"`{LINK}`", "`[report]({removed})`"),
+        (f"``a ` {ADDRESS}``", "``a ` {removed}``"),
+    ],
+    ids=["fenced", "fenced-with-language", "inline", "inline-double"],
+)
+def test_the_address_in_code_is_replaced_with_a_marker(code, kept):
+    # Code links nothing, and still reads as it did.
+    kept = kept.format(removed=UPLOAD_REMOVED)
+    assert without_links(f"{LINK}\n{code}\nafter", PATH) == f"{kept}\nafter"
 
 
 async def test_the_message_keeps_its_other_text(provider, zulip):
@@ -109,6 +149,17 @@ async def test_a_message_holding_only_the_link_is_deleted(provider, zulip):
     assert EDIT not in zulip.routes()
 
 
+async def test_an_unreadable_answer_to_the_deletion_leaves_it_unknown(provider, zulip):
+    # The edit's case is among every provider's rules; the deletion is the
+    # same share's other change.
+    zulip.answers["GET /api/v1/messages"] = by_ids(holding(LINK))
+    zulip.answers[DELETE] = Answer(status=502, body=b"<html>Bad Gateway</html>")
+    with pytest.raises(ProviderError) as caught:
+        await provider.remove_file_share(SHARE)
+    assert caught.value.outcome == "uncertain"
+    assert zulip.routes().count(DELETE) == 1
+
+
 @pytest.mark.parametrize(
     ("answers", "code"),
     [
@@ -117,7 +168,7 @@ async def test_a_message_holding_only_the_link_is_deleted(provider, zulip):
             "item_owner_mismatch",
         ),
         (
-            {"GET /api/v1/messages": by_ids(holding(f"`/user_uploads/{PATH}`"))},
+            {"GET /api/v1/messages": by_ids(holding(f"/user_uploads/{PATH}"))},
             "share_not_removable",
         ),
     ],
@@ -157,12 +208,62 @@ async def test_a_share_message_no_listing_offers_is_refused_before_any_request(
 
 
 @pytest.mark.parametrize(
-    "listed", [attachments(), attachments(attachment(1, 12))], ids=["gone", "unlinked"]
+    ("listed", "read"),
+    [
+        (attachments(), holding(LINK)),
+        (attachments(attachment(1, 12)), holding(LINK)),
+        # Message 11 was moved to random.
+        (
+            attachments(attachment(1, 11, 12)),
+            [message_row(11, stream_id=4), *holding(LINK)[1:]],
+        ),
+    ],
+    ids=["gone", "unlinked", "moved"],
 )
-async def test_a_share_already_gone_is_not_sent(provider, zulip, listed):
+async def test_a_share_already_gone_is_not_sent(provider, zulip, listed, read):
     zulip.answers["GET /api/v1/attachments"] = listed
+    zulip.answers["GET /api/v1/messages"] = by_ids(read)
     assert await provider.remove_file_share(SHARE) == "already_gone"
     assert EDIT not in zulip.routes()
+    assert DELETE not in zulip.routes()
+
+
+async def test_a_share_whose_message_the_read_leaves_out_is_refused_unsent(
+    provider, zulip
+):
+    # Still listed as linking the upload, yet not returned: gone or hidden
+    # from the user, as in a private channel they left.
+    zulip.answers["GET /api/v1/messages"] = by_ids(holding(LINK)[1:])
+    with pytest.raises(ProviderError) as caught:
+        await provider.remove_file_share(SHARE)
+    assert (caught.value.code, caught.value.outcome) == ("item_unverifiable", "refused")
+    assert EDIT not in zulip.routes()
+    assert DELETE not in zulip.routes()
+
+
+@pytest.mark.parametrize(
+    ("listed", "deleted"),
+    [
+        (attachment(1, 11, 12), True),
+        # Linked only where the user cannot see: still not the last link.
+        (attachment(1, 11, 99), True),
+        # Nothing else links it any more: deleting would delete the upload.
+        (attachment(1, 11), False),
+    ],
+    ids=["linked-elsewhere", "hidden-share", "last-link"],
+)
+async def test_a_message_holding_only_the_link_is_deleted_only_while_another_links_it(
+    provider, zulip, listed, deleted
+):
+    zulip.answers["GET /api/v1/attachments"] = attachments(listed)
+    zulip.answers["GET /api/v1/messages"] = by_ids(holding(LINK))
+    if deleted:
+        assert await provider.remove_file_share(SHARE) == "removed"
+    else:
+        with pytest.raises(ProviderError) as caught:
+            await provider.remove_file_share(SHARE)
+        assert (caught.value.code, caught.value.outcome) == ("file_changed", "refused")
+    assert zulip.routes().count(DELETE) == int(deleted)
 
 
 @pytest.mark.parametrize(
@@ -229,7 +330,7 @@ _LIMIT = 600
             },
             False,
         ),
-        ({MESSAGES: by_ids(holding(f"`/user_uploads/{PATH}` here"))}, False),
+        ({MESSAGES: by_ids(holding(f"/user_uploads/{PATH} here"))}, False),
     ],
     ids=[
         "editable",

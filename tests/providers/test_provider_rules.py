@@ -2,7 +2,9 @@
 
 Each provider's real SDK runs against a local server (tests/support/wire.py)
 that its harness in ``tests/support/<name>.py`` answers: a change is one
-write; a request observer's failure never alters an outcome; a rate-limit
+write; an answer to it the provider cannot read leaves its outcome unknown,
+and it is not sent again; a request observer's failure never alters an
+outcome; a rate-limit
 observer is told before the request is sent again, never after a write, so
 its failure leaves the change unsent; a file whose shares are not reported
 in full is never deletable; a resolved channel's ID selects that channel
@@ -13,7 +15,7 @@ from each.
 
 import pytest
 
-from scorch.errors import COMMON_MEANINGS, CommonCode
+from scorch.errors import COMMON_MEANINGS, CommonCode, ProviderError
 from scorch.providers.capabilities import (
     CHANGES,
     FileLister,
@@ -38,20 +40,24 @@ class ObserverError(Exception):
     """An observer's own failure, which the provider must carry, not count."""
 
 
-class Writes:
-    """Answers a change case, counting its writes; with ``rate_limit_first``,
-    the first write is refused for a rate limit."""
+# What a proxy in front of the service may answer: no answer of the service.
+UNREADABLE = Answer(status=502, body=b"<html>Bad Gateway</html>")
 
-    def __init__(self, case: ChangeCase, *, rate_limit_first: bool = False) -> None:
+
+class Writes:
+    """Answers a change case, counting its writes; the first write is
+    answered with ``first`` when given, such as the case's rate limit."""
+
+    def __init__(self, case: ChangeCase, *, first: Answer | None = None) -> None:
         self.case = case
-        self.rate_limit_first = rate_limit_first
+        self.first = first
         self.count = 0
 
     def __call__(self, request: Request) -> Answer:
         if self.case.is_write(request):
             self.count += 1
-            if self.rate_limit_first and self.count == 1:
-                return self.case.rate_limited
+            if self.first is not None and self.count == 1:
+                return self.first
         return self.case.respond(request)
 
 
@@ -79,6 +85,15 @@ async def test_a_change_is_one_write(name, case):
 
 
 @pytest.mark.parametrize(("name", "case"), CASES)
+async def test_an_answer_the_provider_cannot_read_leaves_the_change_unknown(name, case):
+    writes = Writes(case, first=UNREADABLE)
+    with pytest.raises(ProviderError) as caught:
+        await _change(name, writes)
+    assert caught.value.outcome == "uncertain"
+    assert writes.count == 1
+
+
+@pytest.mark.parametrize(("name", "case"), CASES)
 async def test_a_request_observer_failure_never_alters_an_outcome(name, case):
     def fail(trace):
         raise ObserverError
@@ -91,7 +106,7 @@ async def test_a_request_observer_failure_never_alters_an_outcome(name, case):
 
 @pytest.mark.parametrize(("name", "case"), CASES)
 async def test_a_rate_limited_change_is_sent_again_after_the_wait(name, case):
-    writes = Writes(case, rate_limit_first=True)
+    writes = Writes(case, first=case.rate_limited)
     assert await _change(name, writes) == case.changed
     assert writes.count == 2
 
@@ -101,7 +116,7 @@ async def test_a_rate_limit_observer_failure_leaves_the_change_unsent(name, case
     def fail(wait):
         raise ObserverError
 
-    writes = Writes(case, rate_limit_first=True)
+    writes = Writes(case, first=case.rate_limited)
     with pytest.raises(ObserverError), observe_rate_limits(fail):
         await _change(name, writes)
     assert writes.count == 1

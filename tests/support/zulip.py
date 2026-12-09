@@ -351,8 +351,10 @@ ORGANISATION: Mapping[str, object] = {
 # (tests/providers/test_provider_rules.py): the answers to Zulip's requests.
 _ME = Identity(user_id=str(USER_ID), workspace_id=REALM_UUID)
 _SENT_AT = datetime.fromtimestamp(SENT, UTC)
-# The test user's message 11 in general, and their upload 1, linked nowhere:
-# targets of the change tests too (tests/providers/zulip/test_changes.py).
+# The test user's message 11 in general; their upload 1, linked nowhere; and
+# the share of upload 1 that message 11 holds, beside their message 12 in
+# random, as LINKED reads them: targets of the change tests too
+# (tests/providers/zulip/test_changes.py).
 MESSAGE = Message(
     id="11",
     channel_id="id:3",
@@ -365,7 +367,7 @@ ORPHAN = File(
     id="1", owner_id=str(USER_ID), created_at=_SENT_AT, channel_ids=(), deletable=True
 )
 _HELD = ShareMessage(channel_id="id:3", message_id="11", author_id=str(USER_ID))
-_SHARE = FileShare(
+SHARE = FileShare(
     file=ORPHAN.model_copy(
         update={
             "channel_ids": ("id:3", "id:4"),
@@ -388,7 +390,7 @@ REACTION = Reaction(
     name="thumbs_up",
     created_at=datetime.fromtimestamp(SENT + 11, UTC),
 )
-_LINKED = [
+LINKED = [
     message_row(11, content="see [file](/user_uploads/2/ab/1/private-name.pdf)"),
     message_row(
         12, stream_id=4, content="[file](/user_uploads/2/ab/1/private-name.pdf)"
@@ -397,7 +399,7 @@ _LINKED = [
 _ANSWERS: Mapping[str, object] = {
     "GET /api/v1/streams": streams(stream(3, "general"), stream(4, "random")),
     "GET /api/v1/attachments": attachments(attachment(1)),
-    "GET /api/v1/messages": by_ids(_LINKED),
+    "GET /api/v1/messages": by_ids(LINKED),
     "DELETE /api/v1/messages/11": success(),
     "PATCH /api/v1/messages/11": success(),
     "DELETE /api/v1/attachments/1": success(),
@@ -476,7 +478,7 @@ PROFILE = ProviderProfile(
         ),
         _case(
             "file_share_remove",
-            lambda p: p.remove_file_share(_SHARE),
+            lambda p: p.remove_file_share(SHARE),
             "removed",
             write="PATCH /api/v1/messages/11",
             answers={

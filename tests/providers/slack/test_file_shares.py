@@ -24,6 +24,7 @@ from tests.support.slack import (
     history_row,
     mock_client,
     owned_by_identity,
+    sdk_response,
 )
 
 HOLDER = ShareMessage(channel_id="C123", message_id="1.0", author_id="U123")
@@ -43,12 +44,17 @@ SHARE = FileShare(
 )
 
 
-def client_holding(text: str = "see this", files=("F1",), **row):
-    """A client whose file F1 is shared in C123 by a message holding ``files``."""
+def client_holding(text: str = "see this", files=("F1",), *, holder=None, **row):
+    """A client whose file F1 is shared in C123 by a message holding
+    ``files``, as history returns it with ``holder``'s fields; with
+    ``holder=False``, history does not return it."""
     client = mock_client()
     client.files_info.return_value = file_info(file_row("F1", ("C123", "C999"), **row))
+    held = history_row(
+        "1.0", text=text, files=[{"id": file} for file in files], **(holder or {})
+    )
     client.conversations_history.return_value = history_response(
-        [history_row("1.0", text=text, files=[{"id": file} for file in files])]
+        [] if holder is False else [held]
     )
     return client
 
@@ -101,14 +107,19 @@ async def test_a_message_holding_nothing_but_the_file_is_deleted():
         # Scorch makes.
         client_holding(text="", files=("F1", "F2")),
         # A thread reply, which the conversation's history does not hold.
-        client_holding(
-            shares={"public": {"C123": [{"ts": "1.0", "thread_ts": "0.5"}]}}
-        ),
+        client_holding(holder=False),
+        # A thread reply also sent to the conversation, which history holds.
+        client_holding(holder={"thread_ts": "0.5"}),
         # Slack lists the share, but the message holds the file some other
         # way, as a forward may.
         client_holding(files=("F2",)),
     ],
-    ids=["no-text-other-files", "thread-reply", "not-among-its-files"],
+    ids=[
+        "no-text-other-files",
+        "thread-reply",
+        "broadcast-reply",
+        "not-among-its-files",
+    ],
 )
 async def test_a_message_scorch_does_not_edit_is_refused_unsent(client):
     with pytest.raises(ProviderError) as caught:
@@ -162,6 +173,43 @@ def _gone_file():
 async def test_a_share_already_gone_is_not_sent(client):
     assert await remove(client) == "already_gone"
     assert writes(client) == 0
+
+
+async def test_a_share_an_incomplete_share_list_leaves_out_is_refused_unsent():
+    # Slack listed only some shares: this one may still be there.
+    client = client_holding(
+        shares={"public": {"C123": [{"ts": "2.0"}]}}, has_more_shares=True
+    )
+    with pytest.raises(ProviderError) as caught:
+        await remove(client)
+    assert (caught.value.code, caught.value.outcome) == ("item_unverifiable", "refused")
+    assert writes(client) == 0
+
+
+def _echoing(*files: str):
+    """A client whose edit answer echoes the message holding ``files``."""
+    client = client_holding(files=("F1", "F2"))
+    client.chat_update.side_effect = lambda **kwargs: sdk_response(
+        {
+            "ok": True,
+            "channel": kwargs["channel"],
+            "ts": kwargs["ts"],
+            "message": {"files": [{"id": file} for file in files]},
+        }
+    )
+    return client
+
+
+async def test_an_echoed_message_must_no_longer_hold_the_file():
+    assert await remove(_echoing("F2")) == "removed"
+    client = _echoing("F1", "F2")
+    with pytest.raises(ProviderError) as caught:
+        await remove(client)
+    assert (caught.value.code, caught.value.outcome) == (
+        "invalid_update_response",
+        "uncertain",
+    )
+    assert writes(client) == 1
 
 
 async def test_someone_elses_message_is_never_changed():
@@ -239,8 +287,18 @@ async def test_a_listing_without_share_messages_is_completed_for_partly_chosen_f
         (history_row("1.0", user="U999", files=[{"id": "F1"}]), False),
         # A thread reply is not in the conversation's history.
         (None, False),
+        # One also sent to the conversation is, and is left alone as well.
+        (history_row("1.0", thread_ts="0.5", files=[{"id": "F1"}]), False),
     ],
-    ids=["edited", "deleted", "preview", "other-files", "someone-else", "reply"],
+    ids=[
+        "edited",
+        "deleted",
+        "preview",
+        "other-files",
+        "someone-else",
+        "reply",
+        "broadcast-reply",
+    ],
 )
 async def test_discovery_marks_the_shares_scorch_can_take_out(holder, removable):
     client = mock_client()

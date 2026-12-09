@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from scorch.errors import ProviderError
-from scorch.providers.zulip import session as zulip_session
 from scorch.providers.zulip.session import USER_AGENT, open_client
 from tests.support.secrets import assert_sanitized
 from tests.support.wire import Answer, local_server
@@ -178,11 +177,6 @@ async def test_a_failure_to_close_the_session_is_reported_sanitized(
     assert caught.value.code == "request_failed"
     assert caught.value.__cause__ is None
     assert_sanitized(caught.value, url)
-
-
-def test_a_response_outside_a_request_records_nothing():
-    # The hook only records while the boundary has a request in flight.
-    assert zulip_session.CURRENT_EXCHANGE.get() is None
 
 
 async def test_a_session_already_dropped_is_not_closed_again():

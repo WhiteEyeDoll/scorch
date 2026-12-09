@@ -39,6 +39,10 @@ from scorch.providers.zulip.session import CURRENT_EXCHANGE, Exchange, ZulipClie
 type Method = Literal["GET", "POST", "PATCH", "DELETE"]
 # How a change ended: the server made it, or the item was already gone.
 type Applied = Literal["changed", "gone"]
+# What a read after a refused change shows of the item: gone, still there,
+# or left out by a read that cannot tell an item gone from one hidden from
+# the user.
+type Seen = Literal["gone", "there", "unseen"]
 
 RATE_LIMITED = "RATE_LIMIT_HIT"
 
@@ -182,16 +186,18 @@ async def settle(
     answer: Reply,
     capability: ProviderCapability,
     *,
-    gone: Callable[[], Awaitable[bool]],
+    read_back: Callable[[], Awaitable[Seen]],
 ) -> Applied:
     """How the change ``answer`` answers ended, as ``MUTATIONS`` judges
     ``capability``: ``changed``, or ``gone`` for an item already gone; every
     other answer raises how it counts.
 
     A refusal that does not say whether the item is gone changed nothing,
-    so ``gone`` reads the item back; a read that fails cannot tell, and
-    counts it as there. Only that refusal of an item still there permits a
-    fallback. The read-back comes after the change was sent, so a
+    so ``read_back`` reads the item again. A read that fails counts it as
+    there; one that leaves it out without telling it gone refuses it as
+    ``item_unverifiable``, never already gone. Only that refusal of an item
+    still there permits a fallback. The read-back comes after the change
+    was sent, so a
     rate-limit observer's failure while it waits is dropped and the read
     counts as failed, as a request trace's failure is dropped
     (``notify_request``): carried past the provider, it would count a sent
@@ -211,12 +217,14 @@ async def settle(
         raise adapter_error(denial, outcome="refused")
     if code in rules.ambiguous:
         try:
-            already = await gone()
+            seen = await read_back()
         except ProviderError, ObserverFailure:
             # Observer boundary after a sent change: the read cannot tell.
-            already = False
-        if already:
+            seen = "there"
+        if seen == "gone":
             return "gone"
+        if seen == "unseen":
+            raise adapter_error("item_unverifiable", outcome="refused")
         raise adapter_error(
             "change_refused", outcome="refused", fallback=rules.fallback
         )

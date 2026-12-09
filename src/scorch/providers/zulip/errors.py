@@ -73,8 +73,11 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "repeated_message": "A Zulip message listing returned one message twice",
         "repeated_file": "The Zulip upload listing returned one upload twice",
         "file_changed": (
-            "The upload is now linked from a channel the plan did not show, or "
-            "from more messages you cannot see than it counted; it was not deleted"
+            "The upload's links changed since the plan: it is linked from a "
+            "channel the plan did not show, or from more messages you cannot see "
+            "than it counted, or, for a message that holds nothing but its link, "
+            "from nowhere else, so deleting the message would delete it; it was "
+            "left as it is"
         ),
         "redirect_rejected": (
             "The Zulip server answered with a redirect; check the server address"
@@ -94,6 +97,11 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
             "Scorch can edit out; the upload was kept there"
         ),
         "change_refused": "The Zulip server refused the change; nothing was changed",
+        "item_unverifiable": (
+            "Zulip no longer shows you the message, so Scorch cannot tell whether "
+            "it is gone or hidden from you, such as in a private channel you left; "
+            "nothing was changed"
+        ),
         "message_changed": (
             "The message was edited after the plan was made; it was left as it is"
         ),

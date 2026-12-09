@@ -6,7 +6,7 @@ import pytest
 from aiohttp import web
 
 from scorch.errors import ProviderError
-from scorch.providers.models import File, Reaction
+from scorch.providers.models import File, FileShare, Reaction, ShareMessage
 from scorch.providers.slack import files as slack_files
 from scorch.providers.slack import session as slack_session
 from scorch.providers.slack.provider import SlackProvider
@@ -24,6 +24,7 @@ from tests.support.slack import (
     TOKEN_AND_COOKIE,
     file_page_body,
     file_row,
+    history_row,
 )
 
 FILE = File(
@@ -228,3 +229,56 @@ async def test_real_sdk_file_listing_completes_omitted_shares_through_files_info
         "page": "1",
     }
     assert requests[1][1] == {"file": "F0123ABCD"}
+
+
+SHARED = File(
+    id="F0123ABCD",
+    owner_id="U123",
+    created_at=datetime(2024, 1, 1, 12, tzinfo=UTC),
+    channel_ids=("C123", "C999"),
+    share_messages=(
+        ShareMessage(channel_id="C123", message_id="1.0", author_id="U123"),
+        ShareMessage(channel_id="C999", message_id="1.0", author_id="U123"),
+    ),
+    deletable=True,
+)
+
+
+@pytest.mark.parametrize(
+    ("held", "sent"), [((), ""), (("F2",), "F2")], ids=["only-file", "other-file"]
+)
+async def test_real_sdk_share_removal_sends_the_files_the_message_keeps(held, sent):
+    updates = []
+
+    async def handler(request):
+        if request.path == "/api/files.info":
+            return web.json_response(
+                {"ok": True, "file": file_row("F0123ABCD", ("C123", "C999"))}
+            )
+        if request.path == "/api/conversations.history":
+            files = [{"id": "F0123ABCD"}, *({"id": file} for file in held)]
+            return web.json_response(
+                {
+                    "ok": True,
+                    "messages": [history_row("1.0", text="see", files=files)],
+                    "has_more": False,
+                }
+            )
+        assert request.path == "/api/chat.update"
+        payload = await request_params(request)
+        updates.append(payload)
+        return web.json_response(
+            {"ok": True, "channel": payload["channel"], "ts": payload["ts"]}
+        )
+
+    async with (
+        server(signed_in(handler)) as base_url,
+        slack_session.open_client(TOKEN_AND_COOKIE) as client,
+    ):
+        client.base_url = base_url
+        share = FileShare(file=SHARED, message=SHARED.share_messages[0])
+        assert await SlackProvider(client).remove_file_share(share) == "removed"
+    # The SDK joins the IDs into one comma-separated value, empty for none.
+    assert updates == [
+        {"channel": "C123", "ts": "1.0", "text": "see", "file_ids": sent}
+    ]

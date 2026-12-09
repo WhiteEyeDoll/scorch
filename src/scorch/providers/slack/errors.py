@@ -293,6 +293,10 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "item_owner_mismatch": (
             "The item belongs to another Slack user than the one signed in"
         ),
+        "item_unverifiable": (
+            "Slack listed only some of the file's shares, and not this one, so "
+            "Scorch cannot tell whether the file is still there; nothing was changed"
+        ),
         "listing_changed": "Slack's listing changed between its pages; run again",
         "message_metadata_unverified": (
             "A search hit could not be confirmed, because the workspace hides older "

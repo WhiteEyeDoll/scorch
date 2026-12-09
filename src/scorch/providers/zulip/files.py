@@ -21,7 +21,7 @@ from pathlib import PurePosixPath
 from scorch.models import Record
 from scorch.providers.models import DeleteOutcome, File, FileScope, ShareMessage
 from scorch.providers.resolution import OwnerCheck
-from scorch.providers.zulip.boundary import call, read, settle
+from scorch.providers.zulip.boundary import Seen, call, read, settle
 from scorch.providers.zulip.catalog import Conversation, conversation_of
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.history import by_ids
@@ -192,11 +192,14 @@ async def delete_file(
         client, f"attachments/{file.id}", method="DELETE", outcome="uncertain"
     )
     applied = await settle(
-        answer, "file_delete", gone=lambda: _upload_gone(uploads, file)
+        answer, "file_delete", read_back=lambda: _upload_seen(uploads, file)
     )
     return "already_gone" if applied == "gone" else "deleted"
 
 
-async def _upload_gone(uploads: Uploads, file: File) -> bool:
+async def _upload_seen(uploads: Uploads, file: File) -> Seen:
+    # The user's own uploads are listed whatever they link, so one the
+    # listing leaves out is gone.
     listed = await uploads.fresh()
-    return await current_upload(uploads.client, file, listed) is None
+    current = await current_upload(uploads.client, file, listed)
+    return "gone" if current is None else "there"

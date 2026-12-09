@@ -13,7 +13,7 @@ emoji and a custom one, so a reaction is identified by its type and code
 refuses to remove a reaction in an archived channel, so such a reaction is
 listed as not deletable. Removal names only the message's ID, so the message
 is read right before, and a reaction on one moved to another conversation
-since the plan is refused, as a message change is (``messages.in_place``).
+since the plan is refused, as a message change is (``messages.require_in_place``).
 """
 
 from collections.abc import Sequence
@@ -25,8 +25,8 @@ from scorch.providers.resolution import OwnerCheck
 from scorch.providers.zulip.boundary import call, settle
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.errors import adapter_error
-from scorch.providers.zulip.history import message_gone, read_narrow
-from scorch.providers.zulip.messages import in_place
+from scorch.providers.zulip.history import message_seen, read_narrow
+from scorch.providers.zulip.messages import require_in_place
 from scorch.providers.zulip.payloads import Page, ReactedRow
 from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.settings import read_only
@@ -121,9 +121,7 @@ async def delete_reaction(
     if reaction.deletable is not True:
         raise adapter_error("reaction_not_removable")
     await check_owner(reaction.user_id)
-    if not await in_place(client, message_id, reaction.channel_id):
-        # The message is gone, and its reactions with it.
-        return "already_gone"
+    await require_in_place(client, message_id, reaction.channel_id)
     answer = await call(
         client,
         f"messages/{message_id}/reactions",
@@ -136,6 +134,6 @@ async def delete_reaction(
         outcome="uncertain",
     )
     applied = await settle(
-        answer, "reaction_delete", gone=lambda: message_gone(client, message_id)
+        answer, "reaction_delete", read_back=lambda: message_seen(client, message_id)
     )
     return "already_gone" if applied == "gone" else "deleted"

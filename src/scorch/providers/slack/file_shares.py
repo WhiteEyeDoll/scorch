@@ -41,9 +41,11 @@ class _Attached(SlackPayload):
 
 
 class _Holder(SlackPayload):
-    """The message that shares the file: whose it is, its text, and its files."""
+    """The message that shares the file: whose it is, its text, its files,
+    and its thread when it is a reply."""
 
     ts: SlackTimestamp
+    thread_ts: SlackTimestamp | MISSING = MISSING
     # Absent means no author; an explicit null is malformed.
     user: StrictStr | MISSING = MISSING
     text: StrictStr = ""
@@ -56,9 +58,15 @@ class _HolderPage(HistoryPage[_Holder]):
     pass
 
 
+class _Echoed(SlackPayload):
+    files: Array[_Attached] = ()
+
+
 class _Changed(SlackPayload):
     channel: ChannelId
     ts: SlackTimestamp
+    # The edited message, which Slack echoes after an edit, not a deletion.
+    message: _Echoed | MISSING = MISSING
 
 
 async def _holder(client: AsyncWebClient, channel_id: str, ts: str) -> _Holder | None:
@@ -75,9 +83,12 @@ async def _holder(client: AsyncWebClient, channel_id: str, ts: str) -> _Holder |
 
 def _refused(holder: _Holder, file_id: str) -> bool:
     """Whether Scorch leaves ``holder`` alone rather than take the file out
-    with it: a message that does not hold the file among its own files, as a
-    link preview or a forward holds it, or one with other files and no text,
-    whose files Scorch does not choose between."""
+    with it: a thread reply also sent to the conversation, the one reply its
+    history holds; a message that does not hold the file among its own
+    files, as a link preview or a forward holds it; or one with other files
+    and no text, whose files Scorch does not choose between."""
+    if holder.thread_ts not in (MISSING, holder.ts):
+        return True
     others = [attached.id for attached in holder.files if attached.id != file_id]
     return len(others) == len(holder.files) or (not holder.text and bool(others))
 
@@ -86,11 +97,11 @@ def _removable(
     holder: _Holder | None, conversation: Conversation, *, file_id: str, user_id: str
 ) -> bool:
     """Whether Scorch can take the file out with ``holder``, the user's
-    message in ``conversation``, as ``remove_file_share`` would: a thread
-    reply (None), which history does not hold, and a message ``_refused``
-    names cannot. Slack refuses edits in an archived channel (is_inactive),
-    so only a message that holds nothing but the file, which is deleted,
-    can there."""
+    message in ``conversation``, as ``remove_file_share`` would: a message
+    history does not return (None), as it returns no thread reply but one
+    also sent to the conversation, and one ``_refused`` names cannot. Slack
+    refuses edits in an archived channel (is_inactive), so only a message
+    that holds nothing but the file, which is deleted, can there."""
     if holder is None or holder.user != user_id or _refused(holder, file_id):
         return False
     return not holder.text or conversation.archived is not True
@@ -118,12 +129,18 @@ async def mark_removable(
     )
 
 
-def _echo(channel_id: str, ts: str, code: AdapterCode) -> Echo[_Changed]:
-    return Echo(
-        model=_Changed,
-        confirms=lambda answer: (answer.channel, answer.ts) == (channel_id, ts),
-        code=code,
-    )
+def _echo(share: ShareMessage, file_id: str, code: AdapterCode) -> Echo[_Changed]:
+    """An answer naming the share's message, and, when it echoes the edited
+    message, without the file among its files."""
+
+    def confirms(answer: _Changed) -> bool:
+        echoed = () if answer.message is MISSING else answer.message.files
+        return (answer.channel, answer.ts) == (
+            share.channel_id,
+            share.message_id,
+        ) and all(attached.id != file_id for attached in echoed)
+
+    return Echo(model=_Changed, confirms=confirms, code=code)
 
 
 async def remove_file_share(
@@ -136,24 +153,22 @@ async def remove_file_share(
     check_file(file)
     CHANNEL_ID.require(held.channel_id)
     check_message_id(held.message_id)
-    if held.removable is False:
-        raise adapter_error("share_not_removable")
-    await check_owner(file.owner_id)
-    await check_owner(held.author_id)
+    await shares.check_share(share, check_owner=check_owner, refused=adapter_error)
     try:
         _current, record = await reread(client, file)
     except ProviderError as error:
         if error.code in FILE_GONE:
             return "already_gone"
         raise
-    entry = record.entry(held.channel_id, held.message_id)
-    if entry is None:
+    if record.entry(held.channel_id, held.message_id) is None:
+        if record.shares_omitted:
+            # Slack left some shares out: this one may be among them.
+            raise adapter_error("item_unverifiable", outcome="refused")
         # No longer shared by this message: already out of the conversation.
         return "already_gone"
-    # A reply is not in the conversation's history; Scorch leaves it alone.
-    reply = entry.thread_ts not in (MISSING, held.message_id)
-    holder = None if reply else await _holder(client, held.channel_id, held.message_id)
+    holder = await _holder(client, held.channel_id, held.message_id)
     if holder is None:
+        # Not in the conversation's history, as a thread reply is not.
         raise adapter_error("share_not_removable", outcome="refused")
     await check_owner(holder.user)
     if _refused(holder, file.id):
@@ -166,7 +181,7 @@ async def remove_file_share(
         applied = await change(
             client.chat_delete(channel=held.channel_id, ts=held.message_id),
             "message_delete",
-            echo=_echo(held.channel_id, held.message_id, "invalid_delete_response"),
+            echo=_echo(held, file.id, "invalid_delete_response"),
         )
         return REMOVED[applied]
     applied = await change(
@@ -181,6 +196,6 @@ async def remove_file_share(
             else [dict(block) for block in holder.blocks],
         ),
         "file_share_remove",
-        echo=_echo(held.channel_id, held.message_id, "invalid_update_response"),
+        echo=_echo(held, file.id, "invalid_update_response"),
     )
     return REMOVED[applied]

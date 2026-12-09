@@ -4,7 +4,8 @@ Each subject is one row of ``SUBJECTS``: the provider operation, the request
 it sends once, the read that tells after a refusal whether the item is gone,
 and the targets it must refuse before sending anything. Behaviour specific to
 one subject (the redaction's hash, the upload read again before deleting, the
-reaction's emoji) stays in that subject's own module.
+links edited out of a share's message, the reaction's emoji) stays in that
+subject's own module.
 """
 
 from typing import Any
@@ -14,13 +15,15 @@ import pytest
 from scorch.errors import AuthenticationError, ChangeKind, ProviderError
 from scorch.models import Record
 from scorch.providers.events import RateLimitWait, observe_rate_limits
-from scorch.providers.models import File, Message, Reaction
+from scorch.providers.models import File, FileShare, Message, Reaction
 from tests.support.wire import Answer
 from tests.support.zulip import (
     ANSWERS,
+    LINKED,
     MESSAGE,
     ORPHAN,
     REACTION,
+    SHARE,
     Sent,
     ZulipServer,
     attachment,
@@ -40,18 +43,22 @@ ATTACHMENTS = "GET /api/v1/attachments"
 
 class ReadBack(Record):
     """The read that tells a refused item gone from one still there: its
-    answer while the item is there, and once it is gone."""
+    answer while the item is there, and once it is gone, or None where that
+    read cannot tell an item gone; and the messages read by ID once they
+    leave the item's message out, which cannot tell it gone from hidden, or
+    None where no such read decides."""
 
     route: str
     present: object
-    gone: object
+    gone: object | None
+    unseen: object | None = None
 
 
 class Subject(Record):
     """One kind of change, as the provider exposes it and Zulip answers it."""
 
     operation: str
-    target: Message | File | Reaction
+    target: Message | File | FileShare | Reaction
     # The request that makes the change, and the outcome when it succeeds.
     route: str
     changed: str
@@ -61,16 +68,17 @@ class Subject(Record):
     # Targets refused before any request, as changes to ``target``, each
     # with the code that refuses it.
     malformed: tuple[tuple[dict[str, Any], str], ...]
-    # The target's field naming the user it belongs to.
-    owner: str
+    # The change to the target that makes it another user's.
+    theirs: dict[str, Any]
     # Whether the change edits the message with its expected content, which
     # Zulip refuses once the message was edited since it was read.
     edits: bool = False
 
 
 _MESSAGE_READ_BACK = ReadBack(
-    route=MESSAGES, present=by_ids([message_row(11)]), gone=by_ids([])
+    route=MESSAGES, present=by_ids([message_row(11)]), gone=None, unseen=by_ids([])
 )
+_HELD = SHARE.message
 _MALFORMED_MESSAGES = (
     ({"id": "4x"}, "invalid_message_id"),
     ({"id": "0"}, "invalid_message_id"),
@@ -90,7 +98,7 @@ SUBJECTS = {
             *_MALFORMED_MESSAGES,
             ({"deletable": False, "editable": True}, "message_not_changeable"),
         ),
-        owner="author_id",
+        theirs={"author_id": "10"},
     ),
     "message_redact": Subject(
         operation="redact_message",
@@ -103,7 +111,7 @@ SUBJECTS = {
             *_MALFORMED_MESSAGES,
             ({"editable": False}, "message_not_changeable"),
         ),
-        owner="author_id",
+        theirs={"author_id": "10"},
         edits=True,
     ),
     "file_delete": Subject(
@@ -121,7 +129,43 @@ SUBJECTS = {
             ({"id": "x1"}, "invalid_file_id"),
             ({"id": "01"}, "invalid_file_id"),
         ),
-        owner="owner_id",
+        theirs={"owner_id": "10"},
+    ),
+    "file_share_remove": Subject(
+        operation="remove_file_share",
+        target=SHARE,
+        # Message 11 keeps its other text, so it is edited.
+        route="PATCH /api/v1/messages/11",
+        changed="removed",
+        fallback=None,
+        # The upload is listed again, which reads its messages again too.
+        read_back=ReadBack(
+            route=ATTACHMENTS,
+            present=attachments(attachment(1, 11, 12)),
+            gone=attachments(attachment(1, 12)),
+            unseen=by_ids(LINKED[1:]),
+        ),
+        malformed=(
+            (
+                {"message": _HELD.model_copy(update={"message_id": "0"})},
+                "invalid_message_id",
+            ),
+            (
+                {"message": _HELD.model_copy(update={"channel_id": "3"})},
+                "invalid_channel_id",
+            ),
+            (
+                {"message": _HELD.model_copy(update={"removable": False})},
+                "share_not_removable",
+            ),
+            (
+                {"file": SHARE.file.model_copy(update={"deletable": False})},
+                "file_not_deletable",
+            ),
+            ({"file": SHARE.file.model_copy(update={"id": "x1"})}, "invalid_file_id"),
+        ),
+        theirs={"message": _HELD.model_copy(update={"author_id": "10"})},
+        edits=True,
     ),
     "reaction_delete": Subject(
         operation="delete_reaction",
@@ -138,7 +182,7 @@ SUBJECTS = {
             ({"channel_id": "3"}, "invalid_channel_id"),
             ({"deletable": False}, "reaction_not_removable"),
         ),
-        owner="user_id",
+        theirs={"user_id": "10"},
     ),
 }
 
@@ -154,21 +198,35 @@ def zulip(subject: Subject) -> ZulipServer:
     return ZulipServer(
         {
             "GET /api/v1/streams": streams(stream(3, "general")),
+            MESSAGES: by_ids(LINKED),
             subject.route: success(),
             subject.read_back.route: subject.read_back.present,
         }
     )
 
 
-def reading_back(zulip: ZulipServer, subject: Subject, found: object) -> None:
-    """Once the change is sent, the read back answers ``found``."""
-    before = zulip.answers[subject.read_back.route]
+def reading_back(
+    zulip: ZulipServer, subject: Subject, found: object, *, route: str | None = None
+) -> None:
+    """Once the change is sent, the read back, or the read of ``route``,
+    answers ``found``."""
+    route = route or subject.read_back.route
+    before = zulip.answers[route]
 
     def answer(sent: Sent) -> object:
         now = found if subject.route in zulip.routes() else before
         return now(sent) if callable(now) else now
 
-    zulip.answers[subject.read_back.route] = answer
+    zulip.answers[route] = answer
+
+
+def reading(field: str) -> list[str]:
+    """The subjects whose read back has an answer for ``field``."""
+    return [
+        name
+        for name, subject in SUBJECTS.items()
+        if getattr(subject.read_back, field) is not None
+    ]
 
 
 async def make(provider, subject: Subject, **changes: Any) -> object:
@@ -183,13 +241,33 @@ async def test_a_change_the_server_makes_is_one_request(provider, zulip, subject
     assert zulip.routes()[-1] == subject.route
 
 
+@pytest.mark.parametrize("subject", reading("gone"), indirect=True)
 async def test_a_refused_change_of_an_item_gone_is_already_gone(
     provider, zulip, subject
 ):
     zulip.answers[subject.route] = error("BAD_REQUEST")
     reading_back(zulip, subject, subject.read_back.gone)
     assert await make(provider, subject) == "already_gone"
-    assert zulip.routes()[-1] == subject.read_back.route
+    routes = zulip.routes()
+    assert subject.read_back.route in routes[routes.index(subject.route) :]
+
+
+@pytest.mark.parametrize("subject", reading("unseen"), indirect=True)
+async def test_a_refused_change_of_an_item_the_read_leaves_out_is_unverifiable(
+    provider, zulip, subject
+):
+    # Zulip leaves out a message gone and one hidden from the user alike.
+    zulip.answers[subject.route] = error("BAD_REQUEST")
+    reading_back(zulip, subject, subject.read_back.unseen, route=MESSAGES)
+    with pytest.raises(ProviderError) as caught:
+        await make(provider, subject)
+    refused = caught.value
+    assert (refused.code, refused.outcome, refused.fallback) == (
+        "item_unverifiable",
+        "refused",
+        None,
+    )
+    assert zulip.routes().count(subject.route) == 1
 
 
 def _failing_observer(wait: RateLimitWait) -> None:
@@ -282,7 +360,7 @@ async def test_another_users_item_is_refused_before_any_change(
     provider, zulip, subject
 ):
     with pytest.raises(ProviderError) as caught:
-        await make(provider, subject, **{subject.owner: "10"})
+        await make(provider, subject, **subject.theirs)
     assert caught.value.code == "item_owner_mismatch"
     # Only who the account is was asked.
     assert set(zulip.routes()) <= set(ANSWERS)
@@ -335,9 +413,17 @@ async def test_a_message_moved_since_the_plan_is_left_where_it_is(
 
 
 @pytest.mark.parametrize("subject", BY_MESSAGE_ID, indirect=True)
-async def test_a_message_gone_before_the_change_is_already_gone_unsent(
+async def test_a_message_the_read_leaves_out_is_unverifiable_unsent(
     provider, zulip, subject
 ):
+    # Gone and hidden from the user read alike, so neither is called gone.
     zulip.answers[MESSAGES] = by_ids([])
-    assert await make(provider, subject) == "already_gone"
+    with pytest.raises(ProviderError) as caught:
+        await make(provider, subject)
+    unseen = caught.value
+    assert (unseen.code, unseen.outcome, unseen.fallback) == (
+        "item_unverifiable",
+        "refused",
+        None,
+    )
     assert subject.route not in zulip.routes()

@@ -243,8 +243,32 @@ def interruptible() -> Generator[None]:
                 signal.signal(sent, handler)
 
 
+if sys.platform == "win32":
+
+    def _discard_typed_ahead() -> None:
+        """Nothing to discard: Windows consoles have no POSIX input queue."""
+
+else:
+    import termios
+
+    def _discard_typed_ahead() -> None:
+        """Discard what was typed at the terminal but not yet read, so an
+        answer counts only when typed after its question was shown.
+
+        Only where standard input is a terminal; best effort, as the
+        answer is still compared exactly afterwards.
+        """
+        if not interactive():
+            return
+        with suppress(OSError, ValueError, termios.error):
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)
+
+
 def read_confirmation(label: str) -> str:
-    """A confirmation answer; Ctrl-C or end of input counts as no answer."""
+    """A confirmation answer, typed after the question was shown: input
+    typed ahead, such as while the plan was being found, is discarded.
+    Ctrl-C or end of input counts as no answer."""
+    _discard_typed_ahead()
     try:
         return read_answer(label)
     # Cancellation boundary, deliberately not failures.CANCELLATIONS: the

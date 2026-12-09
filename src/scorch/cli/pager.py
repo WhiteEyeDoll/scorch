@@ -81,12 +81,16 @@ def _output_of(console: Console) -> int | None:
         return None
 
 
-def run_pager(command: Sequence[str], text: str, console: Console) -> None:
+def run_pager(command: Sequence[str], text: str, console: Console) -> bool:
     """Show ``text`` in the pager until it quits; an interrupt ends the
-    pager and is raised again."""
-    process = subprocess.Popen(  # noqa: S603 - The user's own pager.
-        _pinning(command), stdin=subprocess.PIPE, stdout=_output_of(console)
-    )
+    pager and is raised again. False when the pager cannot start, such as a
+    program that is not installed, so nothing was shown."""
+    try:
+        process = subprocess.Popen(  # noqa: S603 - The user's own pager.
+            _pinning(command), stdin=subprocess.PIPE, stdout=_output_of(console)
+        )
+    except OSError:
+        return False
     try:
         with interruptible():
             if process.stdin is not None:
@@ -103,19 +107,30 @@ def run_pager(command: Sequence[str], text: str, console: Console) -> None:
             process.terminate()
             process.wait()
         raise
+    return True
 
 
 def _pause(summary: str, console: Console) -> bool:
     """Whether the person chose to page through the tables. The pause only
-    chooses what to look at: it never confirms anything."""
+    chooses what to look at: it never confirms anything.
+
+    Ctrl-C raises ``KeyboardInterrupt``, and so does the end of input, Ctrl-D
+    or a terminal that reads nothing more, such as one that hung up: either
+    cancels the run, instead of waiting for a key that cannot come.
+    """
     console.print(
         Text(
             f"{summary} · Enter to page through them, q to skip", style=palette().label
         )
     )
     while True:
-        # Looked up when called, so a test can answer it.
-        key = consoles.read_key()
+        try:
+            # Looked up when called, so a test can answer it.
+            key = consoles.read_key()
+        except EOFError:
+            raise KeyboardInterrupt from None
+        if not key:
+            raise KeyboardInterrupt
         if key in _KEYS_TO_PAGE:
             return True
         if key in _KEYS_TO_SKIP:
@@ -133,7 +148,9 @@ def show_tables(
     screen of a terminal that can answer, offer them in the pager.
 
     ``summary`` says what the tables list; the pager pins it at the top.
-    Ctrl-C at the pause or in the pager is raised as ``KeyboardInterrupt``.
+    Ctrl-C or the end of input at the pause, and Ctrl-C in the pager, is
+    raised as ``KeyboardInterrupt``. A pager that cannot start leaves the
+    tables printed straight through.
     """
     command = pager_command()
     if not paging or command is None or not (live_terminal(console) and interactive()):
@@ -146,5 +163,10 @@ def show_tables(
         tables(console)
         return
     console.print()
-    if _pause(summary, console):
-        run_pager(command, f"{summary} · q to go back\n{text}", console)
+    if not _pause(summary, console):
+        return
+    if not run_pager(command, f"{summary} · q to go back\n{text}", console):
+        console.print(
+            Text("The pager could not start; the tables follow.", style=palette().muted)
+        )
+        tables(console)

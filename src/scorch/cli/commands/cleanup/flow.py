@@ -19,7 +19,7 @@ from scorch.application.runs import (
 from scorch.cleanup import FilePlan, MessagePlan, ReactionPlan, TimeBounds
 from scorch.cli import console as consoles
 from scorch.cli.codes import EXIT_STATUS, ErrorCode
-from scorch.cli.commands.cleanup.execution import CommandRun, run_captured
+from scorch.cli.commands.cleanup.execution import CommandRun, paging, run_captured
 from scorch.cli.commands.cleanup.request import (
     CleanupOptions,
     require_confirmable,
@@ -111,7 +111,7 @@ def _print(
             report,
             invocation.output_format,
             verbose=options.verbose,
-            paging=invocation.paging,
+            paging=paging(invocation, options),
         )
         if invocation.output_format == "table" and options.change_command:
             render_change_command(report, options.change_command, consoles.console)

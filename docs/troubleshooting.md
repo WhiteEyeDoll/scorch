@@ -52,6 +52,8 @@ Nothing was changed when one of these stops a run.
 | `refused_before_change`                                     | Scorch refused before any change: the provider cannot do what the command asks, the provider returned no channels, or the plan failed its checks before the first change. | Run a fresh preview. If the channels are the problem, check the saved lists with `config show`.            |
 | `unexpected_error`                                          | Something failed that Scorch has no code for; the message names only the type of the error, never its text.                                                  | Run again; if it persists, report the command and the type name.                                                |
 
+Ctrl-C or Ctrl-D at the line that offers a long plan's tables in the pager (`… Enter to page through them, q to skip`) cancels the run (`cancelled`); press `q` to skip the tables instead. The confirmation prompt ignores anything typed before it appeared, so type the word after it shows.
+
 `history_limited` in a plan is not a stop: the service hid older history, and the plan covers only what it shows.
 
 ## Failures during a change

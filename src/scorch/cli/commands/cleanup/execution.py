@@ -43,6 +43,15 @@ def _typed(duration: Duration | None) -> str | None:
     return None if duration is None else duration.text
 
 
+def paging(invocation: CliOptions, options: CleanupOptions) -> bool:
+    """Whether a long plan's tables may wait at the pause before the pager.
+
+    Never with ``--no-confirm``: a run that asks nothing waits for nothing,
+    so its tables print straight through.
+    """
+    return invocation.paging and not options.skip_confirmation
+
+
 class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
     """One cleanup command's run: its subject, its options, and how it is
     shown, which the application's callbacks reach.
@@ -63,7 +72,7 @@ class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
         self.prepared = prepared
         self.options = options
         self._machine = invocation.output_format == "json"
-        self._paging = invocation.paging
+        self._paging = paging(invocation, options)
 
     def report(self, discovery: Discovery[PlanT]) -> CleanupReport:
         """The report of the plan ``discovery`` found."""
@@ -123,8 +132,9 @@ class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
                 code="plan_too_large",
             )
         if not self._machine:
-            # Ctrl-C at the pause before the pager, or in the pager, raises
-            # KeyboardInterrupt here, which cancels the run before any change.
+            # Ctrl-C or the end of input at the pause before the pager, or
+            # Ctrl-C in the pager, raises KeyboardInterrupt here, which
+            # cancels the run before any change.
             render_plan(report, console, verbose=options.verbose, paging=self._paging)
         if not options.skip_confirmation:
             # require_confirmable has made sure a terminal can answer. Only the

@@ -1,8 +1,11 @@
-"""A plan's tables taller than the screen, offered in the pager after a pause.
+"""A plan's tables taller than the screen, offered in the pager after a pause,
+and the typed confirmation after them.
 
 The pause only chooses whether to look: the change still needs its typed
-word, and Ctrl-C at the pause or in the pager cancels before the prompt.
-Everything else, and every run that cannot page, prints straight through.
+word, typed after the plan was shown, and Ctrl-C or the end of input at the
+pause, or Ctrl-C in the pager, cancels before the prompt. Everything else,
+every run that cannot page or asks nothing, and a pager that cannot start,
+prints straight through.
 """
 
 import json
@@ -157,14 +160,23 @@ def test_q_skips_the_tables_and_the_change_still_needs_its_word(
     assert provider.changes == []
 
 
-@pytest.mark.parametrize("where", ["at-the-pause", "in-the-pager"])
-def test_ctrl_c_at_the_pause_or_in_the_pager_cancels_before_the_prompt(
+@pytest.mark.parametrize(
+    "where", ["ctrl-c-at-the-pause", "ctrl-d-at-the-pause", "nothing-read", "pager"]
+)
+def test_ctrl_c_or_end_of_input_at_the_pause_and_ctrl_c_in_the_pager_cancel(
     workspace_cli, provider, screen: Screen, where
 ):
-    if where == "at-the-pause":
-        screen.keys = [KeyboardInterrupt()]
-    else:
-        screen.keys = ["\r"]
+    keys: dict[str, list[str | BaseException]] = {
+        "ctrl-c-at-the-pause": [KeyboardInterrupt()],
+        # What the terminal's key read raises for Ctrl-D.
+        "ctrl-d-at-the-pause": [EOFError()],
+        # A terminal that reads nothing more, as one that hung up: no second
+        # read follows.
+        "nothing-read": [""],
+        "pager": ["\r"],
+    }
+    screen.keys = keys[where]
+    if where == "pager":
         screen.pager("interrupt")
     result = _delete(workspace_cli)
     assert result.exit_code == 1, result.output
@@ -228,10 +240,11 @@ def test_without_paging_the_tables_print_straight_through(
     assert len(provider.changes) == 2
 
 
-def test_without_a_terminal_to_answer_the_tables_print_straight_through(
-    workspace_cli, provider, screen: Screen, terminal: Terminal
+@pytest.mark.parametrize("answerable", [True, False], ids=["terminal", "no-terminal"])
+def test_a_run_that_asks_nothing_prints_its_tables_straight_through(
+    workspace_cli, provider, screen: Screen, terminal: Terminal, answerable
 ):
-    terminal.stdin = False
+    terminal.stdin = answerable
     result = workspace_cli.run("messages", "delete", "--verbose", "--no-confirm")
     assert result.exit_code == 0, result.output
     assert screen.pauses == 0
@@ -272,3 +285,46 @@ def test_only_a_less_that_can_pins_the_summary_line(
     assert arguments.read_text().splitlines() == (
         ["-R", "--header=1"] if pinned else ["-R"]
     )
+
+
+def test_a_pager_that_cannot_start_leaves_the_tables_printed(
+    workspace_cli, provider, screen: Screen, tmp_path: Path, monkeypatch
+):
+    monkeypatch.setenv("PAGER", str(tmp_path / "missing-pager"))
+    screen.keys = ["\r"]
+    result = _delete(workspace_cli)
+    assert result.exit_code == 0, result.output
+    shown = screen.shown()
+    assert _PAUSE in shown
+    assert _TABLE in shown
+    assert _PROMPT in result.stderr
+    assert len(provider.changes) == 2
+
+
+class _Termios:
+    """Stands in for the terminal's input queue: a flush discards what was
+    typed and not yet read."""
+
+    TCIFLUSH = 0
+    error = OSError
+
+    def __init__(self) -> None:
+        self.flushed: list[int] = []
+
+    def tcflush(self, stream, queue: int) -> None:
+        self.flushed.append(queue)
+        stream.read()
+
+
+def test_what_was_typed_before_the_prompt_does_not_confirm(
+    workspace_cli, provider, screen: Screen, monkeypatch
+):
+    termios = _Termios()
+    monkeypatch.setattr(consoles, "termios", termios)
+    screen.keys = ["q"]
+    # Typed while the plan was being found, before the prompt was shown.
+    result = _delete(workspace_cli)
+    assert result.exit_code == 1, result.output
+    assert _PROMPT in result.stderr
+    assert termios.flushed == [termios.TCIFLUSH]
+    assert provider.changes == []

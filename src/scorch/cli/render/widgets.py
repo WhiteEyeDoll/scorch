@@ -85,6 +85,27 @@ def named_id_text(name: str | None, identifier: str) -> Text:
     return text
 
 
+class KindedCell(Record):
+    """A table cell that names a kind before its value, such as ``pattern``
+    before ``project-*``; the kind is muted so the two read apart. A kind
+    alone needs no value."""
+
+    kind: str
+    value: str | None = None
+
+
+def _cell(value: object) -> Text:
+    """A table cell, escaped; a ``KindedCell`` with its kind muted."""
+    if not isinstance(value, KindedCell):
+        return cell_text(value)
+    text = cell_text(value.kind)
+    text.stylize(palette().muted)
+    if value.value is not None:
+        text.append(" · ", style=palette().muted)
+        text.append_text(cell_text(value.value))
+    return text
+
+
 def account_grid(configuration: str, identity: Identity | None) -> Table:
     """The label and value columns of every panel, opened by the rows that say
     which local workspace and which account a command uses.
@@ -205,8 +226,7 @@ def print_table(
     if not records:
         console.print(Text("No results.", style=palette().muted))
         return
-    rows = [record.model_dump(exclude_none=True) for record in records]
-    columns = list(rows[0])
+    columns = list(records[0].model_dump(exclude_none=True))
     table = Table(
         box=box.ROUNDED,
         border_style=palette().border,
@@ -225,11 +245,12 @@ def print_table(
             justify="right" if column in _NUMERIC_COLUMNS else "left",
             overflow="fold",
         )
-    for row in rows:
+    for record in records:
         cells = []
         for column in columns:
-            cell = cell_text(row[column])
-            if column in _NUMERIC_COLUMNS and row[column] == 0:
+            value = getattr(record, column)
+            cell = _cell(value)
+            if column in _NUMERIC_COLUMNS and value == 0:
                 cell.stylize(f"not bold {palette().muted}")
             cells.append(cell)
         table.add_row(*cells)

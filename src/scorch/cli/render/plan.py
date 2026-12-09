@@ -1,5 +1,6 @@
 """The plan view: the plan panel, the channel table, and the verbose item list."""
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from functools import partial
@@ -13,6 +14,7 @@ from rich.text import Text
 from scorch.cli.pager import show_tables
 from scorch.cli.render.items import item_rows
 from scorch.cli.render.widgets import (
+    KindedCell,
     account_grid,
     cell_text,
     heading,
@@ -258,19 +260,19 @@ def _ineligible_note(report: CleanupReport, subject: Subject) -> str:
     return f"{lead}: {'; '.join(parts)}"
 
 
-# How the plan lists inclusions and exclusions: one sub-row per way an entry
-# selects, in this order, each only when it has entries. A pinned entry is
-# listed as pinned whatever it was saved as; an entry the provider does not
-# classify is listed as written.
+# How the plan counts inclusions and exclusions, and the channel table words
+# the one that selected a channel: by the way it selects, in this order, a
+# pinned entry as pinned whatever it was saved as, and one the provider does
+# not classify as written. Each kind's words for one and for several.
 type _EntryGroup = ReferenceKind | Literal["pinned", "as_written"]
-_GROUP_HEADINGS: Mapping[_EntryGroup, str] = MappingProxyType(
+_GROUP_WORDS: Mapping[_EntryGroup, tuple[str, str]] = MappingProxyType(
     {
-        "pinned": "Pinned",
-        "name": "By name",
-        "id": "By ID",
-        "set": "Sets",
-        "pattern": "Patterns",
-        "as_written": "As written",
+        "pinned": ("pinned", "pinned"),
+        "name": ("by name", "by name"),
+        "id": ("ID", "IDs"),
+        "set": ("set", "sets"),
+        "pattern": ("pattern", "patterns"),
+        "as_written": ("as written", "as written"),
     }
 )
 # Said once under the lists, only when an entry is looked up by its name.
@@ -283,61 +285,45 @@ def _entry_group(entry: ReferenceEntry) -> _EntryGroup:
     return "as_written" if entry.kind is None else entry.kind
 
 
-def _entry_text(entry: ReferenceEntry, names: Mapping[str, str]) -> Text:
-    """A pinned entry as ``saved → ID``, an ID with the name of the channel
-    it resolved to when the plan has it, and any other entry as sent."""
-    muted = palette().muted
-    text = cell_text(entry.pinned_as or entry.reference)
-    if entry.pinned_as is not None:
-        text.append(" → ", style=muted)
-        text.append_text(cell_text(entry.reference))
-    elif entry.kind == "id" and (name := names.get(entry.reference)):
-        name_text = cell_text(name)
-        name_text.stylize(muted)
-        text.append(" ")
-        text.append_text(name_text)
-    return text
+def _entries_text(entries: Sequence[ReferenceEntry]) -> Text:
+    """``15 entries · 11 pinned, 1 by name, 1 ID``: the entries of one list
+    counted by kind; the entries themselves are left out, so a long list
+    cannot push the scope off the screen."""
+    counts = Counter(_entry_group(entry) for entry in entries)
+    kinds = ", ".join(
+        counted(counts[group], *words)
+        for group, words in _GROUP_WORDS.items()
+        if counts[group]
+    )
+    return Text(f"{counted(len(entries), 'entry', 'entries')} · {kinds}")
 
 
-def _entry_rows(
-    entries: Sequence[ReferenceEntry], names: Mapping[str, str], *, width: int
-) -> Table:
-    """The entries of one list, a sub-row per group, entries in list order;
-    the headings take ``width``, so both lists' entries line up."""
-    grouped: dict[_EntryGroup, list[Text]] = {group: [] for group in _GROUP_HEADINGS}
-    for entry in entries:
-        grouped[_entry_group(entry)].append(_entry_text(entry, names))
-    rows = Table.grid(padding=(0, 2))
-    rows.add_column(style=palette().label, no_wrap=True, min_width=width)
-    rows.add_column(style=palette().body, overflow="fold")
-    separator = Text(" · ", style=palette().muted)
-    for group, texts in grouped.items():
-        if texts:
-            rows.add_row(_GROUP_HEADINGS[group], separator.join(texts))
-    return rows
+def _selected_by_cell(entry: ReferenceEntry) -> KindedCell | str:
+    """The inclusion that selected a channel, its kind before its selector,
+    such as ``pinned · general`` or ``pattern · project-*``; a name or an ID
+    alone, since the row shows the channel's."""
+    group = _entry_group(entry)
+    if group in {"name", "id"}:
+        return KindedCell(kind=_GROUP_WORDS[group][0])
+    if group == "as_written":
+        return entry.reference
+    shown = entry.pinned_as if entry.pinned_as is not None else entry.reference
+    return KindedCell(kind=_GROUP_WORDS[group][0], value=shown)
 
 
 def _add_request_rows(details: Table, report: CleanupReport) -> None:
-    """What was asked: the dates, inclusions, and exclusions."""
+    """What was asked: the dates, and the inclusions and exclusions counted."""
     details.add_row("Dates", cell_text(_dates_text(report)))
-    # Excluded channels are not in the plan, so only included IDs are named.
-    names = {
-        channel.id: name
-        for channel in report.channels
-        if (name := channel.label or channel.name)
-    }
     if report.files_scope == "orphaned":
         # A run of orphaned files only is not scoped by inclusions.
         details.add_row(
             "Files", Text("Orphaned · your uploads with no share you can see")
         )
     lists = (("Include", report.include or ()), ("Exclude", report.exclude or ()))
-    groups = {_entry_group(entry) for _, entries in lists for entry in entries}
-    width = max((len(_GROUP_HEADINGS[group]) for group in groups), default=0)
     for label, entries in lists:
         if entries:
-            details.add_row(label, _entry_rows(entries, names, width=width))
-    if "name" in groups:
+            details.add_row(label, _entries_text(entries))
+    if any(_entry_group(entry) == "name" for _, entries in lists for entry in entries):
         details.add_row("", Text(_BY_NAME_HINT, style=palette().muted))
     if report.files_scope == "channels_and_orphaned":
         details.add_row(
@@ -438,11 +424,13 @@ def render_plan_panel(report: CleanupReport, console: Console) -> None:
 
 class ChannelRow(Record):
     """A channel in the channel table; ``type`` is a column only when the
-    provider gave any channel's kind."""
+    provider gave any channel's kind, and ``selected_by`` only when it said
+    which inclusion selected any channel."""
 
     name: str
     type: str | None = None
     id: OpaqueId
+    selected_by: KindedCell | str | None = None
     count: int
 
 
@@ -458,11 +446,15 @@ def _render_channels(report: CleanupReport, console: Console) -> None:
     console.print()
     console.print(Text("# Channels", style=palette().header))
     typed = any(channel.kind is not None for channel in listed)
+    selected = any(channel.selected_by is not None for channel in listed)
     rows: list[ChannelRow] = []
     for channel in listed:
         name = channel.label or channel.name or channel.id
         if typed:
             kind = "unknown" if channel.kind is None else _KIND_CELLS[channel.kind]
+        if selected:
+            by = channel.selected_by
+            selected_by = "unknown" if by is None else _selected_by_cell(by)
         rows.append(
             ChannelRow(
                 name=name
@@ -470,6 +462,7 @@ def _render_channels(report: CleanupReport, console: Console) -> None:
                 else f"{name} (pinned as {channel.pinned_as})",
                 type=kind if typed else None,
                 id=channel.id,
+                selected_by=selected_by if selected else None,
                 count=channel.count,
             )
         )

@@ -7,7 +7,7 @@ from pydantic import Field
 
 from scorch.models import MutableRecord
 from scorch.providers.models import Channel
-from scorch.providers.resolution import matched, subtract
+from scorch.providers.resolution import Selected, matched, subtract
 from scorch.providers.zulip.catalog import (
     Conversation,
     channel_id,
@@ -102,9 +102,10 @@ def _direct_message(selector: Selector, catalog: Catalog) -> set[str]:
 
 async def resolve_channels(
     client: ZulipClient, selection: ChannelSelection, *, user_id: int
-) -> list[Conversation]:
+) -> Selected[Conversation]:
     """The final scope: inclusions minus exclusions, by ID, for the user
-    ``user_id`` the provider verified."""
+    ``user_id`` the provider verified, with the first inclusion that matched
+    each conversation."""
     catalog = await _catalog(client, selection, user_id)
     chosen = subtract(
         selection.included,
@@ -112,8 +113,11 @@ async def resolve_channels(
         matches=lambda selector: _matches(selector, catalog),
         unmatched=lambda: adapter_error("selector_no_matches"),
     )
-    selected = [catalog.conversations[key] for key in chosen]
-    return sorted(selected, key=lambda item: (item.name.casefold(), item.id))
+    return Selected.of(
+        chosen,
+        catalog.conversations,
+        order=lambda item: (item.name.casefold(), item.id),
+    )
 
 
 async def resolve_exclusions(

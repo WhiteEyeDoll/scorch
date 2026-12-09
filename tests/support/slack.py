@@ -519,7 +519,8 @@ async def resolve(
     """
     selection = parse_selection(include, exclude)
     signed_in = await account_ids(client)
-    return await resolve_channels(client, selection, team_id=signed_in.workspace_id)
+    selected = await resolve_channels(client, selection, team_id=signed_in.workspace_id)
+    return list(selected.items)
 
 
 # What the shared suites need to know about Slack; see tests/support/builtins.py.

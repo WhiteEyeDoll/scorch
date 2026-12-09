@@ -6,7 +6,8 @@ write; a request observer's failure never alters an outcome; a rate-limit
 observer is told before the request is sent again, never after a write, so
 its failure leaves the change unsent; a file whose shares are not reported
 in full is never deletable; a resolved channel's ID selects that channel
-again, as a pin sends it; and a code every provider shares means the same
+again, as a pin sends it; a resolution tells the first inclusion that
+matched each channel; and a code every provider shares means the same
 from each.
 """
 
@@ -16,10 +17,12 @@ from scorch.errors import COMMON_MEANINGS, CommonCode
 from scorch.providers.capabilities import (
     CHANGES,
     FileLister,
+    InclusionMatcher,
     LiteralResolver,
 )
 from scorch.providers.conformance import implements
 from scorch.providers.events import observe_rate_limits, observe_requests
+from scorch.providers.models import Channel
 from scorch.values import Choice
 from tests.support.builtins import ChangeCase, builtin_names, profile
 from tests.support.wire import Answer, Request, local_server
@@ -132,6 +135,31 @@ async def test_a_resolved_channels_id_resolves_to_that_channel(name):
                 assert again == [channel], reference
                 if isinstance(provider, LiteralResolver):
                     assert await provider.resolve_literals([channel.id]) == [channel]
+
+
+@pytest.mark.parametrize("name", builtin_names())
+async def test_a_resolution_tells_the_first_inclusion_that_matched_each_channel(name):
+    built = profile(name)
+    case = built.resolution
+    with local_server(case.respond) as url:
+        async with built.open_at(url) as provider:
+            assert isinstance(provider, InclusionMatcher)
+            alone = [
+                channel
+                for reference in case.references
+                for channel in await provider.resolve_channels([reference], exclude=[])
+            ]
+            # The first channel is matched again, as written before the rest
+            # and by its ID after them: its first match counts, and the
+            # others keep their own positions.
+            include = [case.references[0], *case.references, alone[0].id]
+            resolved = await provider.resolve_channels(include, exclude=[])
+            expected = {
+                channel.id: position + 1 for position, channel in enumerate(alone)
+            }
+            expected[alone[0].id] = 0
+            unresolved = Channel(id="unresolved", name="unresolved")
+            assert await provider.first_inclusions([*resolved, unresolved]) == expected
 
 
 @pytest.mark.parametrize("name", builtin_names())

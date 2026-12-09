@@ -151,6 +151,24 @@ class ParticipantNamer(Protocol):
 
 
 @runtime_checkable
+class InclusionMatcher(Protocol):
+    """Optional account of which inclusion selected each channel.
+
+    ``first_inclusions`` receives channels this provider resolved and
+    returns, by channel ID, the position in the inclusions its latest
+    ``resolve_channels`` received of the first one that matched each, in
+    list order when several did; it leaves out any channel that resolution
+    did not return, and sends no request. It is display only: the engine
+    never sees it, and an application keeps the inclusions it stands for
+    out of every report a script may save.
+    """
+
+    async def first_inclusions(
+        self, channels: Sequence[Channel]
+    ) -> dict[OpaqueId, int]: ...
+
+
+@runtime_checkable
 class FileLister(Protocol):
     """Optional discovery of the user's own uploaded files.
 
@@ -282,6 +300,7 @@ READ_PROTOCOLS: tuple[type, ...] = (
     LiteralResolver,
     ExclusionResolver,
     ParticipantNamer,
+    InclusionMatcher,
 )
 
 # Every optional protocol a provider may implement, reads and changes.

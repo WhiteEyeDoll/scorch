@@ -32,6 +32,7 @@ from scorch.providers.models import (
     Identity,
     Limitation,
     Message,
+    OpaqueId,
     Reaction,
     RedactionOutcome,
     ReferenceKind,
@@ -149,8 +150,8 @@ class CoreProvider:
     and lists nothing: what a provider must implement, and no more.
 
     Unless told otherwise it signs in as items.py's ``ME`` and holds GENERAL.
-    ``resolve_channels`` keeps the channels whose ID or name is included and
-    subtracts those whose ID or name is excluded. A listing returns the stored
+    ``resolve_channels`` keeps the channels an inclusion ``selects``, by ID
+    or name, and subtracts those an exclusion selects. A listing returns the stored
     items of the listed channels, every stored item when ``overshare`` is set
     (the engine owns the final scope), and with ``honour_bounds`` only items
     inside the time bounds it received. ``notes`` are sent as discovery notes
@@ -197,6 +198,9 @@ class CoreProvider:
         self.on_identity: Callable[[], None] | None = None
         self.log: list[Call] = []
         self.resolutions: list[Resolution] = []
+        # The latest resolution's channels, each with the position of the
+        # first inclusion that selected it (``InclusionMatching``).
+        self.first_inclusions_found: dict[str, int] = {}
         self.listings: list[Listing] = []
         self._changes: list[_Change] = []
 
@@ -231,14 +235,27 @@ class CoreProvider:
         )
         if self.resolution_error is not None:
             raise self.resolution_error
-        included = set(include)
-        excluded = set(exclude)
+        found: dict[str, int] = {}
+        for channel in self.channels:
+            positions = [
+                position
+                for position, reference in enumerate(include)
+                if self.selects(channel, reference)
+            ]
+            if positions and not any(
+                self.selects(channel, reference) for reference in exclude
+            ):
+                found[channel.id] = positions[0]
+        self.first_inclusions_found = found
         return [
             channel
             for channel in self.channels
-            if {channel.id, channel.name} & included
-            and not {channel.id, channel.name} & excluded
+            if channel.id in self.first_inclusions_found
         ]
+
+    def selects(self, channel: Channel, reference: ChannelReference) -> bool:
+        """Whether ``reference`` selects ``channel``: by its ID or name."""
+        return reference in {channel.id, channel.name}
 
     def _listed(self, listing: Listing) -> None:
         one_channel = listing.operation in {"list_messages", "list_files"}
@@ -396,6 +413,18 @@ class ExclusionResolving(CoreProvider):
             for channel in self.channels
             if {channel.id, channel.name} & excluded
         ]
+
+
+class InclusionMatching(CoreProvider):
+    """Says which inclusion of its latest resolution selected each channel."""
+
+    async def first_inclusions(
+        self, channels: Sequence[Channel]
+    ) -> dict[OpaqueId, int]:
+        found = self.first_inclusions_found
+        return {
+            channel.id: found[channel.id] for channel in channels if channel.id in found
+        }
 
 
 class ReactionListing(CoreProvider):

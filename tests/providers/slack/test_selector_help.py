@@ -14,7 +14,9 @@ def test_slack_literal_help_describes_current_names_and_ids():
     assert "#general" in SELECTOR_HELP.literals
     assert "conversation IDs" in SELECTOR_HELP.literals
     selection = parse_selection(["general", "#general", "C123", "G123", "D123"])
+    # "#general" names the same channel; each reference keeps its selector.
     assert tuple(selector.value for selector in selection.included) == (
+        "general",
         "general",
         "C123",
         "G123",

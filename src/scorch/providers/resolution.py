@@ -1,8 +1,8 @@
 """What every provider's channel resolution shares: the scope is every
-inclusion's matches minus every exclusion's, by ID, and never empty; a
-listing reads only the channels the latest resolution returned; and one
-provider serves the one account it first verified, changing only that
-account's items.
+inclusion's matches minus every exclusion's, by ID, and never empty, with
+the first inclusion that matched each channel; a listing reads only the
+channels the latest resolution returned; and one provider serves
+the one account it first verified, changing only that account's items.
 
 A provider owns its syntax, its catalog, its listings, and the wording of
 each refusal; these rules and the steps that keep them are stated once here,
@@ -10,11 +10,11 @@ and each provider passes its own errors, except for the empty scope, which
 every provider refuses alike.
 """
 
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from typing import Protocol
 
 from scorch.errors import CommonCode, RefusedInputError
-from scorch.models import Record
+from scorch.models import ReadOnlyMap, Record
 from scorch.providers.events import ResolvedScope, notify_scope
 from scorch.providers.models import Channel, Identity, OpaqueId
 
@@ -42,13 +42,15 @@ def matched[Selector](
 
 
 def subtract[Selector](
-    included: Iterable[Selector],
+    included: Sequence[Selector],
     excluded: Iterable[Selector],
     *,
     matches: Callable[[Selector], set[OpaqueId]],
     unmatched: Refusal,
-) -> set[OpaqueId]:
-    """The IDs every inclusion matches, minus those any exclusion matches.
+) -> dict[OpaqueId, int]:
+    """The IDs every inclusion matches, minus those any exclusion matches,
+    each with the position in ``included`` of the first inclusion that
+    matched it.
 
     An inclusion that matches nothing is a mistake and raises ``unmatched``;
     an exclusion may match nothing. An empty result never means every
@@ -56,14 +58,16 @@ def subtract[Selector](
     and stays authoritative. The scope is reported as counts
     (``notify_scope``) before anything is listed in it.
     """
-    selected: set[OpaqueId] = set()
-    for selector in included:
+    selected: dict[OpaqueId, int] = {}
+    for position, selector in enumerate(included):
         found = matches(selector)
         if not found:
             raise unmatched()
-        selected |= found
-    removed = selected & matched(excluded, matches=matches)
-    selected -= removed
+        for channel_id in found:
+            selected.setdefault(channel_id, position)
+    removed = selected.keys() & matched(excluded, matches=matches)
+    for channel_id in removed:
+        del selected[channel_id]
     if not selected:
         raise RefusedInputError(
             "The channel selection is empty: the exclusions remove every "
@@ -80,6 +84,30 @@ class Resolved(Protocol):
     def id(self) -> OpaqueId: ...
 
     def channel(self) -> Channel: ...
+
+
+class Selected[Item](Record):
+    """What one resolution selected: its channels, in the provider's own
+    records and order, and the position of the first inclusion that matched
+    each, by ID (``subtract``)."""
+
+    items: tuple[Item, ...]
+    first_inclusions: ReadOnlyMap[OpaqueId, int]
+
+    @classmethod
+    def of(
+        cls,
+        chosen: Mapping[OpaqueId, int],
+        records: Mapping[OpaqueId, Item],
+        *,
+        order: Callable[[Item], tuple[str, str]],
+    ) -> Selected[Item]:
+        """The records of the IDs ``subtract`` chose, sorted by ``order``,
+        with the first inclusion that matched each."""
+        return cls(
+            items=tuple(sorted((records[key] for key in chosen), key=order)),
+            first_inclusions=chosen,
+        )
 
 
 class Listing[Account, Item](Record):
@@ -122,6 +150,7 @@ class Resolution[Account, Item: Resolved]:
         self._refused = refused
         self.account: Identity | None = None
         self._latest: dict[OpaqueId, Item] = {}
+        self._first_inclusions: Mapping[OpaqueId, int] = {}
 
     def check(self, current: Identity) -> Identity:
         """``current``, refused when another account is bound."""
@@ -151,17 +180,28 @@ class Resolution[Account, Item: Resolved]:
         return account
 
     async def resolve(
-        self, resolve: Callable[[Account], Awaitable[Sequence[Item]]]
+        self, resolve: Callable[[Account], Awaitable[Selected[Item]]]
     ) -> list[Channel]:
-        """The channels ``resolve`` returns for the account verified now,
+        """The channels ``resolve`` selects for the account verified now,
         which they then bind; they replace any earlier resolution, and a
         resolution that fails leaves nothing to list."""
         account = await self.verified()
-        self._latest = {}
-        resolved = await resolve(account)
+        self._latest, self._first_inclusions = {}, {}
+        selected = await resolve(account)
         self.bind(self._identity_of(account))
-        self._latest = {item.id: item for item in resolved}
-        return [item.channel() for item in resolved]
+        self._latest = {item.id: item for item in selected.items}
+        self._first_inclusions = selected.first_inclusions
+        return [item.channel() for item in selected.items]
+
+    def first_inclusions(self, channels: Iterable[Channel]) -> dict[OpaqueId, int]:
+        """For those of ``channels`` the latest resolution returned, the
+        position in its inclusions of the first one that matched each, by
+        ID (``InclusionMatcher``)."""
+        return {
+            channel.id: self._first_inclusions[channel.id]
+            for channel in channels
+            if channel.id in self._first_inclusions
+        }
 
     async def exclusions(
         self, resolve: Callable[[Account], Awaitable[Sequence[Item]]]

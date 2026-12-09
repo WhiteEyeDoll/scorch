@@ -1,7 +1,5 @@
 """Plans state their action and scope; human results do not repeat the plan."""
 
-import re
-
 import pytest
 
 from scorch.cli.subjects import subject_named
@@ -21,7 +19,7 @@ from tests.support.cli_harness import json_output
 from tests.support.fake import FAKE
 from tests.support.items import ME
 from tests.support.providers import Resolution
-from tests.support.reports import unwrapped
+from tests.support.reports import table_rows, unwrapped
 from tests.support.secrets import (
     assert_private,
 )
@@ -113,8 +111,8 @@ def _assert_plan_context(output: str, command: CommandSubject, action: str | Non
         f"Workspace Remote team · {ME.workspace_id}",
         f"User reviewer@example.test · {ME.user_id}",
         f"Configuration {FAKE}/work",
-        "Include As written set:public_channels · project*",
-        "Exclude As written C3 · C4",
+        "Include 2 entries · 2 as written",
+        "Exclude 2 entries · 2 as written",
         ("Dates From 2023-01-02 00:00 UTC · Until 2024-01-01 00:00 UTC"),
         # Each reaction here is on a message of its own.
         (
@@ -130,9 +128,11 @@ def _assert_plan_context(output: str, command: CommandSubject, action: str | Non
     assert (plain.count(f"Marker {REDACTION_TEXT}") == 1) == redacts
     assert plain.count("Redaction edits content; it is not erasure") == int(redacts)
     assert output.count("# Channels") == 1
-    for name, identifier, count in (("general", "C1", 2), ("project-winter", "C2", 1)):
-        row = rf"│\s*{name}\s*│\s*{identifier}\s*│\s*{count}\s*│"
-        assert len(re.findall(row, output)) == 1, output
+    # The set selected both channels before the pattern matched one of them.
+    assert table_rows(output, "# Channels")[1:] == [
+        ["general", "C1", "set:public_channels", "2"],
+        ["project-winter", "C2", "set:public_channels", "1"],
+    ]
     for absent in ("saved*", "saved-exclusion", "runtime-exclusion"):
         assert absent not in output
 

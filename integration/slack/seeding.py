@@ -182,11 +182,12 @@ class SlackSeeder:
 
     async def resolve(self, requested: Sequence[ChannelCount]) -> list[SeededChannel]:
         """Each reference's channel, which must be joined and unarchived."""
-        channels = await resolve_channels(
+        selected = await resolve_channels(
             self.client,
             parse_selection([entry.channel for entry in requested]),
             team_id=self.identity.workspace_id,
         )
+        channels = selected.items
         if len({channel.id for channel in channels}) != len(requested):
             raise SeedError(
                 "Two channel references resolve to the same channel; use one pair "

@@ -11,7 +11,7 @@ from scorch.errors import CommonCode, RefusedInputError
 from scorch.models import Record
 from scorch.providers.events import ResolvedScope, observe_scope
 from scorch.providers.models import Channel, Identity
-from scorch.providers.resolution import Resolution, matched, subtract
+from scorch.providers.resolution import Resolution, Selected, matched, subtract
 
 MATCHES = {"one": {"C1"}, "both": {"C1", "C2"}, "none": set()}
 
@@ -20,7 +20,7 @@ class UnmatchedError(Exception):
     """The provider's own refusal of an inclusion that matched nothing."""
 
 
-def scope(included: list[str], excluded: list[str]) -> set[str]:
+def scope(included: list[str], excluded: list[str]) -> dict[str, int]:
     return subtract(
         included,
         excluded,
@@ -32,15 +32,19 @@ def scope(included: list[str], excluded: list[str]) -> set[str]:
 @pytest.mark.parametrize(
     ("included", "excluded", "expected"),
     [
-        (["both"], [], {"C1", "C2"}),
-        (["both"], ["one"], {"C2"}),
-        (["one"], ["none"], {"C1"}),
-        (["one", "both"], ["one"], {"C2"}),
+        (["both"], [], {"C1": 0, "C2": 0}),
+        (["both"], ["one"], {"C2": 0}),
+        (["one"], ["none"], {"C1": 0}),
+        (["one", "both"], ["one"], {"C2": 1}),
+        (["one", "both"], [], {"C1": 0, "C2": 1}),
+        (["both", "one"], [], {"C1": 0, "C2": 0}),
     ],
 )
-def test_the_scope_is_every_inclusion_minus_every_exclusion(
+def test_the_scope_is_every_inclusion_minus_every_exclusion_with_the_first_match(
     included, excluded, expected
 ):
+    # Each channel keeps the position of the first inclusion that matched
+    # it, however many did.
     assert scope(included, excluded) == expected
 
 
@@ -118,11 +122,18 @@ def resolution_reading(*accounts: Identity) -> Resolution[Identity, Room]:
 
 
 def resolving(*rooms: Room):
-    async def resolve(account: Identity) -> list[Room]:
+    """A resolution of ``rooms``, the first inclusion matching each."""
+
+    async def resolve(account: Identity) -> Selected[Room]:
         assert account == ME
-        return list(rooms)
+        return Selected(items=rooms, first_inclusions={room.id: 0 for room in rooms})
 
     return resolve
+
+
+async def excluding(account: Identity) -> list[Room]:
+    assert account == ME
+    return [RANDOM]
 
 
 async def refused(code: CommonCode, operation: Awaitable[object]) -> None:
@@ -144,7 +155,7 @@ async def test_only_the_latest_resolutions_channels_are_listed():
     await resolution.resolve(resolving(RANDOM))
     await refused("channel_not_resolved", resolution.listing(ME, [GENERAL.channel()]))
 
-    async def failing(account: Identity) -> list[Room]:
+    async def failing(account: Identity) -> Selected[Room]:
         raise RuntimeError("resolution failed")
 
     with pytest.raises(RuntimeError):
@@ -153,10 +164,35 @@ async def test_only_the_latest_resolutions_channels_are_listed():
     await refused("channel_not_resolved", resolution.listing(ME, [RANDOM.channel()]))
 
 
+async def test_the_first_inclusions_are_the_latest_resolutions_own():
+    resolution = resolution_reading(ME)
+    assert resolution.first_inclusions([GENERAL.channel()]) == {}
+
+    async def selecting(account: Identity) -> Selected[Room]:
+        return Selected(items=(GENERAL, RANDOM), first_inclusions={"C1": 1, "C2": 0})
+
+    await resolution.resolve(selecting)
+    unknown = Channel(id="C3", name="other")
+    assert resolution.first_inclusions([RANDOM.channel(), unknown]) == {"C2": 0}
+    await resolution.exclusions(excluding)
+    assert resolution.first_inclusions([GENERAL.channel()]) == {"C1": 1}
+    await resolution.resolve(resolving(RANDOM))
+    assert resolution.first_inclusions([GENERAL.channel(), RANDOM.channel()]) == {
+        "C2": 0
+    }
+
+    async def failing(account: Identity) -> Selected[Room]:
+        raise RuntimeError("resolution failed")
+
+    with pytest.raises(RuntimeError):
+        await resolution.resolve(failing)
+    assert resolution.first_inclusions([RANDOM.channel()]) == {}
+
+
 async def test_exclusions_resolved_on_their_own_leave_the_latest_resolution():
     resolution = resolution_reading(ME)
     await resolution.resolve(resolving(GENERAL))
-    assert await resolution.exclusions(resolving(RANDOM)) == [RANDOM.channel()]
+    assert await resolution.exclusions(excluding) == [RANDOM.channel()]
     listing = await resolution.listing(ME, [GENERAL.channel()])
     assert listing.conversations == (GENERAL,)
     await refused("channel_not_resolved", resolution.listing(ME, [RANDOM.channel()]))
@@ -172,7 +208,10 @@ async def test_a_resolution_binds_its_account_and_refuses_another_before_reading
         read.append(account)
         return [GENERAL]
 
-    await refused("channel_identity_mismatch", resolution.resolve(reading))
+    async def selecting(account: Identity) -> Selected[Room]:
+        return Selected(items=tuple(await reading(account)), first_inclusions={})
+
+    await refused("channel_identity_mismatch", resolution.resolve(selecting))
     await refused("channel_identity_mismatch", resolution.exclusions(reading))
     await refused("channel_identity_mismatch", resolution.verified())
     assert read == []

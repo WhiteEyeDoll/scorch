@@ -209,12 +209,23 @@ class PinState(Record):
     result: PinResult
 
 
+class ReferenceEntry(Record):
+    """An inclusion or exclusion as the plan's table counts it: the reference
+    the run sent, which for a pinned entry is the channel's ID, the saved
+    entry that pinned it, and how the provider reads it, None when it does
+    not say."""
+
+    reference: ChannelReference
+    pinned_as: ChannelReference | None = None
+    kind: ReferenceKind | None = None
+
+
 class ChannelEntry(Record):
     """A ``Channel`` in a plan report, with what the run adds to it.
 
     Unlike the channel, its name is table-only, and so absent from a report
     read back from JSON. It adds the saved reference that pinned it, its item
-    count, and its label.
+    count, its label, and the inclusion that selected it.
     """
 
     id: OpaqueId
@@ -226,6 +237,9 @@ class ChannelEntry(Record):
     # direct message. Never written to JSON, which keeps other people's names
     # out of the reports people save and share.
     label: Annotated[DisplayText | None, TABLE_ONLY] = None
+    # The inclusion that selected it, the first when several did; table
+    # only, because JSON holds no references as typed.
+    selected_by: Annotated[ReferenceEntry | None, TABLE_ONLY] = None
 
     @property
     def renamed(self) -> RenamedEntry | None:
@@ -234,17 +248,6 @@ class ChannelEntry(Record):
         return RenamedEntry.of(
             "include", reference=self.pinned_as, channel_id=self.id, name=self.name
         )
-
-
-class ReferenceEntry(Record):
-    """An inclusion or exclusion as the plan's table lists it: the reference
-    the run sent, which for a pinned entry is the channel's ID, the saved
-    entry that pinned it, and how the provider reads it, None when it does
-    not say."""
-
-    reference: ChannelReference
-    pinned_as: ChannelReference | None = None
-    kind: ReferenceKind | None = None
 
 
 class MessageEntry(Record):
@@ -526,6 +529,10 @@ class PlanContext(Record):
     participants: ReadOnlyMap[OpaqueId, tuple[DisplayText, ...]] = Field(
         default_factory=empty_map
     )
+    # The inclusion, as sent, that selected each channel, by channel ID.
+    selected_by: ReadOnlyMap[OpaqueId, ChannelReference] = Field(
+        default_factory=empty_map
+    )
 
 
 def message_findings(
@@ -666,6 +673,7 @@ def _channel_entries(
     *,
     pinned_by: Mapping[OpaqueId, ChannelReference],
     participants: Mapping[OpaqueId, Sequence[str]],
+    selected_by: Mapping[OpaqueId, ReferenceEntry],
 ) -> tuple[ChannelEntry, ...]:
     counts = Counter(item_channel_ids)
     return tuple(
@@ -676,6 +684,7 @@ def _channel_entries(
             pinned_as=pinned_by.get(channel.id),
             count=counts[channel.id],
             label=_label(channel, participants.get(channel.id)),
+            selected_by=selected_by.get(channel.id),
         )
         for channel in channels
     )
@@ -712,12 +721,6 @@ def plan_report[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
     is never pinned, even by an ID a saved exclusion's pin shares.
     """
     sent = context.sent
-    channels = _channel_entries(
-        plan.channels,
-        run.item_channel_ids(plan),
-        pinned_by=sent.pinned_by,
-        participants=context.participants,
-    )
     kinds = context.reference_kinds
 
     def entries(
@@ -736,6 +739,18 @@ def plan_report[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
 
     include = entries(context.include, pinned=not sent.typed)
     exclude = entries(context.exclude, pinned=True)
+    included = {entry.reference: entry for entry in include or ()}
+    channels = _channel_entries(
+        plan.channels,
+        run.item_channel_ids(plan),
+        pinned_by=sent.pinned_by,
+        participants=context.participants,
+        selected_by={
+            channel_id: included[reference]
+            for channel_id, reference in context.selected_by.items()
+            if reference in included
+        },
+    )
     created_times = run.created_times(plan)
     # The provider's limitations matter where something could change, in both
     # output formats; safety contract 8 depends on the file one.

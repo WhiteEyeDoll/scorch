@@ -68,6 +68,7 @@ from tests.support.providers import (
     FileDeleting,
     FileListing,
     FileShareRemoving,
+    InclusionMatching,
     Item,
     LiteralResolving,
     MessageDeleting,
@@ -135,9 +136,12 @@ class _ReactionCleanup(ReactionListing, ReactionRemoving):
     """Lists and removes reactions."""
 
 
-class CleanupProvider(MessageDeleting, _FileCleanup, _ReactionCleanup):
+class CleanupProvider(
+    MessageDeleting, _FileCleanup, _ReactionCleanup, InclusionMatching
+):
     """Deletes messages and files, takes files out of channels, removes
-    reactions, resolves exclusions, and declares ``UNREPORTED_SHARES``."""
+    reactions, resolves exclusions, says which inclusion selected each
+    channel, and declares ``UNREPORTED_SHARES``."""
 
 
 class _NoMessageDeletion(FakeProvider, _FileCleanup, _ReactionCleanup):
@@ -170,28 +174,10 @@ class ExpandingSelectors(FakeProvider):
     read the same way and subtracted. Calls are recorded as by ``FakeProvider``.
     """
 
-    async def resolve_channels(
-        self,
-        include: Sequence[ChannelReference],
-        *,
-        exclude: Sequence[ChannelReference],
-    ) -> list[Channel]:
-        # Records the call and raises ``resolution_error``; its literal-only
-        # answer is replaced below.
-        await super().resolve_channels(include, exclude=exclude)
-        return [
-            channel
-            for channel in self.channels
-            if _selects(channel, include) and not _selects(channel, exclude)
-        ]
-
-
-def _selects(channel: Channel, references: Iterable[str]) -> bool:
-    return any(
-        reference in ("set:public_channels", channel.id)
-        or fnmatchcase(channel.name, reference)
-        for reference in references
-    )
+    def selects(self, channel: Channel, reference: ChannelReference) -> bool:
+        return reference in ("set:public_channels", channel.id) or fnmatchcase(
+            channel.name, reference
+        )
 
 
 class RedactingCleanupProvider(CleanupProvider, MessageRedacting):

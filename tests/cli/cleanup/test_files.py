@@ -308,7 +308,7 @@ def test_with_orphaned_shows_both_parts_of_the_scope(workspace_cli, with_files):
     plain = unwrapped(result.stdout)
     assert "2 eligible files · 1 in 1 channel · 1 orphaned" in plain
     assert "In these channels, and orphaned" in plain
-    assert "Include As written C1" in plain
+    assert "Include 1 entry · 1 as written" in plain
 
 
 @pytest.mark.parametrize(

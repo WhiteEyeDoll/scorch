@@ -9,6 +9,7 @@ from scorch.providers.capabilities import (
     FileDeleter,
     FileLister,
     FileShareRemover,
+    InclusionMatcher,
     LiteralResolver,
     MessageDeleter,
     MessageLister,
@@ -36,6 +37,7 @@ def typed_as_protocols(
     resolver: LiteralResolver | None = None,
     exclusions: ExclusionResolver | None = None,
     participant_namer: ParticipantNamer | None = None,
+    inclusion_matcher: InclusionMatcher | None = None,
 ) -> tuple[object, ...]:
     """The arguments given, each as the protocol its parameter names.
 
@@ -55,6 +57,7 @@ def typed_as_protocols(
         resolver,
         exclusions,
         participant_namer,
+        inclusion_matcher,
     )
     return tuple(view for view in views if view is not None)
 
@@ -72,6 +75,7 @@ class EveryProtocol(
     LiteralResolver,
     ExclusionResolver,
     ParticipantNamer,
+    InclusionMatcher,
     Protocol,
 ):
     """A provider that implements every protocol, as the built-in ones do."""
@@ -93,4 +97,5 @@ def typed_as_every_protocol(provider: EveryProtocol) -> tuple[object, ...]:
         resolver=provider,
         exclusions=provider,
         participant_namer=provider,
+        inclusion_matcher=provider,
     )

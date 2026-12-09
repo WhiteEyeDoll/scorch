@@ -24,7 +24,7 @@ from tests.support.cli_cleanup import (
 )
 from tests.support.cli_harness import json_output
 from tests.support.providers import Resolution
-from tests.support.reports import unwrapped
+from tests.support.reports import table_rows, unwrapped
 from tests.support.secrets import (
     MESSAGE_TEXT,
     TOKEN,
@@ -134,9 +134,15 @@ def test_the_report_keeps_the_selectors_as_given_to_the_provider(
     )
     assert result.exit_code == 0, result.output
     plain = unwrapped(result.stdout)
-    # The table shows the lists as typed, whatever the provider did to them.
-    assert "Include As written general" in plain
-    assert "Exclude As written protected" in plain
+    # The plan counts the lists, and names the inclusion that selected the
+    # channel, as typed, whatever the provider did to them.
+    assert "Include 1 entry · 1 as written Exclude 1 entry · 1 as written" in plain
+    assert table_rows(result.stdout, "# Channels")[1] == [
+        "general",
+        "C1",
+        "general",
+        "1",
+    ]
     assert_private(result)
 
 
@@ -343,8 +349,8 @@ def test_the_scope_is_fixed_once_the_run_is_confirmed(
     )
     assert result.exit_code == 0, result.output
     plan = unwrapped(result.stderr)
-    assert "Include As written gen*" in plan
-    assert "Exclude As written C2" in plan
+    assert "Include 1 entry · 1 as written Exclude 1 entry · 1 as written" in plan
+    assert table_rows(result.stderr, "# Channels")[1] == ["general", "C1", "gen*", "2"]
     assert f"2 eligible {command.name}" in plan
     assert "C99" not in result.output
     assert provider.changes == [command.change_of(first), command.change_of(second)]

@@ -87,6 +87,7 @@ class CommandRun[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
             ),
             cap=options.cap,
             participants=discovery.participants,
+            selected_by=discovery.selected_by,
         )
 
     def callbacks(self) -> RunCallbacks[PlanT]:

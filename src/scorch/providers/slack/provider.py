@@ -102,6 +102,11 @@ class SlackProvider:
             )
         )
 
+    async def first_inclusions(
+        self, channels: Sequence[Channel]
+    ) -> dict[OpaqueId, int]:
+        return self._resolution.first_inclusions(channels)
+
     async def name_participants(
         self, channels: Sequence[Channel]
     ) -> dict[OpaqueId, tuple[str, ...]]:

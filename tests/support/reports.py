@@ -122,8 +122,10 @@ def report_of(
     exclude: Sequence[str] = (),
     older_than: str | None = None,
     participants: Mapping[str, tuple[str, ...]] | None = None,
+    selected_by: Mapping[str, str] | None = None,
 ) -> CleanupReport:
-    """The plan's report, for the run that discovered it in workspace ``work``.
+    """The plan's report, for the run that discovered it in workspace ``work``;
+    ``selected_by`` is the inclusion that selected each channel, by its ID.
 
     As in the CLI, an orphaned file run is not scoped by selectors, and an
     empty exclusion list is left out.
@@ -147,6 +149,7 @@ def report_of(
             older_than=older_than,
             cap=None,
             participants=participants or {},
+            selected_by=selected_by or {},
         )
 
     match plan:

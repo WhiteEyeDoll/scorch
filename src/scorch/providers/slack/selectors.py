@@ -10,7 +10,7 @@ from scorch.models import Record
 from scorch.providers.models import ReferenceKind
 from scorch.providers.slack.validation import CHANNEL_ID, valid_channel_name
 from scorch.providers.values import RefusedReferenceError, channel_references
-from scorch.values import Choice, DisplayText, unique
+from scorch.values import Choice, DisplayText
 
 # Slack's conversation types, as conversations.list names them.
 type ConversationType = Literal["public_channel", "private_channel", "im", "mpim"]
@@ -163,17 +163,18 @@ def parse_references(references: Sequence[str]) -> tuple[Selector, ...]:
 def parse_selection(
     include: Sequence[str], exclude: Sequence[str] = ()
 ) -> ChannelSelection:
-    """Validate explicit inclusion and exclusion lists before I/O."""
+    """Validate explicit inclusion and exclusion lists before I/O: one
+    selector for each reference, in order, so a match's position is its
+    reference's (``subtract``)."""
     # The engine refuses an empty inclusion list before any provider call and
     # stays authoritative; this keeps a direct call from selecting nothing.
     if not include:
         raise RefusedInputError("No Slack selectors were given.")
     return ChannelSelection(
-        included=unique(parse_references(include)),
-        excluded=unique(parse_references(exclude)),
+        included=parse_references(include), excluded=parse_references(exclude)
     )
 
 
 def parse_exclusions(exclude: Sequence[str]) -> ChannelSelection:
     """Validate an exclusion list on its own, before I/O; it may be empty."""
-    return ChannelSelection(included=(), excluded=unique(parse_references(exclude)))
+    return ChannelSelection(included=(), excluded=parse_references(exclude))

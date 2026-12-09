@@ -41,7 +41,11 @@ from scorch.cleanup import (
 from scorch.errors import ChatError
 from scorch.models import STRICT_ADAPTER_CONFIG, ReadOnlyMap, Record, empty_map
 from scorch.providers.base import ChatProvider
-from scorch.providers.capabilities import LiteralResolver, ParticipantNamer
+from scorch.providers.capabilities import (
+    InclusionMatcher,
+    LiteralResolver,
+    ParticipantNamer,
+)
 from scorch.providers.conformance import conforms
 from scorch.providers.events import RateLimitWait, observe_rate_limits
 from scorch.providers.models import (
@@ -164,11 +168,16 @@ async def prepare_run(
 class Discovery[PlanT: (MessagePlan, FilePlan, ReactionPlan)](Record):
     """A discovered plan, with what a front end shows beside it: the names of
     the other participants of the direct messages its items are in, which
-    label them, and how the provider reads each reference the run sent;
-    none when it cannot pin."""
+    label them; the inclusion, as sent, that selected each of its channels,
+    the first in list order when several did, none when the provider does
+    not say; and how the provider reads each reference the run sent, none
+    when it cannot pin."""
 
     plan: PlanT
     participants: ReadOnlyMap[OpaqueId, tuple[DisplayText, ...]] = Field(
+        default_factory=empty_map
+    )
+    selected_by: ReadOnlyMap[OpaqueId, ChannelReference] = Field(
         default_factory=empty_map
     )
     reference_kinds: ReadOnlyMap[ChannelReference, ReferenceKind] = Field(
@@ -323,6 +332,7 @@ async def _discover_and_apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
         state.discovery = Discovery[PlanT](
             plan=plan,
             participants=participants,
+            selected_by=await _selected_by(provider, discovery.include, plan.channels),
             reference_kinds=await _reference_kinds(
                 provider, unique([*discovery.include, *discovery.exclude])
             ),
@@ -388,6 +398,36 @@ async def _participants(
     except ChatError:
         return {}
     return readable_participants(participants)
+
+
+async def _selected_by(
+    provider: ChatProvider,
+    include: Sequence[ChannelReference],
+    channels: Sequence[Channel],
+) -> dict[OpaqueId, ChannelReference]:
+    """The inclusion of ``include``, which discovery sent, that selected each
+    of ``channels``, by channel ID; none when the provider does not say.
+
+    It is display only, so anything else, such as a failure, an answer that
+    is not a mapping, a channel not among ``channels``, or a position that
+    is not one of ``include``, is left out instead of failing the run.
+    """
+    if not channels or not conforms(provider, InclusionMatcher):
+        return {}
+    try:
+        answer = await provider.first_inclusions(channels)
+    except ChatError:
+        return {}
+    if not isinstance(answer, Mapping):
+        return {}
+    known = {channel.id for channel in channels}
+    return {
+        channel_id: include[position]
+        for channel_id, position in answer.items()
+        if channel_id in known
+        and type(position) is int
+        and 0 <= position < len(include)
+    }
 
 
 # How a provider's answer reads each reference.

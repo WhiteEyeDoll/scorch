@@ -8,8 +8,8 @@ exit code: 0
 │  User           alice · me                                                                       │
 │                                                                                                  │
 │  Dates          All dates                                                                        │
-│  Include        As written  C1                                                                   │
-│  Exclude        As written  C9                                                                   │
+│  Include        1 entry · 1 as written                                                           │
+│  Exclude        1 entry · 1 as written                                                           │
 │                                                                                                  │
 │  Scope          1 eligible file in 1 channel · 2.0 KiB · uploaded 2023-11-14 – 2023-11-14        │
 │  Notes          1 of your files is not eligible (not deletable, or not fully described by the    │
@@ -20,11 +20,11 @@ exit code: 0
 ╰─ Read-only · nothing will be deleted ────────────────────────────────────────────────────────────╯
 
 # Channels
-╭────────────────────────────────────────────┬───────────────────┬─────────────────────────────────╮
-│ Name                                       │ ID                │                           Count │
-├────────────────────────────────────────────┼───────────────────┼─────────────────────────────────┤
-│ general                                    │ C1                │                               1 │
-╰────────────────────────────────────────────┴───────────────────┴─────────────────────────────────╯
+╭──────────────────────────┬────────────┬──────────────────────────────────────┬───────────────────╮
+│ Name                     │ ID         │ Selected by                          │             Count │
+├──────────────────────────┼────────────┼──────────────────────────────────────┼───────────────────┤
+│ general                  │ C1         │ C1                                   │                 1 │
+╰──────────────────────────┴────────────┴──────────────────────────────────────┴───────────────────╯
 
 Time taken: 0.00 seconds
 To make this change, run it without --preview:

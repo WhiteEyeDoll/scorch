@@ -6,7 +6,7 @@ show the callbacks' contract itself.
 """
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager, nullcontext, suppress
 
 import pytest
@@ -26,10 +26,11 @@ from scorch.application.runs import (
     run_cleanup,
 )
 from scorch.cleanup import ALL_DATES, CleanupResult, MessagePlan
+from scorch.errors import ProviderError
 from scorch.providers.base import ChatProvider
 from tests.support.fake import FAKE
 from tests.support.items import GENERAL, ME, message
-from tests.support.providers import DeleteOnlyProvider, deletion
+from tests.support.providers import DeleteOnlyProvider, InclusionMatching, deletion
 
 _SELECTION = WorkspaceSelection(
     provider=FAKE, workspace="work", settings=WorkspaceConfig(include=("C1",))
@@ -37,10 +38,13 @@ _SELECTION = WorkspaceSelection(
 
 
 def _prepared(
-    provider: ChatProvider, *, closing: BaseException | None = None
+    provider: ChatProvider,
+    *,
+    closing: BaseException | None = None,
+    mode: RunMode = "apply",
 ) -> PreparedRun:
-    """A run that changes what it finds in C1, opened on ``provider``, whose
-    close raises ``closing``."""
+    """A run that changes what it finds in C1, or previews it, opened on
+    ``provider``, whose close raises ``closing``."""
 
     @asynccontextmanager
     async def opened() -> AsyncGenerator[ChatProvider]:
@@ -50,7 +54,6 @@ def _prepared(
             if closing is not None:
                 raise closing
 
-    mode: RunMode = "apply"
     return PreparedRun(
         RunRequest(mode=mode, bounds=ALL_DATES),
         selection=_SELECTION,
@@ -189,3 +192,63 @@ async def test_a_run_reports_each_stage_and_a_failing_display_changes_nothing(
     assert observer.reached == stages
     assert (state.result.deleted if state.result else 0) == deleted
     assert state.interrupted == (reply is not None)
+
+
+class _Matching(DeleteOnlyProvider, InclusionMatching):
+    """Answers which inclusion selected each channel with ``answer``, or
+    raises it."""
+
+    answer: object = None
+
+    async def first_inclusions(self, channels):
+        if isinstance(self.answer, BaseException):
+            raise self.answer
+        return self.answer
+
+
+async def _selected_by(provider: DeleteOnlyProvider) -> Mapping[str, str]:
+    state = RunState[MessagePlan]()
+    await run_cleanup(
+        runs.MESSAGES,
+        _prepared(provider, mode="preview"),
+        state,
+        front=_front(lambda discovery: True),
+    )
+    return state.discovered().selected_by
+
+
+@pytest.mark.parametrize(
+    ("answer", "selected_by"),
+    [
+        ({"C1": 0}, {"C1": "C1"}),
+        ({"C1": 0, "C9": 0}, {"C1": "C1"}),
+        ({"C1": 1}, {}),
+        ({"C1": -1}, {}),
+        ({"C1": False}, {}),
+        ({"C1": "0"}, {}),
+        ([0], {}),
+        (ProviderError("internal_error"), {}),
+    ],
+    ids=[
+        "valid",
+        "unknown-channel",
+        "past-the-inclusions",
+        "negative",
+        "bool",
+        "text",
+        "not-a-mapping",
+        "failed",
+    ],
+)
+async def test_a_run_maps_the_first_inclusion_to_the_reference_it_sent(
+    answer, selected_by
+):
+    # Display only: anything but a position among the inclusions sent, for a
+    # channel of the plan, is left out rather than failing the run.
+    provider = _Matching(identity=ME, channels=(GENERAL,), messages=[message("1")])
+    provider.answer = answer
+    assert await _selected_by(provider) == selected_by
+
+
+async def test_a_provider_that_does_not_say_selects_by_nothing():
+    assert await _selected_by(_provider()) == {}

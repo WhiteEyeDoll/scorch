@@ -12,9 +12,11 @@ import yaml
 from scorch.errors import ProviderError
 from scorch.providers.models import Channel
 from tests.support.cli_cleanup import (
+    COMMANDS,
     PINS_PATH,
     CleanupProvider,
     CommandSubject,
+    ExpandingSelectors,
     PinningProvider,
     every_command,
     merge_workspace_settings,
@@ -23,7 +25,7 @@ from tests.support.cli_cleanup import (
 )
 from tests.support.cli_harness import json_output
 from tests.support.providers import Resolution
-from tests.support.reports import unwrapped
+from tests.support.reports import table_rows, unwrapped
 from tests.support.secrets import (
     assert_private,
 )
@@ -81,9 +83,9 @@ def test_without_a_pins_file_references_are_sent_as_written(
     # This provider cannot pin, so there is nothing to point at, and it does
     # not say how it reads a reference.
     assert "unpinned" not in data
-    assert _listed(workspace_cli) == {
-        ("Include", "As written"): "general",
-        ("Exclude", "As written"): "protected",
+    assert _lists(workspace_cli) == {
+        "Include": "1 entry · 1 as written",
+        "Exclude": "1 entry · 1 as written",
     }
     assert _BY_NAME_HINT not in _plan_text(workspace_cli)
 
@@ -139,40 +141,72 @@ def test_an_include_override_is_sent_as_typed_but_pinned_exclusions_stay(
     assert "pinned_as" not in json_output(result)["channels"][0]
 
 
-@can_pin
-def test_the_plan_lists_each_entry_under_how_it_selects(
-    workspace_cli, served, provider
+class _SelectingPins(ExpandingSelectors, PinningProvider):
+    """The pinning fake, with sets and patterns that select channels."""
+
+
+@every_command
+@pytest.mark.parametrize("provider", [_SelectingPins], indirect=True)
+def test_the_plan_counts_its_entries_and_names_what_selected_each_channel(
+    workspace_cli, served, provider, command: CommandSubject
 ):
-    announcements = provider.resolution["C0123456789"]
-    assert announcements is not None
-    provider.channels.append(announcements)
-    # A channel the run excludes is not in the plan, so its name is unknown.
-    provider.channels.append(Channel(id="C8", name="eight"))
+    provider.resolution["set:public_channels"] = None
+    provider.channels += [
+        Channel(id="C2", name="random"),
+        Channel(id="C0123456789", name="announcements"),
+        Channel(id="C5", name="project-x"),
+        Channel(id="C6", name="lobby"),
+        Channel(id="C8", name="eight"),
+    ]
     provider.resolution["C8"] = provider.channels[-1]
+    command.stock(
+        provider,
+        [
+            command.item(f"K{index}", channel=channel)
+            for index, channel in enumerate(("C1", "C2", "C0123456789", "C5", "C6"))
+        ],
+    )
+    # The set selects every channel too; a channel an earlier entry selected
+    # is named by that one.
     merge_workspace_settings(
-        include=["old-general", "random", "C0123456789", "set:archived", "project-*"],
+        include=[
+            "old-general",
+            "random",
+            "C0123456789",
+            "project-*",
+            "set:public_channels",
+        ],
         exclude=["safe", "C8"],
     )
     write_pins({"old-general": "C1"}, {"safe": "C9"})
-    result = workspace_cli.run("messages", "delete", "--preview", terminal_width=100)
+    result = workspace_cli.run(
+        command.name, command.change, "--preview", output_format="json"
+    )
     assert result.exit_code == 0, result.output
-    assert (
-        "Include Pinned old-general → C1 By name random "
-        "By ID C0123456789 announcements Sets set:archived Patterns project-* "
-        "Exclude Pinned safe → C9 By ID C8 " + _BY_NAME_HINT + " Scope"
-    ) in unwrapped(result.stdout)
-    assert "eight" not in result.stdout
-    # Both lists' entries start in one column.
-    lines = result.stdout.splitlines()
-    starts = {
-        line.index(entry)
-        for entry in ("old-general →", "safe →")
-        for line in lines
-        if entry in line
+    assert {channel["id"] for channel in json_output(result)["channels"]} == {
+        "C1",
+        "C2",
+        "C0123456789",
+        "C5",
+        "C6",
     }
-    assert len(starts) == 1
-    assert "looked up" not in result.stdout.lower()
-    assert all(len(line) <= 100 for line in result.stdout.splitlines())
+    # JSON holds no selector as typed, nor what selected a channel.
+    for planted in ("old-general", "project-*", "public_channels", "selected_by"):
+        assert planted not in result.stdout
+    assert _lists(workspace_cli, command=command) == {
+        "Include": "5 entries · 1 pinned, 1 by name, 1 ID, 1 set, 1 pattern",
+        "Exclude": "2 entries · 1 pinned, 1 ID",
+    }
+    plan = _plan(workspace_cli, command=command)
+    assert _BY_NAME_HINT in unwrapped(plan)
+    assert {row[0]: row[2] for row in table_rows(plan, "# Channels")[1:]} == {
+        "general (pinned as old-general)": "pinned · old-general",
+        "random": "by name",
+        "announcements": "ID",
+        "project-x": "pattern · project-*",
+        "lobby": "set · set:public_channels",
+    }
+    assert "eight" not in plan
     assert_private(result)
 
 
@@ -231,35 +265,27 @@ def test_stale_pins_stop_the_run(
 @can_pin
 @pytest.mark.parametrize("pinned", [False, True], ids=["no-pins", "older-pins"])
 @pytest.mark.parametrize(
-    ("include", "exclude", "listed"),
+    ("include", "exclude", "lists"),
     [
-        (["general"], [], {("Include", "By name"): "general"}),
+        (["general"], [], {"Include": "1 entry · 1 by name"}),
         (
             ["C1"],
             ["protected"],
-            {("Include", "By ID"): "C1 general", ("Exclude", "By name"): "protected"},
+            {"Include": "1 entry · 1 ID", "Exclude": "1 entry · 1 by name"},
         ),
-        (
-            ["C1", "set:archived"],
-            [],
-            {("Include", "By ID"): "C1 general", ("Include", "Sets"): "set:archived"},
-        ),
-        (
-            ["C1", "project-*"],
-            [],
-            {("Include", "By ID"): "C1 general", ("Include", "Patterns"): "project-*"},
-        ),
-        (["C1"], [], {("Include", "By ID"): "C1 general"}),
+        (["C1", "set:archived"], [], {"Include": "2 entries · 1 ID, 1 set"}),
+        (["C1", "project-*"], [], {"Include": "2 entries · 1 ID, 1 pattern"}),
+        (["C1"], [], {"Include": "1 entry · 1 ID"}),
         (
             ["C1"],
             ["C9"],
-            {("Include", "By ID"): "C1 general", ("Exclude", "By ID"): "C9"},
+            {"Include": "1 entry · 1 ID", "Exclude": "1 entry · 1 ID"},
         ),
     ],
     ids=["name", "excluded-name", "set", "pattern", "id", "excluded-id"],
 )
-def test_each_kind_of_entry_is_listed_and_only_a_name_calls_for_a_pin(
-    workspace_cli, served, pinned, include, exclude, listed
+def test_each_kind_of_entry_is_counted_and_only_a_name_calls_for_a_pin(
+    workspace_cli, served, pinned, include, exclude, lists
 ):
     # Only a name is looked up as written and could be pinned; an ID, a set,
     # or a pattern needs no pin, whether or not a pins record (one written
@@ -269,9 +295,9 @@ def test_each_kind_of_entry_is_listed_and_only_a_name_calls_for_a_pin(
         write_pins({}, {})
     result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
     assert result.exit_code == 0, result.output
-    looked_up = any(heading == "By name" for _, heading in listed)
+    looked_up = any("by name" in counts for counts in lists.values())
     assert json_output(result).get("unpinned", False) is looked_up
-    assert _listed(workspace_cli) == listed
+    assert _lists(workspace_cli) == lists
     plan = _plan_text(workspace_cli)
     assert (_BY_NAME_HINT in plan) is looked_up
     assert "looked up" not in plan.lower()
@@ -295,13 +321,12 @@ def test_runs_go_on_after_config_removes_a_pinned_entry(
 
 
 _BY_NAME_HINT = "By name entries follow renames · scorch pin keeps them"
-_LISTS = ("Include", "Exclude")
-_HEADINGS = ("Pinned", "By name", "By ID", "Sets", "Patterns", "As written")
 
 
-def _plan(workspace_cli, *args: str) -> str:
+def _plan(workspace_cli, *args: str, command: CommandSubject = COMMANDS[0]) -> str:
+    """The table plan of ``command``, messages unless given."""
     result = workspace_cli.run(
-        "messages", "delete", "--preview", *args, terminal_width=200
+        command.name, command.change, "--preview", *args, terminal_width=200
     )
     assert result.exit_code == 0, result.output
     return result.stdout
@@ -311,20 +336,31 @@ def _plan_text(workspace_cli, *args: str) -> str:
     return unwrapped(_plan(workspace_cli, *args))
 
 
-def _listed(workspace_cli, *args: str) -> dict[tuple[str, str], str]:
-    """The plan's sub-rows of inclusions and exclusions: (list, heading) ->
-    the entries, as one line."""
-    listed: dict[tuple[str, str], str] = {}
-    current = None
-    for line in _plan(workspace_cli, *args).splitlines():
-        cells = re.split(r"\s{2,}", line.strip("│ "))
-        if cells[0] in _LISTS:
-            current = cells.pop(0)
-        if current is None or cells[0] not in _HEADINGS:
-            current = None
-            continue
-        listed[current, cells[0]] = cells[1]
-    return listed
+def _lists(
+    workspace_cli, *args: str, command: CommandSubject = COMMANDS[0]
+) -> dict[str, str]:
+    """The plan's Include and Exclude rows: what each counts."""
+    plan = _plan(workspace_cli, *args, command=command)
+    return dict(re.findall(r"│\s+(Include|Exclude)\s+(.*?)\s+│", plan))
+
+
+def _selected_by(workspace_cli, *args: str) -> dict[str, str]:
+    """The channel table's Selected by column, by channel ID."""
+    rows = table_rows(_plan(workspace_cli, *args), "# Channels")
+    return {row[1]: row[2] for row in rows[1:]}
+
+
+# What the lists count with "random" saved after pin, by the list it is in.
+_SAVED_AFTER_PIN = {
+    "Include": {
+        "Include": "3 entries · 1 pinned, 1 by name, 1 pattern",
+        "Exclude": "1 entry · 1 pinned",
+    },
+    "Exclude": {
+        "Include": "2 entries · 1 pinned, 1 pattern",
+        "Exclude": "2 entries · 1 pinned, 1 by name",
+    },
+}
 
 
 @can_pin
@@ -347,10 +383,7 @@ def test_a_name_saved_after_pin_is_listed_by_name(
     # JSON says so, without the selectors as typed.
     assert json_output(result)["unpinned"] is True
     assert "random" not in result.stdout
-    listed = _listed(workspace_cli)
-    assert listed[added_to, "By name"] == "random"
-    assert listed["Include", "Pinned"] == "general → C1"
-    assert listed["Include", "Patterns"] == "project-*"
+    assert _lists(workspace_cli) == _SAVED_AFTER_PIN[added_to]
     assert _BY_NAME_HINT in _plan_text(workspace_cli)
 
 
@@ -366,11 +399,12 @@ def test_an_include_override_is_never_pinned(workspace_cli, served):
     )
     assert result.exit_code == 0, result.output
     assert json_output(result)["unpinned"] is True
-    assert _listed(workspace_cli, *override) == {
-        ("Include", "By name"): "general",
-        ("Include", "By ID"): "C9",
-        ("Exclude", "Pinned"): "safe → C9",
+    assert _lists(workspace_cli, *override) == {
+        "Include": "2 entries · 1 by name, 1 ID",
+        "Exclude": "1 entry · 1 pinned",
     }
+    # The saved "general" is pinned, but the override is looked up by name.
+    assert _selected_by(workspace_cli, *override) == {"C1": "by name"}
     assert _BY_NAME_HINT in _plan_text(workspace_cli, *override)
 
 
@@ -395,9 +429,9 @@ def test_an_unreadable_kind_is_listed_as_a_name(workspace_cli, served, provider)
     result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
     assert result.exit_code == 0, result.output
     assert json_output(result)["unpinned"] is True
-    assert _listed(workspace_cli) == {
-        ("Include", "By name"): "C1",
-        ("Exclude", "By name"): "set:archived",
+    assert _lists(workspace_cli) == {
+        "Include": "1 entry · 1 by name",
+        "Exclude": "1 entry · 1 by name",
     }
 
 
@@ -410,7 +444,11 @@ def test_an_include_override_by_id_needs_no_pin(workspace_cli, served):
     )
     assert result.exit_code == 0, result.output
     assert "unpinned" not in json_output(result)
-    assert _listed(workspace_cli, "--include", "C1")["Include", "By ID"] == "C1 general"
+    assert _lists(workspace_cli, "--include", "C1") == {
+        "Include": "1 entry · 1 ID",
+        "Exclude": "1 entry · 1 pinned",
+    }
+    assert _selected_by(workspace_cli, "--include", "C1") == {"C1": "ID"}
     assert _BY_NAME_HINT not in _plan_text(workspace_cli, "--include", "C1")
 
 

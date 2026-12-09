@@ -130,7 +130,7 @@ workspaces:
 
 A `dynamic` section, which `pin` wrote before v0.2.0 to list the sets and patterns, is still read but ignored, and the next write of `pins.yaml` leaves it out.
 
-When `config` removes entries, it removes their pins too and says how many in its summary; that needs no sign-in, because it can only unpin. An entry saved after `pin` ran has no pin, and a run looks it up by name; the plan lists it under `By name`, and lists every `--include` entry, which is never pinned, under its kind ([preview and confirmation](cli.md#preview-and-confirmation)). Run `pin` again after adding entries: it verifies existing pins by ID, pins new entries, and drops pins for entries removed by hand. If a pinned ID now points at a different channel, it stops without writing.
+When `config` removes entries, it removes their pins too and says how many in its summary; that needs no sign-in, because it can only unpin. An entry saved after `pin` ran has no pin, and a run looks it up by name; the plan counts it as `by name`, and counts every `--include` entry, which is never pinned, under its kind ([preview and confirmation](cli.md#preview-and-confirmation)). Run `pin` again after adding entries: it verifies existing pins by ID, pins new entries, and drops pins for entries removed by hand. If a pinned ID now points at a different channel, it stops without writing.
 
 ### When a pinned channel is renamed
 

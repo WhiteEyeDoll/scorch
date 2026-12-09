@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.providers.models import Channel
-from scorch.providers.resolution import matched, subtract
+from scorch.providers.resolution import Selected, matched, subtract
 from scorch.providers.slack.catalog import (
     Conversation,
     add_conversation,
@@ -90,23 +90,22 @@ async def _catalog(
 
 async def resolve_channels(
     client: AsyncWebClient, selection: ChannelSelection, *, team_id: TeamId
-) -> list[Conversation]:
-    """The final cleanup scope in workspace ``team_id``: inclusions minus exclusions.
+) -> Selected[Conversation]:
+    """The final cleanup scope in workspace ``team_id``: inclusions minus
+    exclusions, with the first inclusion that matched each conversation.
 
     ``team_id`` must be the workspace ``auth.test`` verified for this client.
     """
     catalog = await _catalog(client, selection, team_id)
-    selected = [
-        catalog[channel_id]
-        for channel_id in subtract(
+    return Selected.of(
+        subtract(
             selection.included,
             selection.excluded,
             matches=lambda selector: _matches(selector, catalog),
             unmatched=lambda: adapter_error("selector_no_matches"),
-        )
-    ]
-    return sorted(
-        selected, key=lambda conversation: (conversation.name, conversation.id)
+        ),
+        catalog,
+        order=lambda conversation: (conversation.name, conversation.id),
     )
 
 

@@ -197,6 +197,11 @@ class ZulipProvider:
     ) -> list[ReferenceKind]:
         return [selector.reference_kind for selector in parse_references(references)]
 
+    async def first_inclusions(
+        self, channels: Sequence[Channel]
+    ) -> dict[OpaqueId, int]:
+        return self._resolution.first_inclusions(channels)
+
     async def name_participants(
         self, channels: Sequence[Channel]
     ) -> dict[OpaqueId, tuple[str, ...]]:

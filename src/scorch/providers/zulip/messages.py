@@ -9,7 +9,8 @@ so the change is refused as unverifiable (docs/providers/zulip/behaviour.md).
 
 A change names only the message's ID, which Zulip keeps when someone moves
 the message to another channel, and Zulip changes it wherever it is now. So
-the message is read by ID right before each change, and one no longer in the
+the message is read by ID right before each change, and again before a
+change is sent again after a rate-limit wait, and one no longer in the
 conversation the plan found it in is refused, as that may be a channel the
 plan left out or excluded; one the read leaves out is refused as above.
 
@@ -21,7 +22,12 @@ request that changed something.
 """
 
 import hashlib
+from collections.abc import Awaitable, Mapping
+from types import MappingProxyType
+from typing import Literal
 
+from scorch.models import Record
+from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.models import (
     DeleteOutcome,
     Limitation,
@@ -31,7 +37,7 @@ from scorch.providers.models import (
 )
 from scorch.providers.resolution import OwnerCheck
 from scorch.providers.values import REDACTION_TEXT
-from scorch.providers.zulip.boundary import call, settle
+from scorch.providers.zulip.boundary import Applied, Method, Request, Rereads, change
 from scorch.providers.zulip.catalog import conversation_of
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.history import by_ids, message_seen
@@ -89,9 +95,9 @@ async def _check(message: Message, check_owner: OwnerCheck, *, edit: bool) -> in
     return message_id
 
 
-async def require_in_place(
+async def _in_place(
     client: ZulipClient, message_id: int, channel_id: OpaqueId
-) -> None:
+) -> Literal["there"]:
     """Refuse a change unless the message is still in ``channel_id``, the
     conversation the plan found it in, read by ID right before the change:
     one the read leaves out, gone or hidden from the user, cannot be told
@@ -102,18 +108,64 @@ async def require_in_place(
         raise adapter_error("item_unverifiable", outcome="refused")
     if conversation_of(found[0]) != channel_id:
         raise adapter_error("message_moved", outcome="refused")
+    return "there"
+
+
+class _Sent(Record):
+    """How a change of a message, or of a reaction on it, is sent: its
+    method, and what follows the message's address."""
+
+    method: Method
+    suffix: str = ""
+
+
+_SENT: Mapping[ProviderCapability, _Sent] = MappingProxyType(
+    {
+        "message_delete": _Sent(method="DELETE"),
+        "message_redact": _Sent(method="PATCH"),
+        "reaction_delete": _Sent(method="DELETE", suffix="/reactions"),
+    }
+)
+
+
+async def change_message(
+    client: ZulipClient,
+    message_id: int,
+    channel_id: OpaqueId,
+    *,
+    capability: ProviderCapability,
+    params: Mapping[str, str] | None = None,
+) -> Applied:
+    """Make the change ``capability`` names to message ``message_id``, or to
+    a reaction on it, once it is read in ``channel_id`` right before, and
+    again before the change is sent again after a rate-limit wait; a
+    refusal reads it back by ID."""
+    sent = _SENT[capability]
+
+    def in_place() -> Awaitable[Literal["there"]]:
+        return _in_place(client, message_id, channel_id)
+
+    await in_place()
+    return await change(
+        client,
+        Request(
+            endpoint=f"messages/{message_id}{sent.suffix}",
+            method=sent.method,
+            params=params or {},
+        ),
+        capability,
+        rereads=Rereads(
+            recheck=in_place, read_back=lambda: message_seen(client, message_id)
+        ),
+    )
 
 
 async def delete_message(
     client: ZulipClient, message: Message, *, check_owner: OwnerCheck
 ) -> DeleteOutcome:
     message_id = await _check(message, check_owner, edit=False)
-    await require_in_place(client, message_id, message.channel_id)
-    answer = await call(
-        client, f"messages/{message_id}", method="DELETE", outcome="uncertain"
-    )
-    applied = await settle(
-        answer, "message_delete", read_back=lambda: message_seen(client, message_id)
+    applied = await change_message(
+        client, message_id, message.channel_id, capability="message_delete"
     )
     return "already_gone" if applied == "gone" else "deleted"
 
@@ -122,16 +174,12 @@ async def redact_message(
     client: ZulipClient, message: Message, *, check_owner: OwnerCheck
 ) -> RedactionOutcome:
     message_id = await _check(message, check_owner, edit=True)
-    await require_in_place(client, message_id, message.channel_id)
     expected = hashlib.sha256(message.text.encode()).hexdigest()
-    answer = await call(
+    applied = await change_message(
         client,
-        f"messages/{message_id}",
-        method="PATCH",
+        message_id,
+        message.channel_id,
+        capability="message_redact",
         params={"content": REDACTION_TEXT, "prev_content_sha256": expected},
-        outcome="uncertain",
-    )
-    applied = await settle(
-        answer, "message_redact", read_back=lambda: message_seen(client, message_id)
     )
     return "already_gone" if applied == "gone" else "redacted"

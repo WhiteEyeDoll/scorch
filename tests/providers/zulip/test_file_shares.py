@@ -12,7 +12,7 @@ import pytest
 from scorch.cleanup import FileCleanup
 from scorch.errors import ProviderError
 from scorch.providers.models import File, FileShare, ShareMessage
-from scorch.providers.zulip.file_shares import UPLOAD_REMOVED, without_links
+from scorch.providers.zulip.links import UPLOAD_REMOVED, without_links
 from tests.support.wire import Answer
 from tests.support.zulip import (
     SENT,
@@ -24,7 +24,10 @@ from tests.support.zulip import (
     error,
     members,
     message_row,
+    rate_limited,
     registered,
+    scheduled,
+    scheduled_row,
     stream,
     streams,
     success,
@@ -33,11 +36,15 @@ from tests.support.zulip import (
 
 STREAMS = "GET /api/v1/streams"
 MESSAGES = "GET /api/v1/messages"
+ATTACHMENTS = "GET /api/v1/attachments"
+SCHEDULED_MESSAGES = "GET /api/v1/scheduled_messages"
 REGISTER = "POST /api/v1/register"
 RANDOM = stream(4, "random")
 PATH = upload_path(1)
 LINK = f"[report](/user_uploads/{PATH})"
 ADDRESS = f"https://chat.example/user_uploads/{PATH}"
+# Another upload's address.
+OTHER = f"https://chat.example/user_uploads/{upload_path(7, 'other.png')}"
 EDIT = "PATCH /api/v1/messages/11"
 DELETE = "DELETE /api/v1/messages/11"
 HELD = ShareMessage(channel_id="id:3", message_id="11", author_id=str(USER_ID))
@@ -86,11 +93,41 @@ def zulip() -> ZulipServer:
         (f"{ADDRESS}\n\nnotes", "notes"),
         (f"{ADDRESS}?download=1 and <{ADDRESS}>", "and"),
         (f"{LINK}\n{LINK}", ""),
+        (f"[a [b [c]] d]({ADDRESS}) text", "text"),
+        (f"file:{ADDRESS} and ({ADDRESS})", "file: and ()"),
+        (f"|{OTHER}|{ADDRESS}|", f"|{OTHER}||"),
+        # Fenced blocks whose content Zulip reads as Markdown.
         (f"```quote\n{LINK}\n```", "```quote\n\n```"),
+        (f"```quoted\n{LINK}\n```", "```quoted\n\n```"),
+        (f"```Spoiler Title\n{LINK}\n```", "```Spoiler Title\n\n```"),
+        (
+            f"````quote\n```quote\nx\n```\n{ADDRESS}\n````",
+            "````quote\n```quote\nx\n```\n\n````",
+        ),
+        # Indented lines that continue a list, or a paragraph, are not code.
+        (f"- item\n\n    see {ADDRESS}", "- item\n\n    see"),
+        (f"intro\n    see {ADDRESS}", "intro\n    see"),
+        # A fence opens a block only at a line's very start.
+        (f" ```\n{LINK}\n\nafter", " ```\n\n\nafter"),
+        # Backticks across a blank line are no code span.
+        (f"`a\n\n{ADDRESS} b`", "`a\n\nb`"),
+        # Only blank lines go from the start: indentation makes code.
+        (f"{LINK}\n\n    code line", "    code line"),
+        (f"    code line\n\n{LINK}", "    code line"),
         # A longer address that begins with the upload's is another's.
         (f"{LINK} {ADDRESS}.bak", None),
-        # Zulip links an address only with its scheme.
+        # Zulip links an address only with its scheme, and not glued to what
+        # comes before it, which is then part of something else.
         (f"{LINK} /user_uploads/{PATH}", None),
+        (f"{OTHER},{ADDRESS} end", None),
+        (f"{OTHER};{ADDRESS} end", None),
+        (f"see https://example.org/a?u={ADDRESS} end", None),
+        (f"[x]({OTHER}#{ADDRESS}) end", None),
+        (f"{LINK} *{ADDRESS}*", None),
+        # In a link's text, or a target Scorch does not read, it links
+        # something else, or nothing Scorch can edit out.
+        (f"[{ADDRESS}](https://example.org/x)", None),
+        (f"[a [b [c [d]]]]({ADDRESS}) x", None),
         (f"`/user_uploads/{PATH}` in code", None),
         ("no link at all", None),
     ],
@@ -101,9 +138,28 @@ def zulip() -> ZulipServer:
         "bare",
         "bare-with-query-and-brackets",
         "only-links",
+        "nested-brackets",
+        "after-a-colon-and-in-parentheses",
+        "table-cells",
+        "quote",
         "quoted",
+        "spoiler",
+        "nested-quote",
+        "list-continuation",
+        "paragraph-continuation",
+        "not-a-fence",
+        "backticks-across-paragraphs",
+        "blank-lines-at-the-start",
+        "indentation-kept",
         "longer-address",
         "unlinked-address",
+        "after-a-comma",
+        "after-a-semicolon",
+        "inside-another-address",
+        "in-another-links-fragment",
+        "emphasised",
+        "in-link-text",
+        "deeper-brackets",
         "only-in-code",
         "none",
     ],
@@ -122,8 +178,48 @@ def test_every_link_to_the_upload_is_taken_out(content, kept):
         ),
         (f"`{LINK}`", "`[report]({removed})`"),
         (f"``a ` {ADDRESS}``", "``a ` {removed}``"),
+        (f"```math\n{ADDRESS}\n```", "```math\n{removed}\n```"),
+        # Only a line equal to the opening fence closes a block.
+        (
+            f"```\na\n````\ncurl {ADDRESS}\n```",
+            "```\na\n````\ncurl {removed}\n```",
+        ),
+        (
+            f"````\n```\ncurl {ADDRESS}\n````",
+            "````\n```\ncurl {removed}\n````",
+        ),
+        (f"```\n~~~\ncurl {ADDRESS}\n```", "```\n~~~\ncurl {removed}\n```"),
+        (f"```\na\n  ```\n{ADDRESS}\n```", "```\na\n  ```\n{removed}\n```"),
+        # A fence is one only at the start of a line: these are inline code.
+        (f" ```\ncurl {ADDRESS}\n ```", " ```\ncurl {removed}\n ```"),
+        (
+            f"````quote\n```\ncurl {ADDRESS}\n```\n````",
+            "````quote\n```\ncurl {removed}\n```\n````",
+        ),
+        # Lines indented by four spaces or a tab that start a block.
+        (f"\n    curl {ADDRESS} -o f\n", "    curl {removed} -o f\n"),
+        (
+            f"\n\tcurl {ADDRESS}\n\n    more {ADDRESS}",
+            "\tcurl {removed}\n\n    more {removed}",
+        ),
+        (f"```\nx\n```\n    curl {ADDRESS}", "```\nx\n```\n    curl {removed}"),
     ],
-    ids=["fenced", "fenced-with-language", "inline", "inline-double"],
+    ids=[
+        "fenced",
+        "fenced-with-language",
+        "inline",
+        "inline-double",
+        "math",
+        "longer-fence-inside",
+        "shorter-fence-inside",
+        "other-fence-inside",
+        "indented-fence-inside",
+        "indented-fence",
+        "code-in-a-quote",
+        "indented",
+        "tab-indented-and-continued",
+        "indented-after-a-fence",
+    ],
 )
 def test_the_address_in_code_is_replaced_with_a_marker(code, kept):
     # Code links nothing, and still reads as it did.
@@ -267,6 +363,35 @@ async def test_a_message_holding_only_the_link_is_deleted_only_while_another_lin
 
 
 @pytest.mark.parametrize(
+    ("meanwhile", "code"),
+    [
+        (attachments(attachment(1, 11)), "file_changed"),
+        (attachments(attachment(1, 12)), None),
+    ],
+    ids=["now-the-last-link", "link-gone"],
+)
+async def test_a_deletion_waiting_out_a_rate_limit_goes_again_only_as_judged(
+    provider, zulip, waits, meanwhile, code
+):
+    # A deletion sends no content to check: while it waits, the other links
+    # may go, or this one, and the upload's listing is judged again first.
+    zulip.answers[MESSAGES] = by_ids(holding(LINK))
+    zulip.answers[DELETE] = rate_limited()
+    listed = zulip.answers[ATTACHMENTS]
+    zulip.answers[ATTACHMENTS] = lambda sent: (
+        meanwhile if DELETE in zulip.routes() else listed
+    )
+    if code is None:
+        assert await provider.remove_file_share(SHARE) == "already_gone"
+    else:
+        with pytest.raises(ProviderError) as caught:
+            await provider.remove_file_share(SHARE)
+        assert (caught.value.code, caught.value.outcome) == (code, "refused")
+    assert waits.delays == [0]
+    assert zulip.routes().count(DELETE) == 1
+
+
+@pytest.mark.parametrize(
     ("answer", "code"),
     [
         (error("EXPECTATION_MISMATCH"), "message_changed"),
@@ -331,6 +456,17 @@ _LIMIT = 600
             False,
         ),
         ({MESSAGES: by_ids(holding(f"/user_uploads/{PATH} here"))}, False),
+        # Only the link, and the upload's last sent one, linked beyond the
+        # channel only from a scheduled message: deleting the message would
+        # delete the upload.
+        (
+            {
+                MESSAGES: by_ids(holding(LINK)),
+                ATTACHMENTS: attachments(attachment(1, 11)),
+                SCHEDULED_MESSAGES: scheduled(scheduled_row(5, content=LINK)),
+            },
+            False,
+        ),
     ],
     ids=[
         "editable",
@@ -340,6 +476,7 @@ _LIMIT = 600
         "only-link-past-edit-limit",
         "only-link-past-delete-limit",
         "not-a-link",
+        "only-link-last-sent",
     ],
 )
 async def test_a_share_zulip_would_refuse_to_take_out_is_never_planned(

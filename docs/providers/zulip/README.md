@@ -18,7 +18,7 @@ For people changing Scorch's Zulip provider:
 
 | Document                              | Covers                                                                              |
 | ------------------------------------- | ----------------------------------------------------------------------------------- |
-| [Using the provider from Python](library.md) | The credentials the registry takes, `ZulipProvider` around your own SDK client, and what Scorch's client does |
+| [Using the provider from Python](library.md) | The credentials the registry takes, `ZulipProvider` around Scorch's client, `ZulipClient`, and what that client does |
 | [Provider design](design.md)          | Its modules, identity, settings, discovery, changes, uploads, and reactions         |
 | [SDK integration](sdk-integration.md) | How it uses the `zulip` package, and why                                            |
 | [Observed behaviour](behaviour.md)    | Which Zulip behaviours the classification relies on, and the basis for each         |

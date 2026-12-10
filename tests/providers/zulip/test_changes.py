@@ -42,19 +42,30 @@ from tests.support.zulip import (
 
 MESSAGES = "GET /api/v1/messages"
 ATTACHMENTS = "GET /api/v1/attachments"
+SCHEDULED_MESSAGES = "GET /api/v1/scheduled_messages"
 
 
 class ReadBack(Record):
     """The read that tells a refused item gone from one still there: its
     answer while the item is there, and once it is gone, or None where that
-    read cannot tell an item gone; and the messages read by ID once they
-    leave the item's message out, which cannot tell it gone from hidden, or
-    None where no such read decides."""
+    read cannot tell an item gone; and the answer of ``unseen_route`` once
+    it leaves the item out, which cannot tell it gone from hidden or sent,
+    or None where no such read decides."""
 
     route: str
     present: object
     gone: object | None
     unseen: object | None = None
+    unseen_route: str = MESSAGES
+
+
+class Meanwhile(Record):
+    """How the item changes while its change waits out a rate limit: what
+    ``route`` answers then, and the code that refuses sending it again."""
+
+    route: str
+    answer: object
+    code: str
 
 
 class Subject(Record):
@@ -73,6 +84,7 @@ class Subject(Record):
     malformed: tuple[tuple[dict[str, Any], str], ...]
     # The change to the target that makes it another user's.
     theirs: dict[str, Any]
+    meanwhile: Meanwhile
     # Whether the change edits the message with its expected content, which
     # Zulip refuses once the message was edited since it was read.
     edits: bool = False
@@ -82,6 +94,10 @@ _MESSAGE_READ_BACK = ReadBack(
     route=MESSAGES, present=by_ids([message_row(11)]), gone=None, unseen=by_ids([])
 )
 _HELD = SHARE.message
+# Message 11 moved to random.
+_MOVED = Meanwhile(
+    route=MESSAGES, answer=by_ids([message_row(11, stream_id=4)]), code="message_moved"
+)
 _MALFORMED_MESSAGES = (
     ({"id": "4x"}, "invalid_message_id"),
     ({"id": "0"}, "invalid_message_id"),
@@ -103,6 +119,7 @@ SUBJECTS = {
             ({"scheduled": True}, "message_not_changeable"),
         ),
         theirs={"author_id": "10"},
+        meanwhile=_MOVED,
     ),
     "message_redact": Subject(
         operation="redact_message",
@@ -117,6 +134,7 @@ SUBJECTS = {
             ({"scheduled": True}, "message_not_changeable"),
         ),
         theirs={"author_id": "10"},
+        meanwhile=_MOVED,
         edits=True,
     ),
     "file_delete": Subject(
@@ -135,6 +153,12 @@ SUBJECTS = {
             ({"id": "01"}, "invalid_file_id"),
         ),
         theirs={"owner_id": "10"},
+        # Message 12 in random linked it.
+        meanwhile=Meanwhile(
+            route=ATTACHMENTS,
+            answer=attachments(attachment(1, 12)),
+            code="file_changed",
+        ),
     ),
     "file_share_remove": Subject(
         operation="remove_file_share",
@@ -170,6 +194,14 @@ SUBJECTS = {
             ({"file": SHARE.file.model_copy(update={"id": "x1"})}, "invalid_file_id"),
         ),
         theirs={"message": _HELD.model_copy(update={"author_id": "10"})},
+        # Message 11 was edited, which a deletion would not check.
+        meanwhile=Meanwhile(
+            route=MESSAGES,
+            answer=by_ids(
+                [message_row(11, content=f"edited {LINKED[0]['content']}"), LINKED[1]]
+            ),
+            code="message_changed",
+        ),
         edits=True,
     ),
     "reaction_delete": Subject(
@@ -188,6 +220,7 @@ SUBJECTS = {
             ({"deletable": False}, "reaction_not_removable"),
         ),
         theirs={"user_id": "10"},
+        meanwhile=_MOVED,
     ),
     "scheduled_message_delete": Subject(
         operation="delete_scheduled_message",
@@ -195,11 +228,14 @@ SUBJECTS = {
         route="DELETE /api/v1/scheduled_messages/5",
         changed="deleted",
         fallback=None,
-        # The scheduled messages are listed again before one is deleted, too.
+        # The scheduled messages are listed again before one is deleted, too;
+        # one no longer listed may have been sent.
         read_back=ReadBack(
-            route="GET /api/v1/scheduled_messages",
+            route=SCHEDULED_MESSAGES,
             present=scheduled(scheduled_row(5)),
-            gone=scheduled(),
+            gone=None,
+            unseen=scheduled(),
+            unseen_route=SCHEDULED_MESSAGES,
         ),
         malformed=(
             *_MALFORMED_MESSAGES,
@@ -207,6 +243,12 @@ SUBJECTS = {
             ({"deletable": False}, "message_not_changeable"),
         ),
         theirs={"author_id": "10"},
+        # Now to be sent to random.
+        meanwhile=Meanwhile(
+            route=SCHEDULED_MESSAGES,
+            answer=scheduled(scheduled_row(5, 4)),
+            code="message_moved",
+        ),
     ),
 }
 
@@ -282,7 +324,9 @@ async def test_a_refused_change_of_an_item_the_read_leaves_out_is_unverifiable(
 ):
     # Zulip leaves out a message gone and one hidden from the user alike.
     zulip.answers[subject.route] = error("BAD_REQUEST")
-    reading_back(zulip, subject, subject.read_back.unseen, route=MESSAGES)
+    reading_back(
+        zulip, subject, subject.read_back.unseen, route=subject.read_back.unseen_route
+    )
     with pytest.raises(ProviderError) as caught:
         await make(provider, subject)
     refused = caught.value
@@ -331,6 +375,29 @@ async def test_a_refusal_of_an_item_still_there_lets_the_run_go_on(
         subject.fallback,
     )
     assert "private server text" not in str(refused)
+
+
+async def test_a_change_waiting_out_a_rate_limit_is_judged_again_before_it_goes_again(
+    provider, zulip, subject, waits
+):
+    # The server refused the change before acting on it; meanwhile the item
+    # changed, as the change's own reads would have seen right before it.
+    zulip.answers[subject.route] = lambda sent: (
+        rate_limited() if zulip.routes().count(subject.route) == 1 else success()
+    )
+    reading_back(
+        zulip, subject, subject.meanwhile.answer, route=subject.meanwhile.route
+    )
+    with pytest.raises(ProviderError) as caught:
+        await make(provider, subject)
+    refused = caught.value
+    assert (refused.code, refused.outcome, refused.fallback) == (
+        subject.meanwhile.code,
+        "refused",
+        None,
+    )
+    assert waits.delays == [0]
+    assert zulip.routes().count(subject.route) == 1
 
 
 async def test_refused_credentials_stop_the_run(provider, zulip, subject):

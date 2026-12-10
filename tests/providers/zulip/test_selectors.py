@@ -36,6 +36,16 @@ def test_each_form_is_read(reference, parsed):
         ("help?*", "helpers lounge", False),
         ("[!a]*", "zebra", False),
         ("a.*", "abc", False),
+        # The whole name, not a part of it.
+        ("*-old", "project-old-archive", False),
+        ("proj*", "my project", False),
+        ("a*b", "xaxb", False),
+        ("a*a", "a", False),
+        ("*a*b*", "BA ab", True),
+        ("a*b*c", "a-c-b", False),
+        # Each part where it is first found, never tried twice: this takes
+        # no time, where a backtracking match would take hours.
+        ("*a" * 12 + "b", "a" * 60, False),
     ],
 )
 def test_a_pattern_has_one_wildcard_and_every_other_character_is_itself(

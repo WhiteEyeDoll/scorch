@@ -64,15 +64,9 @@ class Conversation(Record):
         return Term(operator="dm", operand=others or (user_id,))
 
     def holds(self, row: Row) -> bool:
-        """Whether ``row`` is a message of this conversation."""
-        if isinstance(row.display_recipient, str):
-            return (
-                self.stream_id is not None
-                and row.type == "stream"
-                and row.stream_id == self.stream_id
-            )
-        participants = tuple(sorted({person.id for person in row.display_recipient}))
-        return row.type == "private" and participants == self.participants
+        """Whether ``row`` is a message of this conversation, the one
+        ``conversation_of`` names."""
+        return conversation_of(row) == self.id
 
 
 def channel_id(stream_id: int) -> str:

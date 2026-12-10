@@ -36,7 +36,7 @@ from scorch.providers.models import (
     TimeBounds,
 )
 from scorch.providers.resolution import OwnerCheck, require_deletable
-from scorch.providers.zulip.boundary import Seen, call, read, settle
+from scorch.providers.zulip.boundary import Request, Rereads, Seen, change, read
 from scorch.providers.zulip.catalog import Conversation, conversation_of
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.history import by_ids
@@ -215,8 +215,9 @@ class Uploads:
     reads the upload's linking messages again by ID right before, which
     places a message moved since in its new channel and counts one the user
     can no longer see as a hidden share. Each listing reads the user's
-    unsent messages too. Taking an upload out of a message, and telling a
-    refused change from one already gone, list it afresh.
+    unsent messages too. Taking an upload out of a message, judging an
+    upload again before its deletion is sent again after a rate-limit wait,
+    and telling a refused change from one already gone, list it afresh.
 
     Mutable, because it keeps the latest listing; ``drafts_synced`` says
     whether the server keeps the user's drafts, and ``clock`` gives the
@@ -267,23 +268,40 @@ def check_file(file: File) -> None:
     require_deletable(file, adapter_error)
 
 
+async def _judged(uploads: Uploads, planned: File, listed: Listed) -> Seen:
+    """The upload the plan found, as ``listed`` names it now: ``gone`` once
+    the listing no longer has it, ``there`` while it is as the plan judged
+    it; one with a share, more hidden or unsent shares, or a verdict the
+    plan did not show is refused (``File.changed_since``)."""
+    upload = await current_upload(uploads.client, planned, listed)
+    if upload is None:
+        return "gone"
+    if upload.file.changed_since(planned):
+        raise adapter_error("file_changed", outcome="refused")
+    return "there"
+
+
 async def delete_file(
     uploads: Uploads, file: File, *, check_owner: OwnerCheck
 ) -> DeleteOutcome:
-    """Delete one upload, after judging it again right before (``Uploads``)."""
+    """Delete one upload, after judging it again right before (``Uploads``),
+    and from a fresh listing before the deletion is sent again after a
+    rate-limit wait."""
     check_file(file)
     await check_owner(file.owner_id)
-    client = uploads.client
-    upload = await current_upload(client, file, await uploads.recent())
-    if upload is None:
+    if await _judged(uploads, file, await uploads.recent()) == "gone":
         return "already_gone"
-    if upload.file.changed_since(file):
-        raise adapter_error("file_changed", outcome="refused")
-    answer = await call(
-        client, f"attachments/{file.id}", method="DELETE", outcome="uncertain"
-    )
-    applied = await settle(
-        answer, "file_delete", read_back=lambda: _upload_seen(uploads, file)
+
+    async def judged_afresh() -> Seen:
+        return await _judged(uploads, file, await uploads.fresh())
+
+    applied = await change(
+        uploads.client,
+        Request(endpoint=f"attachments/{file.id}", method="DELETE"),
+        "file_delete",
+        rereads=Rereads(
+            recheck=judged_afresh, read_back=lambda: _upload_seen(uploads, file)
+        ),
     )
     return "already_gone" if applied == "gone" else "deleted"
 

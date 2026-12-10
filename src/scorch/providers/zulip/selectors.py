@@ -9,7 +9,6 @@ may hold any other character, ``?`` and brackets included, and each stands
 for itself.
 """
 
-import re
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Literal
@@ -118,11 +117,26 @@ class Selector(Record):
         if self.kind == "set":
             archived = SETS[self.written].archived
             return archived is None or conversation.archived == archived
-        parts = self.written.casefold().split("*")
-        pattern = ".*".join(re.escape(part) for part in parts)
-        return (
-            re.fullmatch(pattern, conversation.name.casefold(), re.DOTALL) is not None
-        )
+        return _whole_match(self.written.casefold(), conversation.name.casefold())
+
+
+def _whole_match(pattern: str, name: str) -> bool:
+    """Whether ``pattern`` matches the whole of ``name``, each ``*`` for any
+    characters: its first part starts the name, its last ends it, and each
+    part between is found in order after the one before. Taking each part
+    where it is first found never misses a match, and never tries the same
+    part twice, as a backtracking match would for every ``*``."""
+    first, *middle, last = pattern.split("*")
+    end = len(name) - len(last)
+    if end < len(first) or not (name.startswith(first) and name.endswith(last)):
+        return False
+    position = len(first)
+    for part in middle:
+        found = name.find(part, position, end)
+        if found < 0:
+            return False
+        position = found + len(part)
+    return True
 
 
 class ChannelSelection(Record):

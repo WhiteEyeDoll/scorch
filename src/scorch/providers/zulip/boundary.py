@@ -1,12 +1,12 @@
 """The one request boundary: every request to the server goes through
-``call`` or ``read``, run in a worker thread because the SDK blocks.
+``read`` or ``change``, run in a worker thread because the SDK blocks.
 
 Both wait out rate limits within the shared ``RATE_LIMITS``, trace each
 request they sent, and turn any failure without an answer into a sanitized
-``ProviderError``.
-``call`` returns what every answer holds, its result and code; ``read``
-requires a successful answer and parses it into a payload model; and
-``settle`` judges a change's answer by the change's rules in ``MUTATIONS``.
+``ProviderError``. ``read`` requires a successful answer and parses it into
+a payload model; ``change`` judges a change's answer by the change's rules
+in ``MUTATIONS``, and judges the item again before the change is sent again
+after a rate-limit wait.
 """
 
 import asyncio
@@ -14,10 +14,10 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Literal
 
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
 from scorch.errors import FailureOutcome, ProviderError
-from scorch.models import Payload, ReadOnlyMap, Record
+from scorch.models import Payload, ReadOnlyMap, Record, StringMap, empty_map
 from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.events import (
     RATE_LIMITS,
@@ -125,7 +125,7 @@ class _Answered(Record):
     body: ReadOnlyMap[str, Any]
 
 
-async def _answered(
+async def _once(
     client: ZulipClient,
     endpoint: str,
     *,
@@ -133,45 +133,21 @@ async def _answered(
     params: Mapping[str, Any] | None,
     outcome: FailureOutcome,
 ) -> _Answered:
-    """The server's answer to one request, after at most
-    ``RATE_LIMITS.waits`` waits.
-
-    ``outcome`` is how a failure without an answer counts: ``uncertain`` for a
-    change. The server refuses a rate-limited request before acting on it, so
-    a change is sent again after the wait too; observers hear of the wait
-    before it, and once it ended, right before the request goes again.
-    """
-    waited = 0
-    while True:
-        body = await _send(
-            client, endpoint, method=method, params=params, outcome=outcome
-        )
-        answer = _parsed(Reply, body, outcome=outcome)
-        if answer.code != RATE_LIMITED:
-            return _Answered(reply=answer, body=body)
-        delay = RATE_LIMITS.seconds(answer.retry_after)
-        if delay is None or waited == RATE_LIMITS.waits:
-            # The server refused it before acting, so nothing changed.
-            raise adapter_error("ratelimited")
-        await wait_out(delay, client.wait)
-        waited += 1
+    """The server's answer to one request, sent once."""
+    body = await _send(client, endpoint, method=method, params=params, outcome=outcome)
+    return _Answered(reply=_parsed(Reply, body, outcome=outcome), body=body)
 
 
-async def call(
-    client: ZulipClient,
-    endpoint: str,
-    *,
-    method: Method,
-    params: Mapping[str, Any] | None = None,
-    outcome: FailureOutcome = "stopped",
-) -> Reply:
-    """The server's answer to one request, after at most
-    ``RATE_LIMITS.waits`` waits; ``outcome`` is how a failure without an
-    answer counts, ``uncertain`` for a change."""
-    answered = await _answered(
-        client, endpoint, method=method, params=params, outcome=outcome
-    )
-    return answered.reply
+async def _wait(client: ZulipClient, reply: Reply, *, waited: int) -> None:
+    """Wait out the rate limit ``reply`` names, after ``waited`` waits for
+    the same request; one Scorch does not take stops. Observers hear of the
+    wait before it, and once it ended, right before the request goes
+    again."""
+    delay = RATE_LIMITS.seconds(reply.retry_after)
+    if delay is None or waited == RATE_LIMITS.waits:
+        # The server refused it before acting, so nothing changed.
+        raise adapter_error("ratelimited")
+    await wait_out(delay, client.wait)
 
 
 async def read[Model: Payload](
@@ -182,16 +158,82 @@ async def read[Model: Payload](
     method: Method = "GET",
     params: Mapping[str, Any] | None = None,
 ) -> Model:
-    """A read's successful answer, parsed into ``model``."""
-    answered = await _answered(
-        client, endpoint, method=method, params=params, outcome="stopped"
-    )
+    """A read's successful answer, parsed into ``model``, after at most
+    ``RATE_LIMITS.waits`` waits."""
+    waited = 0
+    while True:
+        answered = await _once(
+            client, endpoint, method=method, params=params, outcome="stopped"
+        )
+        if answered.reply.code != RATE_LIMITED:
+            break
+        await _wait(client, answered.reply, waited=waited)
+        waited += 1
     if answered.reply.result != "success":
         raise refusal(answered.reply.code)
     return _parsed(model, dict(answered.body), outcome="stopped")
 
 
-async def settle(
+class Request(Record):
+    """One change's request: its endpoint, method, and parameters."""
+
+    endpoint: str
+    method: Method
+    params: StringMap = Field(default_factory=empty_map)
+
+
+class Rereads(Record):
+    """How a change's item is read again: ``recheck`` before the change is
+    sent again after a rate-limit wait, and ``read_back`` after a refusal
+    that does not say whether the item is gone."""
+
+    recheck: Callable[[], Awaitable[Seen]]
+    read_back: Callable[[], Awaitable[Seen]]
+
+
+async def change(
+    client: ZulipClient,
+    request: Request,
+    capability: ProviderCapability,
+    *,
+    rereads: Rereads,
+) -> Applied:
+    """Make one change, after at most ``RATE_LIMITS.waits`` waits, and say
+    how it ended, as ``MUTATIONS`` judges ``capability``'s answers:
+    ``changed``, or ``gone`` for an item already gone; every other answer
+    raises how it counts. A failure without an answer is uncertain.
+
+    The server refuses a rate-limited request before acting on it, so the
+    change is sent again after the wait; the item may have moved or changed
+    meanwhile, so ``rereads.recheck`` judges it again first, as the change's
+    own reads judged it right before the first request. It answers
+    ``there`` for the item as the plan has it, and ``gone`` for one already
+    gone, which is then not sent again; anything else it refuses by
+    raising, and ``unseen`` refuses the change as ``item_unverifiable``.
+    """
+    waited = 0
+    while True:
+        answered = await _once(
+            client,
+            request.endpoint,
+            method=request.method,
+            params=request.params,
+            outcome="uncertain",
+        )
+        if answered.reply.code != RATE_LIMITED:
+            return await _settle(
+                answered.reply, capability, read_back=rereads.read_back
+            )
+        await _wait(client, answered.reply, waited=waited)
+        waited += 1
+        seen = await rereads.recheck()
+        if seen == "gone":
+            return "gone"
+        if seen == "unseen":
+            raise adapter_error("item_unverifiable", outcome="refused")
+
+
+async def _settle(
     answer: Reply,
     capability: ProviderCapability,
     *,
@@ -206,9 +248,8 @@ async def settle(
     there; one that leaves it out without telling it gone refuses it as
     ``item_unverifiable``, never already gone. Only that refusal of an item
     still there permits a fallback. The read-back comes after the change
-    was sent, so a
-    rate-limit observer's failure while it waits is dropped and the read
-    counts as failed, as a request trace's failure is dropped
+    was sent, so a rate-limit observer's failure while it waits is dropped
+    and the read counts as failed, as a request trace's failure is dropped
     (``notify_request``): carried past the provider, it would count a sent
     change as not attempted.
     """

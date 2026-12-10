@@ -147,8 +147,10 @@ async def test_a_reaction_in_an_archived_channel_is_not_deletable(provider, zuli
         ({"3": [reacted_row(11, emoji(), stream_id=4)]}, "invalid_message"),
         # An emoji of a kind Scorch does not know.
         ({"3": [reacted_row(11, emoji(kind="new_emoji"))]}, "invalid_response"),
+        # An emoji code no reaction can be removed by.
+        ({"3": [reacted_row(11, emoji(code="1f\x00"))]}, "invalid_response"),
     ],
-    ids=["other-channel", "unknown-kind"],
+    ids=["other-channel", "unknown-kind", "unusable-code"],
 )
 async def test_a_scan_scorch_cannot_trust_stops(provider, zulip, rows, code):
     zulip.answers[MESSAGES] = by_narrow(rows)

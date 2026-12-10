@@ -2,7 +2,7 @@
 
 [Zulip](README.md) · [Channel syntax](channels.md) · [Troubleshooting](troubleshooting.md) · [CLI reference](../../cli.md)
 
-What Zulip adds to the cleanup commands, and its limits. Every plan states the limits that apply to it.
+What Zulip adds to the cleanup commands, and its limits. Plans state the limitations the provider declares; the list below also holds limits of the reads.
 
 ## Messages
 
@@ -15,14 +15,14 @@ What Zulip adds to the cleanup commands, and its limits. Every plan states the l
 - A redaction replaces the text, but Zulip keeps the original in the message's edit history, which other members can read; a plan that redacts says so. A message edited since the preview is left as it is (`message_changed`).
 - A message someone moved to another channel since the preview is left where it is now, deleted or redacted in neither (`message_moved`), even when the channel it moved to is one you chose.
 - Deleting the last message that links an upload deletes the upload too; a plan that deletes such a message says so.
-- `messages delete --scheduled only` or `also` deletes your scheduled messages, those Zulip has not sent yet, to be sent in the chosen channels and direct messages, within the date limits on their send time. One sent, deleted, or rescheduled to another conversation since the preview is left as it is: already gone, or `message_moved`. Deleting one does not delete the uploads it links. Drafts are never deleted.
+- `messages delete --scheduled only` or `also` deletes your scheduled messages, those Zulip has not sent yet, to be sent in the chosen channels and direct messages, within the date limits on their send time. One rescheduled since the preview, to another conversation or another time, is left as it is (`message_moved` or `message_changed`). One sent or deleted since cannot be told apart, so it is counted as failed (`item_unverifiable`), never as already gone. Deleting one does not delete the uploads it links. Drafts are never deleted.
 
 ## Files
 
 `files` covers your uploads. An upload is shared in a conversation by the messages that link it.
 
 - An upload linked only in the chosen channels is deleted.
-- An upload also linked in channels you did not choose is taken out of the chosen ones: each of your messages there loses its links to it and keeps the rest of its text, with its address in code replaced by `<upload removed>`, and a message that holds nothing but the link is deleted, as long as another message still links the upload. A link in someone else's message stays, and so does one in a message of yours Zulip would not let you change, such as in an archived channel or past your organisation's time limit; the plan says so. With `--everywhere`, such an upload is deleted instead, unless an excluded channel links it.
+- An upload also linked in channels you did not choose is taken out of the chosen ones: each of your messages there loses its links to it and keeps the rest of its text, with its address in code replaced by `<upload removed>`, and a message that holds nothing but the link is deleted, as long as another message still links the upload. A link Scorch cannot take out without changing the rest of the message, such as one joined to the text before it, is left there, and the removal is refused (`share_not_removable`). A link in someone else's message stays, and so does one in a message of yours Zulip would not let you change, such as in an archived channel or past your organisation's time limit; the plan says so. With `--everywhere`, such an upload is deleted instead, unless an excluded channel links it.
 - An upload linked in archived channels can still be deleted.
 - Zulip counts links from messages you cannot see, such as in private channels you are not in, without saying where. Your uploads are yours to delete, so such an upload is not skipped: the plan counts it, and deleting it breaks those links too.
 - Once an upload has been linked in a public channel, every member of the organisation can open it, and keeps that access after the link is taken out, while the upload exists. Only deleting the upload ends it.
@@ -37,6 +37,6 @@ Zulip keeps no list of your reactions, so `reactions` always reads each selected
 
 ## Limits
 
-- Zulip limits how fast one account may send requests. Scorch waits when the server asks it to, up to a minute at a time and at most three times for one request; a longer wait, or a fourth, stops the run (`ratelimited`).
+- Zulip limits how fast one account may send requests. Scorch waits when the server asks it to, up to a minute at a time and at most three times for one request; a longer wait, or a fourth, stops the run (`ratelimited`). After a wait, a change checks its item again before it is sent again.
 - Scorch reads a conversation's history in pages of 1,000 messages, up to 1,000 pages, a million messages, within the date limits; a read that needs more stops the run rather than work from a part of it (`pagination_limit`). Narrow the dates.
 - Date limits rely on Zulip giving messages IDs in the order they are sent, so a read starts at the first message from the start date and ends after the end date. History whose IDs do not follow its send times could be missed at either end.

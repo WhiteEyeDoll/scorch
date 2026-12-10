@@ -40,7 +40,8 @@ type ZulipOnlyCode = Literal[
     "bot_unsupported",
     # The server refused a change, and the item is still there.
     "change_refused",
-    # The message was edited since the plan, so redacting it was refused.
+    # The message was edited since the plan, or a scheduled one set to be
+    # sent at another time, so it was not changed.
     "message_changed",
     # The message was moved to another conversation since the plan, or a
     # scheduled one set to be sent to another, so it was not changed.
@@ -74,10 +75,10 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "repeated_file": "The Zulip upload listing returned one upload twice",
         "file_changed": (
             "The upload's links changed since the plan: it is linked from a "
-            "channel the plan did not show, or from more messages you cannot see "
-            "than it counted, or, for a message that holds nothing but its link, "
-            "from nowhere else, so deleting the message would delete it; it was "
-            "left as it is"
+            "channel the plan did not show, or from more messages you cannot see, "
+            "or more of your messages not sent yet, than it counted, or, for a "
+            "message that holds nothing but its link, from nowhere else, so "
+            "deleting the message would delete it; it was left as it is"
         ),
         "redirect_rejected": (
             "The Zulip server answered with a redirect; check the server address"
@@ -99,11 +100,12 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "change_refused": "The Zulip server refused the change; nothing was changed",
         "item_unverifiable": (
             "Zulip no longer shows you the message, so Scorch cannot tell whether "
-            "it is gone or hidden from you, such as in a private channel you left; "
-            "nothing was changed"
+            "it is gone or hidden from you, such as in a private channel you left, "
+            "or, for a scheduled message, sent; nothing was changed"
         ),
         "message_changed": (
-            "The message was edited after the plan was made; it was left as it is"
+            "The message was edited after the plan was made, or a scheduled one "
+            "set to be sent at another time; it was left as it is"
         ),
         "message_moved": (
             "The message was moved to another conversation after the plan was "

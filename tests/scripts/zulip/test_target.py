@@ -32,6 +32,8 @@ from tests.support.zulip import (
     error,
     own_user,
     registered,
+    stream,
+    streams,
     success,
 )
 
@@ -54,6 +56,7 @@ def zulip() -> ZulipServer:
             "GET /api/v1/users/me": lambda sent: own_user(
                 user_id=USERS[_who(sent)], delivery_email=f"{_who(sent)}@example.test"
             ),
+            "GET /api/v1/streams": streams(stream(30, "general")),
             "POST /api/v1/users/me/subscriptions": success(),
             "GET /api/v1/get_stream_id": success(stream_id=31),
             "DELETE /api/v1/streams/31": success(),
@@ -237,19 +240,23 @@ def test_channels_are_made_for_both_members_and_archived_by_the_owner(
     assert _who(archived) == "owner"
 
 
+@pytest.mark.parametrize(
+    "kept",
+    [stream(31, "scorch-it-t1-kept"), stream(31, "Scorch-IT-t1-Kept", archived=True)],
+    ids=["open", "archived-other-case"],
+)
 def test_a_channel_that_already_exists_is_refused_not_adopted(
-    suite: Path, state_dir: Path, zulip: ZulipServer
+    suite: Path, state_dir: Path, zulip: ZulipServer, kept
 ):
-    # An earlier run with the same tag kept it: subscribing joins it.
-    zulip.answers["POST /api/v1/users/me/subscriptions"] = success(
-        subscribed={}, already_subscribed={str(USER_ID): ["scorch-it-t1-kept"]}
-    )
+    # An earlier run with the same tag kept it: subscribing would join it,
+    # whoever is in it.
+    zulip.answers["GET /api/v1/streams"] = streams(stream(30, "general"), kept)
     server.sign_in(state_dir, suite, "local", identify=_me)
     target = _target(suite, state_dir)
     with pytest.raises(SeedError, match="already exists"):
         target.create_channel("kept")
     target.close()
-    assert "GET /api/v1/get_stream_id" not in zulip.routes()
+    assert not any(route.endswith("/subscriptions") for route in zulip.routes())
     assert "DELETE /api/v1/streams/31" not in zulip.routes()
 
 

@@ -9,10 +9,12 @@ import logging
 from pathlib import Path
 
 import pytest
+import requests.adapters
 import requests.certs
 
 from scorch.errors import ProviderError
-from scorch.providers.zulip.boundary import call
+from scorch.providers.zulip.boundary import read
+from scorch.providers.zulip.payloads import OwnUser
 from scorch.providers.zulip.session import USER_AGENT, open_client
 from tests.support.secrets import assert_sanitized
 from tests.support.wire import TEST_CA, Answer, json_answer, local_server, server_tls
@@ -88,12 +90,16 @@ async def test_the_server_is_verified_against_the_systems_trust_or_the_ca_file(
     for name, pem in {"test": TEST_CA, "other": certifi_first()}.items():
         (tmp_path / f"{name}.pem").write_text(pem)
     # The system's trusted certificates, as OpenSSL finds them: the tests'
-    # CA, or none at all. requests' own bundle never holds it.
+    # CA, or none at all. requests' own bundle holds it, so a session that
+    # trusted that bundle would accept the server where it must not.
     empty = tmp_path / "empty"
     empty.mkdir()
     system_file = tmp_path / ("test.pem" if system else "none.pem")
     monkeypatch.setenv("SSL_CERT_FILE", str(system_file))
     monkeypatch.setenv("SSL_CERT_DIR", str(empty))
+    monkeypatch.setattr(
+        requests.adapters, "DEFAULT_CA_BUNDLE_PATH", str(tmp_path / "test.pem")
+    )
     ca_file = None if given is None else tmp_path / f"{given}.pem"
     with local_server(ZulipServer(), tls=server_tls(tmp_path)) as url:
         opened = open_client(credentials(url, ca_file=ca_file), timeout=5)
@@ -104,6 +110,19 @@ async def test_the_server_is_verified_against_the_systems_trust_or_the_ca_file(
             with pytest.raises(ProviderError, match="request_failed"):
                 async with opened:
                     pass
+
+
+async def test_a_proxied_connection_trusts_what_a_direct_one_does(tmp_path: Path):
+    (tmp_path / "test.pem").write_text(TEST_CA)
+    with local_server(ZulipServer(), tls=server_tls(tmp_path)) as url:
+        ca_file = tmp_path / "test.pem"
+        async with open_client(credentials(url, ca_file=ca_file), timeout=5) as client:
+            assert client.session is not None
+            adapter = client.session.get_adapter(url)
+    assert isinstance(adapter, requests.adapters.HTTPAdapter)
+    proxied = adapter.proxy_manager_for("http://127.0.0.1:9")
+    context = proxied.connection_pool_kw["ssl_context"]
+    assert context is adapter.poolmanager.connection_pool_kw["ssl_context"]
 
 
 async def test_no_cookie_is_kept_between_requests():
@@ -117,7 +136,7 @@ async def test_no_cookie_is_kept_between_requests():
     )
     with local_server(server) as url:
         async with open_client(credentials(url), timeout=5) as client:
-            await call(client, "users/me", method="GET")
+            await read(client, "users/me", OwnUser)
     assert [sent.headers.get("cookie") for sent in server.sent] == [None, None]
 
 

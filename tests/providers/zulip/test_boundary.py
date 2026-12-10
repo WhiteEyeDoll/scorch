@@ -1,12 +1,14 @@
 """The request boundary: bounded rate-limit waits announced before they
-happen, failures without an answer sanitized with the outcome a change needs,
-reads parsed or refused, and a trace of every request sent.
+happen, a change's item judged again before the change is sent again,
+failures without an answer sanitized with the outcome a change needs, reads
+parsed or refused, and a trace of every request sent.
 
 The real SDK runs against the local server in tests/support/wire.py.
 """
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 
 import pytest
 
@@ -18,14 +20,20 @@ from scorch.providers.events import (
     observe_rate_limits,
     observe_requests,
 )
-from scorch.providers.zulip.boundary import call, read
+from scorch.providers.zulip.boundary import (
+    Applied,
+    Request,
+    Rereads,
+    Seen,
+    change,
+    read,
+)
 from scorch.providers.zulip.payloads import (
     Attachments,
     MessageRow,
     OwnUser,
     Page,
     ReactedRow,
-    Reply,
 )
 from scorch.providers.zulip.session import ZulipClient, open_client
 from tests.support.secrets import assert_sanitized
@@ -53,8 +61,22 @@ def answering(zulip: ZulipServer, *answers: object) -> None:
     zulip.answers[ROUTE] = lambda sent: queue.pop(0) if len(queue) > 1 else queue[0]
 
 
-async def delete(client: ZulipClient) -> Reply:
-    return await call(client, "messages/42", method="DELETE", outcome="uncertain")
+async def there() -> Seen:
+    return "there"
+
+
+async def delete(
+    client: ZulipClient,
+    endpoint: str = "messages/42",
+    *,
+    recheck: Callable[[], Awaitable[Seen]] = there,
+) -> Applied:
+    return await change(
+        client,
+        Request(endpoint=endpoint, method="DELETE"),
+        "message_delete",
+        rereads=Rereads(recheck=recheck, read_back=there),
+    )
 
 
 async def test_a_rate_limit_is_waited_out_and_announced_around_the_wait(
@@ -63,7 +85,7 @@ async def test_a_rate_limit_is_waited_out_and_announced_around_the_wait(
     answering(zulip, rate_limited(0.2), success())
     events: list[RateLimitWait] = []
     with observe_rate_limits(events.append):
-        assert (await delete(client)).result == "success"
+        assert await delete(client) == "changed"
     assert waits.delays == [1]
     assert events == [RateLimitWait(seconds=1), RateLimitWait()]
     assert zulip.routes().count(ROUTE) == 2
@@ -82,6 +104,47 @@ async def test_a_wait_scorch_will_not_take_stops_without_sending_again(
         await delete(client)
     assert (caught.value.code, caught.value.outcome) == ("ratelimited", "stopped")
     assert waits.delays == []
+    assert zulip.routes().count(ROUTE) == 1
+
+
+@pytest.mark.parametrize(
+    ("found", "outcome"),
+    [("there", "changed"), ("gone", "gone"), ("unseen", "item_unverifiable")],
+)
+async def test_a_change_is_judged_again_after_each_wait_before_it_goes_again(
+    client, zulip, waits, found, outcome
+):
+    # The server refused the change before acting on it; the item may have
+    # moved or changed meanwhile.
+    answering(zulip, rate_limited(0), success())
+    sent: list[int] = []
+
+    async def recheck() -> Seen:
+        sent.append(zulip.routes().count(ROUTE))
+        return found
+
+    if outcome == "item_unverifiable":
+        with pytest.raises(ProviderError) as caught:
+            await delete(client, recheck=recheck)
+        assert (caught.value.code, caught.value.outcome) == (outcome, "refused")
+    else:
+        assert await delete(client, recheck=recheck) == outcome
+    # Judged once, after the wait, before the change went again, if it did.
+    assert sent == [1]
+    assert waits.delays == [0]
+    assert zulip.routes().count(ROUTE) == (2 if found == "there" else 1)
+
+
+async def test_a_judgement_that_refuses_the_change_sends_nothing_again(
+    client, zulip, waits
+):
+    answering(zulip, rate_limited(0), success())
+
+    async def moved() -> Seen:
+        raise ProviderError("message_moved", outcome="refused")
+
+    with pytest.raises(ProviderError, match="message_moved"):
+        await delete(client, recheck=moved)
     assert zulip.routes().count(ROUTE) == 1
 
 
@@ -242,7 +305,7 @@ async def test_a_status_http_does_not_define_is_traced_as_unknown(client, zulip)
     answering(zulip, Answer(status=600, body=b'{"result": "success"}'))
     traces: list[RequestTrace] = []
     with observe_requests(traces.append):
-        assert (await delete(client)).result == "success"
+        assert await delete(client) == "changed"
     assert [(t.operation, t.status) for t in traces] == [("messages.delete", None)]
 
 
@@ -260,5 +323,5 @@ async def test_a_request_is_traced_by_every_part_of_its_endpoint_but_its_ids(
     zulip.answers[f"DELETE /api/v1/{endpoint}"] = success()
     traces: list[RequestTrace] = []
     with observe_requests(traces.append):
-        await call(client, endpoint, method="DELETE")
+        await delete(client, endpoint)
     assert [trace.operation for trace in traces] == [operation]

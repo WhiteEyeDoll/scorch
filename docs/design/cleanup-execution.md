@@ -88,7 +88,7 @@ A message plan's `messages_scope` says which of the user's messages it covers: `
 - A scheduled message is only ever deleted: its step has no fallback, so a refusal, even one that names a fallback, is recorded as a failure (`MessageFailure.scheduled`) and the run goes on. Nothing redacts or deletes a sent message through the scheduled operation, or a scheduled one through a sent message's; a provider's sent-message operations refuse a scheduled message before any request.
 - A plan changes its scheduled messages before its sent ones, the soonest to be sent first: one left for later may be sent while it waits, and a sent message is out of the plan's reach.
 - A provider without either protocol is refused before any channel is read: discovery checks the read, and `check_changes()` and `apply()` the deletion, as for every change.
-- Right before deleting one, the provider reads the user's scheduled messages again: one no longer listed, sent or deleted since, is `already_gone`, and one now to be sent to another conversation is refused, since that may be one the plan left out or excluded.
+- Right before deleting one, the provider reads the user's scheduled messages again. One no longer listed may have been sent, which is not the service's word that it is gone, so it is refused as `item_unverifiable`. One now to be sent to another conversation is refused, since that may be one the plan left out or excluded, and so is one now to be sent at another time.
 - Drafts are never deleted.
 
 ## Files

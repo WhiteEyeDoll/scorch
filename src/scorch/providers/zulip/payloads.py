@@ -2,7 +2,8 @@
 
 Every ID in them is a ``ZulipId``, so an answer naming an ID Zulip could not
 have sent, such as 0, is invalid; so is a time no date can hold, a negative
-size, or an emoji name with spaces, which the records built from them refuse.
+size or time limit, or an emoji name with spaces or code with controls,
+which the records built from them refuse.
 """
 
 from typing import Annotated, Literal
@@ -10,7 +11,7 @@ from typing import Annotated, Literal
 from pydantic import BeforeValidator, Field, JsonValue, StrictInt
 
 from scorch.models import Array, Payload
-from scorch.providers.models import EmojiName
+from scorch.providers.models import EmojiName, OpaqueId
 from scorch.providers.zulip.validation import ZulipId
 
 # The last second a date can hold, 9999-12-31 23:59:59 UTC, since the epoch.
@@ -21,6 +22,9 @@ EpochSeconds = Annotated[StrictInt, Field(ge=0, le=_LAST_SECOND)]
 EpochSecondsOrMilliseconds = Annotated[
     StrictInt, Field(ge=0, le=_LAST_SECOND * 1000 + 999)
 ]
+# A time limit in seconds, no longer than from the epoch to the last date:
+# one that long is no limit for any message.
+LimitSeconds = Annotated[StrictInt, Field(ge=0, le=_LAST_SECOND)]
 
 
 class ZulipPayload(Payload):
@@ -97,9 +101,9 @@ class Realm(ZulipPayload):
     realm_uuid: str | None = None
     realm_can_delete_own_message_group: GroupSetting
     realm_can_delete_any_message_group: GroupSetting
-    realm_message_content_delete_limit_seconds: int | None
+    realm_message_content_delete_limit_seconds: LimitSeconds | None
     realm_allow_message_editing: bool
-    realm_message_content_edit_limit_seconds: int | None
+    realm_message_content_edit_limit_seconds: LimitSeconds | None
     realm_user_groups: Array[UserGroup]
     user_settings: UserSettings
 
@@ -171,7 +175,8 @@ class ReactionRow(ZulipPayload):
     the user who reacted."""
 
     emoji_name: EmojiName
-    emoji_code: str
+    # Part of the reaction's ID, which holds no control characters.
+    emoji_code: OpaqueId
     reaction_type: str
     user_id: ZulipId
 

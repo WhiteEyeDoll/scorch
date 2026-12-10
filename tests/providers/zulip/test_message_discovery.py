@@ -130,6 +130,23 @@ async def test_the_organisations_settings_decide_eligibility(provider, zulip):
 
 
 @pytest.mark.parametrize(
+    "setting",
+    [
+        "realm_message_content_delete_limit_seconds",
+        "realm_message_content_edit_limit_seconds",
+    ],
+)
+@pytest.mark.parametrize("seconds", [-1, 10**15], ids=["negative", "too-long"])
+async def test_a_time_limit_no_organisation_can_have_is_refused(
+    provider, zulip, setting, seconds
+):
+    zulip.answers["POST /api/v1/register"] = registered(**{setting: seconds})
+    with pytest.raises(ProviderError) as caught:
+        await listed(provider, ["general"])
+    assert caught.value.code == "invalid_response"
+
+
+@pytest.mark.parametrize(
     "row",
     [
         message_row(1, sender=10),

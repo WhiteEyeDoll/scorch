@@ -89,17 +89,24 @@ async def test_a_list_scorch_cannot_trust_stops(provider, zulip, rows, code):
     assert caught.value.code == code
 
 
-async def test_one_no_longer_listed_is_already_gone_unsent(provider, zulip):
-    zulip.answers[LIST] = scheduled(*ROWS[1:])
-    assert await provider.delete_scheduled_message(SCHEDULED) == "already_gone"
-    assert DELETE not in zulip.routes()
-
-
-@pytest.mark.parametrize("now", [scheduled_row(5, 4), scheduled_row(5, [10])])
-async def test_one_now_to_be_sent_elsewhere_is_left_as_it_is(provider, zulip, now):
-    zulip.answers[LIST] = scheduled(now)
+@pytest.mark.parametrize(
+    ("now", "code"),
+    [
+        # Sent, or deleted, since the plan: the list cannot tell which.
+        (scheduled(*ROWS[1:]), "item_unverifiable"),
+        (scheduled(scheduled_row(5, 4)), "message_moved"),
+        (scheduled(scheduled_row(5, [10])), "message_moved"),
+        # Rescheduled, perhaps outside the plan's date limits.
+        (scheduled(scheduled_row(5, at=SENT + 3600)), "message_changed"),
+    ],
+    ids=["no-longer-listed", "another-channel", "a-direct-message", "rescheduled"],
+)
+async def test_one_not_as_the_plan_found_it_is_left_as_it_is(
+    provider, zulip, now, code
+):
+    zulip.answers[LIST] = now
     with pytest.raises(ProviderError) as caught:
         await provider.delete_scheduled_message(SCHEDULED)
-    assert (caught.value.code, caught.value.outcome) == ("message_moved", "refused")
+    assert (caught.value.code, caught.value.outcome) == (code, "refused")
     assert caught.value.fallback is None
     assert DELETE not in zulip.routes()

@@ -26,9 +26,10 @@ from integration.zulip.server import credentials_of, default_state_dir, load_sta
 from scorch.application.credentials import SignIn
 from scorch.errors import ChatError, ProviderError
 from scorch.models import Array, Record
+from scorch.providers.events import RATE_LIMITS
 from scorch.providers.models import Channel, Identity
 from scorch.providers.zulip import catalog
-from scorch.providers.zulip.boundary import Method, read
+from scorch.providers.zulip.boundary import RATE_LIMITED, Method, read
 from scorch.providers.zulip.identity import AccountReader
 from scorch.providers.zulip.payloads import Reply, Streams, ZulipPayload
 from scorch.providers.zulip.registration import validate_credentials
@@ -250,9 +251,18 @@ class ZulipTarget(LiveTarget[ZulipClient]):
         """Upload a small file as ``who``; it is shared once a message links it."""
 
         async def put(client: ZulipClient) -> dict[str, Any]:
-            data = io.BytesIO(f"scorch-it-{self.tag}".encode())
-            data.name = name
-            return await asyncio.to_thread(client.upload_file, data)
+            # The SDK's upload goes around the provider's boundary, so it
+            # waits out the server's rate limit here, as the boundary does.
+            for waited in range(RATE_LIMITS.waits + 1):
+                data = io.BytesIO(f"scorch-it-{self.tag}".encode())
+                data.name = name
+                answer = await asyncio.to_thread(client.upload_file, data)
+                delay = RATE_LIMITS.seconds(answer.get("retry-after"))
+                if answer.get("code") != RATE_LIMITED or delay is None:
+                    break
+                if waited < RATE_LIMITS.waits:
+                    await asyncio.sleep(delay)
+            return answer
 
         answer = self._as(who, put)
         if answer.get("result") != "success":

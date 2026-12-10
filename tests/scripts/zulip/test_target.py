@@ -22,6 +22,7 @@ from scorch.application.config import (
     matching_workspaces,
 )
 from scorch.application.credentials import credentials_path
+from scorch.providers.events import RATE_LIMITS
 from scorch.providers.models import Identity
 from tests.scripts.support import configure_suite
 from tests.support.wire import local_server
@@ -31,6 +32,7 @@ from tests.support.zulip import (
     ZulipServer,
     error,
     own_user,
+    rate_limited,
     registered,
     stream,
     streams,
@@ -314,6 +316,19 @@ def test_a_refused_set_up_stops_the_test(target: ZulipTarget, zulip: ZulipServer
     zulip.answers["POST /api/v1/user_uploads"] = error("BAD_REQUEST")
     with pytest.raises(SeedError, match="upload"):
         target.upload("me", "a.txt")
+
+
+def test_an_upload_waits_out_the_servers_rate_limit(
+    target: ZulipTarget, zulip: ZulipServer
+):
+    answers = [rate_limited(0), success(url="/user_uploads/2/ab/x/a.txt")]
+    zulip.answers["POST /api/v1/user_uploads"] = lambda sent: answers.pop(0)
+    assert target.upload("me", "a.txt").id == 5
+    zulip.answers["POST /api/v1/user_uploads"] = rate_limited(0)
+    with pytest.raises(SeedError, match="upload"):
+        target.upload("me", "a.txt")
+    tries = [s for s in zulip.sent if s.route == "POST /api/v1/user_uploads"]
+    assert len(tries) == 2 + 1 + RATE_LIMITS.waits
 
 
 def test_now_is_a_time_the_cli_takes(target: ZulipTarget):

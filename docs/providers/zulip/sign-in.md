@@ -16,6 +16,8 @@ A bot's API key is refused (`bot_unsupported`): a bot can neither find nor chang
 
 ## Sign in
 
+Sign in to a new workspace, `work`, with your API key:
+
 ```sh
 scorch --workspace work auth login --provider zulip
 ```

@@ -131,11 +131,13 @@ def profile(name: str) -> ProviderProfile:
     return found
 
 
-def provider_modules() -> tuple[str, ...]:
+def provider_modules(*, besides: str | None = None) -> tuple[str, ...]:
     """Every built-in provider's package and SDK packages, which shared code
-    reaches only through the registry."""
+    reaches only through the registry; with ``besides``, every provider's but
+    that one's, which its own package never reaches."""
     return tuple(
         module
         for name in builtin_names()
+        if name != besides
         for module in (package(name), *profile(name).sdk_packages)
     )

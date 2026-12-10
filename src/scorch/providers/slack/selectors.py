@@ -8,10 +8,9 @@ from typing import Literal
 from scorch.errors import RefusedInputError
 from scorch.models import Record
 from scorch.providers.models import ReferenceKind
-from scorch.providers.selector_help import DescribedSet
 from scorch.providers.slack.validation import CHANNEL_ID, valid_channel_name
 from scorch.providers.values import RefusedReferenceError, channel_references
-from scorch.values import Choice
+from scorch.values import Choice, DisplayText
 
 # Slack's conversation types, as conversations.list names them.
 type ConversationType = Literal["public_channel", "private_channel", "im", "mpim"]
@@ -21,15 +20,17 @@ NAMED_TYPES: frozenset[ConversationType] = frozenset(
 )
 
 
-class SetRule(DescribedSet):
-    """Which conversations a set expands to: these types, in its archive
-    state.
+class SetRule(Record):
+    """Which conversations a set expands to: these types, in this archive
+    state; and how its selector help describes it.
 
-    Unless ``archived`` is None, each listed conversation of these types must
-    report its state, or the set cannot be applied.
+    ``archived`` None takes any state; otherwise each listed conversation of
+    these types must report its state, or the set cannot be applied.
     """
 
     types: frozenset[ConversationType]
+    archived: bool | None = None
+    description: DisplayText
 
 
 # Every set, in the order its help lists them.

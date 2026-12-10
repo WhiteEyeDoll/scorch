@@ -22,7 +22,7 @@ Discovering eligible messages…
 │  Include        3 entries · 3 as written                                                         │
 │  Messages       Sent in these channels, and those you scheduled to be sent there                 │
 │                                                                                                  │
-│  Scope          3 eligible messages in 1 channel · 1 scheduled · sent 2023-11-14 – 2023-11-15    │
+│  Scope          3 eligible messages in 1 channel · 1 scheduled · dated 2023-11-14 – 2023-11-15   │
 │                                                                                                  │
 │  Action         Delete; redact content if deletion is refused · scheduled messages are only      │
 │                 deleted                                                                          │

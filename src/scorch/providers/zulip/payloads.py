@@ -6,9 +6,9 @@ size or time limit, or an emoji name with spaces or code with controls,
 which the records built from them refuse.
 """
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BeforeValidator, Field, JsonValue, StrictInt
+from pydantic import BeforeValidator, Field, JsonValue, StrictInt, model_validator
 
 from scorch.models import Array, Payload
 from scorch.providers.models import EmojiName, OpaqueId
@@ -257,6 +257,15 @@ class Draft(ZulipPayload):
 
 class Drafts(ZulipPayload):
     """``GET /drafts``: every draft the server keeps for the user, in one
-    answer."""
+    answer, and how many it says there are."""
 
+    count: Annotated[StrictInt, Field(ge=0)]
     drafts: Array[Draft]
+
+    @model_validator(mode="after")
+    def _all_listed(self) -> Self:
+        # A draft the answer counts but leaves out could link an upload, which
+        # would then be judged orphaned.
+        if len(self.drafts) != self.count:
+            raise ValueError("The drafts listed differ from their count.")
+        return self

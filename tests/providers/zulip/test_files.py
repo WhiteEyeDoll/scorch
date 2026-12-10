@@ -370,6 +370,18 @@ async def test_links_in_scheduled_messages_and_drafts_are_unsent_shares(
     }
 
 
+@pytest.mark.parametrize("count", [0, 2], ids=["fewer", "more"])
+async def test_drafts_that_differ_from_their_count_stop_the_listing(
+    provider, zulip, count
+):
+    # A draft counted but left out could link an upload, which would then
+    # be judged orphaned.
+    zulip.answers[DRAFTS] = {**drafts(linking(1)), "count": count}
+    with pytest.raises(ProviderError) as caught:
+        await listed(provider, [], "orphaned")
+    assert (caught.value.code, caught.value.outcome) == ("invalid_response", "stopped")
+
+
 async def test_drafts_the_server_does_not_keep_are_not_read(provider, zulip):
     zulip.answers["POST /api/v1/register"] = registered(
         user_settings={"enable_drafts_synchronization": False}

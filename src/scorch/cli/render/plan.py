@@ -58,6 +58,13 @@ def _size_text(report: CleanupReport) -> str | None:
     return text
 
 
+# What a message plan's span dates, where it is not only when messages were
+# sent: a scheduled message is dated by when it is to be sent.
+_SPAN_VERBS: Mapping[MessageScope | None, str] = MappingProxyType(
+    {"scheduled": "to be sent", "sent_and_scheduled": "dated"}
+)
+
+
 def _span_phrase(report: CleanupReport, verb: str) -> str:
     """``sent 2026-01-03 – 2026-01-09``; always a range, even within one day."""
     oldest, newest = report.oldest, report.newest
@@ -102,8 +109,7 @@ def _scope_suffix(report: CleanupReport, subject: Subject) -> str:
         channels = f" on {messages}{channels}"
     size = _size_text(report) if subject.scope_detail == "size" else None
     parts = [] if size is None else [size]
-    # Scheduled messages are dated by when they are to be sent.
-    verb = "to be sent" if report.messages_scope == "scheduled" else subject.span_verb
+    verb = _SPAN_VERBS.get(report.messages_scope, subject.span_verb)
     span = _span_phrase(report, verb)
     if span:
         parts.append(span)

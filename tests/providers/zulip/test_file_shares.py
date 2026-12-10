@@ -107,6 +107,12 @@ def zulip() -> ZulipServer:
         # Indented lines that continue a list, or a paragraph, are not code.
         (f"- item\n\n    see {ADDRESS}", "- item\n\n    see"),
         (f"intro\n    see {ADDRESS}", "intro\n    see"),
+        # In a quote, Zulip takes off the marker and one space, and reads a
+        # tab as spaces to the next multiple of four.
+        (f"> text\n>\n>    see {ADDRESS}", "> text\n>\n>    see"),
+        (f">\tsee {ADDRESS}", ">\tsee"),
+        (f"> text\n>     see {ADDRESS}", "> text\n>     see"),
+        (f"> - item\n>\n>     see {ADDRESS}", "> - item\n>\n>     see"),
         # A fence opens a block only at a line's very start.
         (f" ```\n{LINK}\n\nafter", " ```\n\n\nafter"),
         # Backticks across a blank line are no code span.
@@ -147,6 +153,10 @@ def zulip() -> ZulipServer:
         "nested-quote",
         "list-continuation",
         "paragraph-continuation",
+        "quote-three-spaces-in",
+        "quote-tab",
+        "quote-continuation",
+        "quote-list-continuation",
         "not-a-fence",
         "backticks-across-paragraphs",
         "blank-lines-at-the-start",
@@ -203,6 +213,22 @@ def test_every_link_to_the_upload_is_taken_out(content, kept):
             "\tcurl {removed}\n\n    more {removed}",
         ),
         (f"```\nx\n```\n    curl {ADDRESS}", "```\nx\n```\n    curl {removed}"),
+        # Inside a quote, after its marker and one space, as at the start.
+        (f"> text\n>\n>     curl {ADDRESS}", "> text\n>\n>     curl {removed}"),
+        (f">     curl {ADDRESS}", ">     curl {removed}"),
+        (
+            f"> > text\n> >\n> >     curl {ADDRESS}",
+            "> > text\n> >\n> >     curl {removed}",
+        ),
+        (f">     a\n    curl {ADDRESS}", ">     a\n    curl {removed}"),
+        (f">    \tcurl {ADDRESS}", ">    \tcurl {removed}"),
+        # A heading or a rule is a block of its own, which the next line
+        # follows as a new block.
+        (f"# h\n    curl {ADDRESS}", "# h\n    curl {removed}"),
+        (f"***\n    curl {ADDRESS}", "***\n    curl {removed}"),
+        # A list item's content is indented by two more.
+        (f"\n- item\n\n      curl {ADDRESS}", "- item\n\n      curl {removed}"),
+        (f"\n- item\n\n  >     curl {ADDRESS}", "- item\n\n  >     curl {removed}"),
     ],
     ids=[
         "fenced",
@@ -219,6 +245,15 @@ def test_every_link_to_the_upload_is_taken_out(content, kept):
         "indented",
         "tab-indented-and-continued",
         "indented-after-a-fence",
+        "quoted-after-a-quoted-blank",
+        "quoted-first-line",
+        "nested-quote",
+        "quoted-lazy-line",
+        "quoted-tab",
+        "after-a-heading",
+        "after-a-rule",
+        "list-item",
+        "quote-in-a-list-item",
     ],
 )
 def test_the_address_in_code_is_replaced_with_a_marker(code, kept):

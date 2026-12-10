@@ -9,7 +9,7 @@ Use a disposable workspace. The suite creates, edits, and deletes data there.
 ## What the tests cover
 
 - message shapes through preview, redaction, and deletion; archived channels; the search lag after deletions;
-- file scope and orphans, across several channels and both in one run;
+- file scope and orphans, across several channels and both in one run; a file shared beyond the chosen channel taken out of it with the message's text and formatting kept, deleted whole with `--everywhere` unless an excluded channel holds it, and a link preview of a file kept, not planned;
 - reaction discovery and removal, through Slack's reaction index with an app token and by a history scan with a browser session;
 - channel patterns and sets, including pattern exclusions and `set:archived` excluded, and checks that a private channel is listed; `set:archived` as an inclusion with a Slack-app alias only, because a browser session would scan every archived channel;
 - group direct messages, when the workspace has two other people to open one with;
@@ -36,7 +36,7 @@ uv run python -m integration.create_test_data --workspace sandbox testing:10 --s
 ```
 
 - A channel is named by its name, with or without `#`, or its ID. It must exist, be unarchived, and have you as a member.
-- The shapes are non-Latin, mrkdwn, long, emoji, mentions, link, Block Kit, attachments, edited, pinned, and `me_message`. The `edited` and `pinned` shapes change only the message they just posted, in a follow-up recorded with the message's timestamp. The `pinned` shape needs `pins:write`, which a Slack app made for Scorch lacks: use a browser sign-in, or the [setup app](#choose-a-setup-alias).
+- The shapes, in the order a channel receives them, are non-Latin, mrkdwn, Block Kit, attachments, edited, pinned, `me_message`, long, emoji, mentions, and link. The `edited` and `pinned` shapes change only the message they just posted, in a follow-up recorded with the message's timestamp. The `pinned` shape needs `pins:write`, which a Slack app made for Scorch lacks: use a browser sign-in, or the [setup app](#choose-a-setup-alias).
 - Replies go in the thread of the first numbered message.
 - A message's ID in the manifest is its timestamp. An upload is one item, although the SDK's upload helper makes several requests for it.
 - Apart from the SDK's bounded waits on HTTP 429, nothing is retried.

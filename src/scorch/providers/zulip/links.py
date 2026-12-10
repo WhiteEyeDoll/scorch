@@ -9,7 +9,9 @@ of the text. Code links nothing, so there the address is replaced with
 ``UPLOAD_REMOVED`` and the code still reads as it did. Code is what Zulip
 renders as code (docs/providers/zulip/behaviour.md): a fenced block other
 than a quote or a spoiler, closed only by a line equal to its opening fence;
-lines indented by four spaces or a tab that start a block, outside a list;
+lines indented by four spaces or a tab that start a block, after a blank
+line, a heading, or a rule, rather than continue a paragraph or a list item,
+also inside a quote or a list item, read after its ``>`` or its indentation;
 and inline code within one paragraph. An address left in any other form,
 such as one glued to another address, is not one Scorch can take out, and
 the message is refused.
@@ -61,10 +63,20 @@ _FENCE = re.compile(
 )
 # Fenced blocks whose content Zulip reads as Markdown, not as code.
 _MARKDOWN_FENCES = frozenset({"quote", "quoted", "spoiler"})
-# A line that starts a list item.
+# A line that starts a list item, and the item's text.
 _LIST_ITEM = re.compile(r"[ ]{0,3}(?:[*+-]|\d+\.)[ ]+")
-# Indentation that makes a block code.
+# How far a list item's content is indented under it: Zulip nests by two.
+_ITEM_INDENT = "  "
+# A quote's marker, which Zulip takes off with one space after it; every
+# later line of the block is the quote's, with its marker or without.
+_QUOTE = re.compile(r"[ ]{0,3}>[ ]?")
+# A line that is a block of its own, a heading or a horizontal rule, so the
+# next line starts a block.
+_SINGLE = re.compile(r"[ ]{0,3}(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ ]*\1){2,}[ ]*$)")
+# Indentation that makes a block code. Zulip reads a tab as spaces to the
+# next multiple of four.
 _INDENT = re.compile(r"(?: {4}|\t)")
+_TAB_SIZE = 4
 # Inline code, within one paragraph.
 _SPAN = re.compile(r"(?<!\\)(`+)(?!`)((?:(?!\n[ \t]*\n).)+?)(?<!`)\1(?!`)", re.DOTALL)
 
@@ -83,27 +95,63 @@ class _Fence(Record):
 
 class _Blocks(MutableRecord):
     """Where a line of Markdown stands among the blocks before it: whether
-    it starts a block, after a blank line, a fence, or the start; whether
-    the block it would follow is a list, whose indented lines are its own;
-    and whether an indented code block is open. Mutable, because each line
-    read moves it on."""
+    it starts a block, after a blank line, a fence, a heading or rule, or
+    the start; whether the block it would follow is a list, whose indented
+    lines are its last item's content; whether an indented code block is
+    open; and the quote opened in the block, which takes the block's later
+    lines. A quote and an item's content are blocks of their own, read
+    alike. Mutable, because each line read moves it on."""
 
     fresh: bool = True
     listed: bool = False
     indented: bool = False
+    item: _Blocks | None = None
+    quoted: _Blocks | None = None
 
     def read(self, line: str) -> LineKind:
-        """How Zulip reads ``line``, the next line of Markdown."""
+        """How Zulip reads ``line``, the next line of Markdown, its tabs
+        already read as spaces."""
         if not line.strip():
             self.fresh = True
+            self.quoted = None
+            if self.item is not None:
+                self.item.read(line)
             return "markdown"
+        quote = _QUOTE.match(line)
+        if self.quoted is not None:
+            return self._inner(self.quoted, line[quote.end() :] if quote else line)
         if _INDENT.match(line) and (self.indented or (self.fresh and not self.listed)):
             self.fresh = False
             self.indented = True
             return "code"
-        if self.fresh:
-            self.listed = _LIST_ITEM.match(line) is not None
+        if self.listed and self.item is not None and line.startswith(_ITEM_INDENT):
+            return self._inner(self.item, line.removeprefix(_ITEM_INDENT))
+        if quote is not None:
+            self.quoted = _Blocks()
+            return self._inner(self.quoted, line[quote.end() :])
+        return self._markdown(line)
+
+    def _inner(self, blocks: _Blocks, line: str) -> LineKind:
+        """How Zulip reads ``line`` in a quote's or a list item's blocks."""
         self.fresh = False
+        self.indented = False
+        return blocks.read(line)
+
+    def _markdown(self, line: str) -> LineKind:
+        """Read ``line``, which is Markdown at this level, and what it
+        starts."""
+        single = _SINGLE.match(line) is not None
+        # A list starts a block, and goes on with its next item.
+        starts = (self.fresh or self.listed) and not single
+        item = _LIST_ITEM.match(line) if starts else None
+        if item is not None:
+            self.listed = True
+            self.item = _Blocks()
+            self.item.read(line[item.end() :])
+        elif self.fresh:
+            self.listed = False
+            self.item = None
+        self.fresh = single
         self.indented = False
         return "markdown"
 
@@ -126,7 +174,7 @@ def _kinds(lines: Sequence[str]) -> list[LineKind]:
                 _Fence(fence=opened[1], markdown=language in _MARKDOWN_FENCES)
             )
         else:
-            kinds.append(blocks.read(line))
+            kinds.append(blocks.read(line.expandtabs(_TAB_SIZE)))
             continue
         kinds.append("fence")
         # What follows a fence starts a block of its own.

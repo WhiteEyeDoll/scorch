@@ -63,9 +63,10 @@ class MessageDeleter(Protocol):
     """Optional message deletion with explicit outcomes and sanitized failures.
 
     A deletion returns ``"already_gone"`` for an item the service says is
-    missing. An item a read no longer returns, where the read cannot tell
-    one gone from one hidden from the user or left out of an answer the
-    service says is incomplete, is refused with
+    missing. An item a read no longer returns without the service's word
+    that it is gone, such as one that may be hidden from the user, left out
+    of an answer the service says is incomplete, or, not sent yet when
+    planned, sent since, is refused with
     ProviderError("item_unverifiable", outcome="refused") instead. A change
     that was sent but neither confirmed nor refused raises
     ProviderError(outcome="uncertain"); any other fatal error raises

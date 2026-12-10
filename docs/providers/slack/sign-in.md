@@ -87,6 +87,8 @@ One app can serve everyone in the workspace: other members sign in with the same
 
 ### Sign in
 
+Sign in to a new workspace, `work`, with the app:
+
 ```sh
 scorch --workspace work auth login --provider slack
 ```
@@ -132,6 +134,8 @@ Keep these points in mind before you use them:
 - Reaction cleanup scans channel history and therefore needs a [date limit](../../cli.md#dates). Scanning a wide set such as `set:public_channels` reads every channel in it and can take a long time; prefer a narrow set or pattern and a short date range.
 
 ### Sign in
+
+Sign in to a new workspace, `work`, with the browser session:
 
 ```sh
 scorch --workspace work auth login --provider slack --method browser-session

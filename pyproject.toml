@@ -269,7 +269,7 @@ source-include = [
     "docs/cli.md",
     "docs/design/architecture.md",
     "docs/library.md",
-    "docs/providers/slack/library.md",
+    "docs/providers/*/library.md",
     "docs/providers/slack/live-tests.md",
     "docs/providers/slack/sign-in.md",
 ]

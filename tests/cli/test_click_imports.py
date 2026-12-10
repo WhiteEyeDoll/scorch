@@ -1,6 +1,7 @@
 """Typer's vendored Click is imported in exactly one Scorch module, and the
 public ``click`` package in none."""
 
+import ast
 from pathlib import Path
 
 import typer
@@ -32,3 +33,19 @@ def test_only_the_shim_imports_click_and_never_the_public_package():
     assert reaching(imports, ("click",)) == []
     others = [entry for entry in imports if entry.importer != _click.__name__]
     assert reaching(others, ("typer._click",)) == []
+
+
+def test_no_other_module_reaches_typer_s_click_by_attribute():
+    # ``typer._click.core.Context`` needs no import of its own beside ``import
+    # typer``; the shim exists so that a Typer upgrade moving a name fails in
+    # one module instead of across the CLI.
+    source = Path(scorch.__file__).parent
+    shim = Path(_click.__file__)
+    reached = [
+        f"{path.relative_to(source)}:{node.lineno}"
+        for path in sorted(source.rglob("*.py"))
+        if path != shim
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Attribute) and node.attr == "_click"
+    ]
+    assert reached == []

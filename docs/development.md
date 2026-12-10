@@ -120,7 +120,7 @@ git restore uv.lock
 
 ### Typer's bundled Click
 
-The CLI has one escape hatch. Typer vendors Click as the private `typer._click` since 0.26, yet the CLI needs Click names Typer does not re-export, such as `Context` and `UsageError`. `scorch.cli._click` is the only module that imports them, and lists them in its `__all__`; `pyproject.toml` caps Typer below 0.30, the first release not checked for them, so a release that moves them cannot break an install. Raise the cap only after checking every name in `scorch.cli._click.__all__` in the new release and running the test suite on it; 0.28 and 0.29 were checked that way. One provider's SDK installs the public `click` package too, but its classes are not Typer's, so catching or subclassing them would miss Typer's own: no Scorch module imports it, and `tests/cli/test_click_imports.py` fails if one does.
+The CLI has one escape hatch. Typer vendors Click as the private `typer._click` since 0.26, yet the CLI needs Click names Typer does not re-export, such as `Context` and `UsageError`. `scorch.cli._click` is the only module that imports them or reaches them by attribute, and lists them in its `__all__`; `pyproject.toml` caps Typer below 0.30, the first release not checked for them, so a release that moves them cannot break an install. Raise the cap only after checking every name in `scorch.cli._click.__all__` in the new release and running the test suite on it; 0.28 and 0.29 were checked that way. One provider's SDK installs the public `click` package too, but its classes are not Typer's, so catching or subclassing them would miss Typer's own: no Scorch module imports it, and `tests/cli/test_click_imports.py` fails if one does.
 
 ### Versions, release names, and tags
 

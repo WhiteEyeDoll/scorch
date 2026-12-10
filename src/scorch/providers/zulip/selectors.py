@@ -16,10 +16,10 @@ from typing import Literal
 from scorch.errors import RefusedInputError
 from scorch.models import Record
 from scorch.providers.models import ChannelKind, ReferenceKind
-from scorch.providers.selector_help import DescribedSet
 from scorch.providers.values import RefusedReferenceError, channel_references
 from scorch.providers.zulip.catalog import Conversation
 from scorch.providers.zulip.validation import ID
+from scorch.values import DisplayText
 
 # How a selector names conversations.
 type SelectorKind = Literal["name", "id", "dm", "set", "pattern"]
@@ -33,11 +33,14 @@ CHANNEL_KINDS: frozenset[ChannelKind] = frozenset({"public", "private"})
 DM_KINDS: frozenset[ChannelKind] = frozenset({"direct", "group_direct"})
 
 
-class SetRule(DescribedSet):
-    """Which conversations a set expands to: these kinds, in its archive
-    state. Zulip reports every channel's state, and a direct message is
-    never archived."""
+class SetRule(Record):
+    """Which conversations a set expands to: these kinds, in this archive
+    state, ``archived`` None taking either; and how its selector help
+    describes it. Zulip reports every channel's state, and a direct message
+    is never archived."""
 
+    archived: bool | None = None
+    description: DisplayText
     kinds: frozenset[ChannelKind]
 
 

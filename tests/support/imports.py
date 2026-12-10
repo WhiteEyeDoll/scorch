@@ -8,6 +8,7 @@ much as one at the top of a module.
 import ast
 from collections.abc import Iterable
 from pathlib import Path
+from typing import TypeIs
 
 import scorch
 from scorch.models import Record
@@ -20,18 +21,11 @@ def _dotted(relative: Path) -> str:
 
 
 class Imported(Record):
-    """One module or name a file imports, the line that imports it, and what
-    the import binds to a name in the file.
-
-    ``import a.b`` imports ``a.b`` and binds ``a``, through which every module
-    loaded under ``a`` is reachable; ``import a.b as c`` and ``from a import
-    b`` bind what they import.
-    """
+    """One module or name a file imports, and the line that imports it."""
 
     path: Path
     line: int
     module: str
-    binds: str
 
     @property
     def importer(self) -> str:
@@ -56,11 +50,6 @@ def _from_module(node: ast.ImportFrom, package: list[str]) -> str:
     return ".".join([*anchor, *([node.module] if node.module else [])])
 
 
-def _bound(alias: ast.alias) -> str:
-    """What ``import a.b`` binds: ``a``, unless it is imported as a name."""
-    return alias.name if alias.asname else alias.name.split(".")[0]
-
-
 def imports_in(directory: Path, *, base: Path) -> list[Imported]:
     """Every module or name each ``.py`` file under ``directory`` imports, in
     file order.
@@ -76,48 +65,47 @@ def imports_in(directory: Path, *, base: Path) -> list[Imported]:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):
                 found += [
-                    Imported(
-                        path=relative,
-                        line=node.lineno,
-                        module=alias.name,
-                        binds=_bound(alias),
-                    )
+                    Imported(path=relative, line=node.lineno, module=alias.name)
                     for alias in node.names
                 ]
             elif isinstance(node, ast.ImportFrom):
                 module = _from_module(node, package)
                 found += [
                     Imported(
-                        path=relative,
-                        line=node.lineno,
-                        module=f"{module}.{alias.name}",
-                        binds=f"{module}.{alias.name}",
+                        path=relative, line=node.lineno, module=f"{module}.{alias.name}"
                     )
                     for alias in node.names
                 ]
     return found
 
 
-# The calls that import a module by a name computed at run time, which no
+# The functions that import a module by a name computed at run time, which no
 # import statement shows.
 _DYNAMIC = frozenset({"__import__", "import_module"})
 
 
+def _dynamic(node: ast.AST) -> TypeIs[ast.ImportFrom | ast.Call]:
+    """Whether ``node`` calls one of the functions that import by a computed
+    name, or takes one by its name, which could then call it under another."""
+    if isinstance(node, ast.ImportFrom):
+        return any(alias.name in _DYNAMIC for alias in node.names)
+    if not isinstance(node, ast.Call):
+        return False
+    called = node.func
+    if isinstance(called, ast.Attribute):
+        return called.attr in _DYNAMIC
+    return isinstance(called, ast.Name) and called.id in _DYNAMIC
+
+
 def dynamic_imports(directory: Path, *, base: Path) -> list[str]:
     """Every call under ``directory`` that imports a module by a computed
-    name, as ``path:line``."""
-    found: list[str] = []
-    for path in sorted(directory.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if not isinstance(node, ast.Call):
-                continue
-            called = node.func
-            name = called.attr if isinstance(called, ast.Attribute) else None
-            if isinstance(called, ast.Name):
-                name = called.id
-            if name in _DYNAMIC:
-                found.append(f"{path.relative_to(base)}:{node.lineno}")
-    return found
+    name, and every import of a function that does, as ``path:line``."""
+    return [
+        f"{path.relative_to(base)}:{node.lineno}"
+        for path in sorted(directory.rglob("*.py"))
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if _dynamic(node)
+    ]
 
 
 def within(module: str, packages: Iterable[str]) -> bool:

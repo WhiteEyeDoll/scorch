@@ -128,9 +128,11 @@ type CommonCode = Literal[
     # Checks right before a change: a file whose shares changed so that the
     # change would do what the plan did not show, an item the plan did not
     # mark as one Scorch may change, one another user owns, a share held by a
-    # message Scorch does not edit, or an item a read no longer returns where
-    # the read cannot tell one gone from one hidden from the user or left out
-    # of an incomplete answer, which is refused rather than counted as gone.
+    # message Scorch does not edit, or an item a read no longer returns
+    # without the service's word that it is gone, such as one that may be
+    # hidden from the user, left out of an incomplete answer, or, not sent
+    # yet when planned, sent since, which is refused rather than counted as
+    # gone.
     "file_changed",
     "file_not_deletable",
     "message_not_changeable",

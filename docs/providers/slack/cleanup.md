@@ -25,6 +25,7 @@ What Slack adds to the commands in the [CLI reference](../../cli.md), which desc
 
 - Slack does not record when a reaction was added, so date limits apply to the time of the message reacted to.
 - Scorch reads Slack's index of your reactions. Browser-session credentials cannot use it, so with them Scorch scans the channels' history, as `--scan` does, which needs a date limit; a wide set such as `set:public_channels` can then take a long time.
+- A scan reaches a reply only through its thread's first message, which Slack's history returns only inside the date limits, so it misses reactions on replies in threads started before them. Every scanned plan says so (`scan_reaches_threads_in_window`); the index has no such gap.
 - A Slack app needs the `reactions:read` and `reactions:write` permissions.
 
 ## Limits
@@ -33,5 +34,6 @@ What Slack adds to the commands in the [CLI reference](../../cli.md), which desc
 - Slack's search returns at most about 10,000 results. Scorch stops with `search_result_limit` rather than work from a cut-off list; narrow the channels or the dates.
 - Free Slack workspaces hide older history. The plan then reports `history_limited`, and only visible messages can qualify. A search hit in the hidden part cannot be confirmed and stops the run with `message_metadata_unverified`; exclude the older dates with `--after`.
 - Looking up channel names reads the workspace's channel list 200 entries at a time. IDs and pins are faster in large workspaces.
+- A listing stops the run rather than work from a part of it (`pagination_limit`) when it runs past Scorch's page limit: 1,000 pages for the channel list, a channel's members, a history scan (200 entries a page each), and the reaction index (100 a page), and 100 pages of 100 for the file listing. Narrow the channels or the dates.
 - Slack deletes your messages in archived channels but refuses to edit them.
 - Slack limits how fast one account may send requests. Scorch waits when Slack asks it to, up to a minute at a time and at most three times for one request; a longer wait, or a fourth, stops the run (`ratelimited`).

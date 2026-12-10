@@ -5,7 +5,7 @@ every text is nonblank and printable, and collections are tuples.
 """
 
 from collections.abc import Mapping
-from typing import Annotated
+from typing import Annotated, Protocol
 
 from pydantic import Field
 
@@ -18,13 +18,11 @@ class SelectorSet(Record):
     description: DisplayText
 
 
-class DescribedSet(Record):
-    """A provider's rule for one set: the archive state of the conversations
-    it takes, ``archived`` None taking any; and how its selector help
-    describes it. Each provider's rule adds which conversations it takes."""
+class DescribedSet(Protocol):
+    """A provider's rule for one set, which describes the set it defines."""
 
-    archived: bool | None = None
-    description: DisplayText
+    @property
+    def description(self) -> str: ...
 
 
 def selector_sets(sets: Mapping[str, DescribedSet]) -> tuple[SelectorSet, ...]:

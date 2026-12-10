@@ -10,13 +10,11 @@ from tests.support.builtins import builtin_names
 
 _DOCS = Path(__file__).resolve().parents[1] / "docs"
 # The general guide first, then each built-in provider's, as a reader would go
-# on; a provider need not have one.
-_PROVIDER_GUIDES = [
-    _DOCS / "providers" / name / "library.md" for name in builtin_names()
-]
+# on. Every provider has one, so a page the source archive left out fails here
+# instead of going untested.
 GUIDES = (
     _DOCS / "library.md",
-    *[guide for guide in _PROVIDER_GUIDES if guide.exists()],
+    *[_DOCS / "providers" / name / "library.md" for name in builtin_names()],
 )
 _PYTHON_BLOCK = re.compile(r"^```python\n(.*?)^```", re.MULTILINE | re.DOTALL)
 

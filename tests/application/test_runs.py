@@ -1,36 +1,47 @@
 """A cleanup run as the application drives it, through a front end's fake
-callbacks: a declined change, and what the run records instead of raising.
+callbacks: the scope it sends, a declined change, and what the run records
+instead of raising.
 
 The commands' tests show the same through the CLI's own callbacks; these
 show the callbacks' contract itself.
 """
 
 import asyncio
+import errno
 from collections.abc import AsyncGenerator, Callable, Generator, Mapping
 from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 
 import pytest
 
 from scorch.application import subjects as runs
-from scorch.application.config import WorkspaceConfig, WorkspaceSelection
+from scorch.application.config import (
+    WorkspaceConfig,
+    WorkspaceSelection,
+    saved_workspace,
+)
 from scorch.application.errors import Declined
 from scorch.application.events import RunStage, StageReached, observe_stages
-from scorch.application.pins import SentReferences
+from scorch.application.pins import SentReferences, WorkspacePins, save_pins
 from scorch.application.runs import (
     Discovery,
+    InclusionsRequiredError,
     PreparedRun,
     RunCallbacks,
+    RunChannels,
     RunMode,
     RunRequest,
     RunState,
+    prepare_run,
     run_cleanup,
 )
 from scorch.cleanup import ALL_DATES, CleanupResult, MessagePlan
 from scorch.errors import ProviderError
 from scorch.providers.base import ChatProvider
+from tests.support.cli_services import serve_sign_in
 from tests.support.fake import FAKE
 from tests.support.items import GENERAL, ME, message
 from tests.support.providers import DeleteOnlyProvider, InclusionMatching, deletion
+from tests.support.setup import replace_config_with_workspace, seed_workspace
 from tests.support.subjects import Subject, subjects
 
 _SELECTION = WorkspaceSelection(
@@ -237,6 +248,49 @@ async def test_a_display_that_fails_to_close_is_not_the_connection():
     assert told == [broken]
 
 
+@contextmanager
+def _terminal_gone(*args: object) -> Generator[None]:
+    """A display whose terminal went away, as a closed one does: erasing it
+    fails as its scope closes."""
+    del args
+    try:
+        yield None
+    finally:
+        raise OSError(errno.EIO, "Input/output error")
+
+
+def _cancelled_before_the_first_change() -> Callable[[], None]:
+    """An account check cancelled when apply() makes it, right before its
+    first change; discovery's, the first, goes through."""
+    reads = 0
+
+    def check() -> None:
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            raise asyncio.CancelledError
+
+    return check
+
+
+@pytest.mark.parametrize("phase", ["discovery", "apply-check"])
+async def test_a_cancellation_stays_one_when_the_display_fails_to_close(phase: str):
+    provider = _provider()
+    front = _front(lambda discovery: True)
+    if phase == "discovery":
+        provider.listing_error = asyncio.CancelledError()
+        front = front.model_copy(update={"showing_discovery": _terminal_gone})
+    else:
+        provider.on_identity = _cancelled_before_the_first_change()
+        front = front.model_copy(update={"showing_changes": _terminal_gone})
+    state = RunState[MessagePlan]()
+    with pytest.raises(asyncio.CancelledError):
+        await run_cleanup(runs.MESSAGES, _prepared(provider), state, front=front)
+    assert isinstance(state.cancellation, asyncio.CancelledError)
+    assert provider.changes == []
+    assert state.result is None
+
+
 _SUBJECT_RUNS = {
     "message": runs.MESSAGES,
     "file": runs.FILES,
@@ -382,3 +436,42 @@ async def test_a_run_maps_the_first_inclusion_to_the_reference_it_sent(
 
 async def test_a_provider_that_does_not_say_selects_by_nothing():
     assert await _selected_by(_provider()) == {}
+
+
+async def test_a_run_without_inclusions_is_refused_before_any_credential_work(
+    tmp_path, isolated_registry
+):
+    # Nothing is signed in either, which a sign-in would refuse instead.
+    replace_config_with_workspace(tmp_path, FAKE)
+    with pytest.raises(InclusionsRequiredError):
+        await prepare_run(tmp_path, "work", RunRequest(bounds=ALL_DATES), timeout=5.0)
+
+
+@pytest.mark.parametrize(
+    ("channels", "include"),
+    [
+        (RunChannels(exclude=("noisy",)), ("C1", "random")),
+        (RunChannels(include=("general",), exclude=("noisy",)), ("general",)),
+    ],
+    ids=["saved", "the-run-s-own"],
+)
+async def test_a_run_sends_its_pinned_lists_and_adds_its_own_exclusions(
+    tmp_path, isolated_registry, channels: RunChannels, include
+):
+    # Saved exclusions are always sent pinned; an inclusion list the run
+    # names replaces the saved one, as given.
+    serve_sign_in()
+    seed_workspace(tmp_path, include=("general", "random"), exclude=("secret",))
+    save_pins(
+        tmp_path,
+        saved_workspace(tmp_path, "work"),
+        WorkspacePins(
+            workspace_id="T1", include={"general": "C1"}, exclude={"secret": "C9"}
+        ),
+    )
+    request = RunRequest(bounds=ALL_DATES, channels=channels)
+    prepared = await prepare_run(tmp_path, "work", request, timeout=5.0)
+    assert prepared.selection.workspace == "work"
+    assert prepared.discovery.include == include
+    assert prepared.discovery.exclude == ("C9", "noisy")
+    assert prepared.sent.workspace_id == "T1"

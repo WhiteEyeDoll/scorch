@@ -1,7 +1,10 @@
 """Renewing a browser sign-in before a command uses it."""
 
 import asyncio
+import fcntl
+import os
 import signal
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -9,6 +12,7 @@ import pytest
 
 from scorch.application import authentication
 from scorch.application.config import (
+    LOCK_FILENAME,
     ConfigError,
     ScorchConfig,
     WorkspaceConfig,
@@ -28,6 +32,7 @@ from scorch.application.credentials import (
 )
 from scorch.application.errors import SIGN_IN_AGAIN, ApplicationError
 from scorch.application.events import observe_stages
+from scorch.cli import main
 from scorch.errors import ChatError, ProviderError
 from scorch.providers import registry
 from scorch.providers.models import Identity
@@ -40,9 +45,10 @@ from tests.support.cli_services import (
     ServedSignIn,
     serve_sign_in,
 )
-from tests.support.fake import APP_METHOD, FAKE
+from tests.support.fake import APP_METHOD, FAKE, TOKEN_METHOD
 from tests.support.keychain import FakeKeychain
 from tests.support.registry import reregister
+from tests.support.secrets import TOKEN
 from tests.support.setup import saved_files, write_credentials
 
 ACCOUNT = RecordedAccount(user_id="U1", workspace_id="T1")
@@ -425,36 +431,139 @@ async def test_a_renewal_that_cannot_be_saved_says_to_sign_in_again(
     assert "new-private" not in message
 
 
-@pytest.mark.parametrize(
+STOPS = pytest.mark.parametrize(
     "sent", [signal.SIGTERM, signal.SIGHUP], ids=lambda sent: signal.Signals(sent).name
 )
+# The commands that sign in with the saved sign-in, renewing a due one first.
+SIGNED_IN = pytest.mark.parametrize(
+    "args",
+    [("messages", "delete", "--preview"), ("pin", "--no-confirm"), ("auth", "check")],
+    ids=["cleanup", "pin", "auth-check"],
+)
+# A sign-in with a typed token, whose secrets arrive on standard input.
+TYPED_SIGN_IN = ("--method", TOKEN_METHOD, "--secrets-stdin")
+
+
+def _stop(sent: signal.Signals) -> None:
+    """Send ``sent``, as a service manager's stop or a closed terminal does."""
+    # Unhandled, the stop would end the process, and the test run with it.
+    assert signal.getsignal(sent) not in (signal.SIG_DFL, signal.SIG_IGN)
+    signal.raise_signal(sent)
+
+
+@STOPS
 @pytest.mark.parametrize(
     ("args", "renews"),
     [
         (("messages", "delete", "--preview"), True),
         (("pin", "--no-confirm"), True),
         (("auth", "check"), False),
+        (("auth", "login", *TYPED_SIGN_IN), False),
+        (("auth", "reset", *TYPED_SIGN_IN), False),
     ],
-    ids=["cleanup", "pin", "auth-check"],
+    ids=["cleanup", "pin", "auth-check", "auth-login", "auth-reset"],
 )
 def test_a_stop_while_signing_in_is_a_cancellation_that_keeps_the_rotation(
     flow: Flow, monkeypatch: pytest.MonkeyPatch, args, renews: bool, sent
 ):
-    # A service manager's stop arrives while the renewed credentials are
-    # being verified, after the old refresh token may have been spent.
+    # A service manager's stop arrives while the account is verified: for a
+    # renewal, after the old refresh token may have been spent.
     stops = [sent]
 
     async def stopped() -> None:
-        # Unhandled, the stop would end the process, and the test run with it.
-        assert signal.getsignal(sent) not in (signal.SIG_DFL, signal.SIG_IGN)
         if stops:
-            signal.raise_signal(stops.pop())
+            _stop(stops.pop())
             await asyncio.sleep(60)
 
     flow.served.on_exit = stopped
     cli = ConfigDirCli(monkeypatch, config_dir=flow.config_dir)
-    result = cli.run(*args, output_format="json")
+    result = cli.run(*args, output_format="json", input=f"{TOKEN}\n\n")
     assert json_output(result)["error"]["code"] == "cancelled"
     assert result.exit_code == 1
     assert saved(flow) == (NEW if renews else OLD)
     assert signal.getsignal(sent) == signal.SIG_DFL
+
+
+@STOPS
+@SIGNED_IN
+def test_a_stop_ends_a_wait_for_the_keychain_at_once(
+    flow: Flow, fake_keychain: FakeKeychain, monkeypatch: pytest.MonkeyPatch, args, sent
+):
+    save(flow.config_dir, OLD, store="keychain")
+    original = saved_files(flow.config_dir)
+    answered: list[str] = []
+    stops = [sent]
+
+    def unlocking(locator: str) -> None:
+        # The keychain waits for its user to unlock it, and the stop arrives.
+        if stops:
+            _stop(stops.pop())
+            answered.append(locator)
+
+    fake_keychain.on_get = unlocking
+    cli = ConfigDirCli(monkeypatch, config_dir=flow.config_dir)
+    result = cli.run(*args, output_format="json")
+    assert json_output(result)["error"]["code"] == "cancelled"
+    assert answered == []
+    assert saved_files(flow.config_dir) == original
+    assert not flow.renewal.calls
+
+
+@STOPS
+def test_a_stop_ends_a_wait_for_another_command_s_lock_at_once(
+    flow: Flow, monkeypatch: pytest.MonkeyPatch, sent
+):
+    # Another command holds the configuration directory while a sign-in
+    # would save; the stop reaches the thread blocked in the lock.
+    original = saved_files(flow.config_dir)
+    held = os.open(flow.config_dir / LOCK_FILENAME, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    released = threading.Event()
+
+    def release() -> None:
+        # As the other command finishing would, should the stop not end
+        # the wait.
+        released.set()
+        fcntl.flock(held, fcntl.LOCK_UN)
+
+    blocked = threading.main_thread().ident
+    assert blocked is not None
+
+    def waiting() -> None:
+        threading.Timer(0.05, signal.pthread_kill, (blocked, sent)).start()
+
+    monkeypatch.setattr(main, "announce_lock_wait", waiting)
+    cli = ConfigDirCli(monkeypatch, config_dir=flow.config_dir)
+    safety = threading.Timer(5, release)
+    safety.start()
+    try:
+        result = cli.run(
+            "auth", "login", *TYPED_SIGN_IN, output_format="json", input=f"{TOKEN}\n\n"
+        )
+    finally:
+        safety.cancel()
+        os.close(held)
+    assert not released.is_set()
+    assert json_output(result)["error"]["code"] == "cancelled"
+    assert saved_files(flow.config_dir) == original
+
+
+@STOPS
+def test_a_stop_lets_a_renewed_sign_in_finish_saving(
+    flow: Flow, fake_keychain: FakeKeychain, monkeypatch: pytest.MonkeyPatch, sent
+):
+    save(flow.config_dir, OLD, store="keychain")
+    stops = [sent]
+    write = fake_keychain.set_password
+
+    def unlocking(service: str, username: str, password: str) -> None:
+        # The renewal's save waits for the keychain, and the stop arrives.
+        if stops:
+            _stop(stops.pop())
+        write(service, username, password)
+
+    monkeypatch.setattr(fake_keychain, "set_password", unlocking)
+    cli = ConfigDirCli(monkeypatch, config_dir=flow.config_dir)
+    result = cli.run("messages", "delete", "--preview", output_format="json")
+    assert json_output(result)["error"]["code"] == "cancelled"
+    assert saved(flow) == NEW

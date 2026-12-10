@@ -3,7 +3,7 @@ import os
 import tempfile
 import threading
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from pathlib import Path
 from types import MappingProxyType
@@ -420,16 +420,50 @@ _lock_waits: ContextVar[Callable[[], None] | None] = ContextVar(
     "lock_waits", default=None
 )
 
+# What lets a stop end a wait on something outside this process, another
+# command's hold on the directory's lock or the OS keychain, which may wait
+# for its user to unlock it: the front end's scope, entered around each such
+# wait, or nothing. The thread is blocked in the call, so a stop that only
+# cancels a task, as an event loop's does, would wait as long.
+_stoppable_waits: ContextVar[Callable[[], AbstractContextManager[object]] | None] = (
+    ContextVar("stoppable_waits", default=None)
+)
+
 
 @contextmanager
-def observe_lock_waits(callback: Callable[[], None] | None) -> Generator[None]:
-    """Call ``callback`` whenever a lock is held elsewhere and is waited for,
-    within this scope; None tells nobody."""
-    token = _lock_waits.set(callback)
+def _holding[T](slot: ContextVar[T], value: T) -> Generator[None]:
+    """``slot`` holds ``value`` within this scope."""
+    token = slot.set(value)
     try:
         yield
     finally:
-        _lock_waits.reset(token)
+        slot.reset(token)
+
+
+def observe_lock_waits(
+    callback: Callable[[], None] | None,
+) -> AbstractContextManager[None]:
+    """Call ``callback`` whenever a lock is held elsewhere and is waited for,
+    within this scope; None tells nobody."""
+    return _holding(_lock_waits, callback)
+
+
+def stoppable_waits(
+    scope: Callable[[], AbstractContextManager[object]] | None,
+) -> AbstractContextManager[None]:
+    """Enter ``scope`` around each wait on another command's lock or on the
+    OS keychain within this scope, so that a stop can end it; None lets each
+    wait end by itself, as a save that must not be lost does."""
+    return _holding(_stoppable_waits, scope)
+
+
+@contextmanager
+def outside_wait() -> Generator[None]:
+    """The scope of one wait on something outside this process, which a stop
+    may end where the front end lets it."""
+    scope = _stoppable_waits.get()
+    with nullcontext() if scope is None else scope():
+        yield
 
 
 _OTHER_DIRECTORY = SettingAdvice(give=("config_dir",))
@@ -487,13 +521,14 @@ def _acquire(descriptor: int) -> None:
         raise ConfigError(_LOCK_UNAVAILABLE, advice=_OTHER_DIRECTORY) from None
     else:
         return
-    waiting = _lock_waits.get()
-    if waiting is not None:
-        waiting()
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-    except OSError:
-        raise ConfigError(_LOCK_UNAVAILABLE, advice=_OTHER_DIRECTORY) from None
+    with outside_wait():
+        waiting = _lock_waits.get()
+        if waiting is not None:
+            waiting()
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+        except OSError:
+            raise ConfigError(_LOCK_UNAVAILABLE, advice=_OTHER_DIRECTORY) from None
 
 
 def sync_directory(path: Path) -> None:

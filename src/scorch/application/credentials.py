@@ -44,6 +44,7 @@ from scorch.application.config import (
     check_shared,
     directory_lock,
     load_yaml_model,
+    outside_wait,
     refuse_exposed,
     write_private_yaml,
 )
@@ -270,12 +271,11 @@ def kept_as(
     machine; without any, the preference itself. A keychain this machine
     lacks is refused, as a save under it is.
     """
+    backend = _store_backend(preference)
     location = credential_location(config_dir, selection)
     if location is None:
         return store_of(config_dir, selection) == preference
-    resolved: CredentialLocation = (
-        "file" if _store_backend(preference) is None else "keychain"
-    )
+    resolved: CredentialLocation = "file" if backend is None else "keychain"
     return resolved == location
 
 
@@ -326,7 +326,8 @@ def _read_entry(backend: KeychainBackend, locator: str) -> SignIn:
     # The backend may wait for its user to unlock it, which a run says.
     notify_stage("keychain")
     try:
-        raw = backend.get_password(KEYCHAIN_SERVICE, locator)
+        with outside_wait():
+            raw = backend.get_password(KEYCHAIN_SERVICE, locator)
     except KeyringLocked:
         # Signing in again cannot help: it needs the same locked keychain.
         raise KeychainLockedError(_LOCKED) from None
@@ -503,7 +504,8 @@ def _save(
         entry = sign_in.model_dump_json()
         notify_stage("keychain")
         try:
-            backend.set_password(KEYCHAIN_SERVICE, locator, entry)
+            with outside_wait():
+                backend.set_password(KEYCHAIN_SERVICE, locator, entry)
         except KeyringLocked:
             raise KeychainLockedError(_LOCKED + " No credentials were saved.") from None
         except Exception:  # noqa: BLE001 - backend errors may echo the secret

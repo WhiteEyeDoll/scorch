@@ -4,7 +4,12 @@ from collections.abc import AsyncGenerator, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 
-from scorch.application.config import ConfigError, WorkspaceSelection, directory_lock
+from scorch.application.config import (
+    ConfigError,
+    WorkspaceSelection,
+    directory_lock,
+    stoppable_waits,
+)
 from scorch.application.credentials import (
     RecordedAccount,
     SignIn,
@@ -287,7 +292,10 @@ def _save_rotated(
     says that signing in again is the way back, never that nothing changed.
     """
     try:
-        with directory_lock(config_dir):
+        # A stop lets this save finish however long the lock or the keychain
+        # takes: once the old refresh token is spent, the rotation is the
+        # only sign-in left.
+        with stoppable_waits(None), directory_lock(config_dir):
             superseded = load_sign_in(config_dir, selection) != original
             if not superseded:
                 save_sign_in(config_dir, selection, updated)

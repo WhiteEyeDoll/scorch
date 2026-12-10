@@ -1,12 +1,13 @@
-import asyncio
 import os
 import signal
 import sys
 import threading
 import unicodedata
-from collections.abc import Coroutine, Generator
+from collections.abc import Generator
 from contextlib import contextmanager, redirect_stdout, suppress
 from io import TextIOWrapper
+from types import FrameType
+from typing import IO
 
 import typer
 from rich.console import Console
@@ -27,15 +28,48 @@ class _Console(Console):
     def on_broken_pipe(self) -> None:
         self.quiet = True
         if self.file is sys.stdout:
-            # As Rich does: nothing more reaches the closed pipe, so Python's
-            # final flush cannot fail on it.
-            devnull = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull, sys.stdout.fileno())
+            # As Rich does: nothing more reaches the closed pipe.
+            _discard(self.file)
         raise BrokenPipeError
 
 
 console = _Console()
 error_console = _Console(stderr=True, markup=False, highlight=False)
+
+
+def _discard(stream: IO[str]) -> None:
+    """Point ``stream``'s descriptor at the null device, so that nothing
+    written to it afterwards, Python's final flush included, can fail."""
+    with suppress(OSError, ValueError):
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, stream.fileno())
+        finally:
+            os.close(devnull)
+
+
+@contextmanager
+def unwritable_output_discarded() -> Generator[None]:
+    """On the way out, point each standard stream that cannot be written at
+    the null device.
+
+    A write that failed, such as on a full disk or a closed pipe, leaves its
+    bytes in the stream's buffer, and Python's final flush would fail on
+    them again and end the process with status 120 instead of the
+    command's own.
+    """
+    try:
+        yield
+    finally:
+        for name in ("stdout", "stderr"):
+            # Either may be missing or replaced, as under pythonw or in tests.
+            stream = getattr(sys, name, None)
+            if stream is None:
+                continue
+            try:
+                stream.flush()
+            except OSError:
+                _discard(stream)
 
 
 @contextmanager
@@ -142,8 +176,8 @@ def read_answer(label: str, *, default: str = "", secret: bool = False) -> str:
     The label, and a default shown in it, are escaped: either can hold names
     from the service. Click echoes visible input to stdout even when the
     prompt uses stderr, so stdout is redirected for the prompt and stays
-    machine-readable. A single Ctrl-C, or a termination, interrupts the
-    prompt at once, also inside an event loop, as a sign-in's prompts are.
+    machine-readable. A single Ctrl-C, or a stop, interrupts the prompt at
+    once, also inside an event loop, as a sign-in's prompts are.
     """
     # Never put stored secrets in defaults.
     shown = escape_controls(label)
@@ -160,9 +194,11 @@ def read_line() -> str:
     """One line of standard input without its line ending; "" at its end.
 
     For values piped in, such as secrets kept out of the command line, so
-    nothing is prompted or echoed.
+    nothing is prompted or echoed. Ctrl-C, or a stop, interrupts the wait
+    for it at once, as at a prompt.
     """
-    return sys.stdin.readline().rstrip("\r\n")
+    with interruptible():
+        return sys.stdin.readline().rstrip("\r\n")
 
 
 # What a service manager's stop and a closed terminal send. A command treats
@@ -172,75 +208,69 @@ _TERMINATIONS = tuple(
 )
 
 
-def run_terminable[T](operation: Coroutine[object, object, T]) -> T:
-    """Run ``operation`` in an event loop of its own, which SIGTERM and SIGHUP
-    cancel as Ctrl-C does.
-
-    Every event loop a command runs goes through here, so a stop at any
-    point, signing in or renewing included, ends as a cancellation the
-    command reports, and what an uncertain-outcome boundary keeps, such as a
-    rotated sign-in, is saved instead of lost with the process.
-    """
-
-    async def terminable() -> T:
-        with _terminations_cancel():
-            return await operation
-
-    return asyncio.run(terminable())
-
-
 @contextmanager
-def _terminations_cancel() -> Generator[None]:
-    """While inside, SIGTERM and SIGHUP cancel the current task, as asyncio's
-    runner does on Ctrl-C.
+def terminations_as_interrupts() -> Generator[None]:
+    """While inside, SIGTERM and SIGHUP do what Ctrl-C would do at that moment.
+
+    One handler, for a command's whole duration, hands each to whatever
+    handles SIGINT then: inside an event loop, asyncio's runner, which
+    cancels the main task on the first and raises ``KeyboardInterrupt`` on
+    the next; outside one, and at a prompt or a wait that a stop may end
+    (``interruptible``), Python's own, which raises it at once. So a stop is
+    a Ctrl-C at every point of a command, the event loop's shutdown
+    included, and what an uncertain-outcome boundary keeps, such as a
+    rotated sign-in, is saved instead of lost with the process. Where Ctrl-C
+    itself is ignored, as in a background job, a stop raises as Python's own
+    handler does.
 
     A signal someone set to be ignored, as ``nohup`` does with SIGHUP, or
-    given a handler of their own, keeps it. Where the loop cannot handle
-    signals, such as outside the main thread, they keep their default action.
-    """
-    loop = asyncio.get_running_loop()
-    task = asyncio.current_task()
-    installed: list[signal.Signals] = []
-    for sent in _TERMINATIONS:
-        if task is None or signal.getsignal(sent) != signal.SIG_DFL:
-            continue
-        try:
-            loop.add_signal_handler(sent, task.cancel)
-        except NotImplementedError, RuntimeError, ValueError:
-            continue
-        installed.append(sent)
-    try:
-        yield
-    finally:
-        for sent in installed:
-            loop.remove_signal_handler(sent)
-
-
-@contextmanager
-def interruptible() -> Generator[None]:
-    """Let Ctrl-C and a termination interrupt a blocking prompt, even inside
-    an event loop, by raising ``KeyboardInterrupt`` in it.
-
-    The runner's SIGINT handler, and ``run_terminable``'s for a termination,
-    only cancel the main task, which a thread blocked in ``input()`` never
-    notices: the first Ctrl-C would do nothing visible until Enter, and a
-    stop would wait for an answer. Python's default handler raises in the
-    prompt instead. A termination someone set to be ignored stays ignored.
+    gave a handler of their own, keeps it; outside the main thread, where no
+    handler can be set, both keep their default action.
     """
     if threading.current_thread() is not threading.main_thread():
         yield
         return
     previous = {
-        sent: signal.signal(sent, signal.default_int_handler)
-        for sent in (signal.SIGINT, *_TERMINATIONS)
-        if sent == signal.SIGINT or signal.getsignal(sent) != signal.SIG_IGN
+        sent: signal.signal(sent, _as_interrupt)
+        for sent in _TERMINATIONS
+        if signal.getsignal(sent) == signal.SIG_DFL
     }
     try:
         yield
     finally:
         for sent, handler in previous.items():
-            if handler is not None:
-                signal.signal(sent, handler)
+            signal.signal(sent, handler)
+
+
+def _as_interrupt(signum: int, frame: FrameType | None) -> None:
+    """Handle a termination as SIGINT's current handler handles Ctrl-C."""
+    del signum
+    handler = signal.getsignal(signal.SIGINT)
+    if not callable(handler):
+        handler = signal.default_int_handler
+    handler(signal.SIGINT, frame)
+
+
+@contextmanager
+def interruptible() -> Generator[None]:
+    """Let Ctrl-C, and a stop, interrupt a blocking call, even inside an
+    event loop, by raising ``KeyboardInterrupt`` in it.
+
+    The runner's SIGINT handler only cancels the main task, which a thread
+    blocked in ``input()``, in a lock, or in the OS keychain never notices:
+    the first Ctrl-C would do nothing visible until the call returned, and a
+    stop would wait as long. Python's default handler raises in the call
+    instead, and ``terminations_as_interrupts`` hands a stop to it.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        yield
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGINT, previous)
 
 
 if sys.platform == "win32":

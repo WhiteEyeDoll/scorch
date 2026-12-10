@@ -7,6 +7,7 @@ exact layouts are in test_snapshots.
 
 import errno
 import io
+from pathlib import Path
 
 import pytest
 import typer
@@ -243,6 +244,7 @@ def _unprintable(*args: object, **kwargs: object) -> None:
     ],
     ids=["stream", "defect", "interrupt"],
 )
+@pytest.mark.parametrize("outcome", ["refused", "uncertain"])
 def test_a_report_that_cannot_be_printed_leaves_its_counts_on_stderr(
     *,
     workspace_cli,
@@ -252,10 +254,11 @@ def test_a_report_that_cannot_be_printed_leaves_its_counts_on_stderr(
     output_format,
     failure: BaseException,
     code: str,
+    outcome,
 ):
     items = command.stock_keys(provider, "K1", "K2", "K3")
     provider.replies[command.change_of(items[2])] = ProviderError(
-        "denied", outcome="refused"
+        "denied", outcome=outcome
     )
 
     def unprintable(*args: object, **kwargs: object) -> None:
@@ -270,7 +273,11 @@ def test_a_report_that_cannot_be_printed_leaves_its_counts_on_stderr(
     assert f"({code}); the outcomes were recorded" in result.stderr
     assert f"{command.done_label} 2" in result.stderr
     assert "Failed 1" in result.stderr
-    assert "unknown" not in result.stderr
+    # Only a failure that may have changed its item says so.
+    assert ("1 failed request has an unknown outcome" in result.stderr) == (
+        outcome == "uncertain"
+    )
+    assert ("unknown" in result.stderr) == (outcome == "uncertain")
 
 
 @pytest.mark.parametrize("output_format", ["table", "json"])
@@ -285,6 +292,29 @@ def test_an_error_that_cannot_be_printed_still_exits_with_its_status(
         with pytest.raises(typer.Exit) as caught:
             report_error(output_format, "invalid_dates", "No dates.")
     assert caught.value.exit_code == 2
+
+
+# Runs the CLI with the given descriptors pointed at a device that is always
+# full, as a disk can be, so every write to them fails.
+_ON_A_FULL_DEVICE = """
+import os, sys
+full = os.open("/dev/full", os.O_WRONLY)
+for descriptor in map(int, sys.argv[1].split(",")):
+    os.dup2(full, descriptor)
+from scorch.cli.main import app
+sys.argv = ["scorch", "--output-format", "json", "messages", "delete", "--preview"]
+app()
+"""
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+@pytest.mark.parametrize("streams", ["1", "1,2"], ids=["stdout", "both"])
+def test_an_error_on_a_full_device_exits_with_its_own_status(streams: str):
+    # Python's final flush would fail on what is left in the buffer, and
+    # end the process with status 120.
+    result = run_python("-c", _ON_A_FULL_DEVICE, streams)
+    assert result.returncode == 2, result.stderr
+    assert "Exception ignored" not in result.stderr
 
 
 class _ClosedPipe(io.StringIO):

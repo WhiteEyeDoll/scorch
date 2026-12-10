@@ -579,20 +579,30 @@ def test_a_refused_edit_leaves_the_credential_store_untouched(
     assert saved_files(cli.config_dir) == before
 
 
-@pytest.mark.parametrize("signed_in", [True, False], ids=["signed-in", "not-yet"])
+@pytest.mark.parametrize("saved", ["signed-in", "not-yet", "chosen-before"])
 def test_config_credential_store_keychain_fails_closed_when_unavailable(
-    *, cli, served, fake_keychain, signed_in
+    *, cli, served, fake_keychain, saved
 ):
-    # Without a sign-in yet, choosing the keychain still requires one to exist.
-    if signed_in:
+    # Without a sign-in yet, choosing the keychain still requires one to
+    # exist, also where it was chosen before on a machine that had one.
+    choose_keychain = [
+        "--output-format",
+        "json",
+        "config",
+        "set",
+        "credential-store",
+        "keychain",
+    ]
+    if saved == "signed-in":
         seed_workspace(cli.config_dir)
     else:
         replace_config_with_workspace(cli.config_dir, FAKE, include=("general",))
+    if saved == "chosen-before":
+        assert cli.invoke(choose_keychain).exit_code == 0
+        assert saved_store(cli.config_dir) == "keychain"
     fake_keychain.available = False
     original = saved_files(cli.config_dir)
-    result = cli.invoke(
-        ["--output-format", "json", "config", "set", "credential-store", "keychain"]
-    )
+    result = cli.invoke(choose_keychain)
     assert result.exit_code == 2, result.output
     assert "unavailable" in json_output(result)["error"]["message"]
     assert saved_files(cli.config_dir) == original

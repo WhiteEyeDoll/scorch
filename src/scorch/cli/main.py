@@ -10,7 +10,12 @@ from typing import Annotated, Any, NoReturn
 import typer
 from typer.core import TyperArgument, TyperGroup, TyperOption
 
-from scorch.application.config import ThemeMode, default_config_dir, observe_lock_waits
+from scorch.application.config import (
+    ThemeMode,
+    default_config_dir,
+    observe_lock_waits,
+    stoppable_waits,
+)
 from scorch.application.errors import ApplicationError
 from scorch.cli._click import (
     BadOptionUsage,
@@ -34,8 +39,11 @@ from scorch.cli.commands.providers import providers
 from scorch.cli.console import (
     announce_lock_wait,
     interactive,
+    interruptible,
     quiet_error_console,
     replacing_unencodable,
+    terminations_as_interrupts,
+    unwritable_output_discarded,
     without_colour,
 )
 from scorch.cli.debug import to_error_console, to_file, tracing
@@ -105,7 +113,11 @@ class RootGroup(TyperGroup):
         for parameter in self.params:
             if parameter.name in _COMPLETION and isinstance(parameter, TyperOption):
                 parameter.hidden = True
-        with replacing_unencodable():
+        with (
+            unwritable_output_discarded(),
+            replacing_unencodable(),
+            terminations_as_interrupts(),
+        ):
             return super().main(*args, **kwargs)
 
     def list_commands(self, ctx: ClickContext) -> list[str]:
@@ -215,6 +227,7 @@ class RootGroup(TyperGroup):
             without_colour(disabled=ctx.meta.get("no_colour", False)),
             quiet_error_console(enabled=ctx.meta.get("output_format") == "json"),
             observe_lock_waits(announce_lock_wait),
+            stoppable_waits(interruptible),
         ):
             try:
                 return super().invoke(ctx)

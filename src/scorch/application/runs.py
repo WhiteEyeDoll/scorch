@@ -9,8 +9,12 @@ apply already produced; the front end builds its report from it.
 """
 
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager, AbstractContextManager
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import (
+    AbstractAsyncContextManager,
+    AbstractContextManager,
+    contextmanager,
+)
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -230,7 +234,8 @@ class RunState[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
     once the engine starts its first change: a failure that escapes after
     that without recorded outcomes cannot say that nothing changed.
     ``cancellation`` is the cancellation that passed through the run, if
-    any, kept so that a teardown failing after it cannot replace it.
+    any, kept so that a front end's scope or the provider failing to close
+    after it cannot replace it.
     ``teardown_failed`` says that closing the provider failed or was
     interrupted after the outcomes were recorded, and ``display_failed``
     that closing the front end's scope of the changes did; the outcomes stay
@@ -262,6 +267,22 @@ class RunState[PlanT: (MessagePlan, FilePlan, ReactionPlan)]:
         teardown; before any outcome there is nothing to mark."""
         if self.result is not None:
             self.teardown_failed = True
+
+
+@contextmanager
+def _recording_cancellation(state: RunState) -> Generator[None]:
+    """Record in ``state`` a cancellation that passes through this scope.
+
+    Recorded where it passes, inside each of the front end's scopes too, so
+    that neither a front end's scope nor the provider failing to close
+    afterwards can replace it. An error that only carries one in its
+    context, such as a request timeout, is no cancellation.
+    """
+    try:
+        yield
+    except _CANCELLATIONS as cancellation:
+        state.cancellation = cancellation
+        raise
 
 
 async def _apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
@@ -303,6 +324,7 @@ async def _apply_shown[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
         with (
             front.showing_changes(subject.size(plan)) as progress,
             observe_rate_limits(None if progress is None else progress.rate_limited),
+            _recording_cancellation(state),
         ):
 
             def observe(event: CleanupProgress) -> None:
@@ -343,14 +365,8 @@ async def _discover_and_apply[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
     """Fill ``state`` with the plan, then, when asked, the outcomes; a
     cancellation is recorded as it passes, before the provider closes."""
     async with prepared.provider_context as provider:
-        try:
+        with _recording_cancellation(state):
             await _steps(subject, provider, prepared, state=state, front=front)
-        except _CANCELLATIONS as cancellation:
-            # Recorded where it passes through the run: an error that only
-            # carries one in its context, such as a request timeout, is no
-            # cancellation.
-            state.cancellation = cancellation
-            raise
 
 
 async def _steps[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
@@ -370,7 +386,7 @@ async def _steps[PlanT: (MessagePlan, FilePlan, ReactionPlan)](
         # again.
         subject.check_changes(provider, discovery)
     notify_stage("discovering")
-    with front.showing_discovery():
+    with front.showing_discovery(), _recording_cancellation(state):
         plan = await subject.discover(provider, discovery, front.on_note)
         # Labels are for people to read, and only the channels with an
         # item to change are labelled.

@@ -1,5 +1,6 @@
 """Pin configured literal channel references to stable IDs in ``pins.yaml``."""
 
+import asyncio
 from functools import partial
 from typing import Annotated
 
@@ -7,7 +8,7 @@ import typer
 
 from scorch.application.pinning import resolve_pins, save_resolution
 from scorch.cli import console as consoles
-from scorch.cli.console import interactive, read_confirmation, run_terminable
+from scorch.cli.console import interactive, read_confirmation
 from scorch.cli.failures import Activity, guarded, report_error
 from scorch.cli.invocation import CliOptions
 from scorch.cli.output import emit
@@ -19,7 +20,7 @@ from scorch.cli.reports import PinReport, pin_report
 def _pin(invocation: CliOptions, *, skip_confirmation: bool) -> PinReport:
     """Resolve, preview, confirm, and save; the outcome both formats print."""
     machine = invocation.output_format == "json"
-    resolution = run_terminable(
+    resolution = asyncio.run(
         resolve_pins(
             invocation.config_dir,
             invocation.workspace,

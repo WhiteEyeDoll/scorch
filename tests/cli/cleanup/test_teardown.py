@@ -264,6 +264,16 @@ def test_an_empty_change_with_a_failed_teardown_fails_like_a_preview(
 # The event loop's own finalization, after the command's body returned.
 
 
+# How the event loop's shutdown fails: an interrupt, Ctrl-C's or a stop's,
+# or a defect.
+type ShutdownFailure = Literal["sigint", "sigterm", "sighup", "raw"]
+_SIGNALS = {
+    "sigint": signal.SIGINT,
+    "sigterm": signal.SIGTERM,
+    "sighup": signal.SIGHUP,
+}
+
+
 class _Runner:
     """Fails the event loop's executor shutdown, after the run, as told.
 
@@ -274,7 +284,7 @@ class _Runner:
         self,
         served: Served,
         provider: CleanupProvider,
-        failure: Literal["sigint", "raw"],
+        failure: ShutdownFailure,
     ) -> None:
         self.shutdowns: list[tuple[int, int]] = []
         runner = self
@@ -284,11 +294,15 @@ class _Runner:
                 super().shutdown(wait=wait, cancel_futures=cancel_futures)
                 if wait:
                     runner.shutdowns.append((len(provider.changes), served.closed))
-                    if failure == "sigint":
-                        # asyncio.run has restored the default SIGINT handler.
-                        os.kill(os.getpid(), signal.SIGINT)
-                    else:
+                    if failure == "raw":
                         fail("raw")
+                    else:
+                        # asyncio.run has restored the default SIGINT handler,
+                        # which a stop is handed to as well.
+                        sent = _SIGNALS[failure]
+                        # Unhandled, a stop would end the test run.
+                        assert signal.getsignal(sent) != signal.SIG_DFL
+                        os.kill(os.getpid(), sent)
 
         async def on_exit() -> None:
             # The loop shuts down its default executor as it finalizes.
@@ -300,7 +314,7 @@ class _Runner:
 
 
 @every_command
-@pytest.mark.parametrize("failure", ["sigint", "raw"])
+@pytest.mark.parametrize("failure", ["sigint", "sigterm", "sighup", "raw"])
 @pytest.mark.parametrize("execution", ["complete", "stopped", "cancelled"])
 def test_runner_finalization_keeps_every_known_outcome(
     *,
@@ -309,7 +323,7 @@ def test_runner_finalization_keeps_every_known_outcome(
     provider: CleanupProvider,
     items,
     command: CommandSubject,
-    failure: Literal["sigint", "raw"],
+    failure: ShutdownFailure,
     execution: Execution,
 ):
     runner = _Runner(served, provider, failure)
@@ -319,9 +333,10 @@ def test_runner_finalization_keeps_every_known_outcome(
     assert runner.shutdowns == [(attempted, 1)]
     assert result.exit_code == 1, result.output
     report = json_output(result)
-    # A second Ctrl-C after an interrupted apply is the same interruption, not
-    # a teardown failure: the report keeps "interrupted" and adds no error.
-    same_interruption = execution == "cancelled" and failure == "sigint"
+    # A second Ctrl-C or stop after an interrupted apply is the same
+    # interruption, not a teardown failure: the report keeps "interrupted"
+    # and adds no error.
+    same_interruption = execution == "cancelled" and failure != "raw"
     assert report.get("error") == (None if same_interruption else CLOSE_ERROR)
     assert report.get("stopped", False) == (execution != "complete")
     assert report.get("interrupted", False) == (execution == "cancelled")
@@ -394,7 +409,7 @@ def test_runner_finalization_before_apply_invents_no_result(
     provider: CleanupProvider,
     items,
     command: CommandSubject,
-    failure: Literal["sigint", "raw"],
+    failure: ShutdownFailure,
     phase: str,
 ):
     runner = _Runner(served, provider, failure)
@@ -556,6 +571,8 @@ async def _send(sent: signal.Signals) -> None:
     """Send a real signal and wait as a request would, so the cancellation its
     handler asks for arrives here. asyncio runs a SIGTERM or SIGHUP handler
     on the loop's next iteration, so this waits a few."""
+    # Unhandled, a stop would end the test run.
+    assert signal.getsignal(sent) not in (signal.SIG_DFL, signal.SIG_IGN)
     signal.raise_signal(sent)
     for _ in range(3):
         await asyncio.sleep(0)

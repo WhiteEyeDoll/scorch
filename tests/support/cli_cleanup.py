@@ -310,6 +310,8 @@ class CommandSubject(Record):
     confirm: str
     cap_flag: str
     cap_envvar: str
+    # What the cap counts, as its refusal names it.
+    capped: str
     # The label of the result's count of changed items, as the table shows it.
     done_label: str
 
@@ -383,6 +385,7 @@ COMMANDS = (
         confirm="DELETE",
         cap_flag="--max-messages",
         cap_envvar="SCORCH_MAX_MESSAGES",
+        capped="eligible messages",
         done_label="Deleted",
     ),
     CommandSubject(
@@ -391,6 +394,7 @@ COMMANDS = (
         confirm="DELETE",
         cap_flag="--max-files",
         cap_envvar="SCORCH_MAX_FILES",
+        capped="files to delete and shares to take out",
         done_label="Deleted",
     ),
     CommandSubject(
@@ -399,6 +403,7 @@ COMMANDS = (
         confirm="REMOVE",
         cap_flag="--max-reactions",
         cap_envvar="SCORCH_MAX_REACTIONS",
+        capped="eligible reactions",
         done_label="Removed",
     ),
 )

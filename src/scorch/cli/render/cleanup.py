@@ -114,9 +114,22 @@ def unprinted(report: CleanupReport, code: ErrorCode) -> str:
     )
     if result is None:
         return f"{lead} ({code}). Nothing was changed."
-    return (
+    line = (
         f"{lead} ({code}); the outcomes were recorded: "
         f"{_counts_text(report, result).plain}"
+    )
+    unknown = _unknown_outcomes(result)
+    return line if unknown is None else f"{line}; {unknown}."
+
+
+def _unknown_outcomes(result: CleanupResult) -> str | None:
+    """How many failed requests may have changed their item, if any did."""
+    uncertain = sum(failure.uncertain for failure in result.failures)
+    if not uncertain:
+        return None
+    return (
+        f"{uncertain:,} failed "
+        f"{word(uncertain, 'request has', 'requests have')} an unknown outcome"
     )
 
 
@@ -128,13 +141,11 @@ def _warning(report: CleanupReport, result: CleanupResult) -> Text | None:
     words = subject.words(report.action)
     text = Text(style=palette().warning)
     uncertain = sum(failure.uncertain for failure in result.failures)
-    if uncertain:
+    unknown = _unknown_outcomes(result)
+    if unknown is not None:
         # An interrupted or unanswered request is counted as failed, but the
         # remote item may already have been changed.
-        text.append(
-            f"{uncertain:,} failed "
-            f"{word(uncertain, 'request has', 'requests have')} an unknown outcome"
-        )
+        text.append(unknown)
         explained = _explained(result)
         if explained is not None:
             text.append(" (").append_text(_reason_text(*explained)).append(")")

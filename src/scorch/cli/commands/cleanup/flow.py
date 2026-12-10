@@ -1,5 +1,6 @@
 """Everything a cleanup command does after checking its own options."""
 
+import asyncio
 import sys
 from contextlib import suppress
 from time import perf_counter
@@ -59,7 +60,7 @@ def _prepared(
         labels=invocation.output_format != "json",
     )
     try:
-        return consoles.run_terminable(
+        return asyncio.run(
             prepare_run(
                 invocation.config_dir,
                 invocation.workspace,

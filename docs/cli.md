@@ -216,7 +216,7 @@ A message qualifies when you wrote it, it is in one of the selected channels, it
 
 ### Scheduled messages
 
-`messages delete --scheduled only` deletes the messages you scheduled to be sent later and have not sent yet, instead of the messages you sent; `--scheduled also` deletes both. A scheduled message qualifies when it is to be sent to one of the selected channels, after exclusions, and its send time falls inside the date limits; `--all-dates` covers every send time. The plan counts the scheduled messages apart (`scheduled`), and the table marks each one. A scheduled message is only ever deleted: `--redact-on-failure` does not apply to it, and `messages redact` does not take the option. One sent or deleted since the preview counts as already gone, and one now to be sent to another conversation is refused and left as it is. Drafts are never deleted. A provider that cannot read or delete scheduled messages refuses the option before any channel is read (`refused_before_change`); [each provider's page](providers/README.md) says whether it can.
+`messages delete --scheduled only` deletes the messages you scheduled to be sent later and have not sent yet, instead of the messages you sent; `--scheduled also` deletes both. A scheduled message qualifies when it is to be sent to one of the selected channels, after exclusions, and its send time falls inside the date limits; `--all-dates` covers every send time. The plan counts the scheduled messages apart (`scheduled`), and the table marks each one. A scheduled message is only ever deleted: with `--scheduled also`, `--redact-on-failure` applies to the sent messages only, as the plan's Action row says; `--scheduled only` refuses it with `invalid_options`, and `messages redact` does not take the option. Scheduled messages are deleted first, the soonest to be sent first, so none is sent while it waits for the sent ones. One sent or deleted since the preview counts as already gone, and one now to be sent to another conversation is refused and left as it is. Drafts are never deleted. A provider that cannot read or delete scheduled messages refuses the option before any channel is read (`refused_before_change`); [each provider's page](providers/README.md) says whether it can.
 
 ## files
 
@@ -427,6 +427,7 @@ Every preview and run of `messages`, `files`, and `reactions` prints one plan ob
   "identity": { "user_id": "U0123456789", "workspace_id": "T0123456789" },
   "end": "2025-01-01T00:00:00+00:00",
   "action": "delete",
+  "messages_scope": "sent",
   "channels": [{ "id": "C0123456789", "kind": "public", "count": 2 }],
   "eligible": 2,
   "oldest": "2024-03-04T09:15:00+00:00",

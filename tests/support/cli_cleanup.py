@@ -255,6 +255,7 @@ def file(
     name: str = PRIVATE_FILE_NAME,
     created_at: datetime | None = None,
     hidden_shares: int | None = None,
+    unsent_shares: int = 0,
     held: bool = False,
 ) -> File:
     """One of Alice's PDF uploads, shared in ``channels`` (none: orphaned).
@@ -271,6 +272,7 @@ def file(
         size=2048,
         name=name,
         hidden_shares=hidden_shares,
+        unsent_shares=unsent_shares,
         held=held,
     )
 

@@ -2,11 +2,13 @@
 and deletion of the ones they scheduled and have not sent yet."""
 
 from collections.abc import Callable, Hashable, Mapping, Sequence
+from datetime import datetime
 from functools import partial
 from types import MappingProxyType
 from typing import Annotated, Self
 
 from pydantic import Field, model_validator
+from pydantic_core import PydanticCustomError
 
 from scorch.cleanup._engine import (
     ALWAYS,
@@ -19,7 +21,11 @@ from scorch.cleanup._engine import (
     agreed,
 )
 from scorch.cleanup._execution import ChangeOperations, Operation, Step, first_step
-from scorch.cleanup._validation import RefusingChoice, checked_arguments
+from scorch.cleanup._validation import (
+    RefusingChoice,
+    checked_arguments,
+    checked_request,
+)
 from scorch.cleanup.models import (
     FailureCause,
     MessageAction,
@@ -55,30 +61,42 @@ def _key(message: Message) -> Hashable:
     return (message.channel_id, message.id, message.scheduled)
 
 
-# The actions whose first change is a deletion: the only ones that cover
-# scheduled messages, which can only be deleted.
-_DELETES_FIRST: frozenset[MessageAction] = frozenset({"delete", "delete_or_redact"})
-_SCHEDULED_NEEDS_DELETION = "Only a message deletion covers scheduled messages."
+# The actions a scope that covers scheduled messages admits. A scheduled
+# message is only ever deleted: only an action whose first change is a
+# deletion reaches one, and a plan of scheduled messages alone has nothing
+# for a fallback to change.
+_SCHEDULED_ACTIONS: Mapping[MessageScope, frozenset[MessageAction]] = MappingProxyType(
+    {
+        "sent_and_scheduled": frozenset({"delete", "delete_or_redact"}),
+        "scheduled": frozenset({"delete"}),
+    }
+)
 
 
-def _deletes_scope(action: MessageAction, scope: MessageScope) -> bool:
-    """Whether ``action`` can change every message ``scope`` covers: only one
-    that deletes first reaches scheduled messages."""
-    return scope == "sent" or action in _DELETES_FIRST
+def _check_scope(action: MessageAction, scope: MessageScope) -> None:
+    """Refuse an ``action`` that cannot change every message ``scope``
+    covers, with an error a front end can tell by its type."""
+    admitted = _SCHEDULED_ACTIONS.get(scope)
+    if admitted is not None and action not in admitted:
+        raise PydanticCustomError(
+            "scheduled_only_deleted",
+            "A scheduled message is only ever deleted: only a message deletion "
+            "covers scheduled messages, and only one without a fallback covers "
+            "them alone.",
+        )
 
 
 class MessageRequest(Record):
     """What a message discovery is for: the ``action`` that changes the sent
-    messages, and the ``scope``, whether it covers the user's sent messages,
-    their scheduled ones, or both. The plan records both."""
+    messages, and the ``messages_scope``, whether it covers the user's sent
+    messages, their scheduled ones, or both. The plan records both."""
 
     action: MessageAction = "delete"
-    scope: MessageScope = "sent"
+    messages_scope: MessageScope = "sent"
 
     @model_validator(mode="after")
     def _scheduled_only_deleted(self) -> Self:
-        if not _deletes_scope(self.action, self.scope):
-            raise ValueError(_SCHEDULED_NEEDS_DELETION)
+        _check_scope(self.action, self.messages_scope)
         return self
 
 
@@ -108,8 +126,7 @@ class MessagePlan(Plan):
 
     @model_validator(mode="after")
     def _scheduled_only_deleted(self) -> Self:
-        if not _deletes_scope(self.action, self.messages_scope):
-            raise ValueError(_SCHEDULED_NEEDS_DELETION)
+        _check_scope(self.action, self.messages_scope)
         return self
 
 
@@ -161,16 +178,10 @@ _CHANGES: Mapping[MessageAction, ChangeOperations[Message]] = MappingProxyType(
 )
 
 
-def _checked_request(request: object) -> MessageRequest:
-    """``request`` rebuilt once checked, even if a caller built it without
-    validation, or ``ChatError``."""
-    if not isinstance(request, MessageRequest):
-        raise ChatError("Message cleanup options must be a MessageRequest.")
-    action = ACTIONS.checked(request.action)
-    scope = MESSAGE_SCOPES.checked(request.scope)
-    if not _deletes_scope(action, scope):
-        raise ChatError(_SCHEDULED_NEEDS_DELETION)
-    return MessageRequest(action=action, scope=scope)
+def _choices(request: MessageRequest) -> None:
+    """Refuse a request whose action or scope is no member of its set."""
+    ACTIONS.checked(request.action)
+    MESSAGE_SCOPES.checked(request.messages_scope)
 
 
 def _subject_verdict(plan: MessagePlan) -> Callable[[Message], Verdict]:
@@ -248,6 +259,15 @@ def _discovered(
     )
 
 
+def _order(message: Message) -> tuple[bool | str | datetime, ...]:
+    """Scheduled messages first, the soonest to be sent first, then the sent
+    ones by channel and time: one left for later may be sent meanwhile, which
+    no deletion can take back."""
+    if message.scheduled:
+        return (False, message.created_at, message.channel_id, message.id)
+    return (True, message.channel_id, message.created_at, message.id)
+
+
 def _failure(message: Message, cause: FailureCause) -> MessageFailure:
     failure = MessageFailure.of(
         cause, channel_id=message.channel_id, message_id=message.id
@@ -267,7 +287,7 @@ _MESSAGES = SubjectRules[Message, MessagePlan](
     owner=lambda message: message.author_id,
     reconcile=agreed,
     subject_verdict=_subject_verdict,
-    order=lambda message: (message.channel_id, message.created_at, message.id),
+    order=_order,
     discovered=_discovered,
     collects_notes=True,
     failure=_failure,
@@ -344,8 +364,10 @@ class MessageCleanup(Cleanup[Message, MessagePlan]):
 
         ``apply()`` checks again before the first change.
         """
-        checked = _checked_request(request)
-        _steps(self.provider, checked.action, checked.scope)
+        checked = checked_request(
+            request, MessageRequest, noun="message", check=_choices
+        )
+        _steps(self.provider, checked.action, checked.messages_scope)
 
     async def discover(
         self,
@@ -366,8 +388,10 @@ class MessageCleanup(Cleanup[Message, MessagePlan]):
         notes.
         """
         arguments = checked_arguments(include, exclude, bounds, noun="message")
-        checked = _checked_request(request)
-        action, scope = checked.action, checked.scope
+        checked = checked_request(
+            request, MessageRequest, noun="message", check=_choices
+        )
+        action, scope = checked.action, checked.messages_scope
         lister = None if scope == "scheduled" else self._reader(MessageLister)
         scheduled = None if scope == "sent" else self._scheduled_reader()
 

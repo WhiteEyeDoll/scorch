@@ -34,6 +34,7 @@ from scorch.cleanup._validation import (
     DiscoveryArguments,
     RefusingChoice,
     checked_arguments,
+    checked_request,
     provided_all,
 )
 from scorch.cleanup.models import FailureCause, FileFailure, FileShareFailure, Plan
@@ -70,12 +71,12 @@ FILE_REACHES = RefusingChoice[FileReach](FileReach, label="file reach")
 
 
 class FileRequest(Record):
-    """What a file discovery is for: the ``scope``, which files it covers,
-    and the ``reach``, how far deleting a file also shared outside the
-    selected channels may go. The plan records both."""
+    """What a file discovery is for: the ``files_scope``, which files it
+    covers, and the ``file_reach``, how far deleting a file also shared
+    outside the selected channels may go. The plan records both."""
 
-    scope: FileScope = "channels"
-    reach: FileReach = "selected"
+    files_scope: FileScope = "channels"
+    file_reach: FileReach = "selected"
 
 
 # What a file discovery is for unless its caller says: the selected
@@ -83,15 +84,10 @@ class FileRequest(Record):
 _IN_CHANNELS = FileRequest()
 
 
-def _checked_request(request: object) -> FileRequest:
-    """``request`` rebuilt once checked, even if a caller built it without
-    validation, or ``ChatError``."""
-    if not isinstance(request, FileRequest):
-        raise ChatError("File cleanup options must be a FileRequest.")
-    return FileRequest(
-        scope=FILE_SCOPES.checked(request.scope),
-        reach=FILE_REACHES.checked(request.reach),
-    )
+def _choices(request: FileRequest) -> None:
+    """Refuse a request whose scope or reach is no member of its set."""
+    FILE_SCOPES.checked(request.files_scope)
+    FILE_REACHES.checked(request.file_reach)
 
 
 type FileItem = File | FileShare
@@ -474,8 +470,8 @@ class FileCleanup(Cleanup[FileItem, FilePlan]):
         before listing, so a file shared in an excluded channel is never
         deleted whole.
         """
-        checked = _checked_request(request)
-        files_scope, reach = checked.scope, checked.reach
+        checked = checked_request(request, FileRequest, noun="file", check=_choices)
+        files_scope, reach = checked.files_scope, checked.file_reach
         orphaned_only = files_scope == "orphaned"
         arguments = checked_arguments(
             include, exclude, bounds, noun=None if orphaned_only else "file"

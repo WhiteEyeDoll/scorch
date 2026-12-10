@@ -157,6 +157,28 @@ def _cases() -> list[Case]:
         ),
         Case(state="signed", args=(*WS, "messages", "redact", "--redact-on-failure")),
         Case(state="signed", args=(*WS, "messages", "delete", "--max-messages", "0")),
+        *(
+            Case(
+                state=state,
+                args=(*WS, "messages", "delete", "--preview", "--scheduled=only"),
+            )
+            for state in ("signed", "none", "stale", "keychain")
+        ),
+        Case(
+            state="signed",
+            args=(*WS, "messages", "redact", "--preview", "--scheduled=also"),
+        ),
+        Case(
+            state="signed",
+            args=(
+                *WS,
+                "messages",
+                "delete",
+                "--preview",
+                "--scheduled=only",
+                "--redact-on-failure",
+            ),
+        ),
         Case(
             state="signed",
             args=(

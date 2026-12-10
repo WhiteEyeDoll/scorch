@@ -8,6 +8,8 @@ import pytest
 from pydantic import ValidationError
 
 from scorch.cleanup import (
+    IneligibleCount,
+    MessageAction,
     MessageCleanup,
     MessageFailure,
     MessagePlan,
@@ -16,7 +18,13 @@ from scorch.cleanup import (
     TimeBounds,
 )
 from scorch.errors import ChatError, ProviderError
-from scorch.providers.models import ALL_DATES, Channel, Identity, Message
+from scorch.providers.models import (
+    ALL_DATES,
+    Channel,
+    Identity,
+    Ineligibility,
+    Message,
+)
 from tests.support.items import GENERAL, ME, RANDOM, message, noon
 from tests.support.providers import (
     DeletingRedactingProvider,
@@ -53,7 +61,7 @@ def planned_ids(plan: MessagePlan) -> list[tuple[str, str, bool]]:
     [
         ("sent", [("C1", "1", False)]),
         ("scheduled", [("C1", "1", True)]),
-        ("sent_and_scheduled", [("C1", "1", False), ("C1", "1", True)]),
+        ("sent_and_scheduled", [("C1", "1", True), ("C1", "1", False)]),
     ],
 )
 async def test_the_scope_chooses_sent_scheduled_or_both_in_the_selection(
@@ -61,7 +69,7 @@ async def test_the_scope_chooses_sent_scheduled_or_both_in_the_selection(
 ):
     fake = scheduling()
     plan = await MessageCleanup(fake).discover(
-        ["general"], request=MessageRequest(scope=scope)
+        ["general"], request=MessageRequest(messages_scope=scope)
     )
     assert planned_ids(plan) == expected
     assert plan.messages_scope == scope
@@ -91,9 +99,18 @@ async def test_the_engine_keeps_each_scope_whatever_the_provider_lists(
 ):
     # The engine owns the scope: a scheduled message never enters a plan of
     # sent messages, nor a sent one a plan of scheduled messages.
-    fake = Mixing(identity=ME, channels=[GENERAL], messages=scheduling().messages)
+    # It also keeps its own limits and authorship: a scheduled message to be
+    # sent after the end, and another user's, stay out whatever is listed.
+    listed = [
+        *scheduling().messages,
+        message("3", day=25, scheduled=True),
+        message("4", author="someone", day=20, scheduled=True),
+    ]
+    fake = Mixing(identity=ME, channels=[GENERAL], messages=listed)
     plan = await MessageCleanup(fake).discover(
-        ["general"], request=MessageRequest(scope=scope)
+        ["general"],
+        bounds=TimeBounds(end=noon(21)),
+        request=MessageRequest(messages_scope=scope),
     )
     assert planned_ids(plan) == expected
 
@@ -101,7 +118,9 @@ async def test_the_engine_keeps_each_scope_whatever_the_provider_lists(
 async def test_an_excluded_conversation_keeps_its_scheduled_messages():
     fake = scheduling()
     plan = await MessageCleanup(fake).discover(
-        ["general", "random"], exclude=["C2"], request=MessageRequest(scope="scheduled")
+        ["general", "random"],
+        exclude=["C2"],
+        request=MessageRequest(messages_scope="scheduled"),
     )
     assert planned_ids(plan) == [("C1", "1", True)]
 
@@ -111,7 +130,9 @@ async def test_the_time_limits_apply_to_the_send_time():
     fake.honour_bounds = True
     bounds = TimeBounds(start=noon(10))
     plan = await MessageCleanup(fake).discover(
-        ["general"], bounds=bounds, request=MessageRequest(scope="sent_and_scheduled")
+        ["general"],
+        bounds=bounds,
+        request=MessageRequest(messages_scope="sent_and_scheduled"),
     )
     assert planned_ids(plan) == [("C1", "1", True)]
     assert {listing.bounds for listing in fake.listings} == {bounds}
@@ -121,16 +142,17 @@ async def test_each_message_gets_its_own_deletion_and_outcomes_are_counted():
     fake = scheduling()
     engine = MessageCleanup(fake)
     plan = await engine.discover(
-        ["general"], request=MessageRequest(scope="sent_and_scheduled")
+        ["general"], request=MessageRequest(messages_scope="sent_and_scheduled")
     )
     result = await engine.apply(plan)
-    assert fake.changes == [deletion("1"), scheduled_deletion("1")]
+    assert fake.changes == [scheduled_deletion("1"), deletion("1")]
     assert (result.deleted, result.already_gone, result.failed) == (2, 0, 0)
 
 
 async def test_a_refused_scheduled_deletion_has_no_fallback_and_is_marked():
-    # Even an action with a fallback and a refusal that offers one leave a
-    # scheduled message as it is, and its failure says it was scheduled.
+    # Even a plan whose action has a fallback for the sent messages, and a
+    # refusal that offers one, leave a scheduled message as it is, and its
+    # failure says it was scheduled.
     fake = scheduling()
     fake.replies[scheduled_deletion("1")] = ProviderError(
         "delete_denied", outcome="refused", fallback="redact"
@@ -138,9 +160,12 @@ async def test_a_refused_scheduled_deletion_has_no_fallback_and_is_marked():
     engine = MessageCleanup(fake)
     plan = await engine.discover(
         ["general"],
-        request=MessageRequest(action="delete_or_redact", scope="scheduled"),
+        request=MessageRequest(
+            action="delete_or_redact", messages_scope="sent_and_scheduled"
+        ),
     )
     result = await engine.apply(plan)
+    assert fake.changes == [scheduled_deletion("1"), deletion("1")]
     assert redaction("1") not in fake.changes
     assert result.failures == (
         MessageFailure(
@@ -161,34 +186,117 @@ async def test_a_provider_without_scheduled_messages_is_refused_before_any_read(
     )
     engine = MessageCleanup(fake)
     with pytest.raises(ChatError, match="scheduled messages"):
-        engine.check_changes(MessageRequest(scope=scope))
+        engine.check_changes(MessageRequest(messages_scope=scope))
     with pytest.raises(ChatError, match="scheduled messages"):
-        await engine.discover(["general"], request=MessageRequest(scope=scope))
+        await engine.discover(["general"], request=MessageRequest(messages_scope=scope))
     assert fake.log == []
 
 
-@pytest.mark.parametrize("action", ["redact", "redact_or_delete"])
-async def test_only_a_deletion_covers_scheduled_messages(action):
+@pytest.mark.parametrize(
+    ("action", "scope"),
+    [
+        ("redact", "scheduled"),
+        ("redact_or_delete", "scheduled"),
+        ("redact", "sent_and_scheduled"),
+        ("redact_or_delete", "sent_and_scheduled"),
+        # A fallback would have nothing to change in scheduled messages alone.
+        ("delete_or_redact", "scheduled"),
+    ],
+)
+async def test_only_a_deletion_covers_scheduled_messages(
+    action: MessageAction, scope: MessageScope
+):
     fake = scheduling()
     engine = MessageCleanup(fake)
+    refusal = "only ever deleted"
     # A request built without validation is refused by the engine itself.
-    bypassed = MessageRequest.model_construct(action=action, scope="scheduled")
-    with pytest.raises(ChatError, match="Only a message deletion"):
+    bypassed = MessageRequest.model_construct(action=action, messages_scope=scope)
+    with pytest.raises(ChatError, match=refusal):
         await engine.discover(["general"], request=bypassed)
-    with pytest.raises(ChatError, match="Only a message deletion"):
+    with pytest.raises(ChatError, match=refusal):
         engine.check_changes(bypassed)
-    with pytest.raises(ValidationError, match="Only a message deletion"):
-        MessageRequest(action=action, scope="scheduled")
-    with pytest.raises(ValidationError, match="Only a message deletion"):
+    with pytest.raises(ValidationError, match=refusal):
+        MessageRequest(action=action, messages_scope=scope)
+    with pytest.raises(ValidationError, match=refusal):
         MessagePlan(
             provider="fake",
             identity=ME,
             channels=(Channel(id="C1", name="general"),),
             messages=(),
             action=action,
-            messages_scope="scheduled",
+            messages_scope=scope,
         )
     assert fake.log == []
+
+
+async def test_scheduled_messages_are_deleted_first_the_soonest_first():
+    # One left for later may be sent meanwhile, which no deletion takes back,
+    # so every scheduled message is deleted before the sent ones, in the
+    # order they are to be sent, whatever their channel.
+    fake = SchedulingProvider(
+        identity=ME,
+        channels=[GENERAL, RANDOM],
+        messages=[
+            message("1", day=5),
+            message("2", "C2", day=4),
+            message("3", day=22, scheduled=True),
+            message("4", "C2", day=21, scheduled=True),
+            message("5", day=21, scheduled=True),
+        ],
+    )
+    engine = MessageCleanup(fake)
+    plan = await engine.discover(
+        ["general", "random"],
+        request=MessageRequest(messages_scope="sent_and_scheduled"),
+    )
+    assert planned_ids(plan) == [
+        ("C1", "5", True),
+        ("C2", "4", True),
+        ("C1", "3", True),
+        ("C1", "1", False),
+        ("C2", "2", False),
+    ]
+    await engine.apply(plan)
+    assert fake.changes == [
+        scheduled_deletion("5"),
+        scheduled_deletion("4"),
+        scheduled_deletion("3"),
+        deletion("1"),
+        deletion("2"),
+    ]
+
+
+async def test_a_scheduled_message_the_service_will_not_delete_is_ineligible():
+    reason = Ineligibility(code="locked", message="locked by the service")
+    fake = SchedulingProvider(
+        identity=ME,
+        channels=[GENERAL],
+        messages=[message("1", day=20, scheduled=True, reason=reason)],
+    )
+    plan = await MessageCleanup(fake).discover(
+        ["general"], request=MessageRequest(messages_scope="scheduled")
+    )
+    assert plan.messages == ()
+    assert plan.ineligible == 1
+    assert plan.ineligible_reasons == (IneligibleCount(reason=reason, count=1),)
+
+
+class _Fickle(MessageRequest):
+    """A deletion of scheduled messages that answers, when asked, that its
+    action is a redaction, which may not reach them."""
+
+    def __getattribute__(self, name: str) -> object:
+        if name == "action":
+            return "redact"
+        return super().__getattribute__(name)
+
+
+async def test_the_engine_uses_the_request_it_rebuilt_never_the_callers_object():
+    fake = scheduling()
+    fickle = _Fickle.model_construct(action="delete", messages_scope="scheduled")
+    plan = await MessageCleanup(fake).discover(["general"], request=fickle)
+    assert (type(plan.action), plan.action) == (str, "delete")
+    assert planned_ids(plan) == [("C1", "1", True)]
 
 
 async def test_a_plan_holding_a_message_outside_its_scope_changes_nothing():

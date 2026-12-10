@@ -96,8 +96,8 @@ def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
             )
     own = SubjectOptions(
         files=FileRequest(
-            scope=_FILES_SCOPES[orphaned],
-            reach="everywhere" if everywhere else "selected",
+            files_scope=_FILES_SCOPES[orphaned],
+            file_reach="everywhere" if everywhere else "selected",
         ),
     )
     run_cleanup_command(invocation, FILES, cleanup_options(ctx, own))

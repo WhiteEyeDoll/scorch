@@ -18,21 +18,31 @@ from scorch.cleanup import (
     CleanupInterruptedError,
     FileCleanup,
     FileRequest,
+    MessageAction,
     MessageCleanup,
     MessageRequest,
+    MessageScope,
     PlanIdentityError,
     ReactionCleanup,
+    ReactionRequest,
     TimeBounds,
 )
 from scorch.errors import ChatError, ProviderError
-from scorch.providers.models import Identity, Ineligibility
+from scorch.providers.models import FileReach, FileScope, Identity, Ineligibility
+from scorch.values import Choice
 from tests.support.items import GENERAL, ME, RANDOM
 from tests.support.providers import (
     CoreProvider,
     FakeProvider,
     other_parameters,
 )
-from tests.support.subjects import changes, every_change, planned, subjects
+from tests.support.subjects import (
+    SUBJECTS,
+    changes,
+    every_change,
+    planned,
+    subjects,
+)
 
 NOT_DELETABLE = Ineligibility(code="archived", message="in an archived channel")
 
@@ -191,21 +201,104 @@ async def test_discovery_refuses_other_bounds_and_a_scope_that_resolves_to_nothi
 
 
 @pytest.mark.parametrize(
-    ("engine", "request_of_another", "noun"),
+    ("engine", "unfit", "noun"),
     [
         (MessageCleanup, FileRequest(), "Message"),
         (FileCleanup, MessageRequest(), "File"),
         (ReactionCleanup, FileRequest(), "Reaction"),
+        (MessageCleanup, {"action": "delete"}, "Message"),
+        # Made without its fields, it would rebuild as the defaults.
+        (MessageCleanup, MessageRequest.__new__(MessageRequest), "Message"),
+        (FileCleanup, FileRequest.__new__(FileRequest), "File"),
+        (ReactionCleanup, ReactionRequest.__new__(ReactionRequest), "Reaction"),
+    ],
+    ids=[
+        "message-of-file",
+        "file-of-message",
+        "reaction-of-file",
+        "message-of-dict",
+        "message-without-fields",
+        "file-without-fields",
+        "reaction-without-fields",
     ],
 )
-async def test_discovery_refuses_another_subjects_request(
-    engine, request_of_another, noun
-):
+async def test_discovery_refuses_anything_but_the_subjects_request(engine, unfit, noun):
     provider = FakeProvider()
     refusal = rf"^{noun} cleanup options must be a {noun}Request\.$"
     with pytest.raises(ChatError, match=refusal):
-        await engine(provider).discover(["C1"], request=request_of_another)
+        await engine(provider).discover(["C1"], request=unfit)
     assert provider.log == []
+
+
+@pytest.mark.parametrize(
+    ("name", "unchecked", "refusal", "offered"),
+    [
+        pytest.param(
+            "message",
+            MessageRequest.model_construct(action="purge"),
+            "Unknown message action",
+            MessageAction,
+            id="message-action",
+        ),
+        pytest.param(
+            "message",
+            MessageRequest.model_construct(messages_scope="drafts"),
+            "Unknown message scope",
+            MessageScope,
+            id="message-scope",
+        ),
+        pytest.param(
+            "message",
+            MessageRequest.model_construct(action="redact", messages_scope="scheduled"),
+            "only ever deleted",
+            None,
+            id="message-redaction-of-scheduled",
+        ),
+        *(
+            pytest.param(
+                "file",
+                FileRequest.model_construct(files_scope=files_scope),
+                "Unknown file scope",
+                FileScope,
+                id=f"file-scope-{files_scope}",
+            )
+            for files_scope in ("channels and orphaned", "", None, True)
+        ),
+        pytest.param(
+            "file",
+            FileRequest.model_construct(file_reach="anywhere"),
+            "Unknown file reach",
+            FileReach,
+            id="file-reach",
+        ),
+        *(
+            pytest.param(
+                "reaction",
+                ReactionRequest.model_construct(scan=scan),
+                "scan must be True or False",
+                None,
+                id=f"reaction-scan-{scan}",
+            )
+            for scan in (1, "yes", None)
+        ),
+    ],
+)
+async def test_a_request_built_without_validation_is_refused_before_any_call(
+    name, unchecked, refusal, offered
+):
+    subject = next(subject for subject in SUBJECTS if subject.name == name)
+    provider = subject.provider([1])
+    engine = subject.engine(provider)
+    with pytest.raises(ChatError, match=refusal) as caught:
+        await engine.discover(["C1"], request=unchecked)
+    if isinstance(engine, MessageCleanup):
+        with pytest.raises(ChatError, match=refusal):
+            engine.check_changes(unchecked)
+    assert provider.log == []
+    # The refusal of a value outside a closed set offers every member.
+    if offered is not None:
+        members = Choice[str](offered).values
+        assert all(member in str(caught.value) for member in members)
 
 
 @pytest.mark.parametrize("listing", ["missing", "other-parameters"])

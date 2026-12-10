@@ -17,6 +17,7 @@ from tests.support.items import message
 from tests.support.providers import (
     Bypass,
     DeletingRedactingProvider,
+    SchedulingProvider,
     bypass_validation,
 )
 from tests.support.subjects import Subject, subjects
@@ -215,6 +216,26 @@ async def test_a_message_plan_states_what_its_messages_meet(listed: Message, sta
         ["C1"], request=MessageRequest(action="delete_or_redact")
     )
     assert plan.limitations == stated
+
+
+async def test_a_scheduled_message_meets_no_limitation_of_a_sent_messages_change():
+    # A scheduled message is only ever deleted, through its own operation:
+    # a plan whose only message is one states neither the deletion's nor the
+    # redaction's limitations, even where the provider says it could be
+    # edited and marks it.
+    scheduled = message(
+        "1", editable=True, marks=frozenset({"marked_limit"}), scheduled=True
+    )
+    provider = SchedulingProvider(messages=[scheduled])
+    provider.limitations = _BY_ACTION
+    plan = await MessageCleanup(provider).discover(
+        ["C1"],
+        request=MessageRequest(
+            action="delete_or_redact", messages_scope="sent_and_scheduled"
+        ),
+    )
+    assert plan.messages == (scheduled,)
+    assert plan.limitations == ()
 
 
 async def test_an_empty_message_plan_states_no_action_limitation():

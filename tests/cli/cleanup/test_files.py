@@ -109,6 +109,14 @@ def test_json_file_plans_and_reports_state_the_unreported_share_limitation(
 
 
 HIDDEN_NOTE = "also shared where you cannot see"
+UNSENT_NOTE = "also shared in messages not sent yet"
+# The shares a file plan counts but cannot place in a chosen channel: those
+# the service hides, and links from messages not sent yet, which only a run
+# that reaches everywhere deletes.
+UNPLACED = [
+    pytest.param("hidden_shares", HIDDEN_NOTE, [], id="hidden"),
+    pytest.param("unsent_shares", UNSENT_NOTE, ["--everywhere"], id="unsent"),
+]
 
 
 @pytest.fixture
@@ -139,35 +147,65 @@ def test_files_with_hidden_shares_are_planned_and_counted(
     assert "general, 2 where you cannot see" in shown
 
 
-def test_files_without_hidden_shares_say_nothing_of_them(workspace_cli, with_files):
-    data = json_output(
-        workspace_cli.run(
-            "files", "delete", "--preview", "--verbose", output_format="json"
-        )
-    )
-    assert "hidden_shares" not in data
-    assert all("hidden_shares" not in item for item in data["files"])
-    assert (
-        HIDDEN_NOTE
-        not in workspace_cli.run(
-            "files", "delete", "--preview", terminal_width=160
-        ).stdout
-    )
-
-
-def test_the_delete_prompt_repeats_the_hidden_shares(
-    terminal, workspace_cli, with_hidden_shares
+def test_files_with_unsent_shares_are_counted_and_reach_needs_everywhere(
+    workspace_cli, with_files
 ):
+    with_files.files[0] = file("F1", "C1", unsent_shares=2)
+    preview = ["files", "delete", "--preview", "--verbose"]
+    # Scorch cannot take a file out of an unsent message, so only a run that
+    # reaches everywhere deletes it, and the plan counts it.
+    selected = json_output(workspace_cli.run(*preview, output_format="json"))
+    assert selected["eligible"] == 0
+    data = json_output(
+        workspace_cli.run(*preview, "--everywhere", output_format="json")
+    )
+    assert (data["eligible"], data["unsent_shares"]) == (1, 1)
+    assert [(item["id"], item["unsent_shares"]) for item in data["files"]] == [
+        ("F1", 2)
+    ]
+    shown = unwrapped(
+        workspace_cli.run(*preview, "--everywhere", terminal_width=160).stdout
+    )
+    assert f"1 file is {UNSENT_NOTE}; deleting it removes it there too" in shown
+    # The Reach row says how far the deletion goes, though no channel lies
+    # beyond the chosen ones.
+    assert "is deleted there too, unless an excluded channel holds it" in shown
+    assert "general, 2 in messages not sent yet" in shown
+
+
+@pytest.mark.parametrize(("field", "note", "flags"), UNPLACED)
+def test_files_without_unplaced_shares_say_nothing_of_them(
+    workspace_cli, with_files, field, note, flags
+):
+    preview = ["files", "delete", "--preview", *flags]
+    data = json_output(workspace_cli.run(*preview, "--verbose", output_format="json"))
+    assert field not in data
+    assert all(field not in item for item in data["files"])
+    assert note not in workspace_cli.run(*preview, terminal_width=160).stdout
+
+
+@pytest.mark.parametrize(("field", "note", "flags"), UNPLACED)
+def test_the_delete_prompt_repeats_the_unplaced_shares(
+    terminal, workspace_cli, with_files, field, note, flags
+):
+    with_files.files[0] = file(
+        "F1",
+        "C1",
+        hidden_shares=2 if field == "hidden_shares" else None,
+        unsent_shares=2 if field == "unsent_shares" else 0,
+    )
     terminal.stdin = True
-    result = workspace_cli.run("files", "delete", input="DELETE\n", terminal_width=160)
+    result = workspace_cli.run(
+        "files", "delete", *flags, input="DELETE\n", terminal_width=160
+    )
     assert result.exit_code == 0, result.output
-    assert _deleted(with_hidden_shares) == ["F1"]
+    assert _deleted(with_files) == ["F1"]
     shown = unwrapped(result.stderr)
     # The note in the plan and the prompt, before the provider's limitation.
-    assert shown.count(HIDDEN_NOTE) == 2
+    assert shown.count(note) == 2
     assert (
         "permanently delete these files in fake/work. "
-        f"1 file is {HIDDEN_NOTE}; deleting it removes it there too. "
+        f"1 file is {note}; deleting it removes it there too. "
         f"{UNREPORTED_SHARES.message}"
     ) in shown
 

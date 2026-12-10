@@ -407,7 +407,11 @@ def _add_action_rows(details: Table, report: CleanupReport, subject: Subject) ->
     words = subject.words(report.action)
     # The Notes row states every limitation and the confirmation prompt repeats the
     # ones marked for confirmation, so the Action row does not.
-    details.add_row("Action", Text(words.summary))
+    summary = words.summary
+    # A scheduled message is only ever deleted, whatever the fallback.
+    if words.redacts and report.messages_scope == "sent_and_scheduled":
+        summary += " · scheduled messages are only deleted"
+    details.add_row("Action", Text(summary))
     if words.redacts:
         details.add_row("Marker", Text(REDACTION_TEXT))
         details.add_row(

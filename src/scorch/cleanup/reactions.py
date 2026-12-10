@@ -22,7 +22,7 @@ from scorch.cleanup._engine import (
     agreed,
 )
 from scorch.cleanup._execution import ChangeOperations, Operation
-from scorch.cleanup._validation import checked_arguments
+from scorch.cleanup._validation import checked_arguments, checked_request
 from scorch.cleanup.models import FailureCause, Plan, ReactionFailure
 from scorch.errors import ChatError
 from scorch.models import Record
@@ -148,14 +148,11 @@ class ReactionRequest(Record):
 _INDEXED = ReactionRequest()
 
 
-def _checked_request(request: object) -> ReactionRequest:
-    """``request`` rebuilt once checked, even if a caller built it without
-    validation, or ``ChatError``."""
-    if not isinstance(request, ReactionRequest):
-        raise ChatError("Reaction cleanup options must be a ReactionRequest.")
+def _scan_checked(request: ReactionRequest) -> None:
+    """Refuse a request whose ``scan`` is not a bool: a rebuild would refuse
+    it too, but only in pydantic's words."""
     if not isinstance(request.scan, bool):
         raise ChatError("Reaction scan must be True or False.")
-    return ReactionRequest(scan=request.scan)
 
 
 class ReactionCleanup(OneChangeCleanup[Reaction, ReactionPlan]):
@@ -180,7 +177,9 @@ class ReactionCleanup(OneChangeCleanup[Reaction, ReactionPlan]):
         that history is being scanned.
         """
         arguments = checked_arguments(include, exclude, bounds, noun="reaction")
-        scan = _checked_request(request).scan
+        scan = checked_request(
+            request, ReactionRequest, noun="reaction", check=_scan_checked
+        ).scan
         lister = self._reader(ReactionLister)
         return await self._discover(
             arguments,

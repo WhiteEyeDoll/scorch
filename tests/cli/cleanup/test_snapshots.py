@@ -154,6 +154,13 @@ CASES = [
     *both(
         "messages-scheduled", ["messages", *DELETE, "--scheduled", "only"], _scheduled
     ),
+    # The fallback reaches only the sent ones, as the Action row says.
+    case(
+        "messages-fallback-with-scheduled",
+        [*WORK, "messages", *DELETE, "--redact-on-failure", "--scheduled", "also"],
+        _scheduled,
+        redacts=True,
+    ),
     # Files: scoped and orphaned plans, and a partial failure.
     *both("files-preview", ["files", "delete", "--preview"], add_files),
     *both(

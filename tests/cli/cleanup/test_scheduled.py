@@ -9,11 +9,12 @@ import pytest
 from tests.support.cli_cleanup import (
     CREATED_AT,
     CleanupProvider,
+    assert_untouched,
     message,
     serve,
     workspace_provider,
 )
-from tests.support.cli_harness import json_output
+from tests.support.cli_harness import assert_error, json_output
 from tests.support.providers import DeleteOnlyProvider, deletion, scheduled_deletion
 from tests.support.secrets import assert_private
 
@@ -35,10 +36,11 @@ def scheduled(provider: CleanupProvider) -> CleanupProvider:
         (
             "also",
             "sent_and_scheduled",
+            # A scheduled message first: it may be sent while it waits.
             [
+                scheduled_deletion("opaque:3/α"),
                 deletion("opaque:1/α"),
                 deletion("opaque:2/α"),
-                scheduled_deletion("opaque:3/α"),
             ],
         ),
     ],
@@ -81,3 +83,28 @@ def test_a_redaction_takes_no_scheduled_messages(workspace_cli, served, schedule
     assert result.exit_code == 2
     assert "--scheduled" in result.output
     assert scheduled.listings == []
+
+
+@pytest.mark.parametrize("output_format", ["table", "json"])
+def test_a_fallback_for_scheduled_messages_alone_is_refused(
+    workspace_cli, served, scheduled, output_format
+):
+    # A scheduled message is only ever deleted, so the fallback could never
+    # run; the run is refused before anything is read.
+    result = workspace_cli.run(
+        "messages",
+        "delete",
+        "--preview",
+        "--scheduled",
+        "only",
+        "--redact-on-failure",
+        output_format=output_format,
+    )
+    assert_error(
+        result,
+        output_format,
+        code="invalid_options",
+        naming=["--scheduled", "--redact-on-failure"],
+        exit_code=2,
+    )
+    assert_untouched(served)

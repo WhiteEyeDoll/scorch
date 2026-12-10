@@ -4,7 +4,7 @@ They raise ``ChatError`` with a message safe to show. Library callers can pass
 anything past the type checker, so each check accepts any object.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TypeAliasType, cast
 
 from pydantic import BaseModel, ValidationError
@@ -58,6 +58,37 @@ def checked_arguments(
         bounds, TimeBounds, refusal="Invalid cleanup bounds.", explained=True
     )
     return DiscoveryArguments(include=included, exclude=excluded, bounds=checked)
+
+
+def checked_request[Request: Record](
+    request: object,
+    model: type[Request],
+    *,
+    noun: ItemNoun,
+    check: Callable[[Request], object],
+) -> Request:
+    """``request`` rebuilt through ``model``, the request a discovery of the
+    user's ``noun``s takes, even if a caller built it without validation, or
+    ``ChatError``.
+
+    ``check`` refuses, through the subject's ``RefusingChoice``s, a value its
+    closed sets do not hold: a rebuild alone would take a ``str`` subclass
+    that equals every member for one. The engine then uses the rebuilt
+    request, never the caller's object, and the model checks every field
+    and the rules across them.
+    """
+    refusal = f"{noun.capitalize()} cleanup options must be a {model.__name__}."
+    if not isinstance(request, model):
+        raise ChatError(refusal)
+    try:
+        # An object made without its fields, such as through ``__new__``,
+        # would rebuild as the defaults.
+        for name in model.model_fields:
+            getattr(request, name)
+    except AttributeError:
+        raise ChatError(refusal) from None
+    check(request)
+    return revalidated(request, model, refusal=refusal, explained=True)
 
 
 def revalidated[Model: BaseModel](

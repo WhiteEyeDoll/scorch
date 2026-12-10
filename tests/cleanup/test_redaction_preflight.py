@@ -10,13 +10,11 @@ import pytest
 
 from scorch.cleanup import (
     CleanupProgress,
-    MessageAction,
     MessageCleanup,
     MessageRequest,
     TimeBounds,
 )
 from scorch.errors import ChatError
-from scorch.values import Choice
 from tests.support.items import GENERAL
 from tests.support.providers import (
     GET_IDENTITY,
@@ -45,16 +43,9 @@ async def test_the_default_policy_never_redacts_even_when_capable():
     assert not any(event.status in {"redacting", "redacted"} for event in events)
 
 
-async def test_an_unknown_policy_is_refused_before_any_call_or_event():
+async def test_a_plan_with_an_unknown_action_is_refused_before_any_call_or_event():
     provider = DeletingRedactingProvider()
     cleanup = MessageCleanup(provider)
-    with pytest.raises(ChatError, match="Unknown message action") as caught:
-        await cleanup.discover(
-            [GENERAL.id], request=MessageRequest.model_construct(action="purge")
-        )
-    # The refusal offers every action there is.
-    actions = Choice[MessageAction](MessageAction).values
-    assert all(action in str(caught.value) for action in actions)
     # A plan that bypassed validation is rebuilt, and refused, before apply acts.
     plan = message_plan(provider).model_copy(update={"action": "purge"})
     events: list[CleanupProgress] = []

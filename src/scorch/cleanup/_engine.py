@@ -182,7 +182,7 @@ class SubjectRules[Item: (Message, File | FileShare, Reaction), PlanT: Plan](Rec
     # For a plan, the verdict on each item of the user's inside its bounds.
     subject_verdict: Callable[[PlanT], Callable[[Item], Verdict]]
     # The order of a plan's items, which apply() changes them in.
-    order: Callable[[Item], tuple[str | datetime, ...]]
+    order: Callable[[Item], tuple[bool | str | datetime, ...]]
     # The discovered plan: the draft with the planned items and what its
     # subject records of the triage's skips and the provider's notes. Every
     # value it records is already validated.

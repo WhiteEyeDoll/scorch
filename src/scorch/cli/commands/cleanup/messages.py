@@ -7,6 +7,7 @@ from types import MappingProxyType
 from typing import Annotated
 
 import typer
+from pydantic import ValidationError
 
 from scorch.application.subjects import SubjectOptions
 from scorch.cleanup import MessageAction, MessageRequest, MessageScope
@@ -26,6 +27,8 @@ from scorch.cli.commands.options import (
     only_or_also_option,
     verbose_option,
 )
+from scorch.cli.failures import report_error
+from scorch.cli.invocation import CliOptions
 from scorch.cli.parsers import Duration
 from scorch.cli.provider_help import SelectorHelpCommand
 from scorch.cli.subjects import MESSAGES
@@ -38,11 +41,28 @@ _MESSAGES_SCOPES: Mapping[OnlyOrAlso | None, MessageScope] = MappingProxyType(
 messages_app = cleanup_group("Delete or redact your own messages.")
 
 
+_FALLBACK_FOR_SCHEDULED = (
+    "--scheduled only selects messages not sent yet, which are only ever deleted, "
+    "so --redact-on-failure has nothing to redact; leave it out."
+)
+
+
 def _run(
     ctx: typer.Context, action: MessageAction, messages_scope: MessageScope = "sent"
 ) -> None:
-    own = SubjectOptions(messages=MessageRequest(action=action, scope=messages_scope))
-    run_cleanup_command(ctx.obj, MESSAGES, cleanup_options(ctx, own))
+    invocation: CliOptions = ctx.obj
+    try:
+        request = MessageRequest(action=action, messages_scope=messages_scope)
+    except ValidationError as error:
+        # The engine's rule; the one refusal these options can cause is a
+        # fallback for scheduled messages alone, anything else is a defect.
+        if error.errors()[0]["type"] != "scheduled_only_deleted":
+            raise
+        report_error(
+            invocation.output_format, "invalid_options", _FALLBACK_FOR_SCHEDULED
+        )
+    own = SubjectOptions(messages=request)
+    run_cleanup_command(invocation, MESSAGES, cleanup_options(ctx, own))
 
 
 @messages_app.command(MESSAGES.words("delete").subcommand, cls=SelectorHelpCommand)

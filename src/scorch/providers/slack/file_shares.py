@@ -9,8 +9,13 @@ files, so only this file goes and the formatting stays: from the text alone,
 Slack rebuilds the blocks and turns a link into its literal markup
 (docs/providers/slack/behaviour.md). So a message without blocks, which only
 older history holds, is left alone when its text holds markup, such as a
-link. A message that holds nothing but the file is deleted instead, which
-also works in an archived channel, where Slack refuses edits.
+link. An edit that does not send the message's attachments keeps them, so a
+message with no text keeps its attachments too (docs/providers/slack/behaviour.md).
+A message that holds nothing but the file, with no text, no other file, and
+no attachment, is deleted instead, which also works in an archived channel,
+where Slack refuses edits. Its blocks need no check: Slack makes a message's
+text from its blocks when none is sent, so a message with empty text has no
+blocks (docs/providers/slack/behaviour.md).
 """
 
 import re
@@ -51,7 +56,8 @@ class _Attached(SlackPayload):
 
 class _Holder(SlackPayload):
     """The message that shares the file: whose it is, its text, its files,
-    and its thread when it is a reply."""
+    whether it has attachments of its own, and its thread when it is a
+    reply."""
 
     ts: SlackTimestamp
     thread_ts: SlackTimestamp | MISSING = MISSING
@@ -61,6 +67,16 @@ class _Holder(SlackPayload):
     # Sent back as they are: Scorch never reads them.
     blocks: Array[ReadOnlyMap[str, JsonValue]] | MISSING = MISSING
     files: Array[_Attached] = ()
+    # Read only for whether there are any, any value but an empty list
+    # counting as some: an edit keeps them by not sending them.
+    attachments: JsonValue | MISSING = MISSING
+
+    @property
+    def only_the_file(self) -> bool:
+        """Whether the message holds nothing but the file it shares, so
+        deleting it takes nothing else away: no text and no attachment.
+        ``_refused`` leaves alone one with no text and other files."""
+        return not self.text and self.attachments in (MISSING, [])
 
 
 class _HolderPage(HistoryPage[_Holder]):
@@ -77,6 +93,8 @@ class _Found(Record):
 
 
 class _Echoed(SlackPayload):
+    # Only its own files tell whether it still holds the file; the
+    # attachments an edit keeps do not.
     files: Array[_Attached] = ()
 
 
@@ -128,7 +146,7 @@ def _removable(
     that holds nothing but the file, which is deleted, can there."""
     if holder is None or holder.user != user_id or _refused(holder, file_id):
         return False
-    return not holder.text or conversation.archived is not True
+    return holder.only_the_file or conversation.archived is not True
 
 
 async def mark_removable(
@@ -224,7 +242,7 @@ async def remove_file_share(
         # out, or Scorch leaves the message alone.
         raise adapter_error("share_not_removable", outcome="refused")
     others = [attached.id for attached in holder.files if attached.id != file.id]
-    if not holder.text:
+    if holder.only_the_file:
         # Nothing but the file: the message goes with it.
         applied = await change(
             client.chat_delete(channel=held.channel_id, ts=held.message_id),

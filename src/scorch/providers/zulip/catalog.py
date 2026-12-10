@@ -86,6 +86,24 @@ def direct_message(participants: set[int]) -> Conversation:
     )
 
 
+def addressed_to(kind: str, to: int | tuple[int, ...], user_id: int) -> str | None:
+    """The ID of the conversation an unsent message of ``user_id``'s is to
+    be sent to, as Zulip lists a scheduled message or a draft: for a
+    ``stream`` one, its channel's ID, alone or as a list of one; for a
+    ``private`` one, its recipients' user IDs, the user's own left out
+    unless it is to themselves; None for a draft without a recipient, whose
+    type is empty (docs/providers/zulip/behaviour.md)."""
+    if not kind:
+        return None
+    if kind == "stream":
+        stream = (to,) if isinstance(to, int) else to
+        if len(stream) == 1:
+            return channel_id(stream[0])
+    elif kind == "private" and isinstance(to, tuple) and to:
+        return direct_message({*to, user_id}).id
+    raise adapter_error("invalid_response")
+
+
 def conversation_of(row: Row) -> str:
     """The ID of the conversation ``row`` is in now, wherever it was before:
     Zulip keeps a message's ID when it is moved to another channel."""

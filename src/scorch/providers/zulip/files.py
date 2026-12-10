@@ -16,9 +16,12 @@ The listing names sent messages only. The user's own scheduled messages and,
 when the server keeps them, drafts are read too, and those whose content
 holds an upload's address are its unsent shares: Scorch cannot take it out
 of them, so they keep it from being orphaned and share it beyond any
-channels. Other people's, and drafts the server does not keep, cannot be
-read: an upload only they link counts as orphaned, and deleting any upload
-leaves their links pointing at nothing (``UNLISTED_LINKS``).
+channels. Each names the conversation it is to be sent to, but a draft
+without a recipient, so the upload's unsent shares say where they go
+(``File.unsent_channel_ids``). Other people's, and drafts the server does
+not keep, cannot be read: an upload only they link counts as orphaned, and
+deleting any upload leaves their links pointing at nothing
+(``UNLISTED_LINKS``).
 """
 
 import time
@@ -26,28 +29,37 @@ from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
+from pydantic import Field
+
 from scorch.models import Record
 from scorch.providers.models import (
     DeleteOutcome,
     File,
     FileScope,
     Limitation,
+    OpaqueId,
     ShareMessage,
     TimeBounds,
 )
 from scorch.providers.resolution import OwnerCheck, require_deletable
 from scorch.providers.zulip.boundary import Request, Rereads, Seen, change, read
-from scorch.providers.zulip.catalog import Conversation, conversation_of
+from scorch.providers.zulip.catalog import (
+    Conversation,
+    addressed_to,
+    conversation_of,
+)
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.history import by_ids
 from scorch.providers.zulip.payloads import (
     Attachment,
     Attachments,
+    Draft,
     Drafts,
     Fetched,
     MessageRow,
+    ScheduledRow,
 )
-from scorch.providers.zulip.scheduled import scheduled_rows
+from scorch.providers.zulip.scheduled import scheduled_rows, scheduled_to
 from scorch.providers.zulip.session import ZulipClient
 from scorch.providers.zulip.validation import require_id
 
@@ -78,13 +90,39 @@ def _created(attachment: Attachment) -> datetime:
     return datetime.fromtimestamp(seconds, UTC)
 
 
+class Unsent(Record):
+    """One of the user's unsent messages the server keeps: its content, and
+    the conversation it is to be sent to, None for a draft without a
+    recipient."""
+
+    # The message itself, so it stays out of the record's repr.
+    content: str = Field(repr=False)
+    channel_id: OpaqueId | None
+
+
 class Listed(Record):
-    """The user's uploads as the server lists them, and the content of each
-    of the user's unsent messages the server keeps: their scheduled messages
-    and synced drafts."""
+    """The user's uploads as the server lists them, and the user's unsent
+    messages the server keeps: their scheduled messages and synced drafts."""
 
     attachments: tuple[Attachment, ...]
-    unsent: tuple[str, ...]
+    scheduled: tuple[ScheduledRow, ...]
+    drafts: tuple[Draft, ...]
+
+    def unsent(self, user_id: int) -> tuple[Unsent, ...]:
+        """Each of ``user_id``'s unsent messages, with where it is to be sent."""
+        return (
+            *(
+                Unsent(content=row.content, channel_id=scheduled_to(row, user_id))
+                for row in self.scheduled
+            ),
+            *(
+                Unsent(
+                    content=draft.content,
+                    channel_id=addressed_to(draft.type, draft.to, user_id),
+                )
+                for draft in self.drafts
+            ),
+        )
 
 
 class Upload(Record):
@@ -101,7 +139,7 @@ async def _upload(
     attachment: Attachment,
     *,
     user_id: int,
-    unsent: Iterable[str],
+    unsent: Iterable[Unsent],
 ) -> Upload:
     linking = await by_ids(client, attachment.message_ids, Fetched[MessageRow])
     # Any mention of the upload's address counts, so a link is never missed
@@ -116,6 +154,7 @@ async def _upload(
         for row in linking
     )
     seen = {row.id for row in linking}
+    links = [message for message in unsent if address in message.content]
     suffix = PurePosixPath(attachment.name).suffix.lstrip(".").lower()
     file = File(
         id=str(attachment.id),
@@ -124,7 +163,10 @@ async def _upload(
         channel_ids=tuple(sorted({share.channel_id for share in shares})),
         share_messages=shares,
         hidden_shares=len(set(attachment.message_ids) - seen),
-        unsent_shares=sum(1 for content in unsent if address in content),
+        unsent_shares=len(links),
+        unsent_channel_ids=tuple(
+            sorted({link.channel_id for link in links if link.channel_id is not None})
+        ),
         deletable=True,
         file_type=suffix or None,
         size=attachment.size,
@@ -142,16 +184,14 @@ async def _attachments(client: ZulipClient) -> tuple[Attachment, ...]:
     return listed.attachments
 
 
-async def _unsent(
+async def _drafts(
     client: ZulipClient, drafts_synced: Callable[[], Awaitable[bool]]
-) -> tuple[str, ...]:
-    """The content of the user's scheduled messages, and of their drafts
-    when the server keeps them; it refuses to list drafts it does not."""
-    contents = [row.content for row in await scheduled_rows(client)]
-    if await drafts_synced():
-        drafts = await read(client, "drafts", Drafts)
-        contents.extend(draft.content for draft in drafts.drafts)
-    return tuple(contents)
+) -> tuple[Draft, ...]:
+    """The user's drafts when the server keeps them; it refuses to list
+    drafts it does not."""
+    if not await drafts_synced():
+        return ()
+    return (await read(client, "drafts", Drafts)).drafts
 
 
 async def list_uploads(
@@ -167,12 +207,13 @@ async def list_uploads(
     left out before its linking messages are read."""
     channels = frozenset(conversation.id for conversation in conversations)
     listed = await uploads.listing()
+    unsent = listed.unsent(user_id)
     found = []
     for attachment in listed.attachments:
         if not bounds.contains(_created(attachment)):
             continue
         upload = await _upload(
-            uploads.client, attachment, user_id=user_id, unsent=listed.unsent
+            uploads.client, attachment, user_id=user_id, unsent=unsent
         )
         if upload.file.in_listing(files_scope, channels):
             found.append(upload)
@@ -186,11 +227,12 @@ async def current_upload(
     now, or None when the listing does not have it."""
     for attachment in listed.attachments:
         if str(attachment.id) == planned.id:
+            user_id = int(planned.owner_id)
             current = await _upload(
                 client,
                 attachment,
-                user_id=int(planned.owner_id),
-                unsent=listed.unsent,
+                user_id=user_id,
+                unsent=listed.unsent(user_id),
             )
             if current.file.created_at != planned.created_at:
                 # Not the upload the plan found: nothing can be judged.
@@ -234,7 +276,7 @@ class Uploads:
         self.client = client
         self._drafts_synced = drafts_synced
         self._clock = clock
-        self._listed = Listed(attachments=(), unsent=())
+        self._listed = Listed(attachments=(), scheduled=(), drafts=())
         self._listed_at: float | None = None
 
     async def listing(self) -> Listed:
@@ -242,7 +284,8 @@ class Uploads:
         now, without keeping the listing for the deletions."""
         return Listed(
             attachments=await _attachments(self.client),
-            unsent=await _unsent(self.client, self._drafts_synced),
+            scheduled=await scheduled_rows(self.client),
+            drafts=await _drafts(self.client, self._drafts_synced),
         )
 
     async def fresh(self) -> Listed:
@@ -271,8 +314,9 @@ def check_file(file: File) -> None:
 async def _judged(uploads: Uploads, planned: File, listed: Listed) -> Seen:
     """The upload the plan found, as ``listed`` names it now: ``gone`` once
     the listing no longer has it, ``there`` while it is as the plan judged
-    it; one with a share, more hidden or unsent shares, or a verdict the
-    plan did not show is refused (``File.changed_since``)."""
+    it; one with a share, more hidden or unsent shares, an unsent one to
+    be sent where the plan did not show, or a verdict the plan did not show
+    is refused (``File.changed_since``)."""
     upload = await current_upload(uploads.client, planned, listed)
     if upload is None:
         return "gone"

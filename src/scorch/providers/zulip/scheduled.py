@@ -23,7 +23,7 @@ from typing import Literal
 from scorch.providers.models import DeleteOutcome, Message, TimeBounds
 from scorch.providers.resolution import OwnerCheck
 from scorch.providers.zulip.boundary import Request, Rereads, Seen, change, read
-from scorch.providers.zulip.catalog import Conversation, channel_id, direct_message
+from scorch.providers.zulip.catalog import Conversation, addressed_to
 from scorch.providers.zulip.errors import adapter_error
 from scorch.providers.zulip.payloads import ScheduledMessages, ScheduledRow
 from scorch.providers.zulip.session import ZulipClient
@@ -39,19 +39,19 @@ async def scheduled_rows(client: ZulipClient) -> tuple[ScheduledRow, ...]:
     return rows
 
 
-def _target(row: ScheduledRow, user_id: int) -> str:
-    """The ID of the conversation ``row`` is to be sent to."""
-    if row.type == "stream" and isinstance(row.to, int):
-        return channel_id(row.to)
-    if row.type == "private" and isinstance(row.to, tuple) and row.to:
-        return direct_message({*row.to, user_id}).id
-    raise adapter_error("invalid_response")
+def scheduled_to(row: ScheduledRow, user_id: int) -> str:
+    """The ID of the conversation ``row`` is to be sent to, which every
+    scheduled message names."""
+    target = addressed_to(row.type, row.to, user_id)
+    if target is None:
+        raise adapter_error("invalid_response")
+    return target
 
 
 def _message(row: ScheduledRow, user_id: int) -> Message:
     return Message(
         id=str(row.scheduled_message_id),
-        channel_id=_target(row, user_id),
+        channel_id=scheduled_to(row, user_id),
         author_id=str(user_id),
         created_at=datetime.fromtimestamp(row.scheduled_delivery_timestamp, UTC),
         deletable=True,

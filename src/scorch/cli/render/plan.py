@@ -374,7 +374,8 @@ _REACH: Mapping[FileReach, str] = MappingProxyType(
         ),
         "everywhere": (
             "A file also shared beyond the chosen channels is deleted there too, "
-            "unless an excluded channel holds it"
+            "unless an excluded channel holds it, or will once a message of yours "
+            "not sent yet is sent"
         ),
     }
 )

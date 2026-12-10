@@ -146,28 +146,43 @@ def test_content_stays_out_of_a_records_repr(model, field):
     assert getattr(record, field) == "PRIVATE_CONTENT"
 
 
-PLANNED = file("F1", "C1", "C2", hidden_shares=1)
+PLANNED = file("F1", "C1", "C2", hidden_shares=1, unsent_shares=1, unsent_to=("C4",))
 
 
 @pytest.mark.parametrize(
     ("current", "changed"),
     [
         (PLANNED, False),
-        (file("F1", "C1", hidden_shares=1), False),
-        (file("F1", "C1", "C2"), False),
-        (file("F1", "C1", "C2", "C3", hidden_shares=1), True),
-        (file("F1", "C1", "C2", hidden_shares=2), True),
-        (file("F1", "C1", "C2", hidden_shares=1, deletable=False), True),
-        (file("F1", "C1", "C2", hidden_shares=1, unsent_shares=1), True),
+        (file("F1", "C1", hidden_shares=1, unsent_shares=1, unsent_to=("C4",)), False),
+        (file("F1", "C1", "C2", unsent_shares=1, unsent_to=("C4",)), False),
+        (file("F1", "C1", "C2", hidden_shares=1), False),
+        (file("F1", "C1", "C2", hidden_shares=1, unsent_shares=1), False),
+        (
+            file("F1", "C1", "C2", "C3", hidden_shares=1, unsent_shares=1),
+            True,
+        ),
+        (file("F1", "C1", "C2", hidden_shares=2, unsent_shares=1), True),
+        (
+            file("F1", "C1", "C2", hidden_shares=1, unsent_shares=1, deletable=False),
+            True,
+        ),
+        (file("F1", "C1", "C2", hidden_shares=1, unsent_shares=2), True),
+        (
+            file("F1", "C1", "C2", hidden_shares=1, unsent_shares=1, unsent_to=("C5",)),
+            True,
+        ),
     ],
     ids=[
         "same",
         "fewer-shares",
         "fewer-hidden-shares",
+        "fewer-unsent-shares",
+        "unsent-to-nowhere-known",
         "new-share",
         "more-hidden-shares",
         "no-longer-deletable",
         "more-unsent-shares",
+        "unsent-to-elsewhere",
     ],
 )
 def test_a_file_read_again_changed_when_its_deletion_reaches_further(current, changed):
@@ -181,6 +196,26 @@ def test_a_file_read_again_changed_when_its_deletion_reaches_further(current, ch
 )
 def test_a_share_in_an_unsent_message_is_beyond_any_channels(current, beyond):
     assert current.shared_beyond(frozenset({"C1"})) is beyond
+
+
+@pytest.mark.parametrize(
+    ("current", "kept"),
+    [
+        (file("F1", "C1", "C2"), False),
+        (file("F1", "C1", "C3"), True),
+        (file("F1", "C1", unsent_shares=1), False),
+        (file("F1", "C1", unsent_shares=1, unsent_to=("C2",)), False),
+        (file("F1", "C1", unsent_shares=1, unsent_to=("C3",)), True),
+    ],
+    ids=["shared", "shared-there", "unsent", "unsent-elsewhere", "unsent-there"],
+)
+def test_a_protected_channel_keeps_a_file_shared_or_to_be_sent_there(current, kept):
+    assert current.kept_by(frozenset({"C3"})) is kept
+
+
+def test_unsent_shares_go_to_no_more_conversations_than_they_count():
+    with pytest.raises(ValidationError, match="no more conversations"):
+        file("F1", "C1", unsent_shares=1, unsent_to=("C2", "C3"))
 
 
 def test_hidden_shares_a_plan_could_not_count_are_more_than_it_counted():

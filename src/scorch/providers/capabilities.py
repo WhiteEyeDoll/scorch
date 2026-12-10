@@ -246,10 +246,11 @@ class FileDeleter(Protocol):
     reads the file again and refuses it with
     ProviderError("file_changed", outcome="refused") when it changed since
     the plan as ``File.changed_since`` says: it now has a share the plan did
-    not show, more hidden or unsent shares than the plan counted, or is no longer
-    deletable, as a file whose share list the provider cannot read in full
-    is. A re-read that disagrees on the file itself, or fails, stops the
-    run. Returns ``"already_gone"`` for a missing file and follows the same
+    not show, more hidden or unsent shares than the plan counted, an unsent
+    one to be sent where the plan did not show, or is no longer deletable,
+    as a file whose share list the provider cannot read in full is. A
+    re-read that disagrees on the file itself, or fails, stops the run.
+    Returns ``"already_gone"`` for a missing file and follows the same
     sanitized error and no-replay rules as message deletion.
     """
 

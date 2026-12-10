@@ -256,9 +256,11 @@ def file(
     created_at: datetime | None = None,
     hidden_shares: int | None = None,
     unsent_shares: int = 0,
+    unsent_to: tuple[str, ...] = (),
     held: bool = False,
 ) -> File:
-    """One of Alice's PDF uploads, shared in ``channels`` (none: orphaned).
+    """One of Alice's PDF uploads, shared in ``channels`` (none: orphaned),
+    its ``unsent_shares`` to be sent to ``unsent_to`` as far as known.
 
     It was uploaded on November ``day``, 2023, unless ``created_at`` says when.
     """
@@ -273,6 +275,7 @@ def file(
         name=name,
         hidden_shares=hidden_shares,
         unsent_shares=unsent_shares,
+        unsent_to=unsent_to,
         held=held,
     )
 

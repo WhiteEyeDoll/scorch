@@ -245,8 +245,13 @@ class ScheduledMessages(ZulipPayload):
 
 
 class Draft(ZulipPayload):
-    """One of ``GET /drafts``: a draft's content."""
+    """One of ``GET /drafts``: a draft's content, and where it is to be
+    sent: its type, empty for a draft without a recipient, and its
+    recipients, the channel's ID for a channel message, or the user IDs of a
+    direct message's, without the user's own unless it is to themselves."""
 
+    type: str
+    to: Array[ZulipId]
     content: str
 
 

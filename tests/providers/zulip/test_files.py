@@ -315,16 +315,19 @@ def linking(attachment_id: int) -> str:
     return f"[file](/user_uploads/{listed['path_id']})"
 
 
-def drafts(*contents: str) -> dict[str, object]:
-    """``GET /drafts``: the user's synced drafts in general, holding
-    ``contents``."""
+def drafts(
+    *contents: str, to: tuple[str, list[int]] = ("stream", [3])
+) -> dict[str, object]:
+    """``GET /drafts``: the user's synced drafts holding ``contents``, each
+    of the type and to the recipients ``to`` gives, by default to general."""
+    kind, recipients = to
     return success(
         count=len(contents),
         drafts=[
             {
                 "id": index,
-                "type": "stream",
-                "to": [3],
+                "type": kind,
+                "to": recipients,
                 "topic": "private topic",
                 "content": content,
                 "timestamp": SENT,
@@ -334,22 +337,36 @@ def drafts(*contents: str) -> dict[str, object]:
     )
 
 
+# A draft without a recipient, as Zulip lists one.
+UNADDRESSED = ("", [])
+
+
+@pytest.mark.parametrize(
+    ("to", "destinations"),
+    [(("stream", [4]), ["id:4"]), (UNADDRESSED, [])],
+    ids=["draft-to-random", "draft-to-nobody"],
+)
 async def test_links_in_scheduled_messages_and_drafts_are_unsent_shares(
-    provider, zulip
+    provider, zulip, to, destinations
 ):
     zulip.answers[SCHEDULED] = scheduled(
-        scheduled_row(1, content=linking(1)), scheduled_row(2, [10], content=linking(5))
+        scheduled_row(1, content=linking(1)),
+        scheduled_row(2, [10], content=linking(5)),
+        scheduled_row(3, [10], content=linking(2)),
     )
-    zulip.answers[DRAFTS] = drafts(linking(1), "no link")
+    zulip.answers[DRAFTS] = drafts(linking(1), "no link", to=to)
     files = {
         f.id: f for f in await listed(provider, ["general"], "channels_and_orphaned")
     }
     # Upload 5 is linked only from a scheduled message: not orphaned, and
-    # nowhere in the selected channels either.
-    assert {key: f.unsent_shares for key, f in files.items()} == {
-        "1": 2,
-        "2": 0,
-        "4": 0,
+    # nowhere in the selected channels either. Each unsent share says where
+    # it is to be sent, but a draft without a recipient.
+    assert {
+        key: (f.unsent_shares, list(f.unsent_channel_ids)) for key, f in files.items()
+    } == {
+        "1": (2, ["id:3", *destinations]),
+        "2": (1, ["dm:9,10"]),
+        "4": (0, []),
     }
 
 
@@ -372,3 +389,31 @@ async def test_an_upload_linked_from_a_message_scheduled_since_the_plan_is_kept(
         await provider.delete_file(file)
     assert (caught.value.code, caught.value.outcome) == ("file_changed", "refused")
     assert DELETE not in zulip.routes()
+
+
+async def test_an_unsent_link_now_to_be_sent_where_the_plan_did_not_show_is_kept(
+    provider, zulip
+):
+    # The plan saw a draft without a recipient link the upload; the draft is
+    # now addressed to random.
+    zulip.answers[DRAFTS] = drafts(linking(1), to=UNADDRESSED)
+    file = await planned(provider)
+    zulip.answers[DRAFTS] = drafts(linking(1), to=("stream", [4]))
+    with pytest.raises(ProviderError) as caught:
+        await provider.delete_file(file)
+    assert (caught.value.code, caught.value.outcome) == ("file_changed", "refused")
+    assert DELETE not in zulip.routes()
+
+
+@pytest.mark.parametrize(
+    "to",
+    [("stream", [3, 4]), ("stream", []), ("private", []), ("direct", [10])],
+    ids=["two-channels", "no-channel", "no-recipient", "unknown-type"],
+)
+async def test_a_draft_addressed_as_zulip_never_lists_one_stops_the_listing(
+    provider, zulip, to
+):
+    zulip.answers[DRAFTS] = drafts("no link", to=to)
+    with pytest.raises(ProviderError) as caught:
+        await listed(provider, ["general"])
+    assert (caught.value.code, caught.value.outcome) == ("invalid_response", "stopped")

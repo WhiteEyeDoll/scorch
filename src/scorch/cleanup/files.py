@@ -11,7 +11,9 @@ whole too, unless an excluded channel holds it. Shares the service counts but
 does not place (``File.hidden_shares``) cannot be judged by scope; the file
 stays the user's to delete, and the plan carries the count for the warning.
 Links from the user's own unsent messages (``File.unsent_shares``) lie
-beyond every selection, as a share in a channel outside it does.
+beyond every selection, as a share in a channel outside it does, and one to
+be sent to an excluded channel (``File.unsent_channel_ids``) keeps the file
+there as a share there would.
 """
 
 from collections.abc import Awaitable, Callable, Hashable, Iterable, Sequence
@@ -180,7 +182,8 @@ def _reconcile(versions: Sequence[FileItem]) -> FileItem | None:
     Listings through different channels can describe the same file at different
     moments. Shares and their messages are the union of everything observed,
     each message judged from every version of it (``_share_messages``),
-    hidden and unsent shares the largest count, deletability needs every version to
+    hidden and unsent shares the largest count, at least one per conversation
+    any version names for an unsent share, deletability needs every version to
     agree, and a file whose identity-level facts differ is unverifiable
     (None). Listings return files only.
     """
@@ -195,6 +198,9 @@ def _reconcile(versions: Sequence[FileItem]) -> FileItem | None:
         return None
     if len(files) == 1:
         return first
+    destinations = unique(
+        channel_id for version in files for channel_id in version.unsent_channel_ids
+    )
     return first.model_copy(
         update={
             "channel_ids": unique(
@@ -210,7 +216,11 @@ def _reconcile(versions: Sequence[FileItem]) -> FileItem | None:
                 ),
                 default=None,
             ),
-            "unsent_shares": max(version.unsent_shares for version in files),
+            "unsent_shares": max(
+                len(destinations),
+                *(version.unsent_shares for version in files),
+            ),
+            "unsent_channel_ids": destinations,
             "deletable": all(version.deletable for version in files),
             # A version that is not deletable says why, if any does.
             "ineligible_reason": next(
@@ -231,6 +241,7 @@ class _Rules:
     def __init__(self, plan: FilePlan) -> None:
         self.plan = plan
         self.selected = frozenset(channel.id for channel in plan.channels)
+        self.protected = frozenset(plan.protected)
         self.user_id = plan.identity.user_id
 
     def own(self, file: File) -> list[ShareMessage]:
@@ -254,12 +265,12 @@ class _Rules:
 
     def _shared_elsewhere(self, file: File) -> Verdict:
         """A file also shared outside the selected channels: deleted whole when
-        the plan reaches everywhere and no excluded channel holds it, taken
-        out of the selected channels when the provider can, else skipped."""
+        the plan reaches everywhere and no excluded channel holds it or is
+        where an unsent message of the user's takes it (``File.kept_by``),
+        taken out of the selected channels when the provider can, else
+        skipped."""
         plan = self.plan
-        if plan.file_reach == "everywhere" and not set(plan.protected) & set(
-            file.channel_ids
-        ):
+        if plan.file_reach == "everywhere" and not file.kept_by(self.protected):
             return "planned" if file.deletable else "ineligible"
         if plan.removes_shares and file.held_in(self.selected):
             return "partly_planned" if file.deletable else "ineligible"

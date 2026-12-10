@@ -93,6 +93,33 @@ async def test_a_message_holding_nothing_but_the_file_is_deleted():
     assert client.chat_update.await_count == 0
 
 
+# An attachment of the message's own, which an edit that does not send it keeps.
+ATTACHMENT = {"fallback": "card", "text": "card"}
+
+
+async def test_a_message_with_no_text_but_an_attachment_is_edited_and_keeps_it():
+    client = client_holding(text="", holder={"attachments": [ATTACHMENT]})
+    # The echo shows the attachment kept, and no file.
+    client.chat_update.side_effect = lambda **kwargs: sdk_response(
+        {
+            "ok": True,
+            "channel": kwargs["channel"],
+            "ts": kwargs["ts"],
+            "message": {"text": "", "attachments": [ATTACHMENT]},
+        }
+    )
+    assert await remove(client) == "removed"
+    (call,) = client.chat_update.await_args_list
+    assert call.kwargs == {
+        "channel": "C123",
+        "ts": "1.0",
+        "text": "",
+        "file_ids": [],
+        "blocks": None,
+    }
+    assert client.chat_delete.await_count == 0
+
+
 @pytest.mark.parametrize(
     "client",
     [
@@ -334,6 +361,11 @@ async def test_a_listing_without_share_messages_is_completed_for_partly_chosen_f
         (history_row("1.0", text="see this", files=[{"id": "F1"}]), True),
         # Nothing but the file: deleting the message takes it out.
         (history_row("1.0", text="", files=[{"id": "F1"}]), True),
+        # No text, but an attachment of its own: an edit takes the file out.
+        (
+            history_row("1.0", text="", files=[{"id": "F1"}], attachments=[ATTACHMENT]),
+            True,
+        ),
         # A link preview or a forward holds the file only in an attachment.
         (
             history_row(
@@ -389,6 +421,7 @@ async def test_a_listing_without_share_messages_is_completed_for_partly_chosen_f
     ids=[
         "edited",
         "deleted",
+        "attachment",
         "preview",
         "forward",
         "link-without-blocks",
@@ -416,15 +449,21 @@ async def test_discovery_marks_the_shares_scorch_can_take_out(holder, removable)
 
 
 @pytest.mark.parametrize(
-    ("text", "removable"), [("see this", False), ("", True)], ids=["edit", "delete"]
+    ("held", "removable"),
+    [
+        ({"text": "see this"}, False),
+        ({"text": "", "attachments": [ATTACHMENT]}, False),
+        ({"text": ""}, True),
+    ],
+    ids=["edit", "edit-attachment", "delete"],
 )
 async def test_in_an_archived_channel_only_a_message_holding_nothing_else_is_marked(
-    text, removable
+    held, removable
 ):
     # Slack refuses edits there (is_inactive); the message can still be deleted.
     client = mock_client()
     client.conversations_history.return_value = history_response(
-        [history_row("1.0", text=text, files=[{"id": "F1"}])]
+        [history_row("1.0", files=[{"id": "F1"}], **held)]
     )
     archived = CONVERSATION.model_copy(update={"archived": True})
     [marked] = await mark_removable(

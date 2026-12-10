@@ -93,11 +93,13 @@ def file(
     reason: Ineligibility | None = None,
     hidden_shares: int | None = None,
     unsent_shares: int = 0,
+    unsent_to: tuple[str, ...] = (),
     held: bool = False,
     others: tuple[str, ...] = (),
 ) -> File:
     """A file shared in ``channels``, with none an orphaned one; ``reason``
-    makes it not deletable, for that reason. With ``held``, its share
+    makes it not deletable, for that reason. Its ``unsent_shares`` are to be
+    sent to ``unsent_to``, as far as known. With ``held``, its share
     messages are listed: the owner's in each channel, someone else's in
     ``others``."""
     return File(
@@ -113,6 +115,7 @@ def file(
         else (),
         hidden_shares=hidden_shares,
         unsent_shares=unsent_shares,
+        unsent_channel_ids=unsent_to,
         deletable=deletable and reason is None,
         ineligible_reason=reason,
         file_type=file_type,

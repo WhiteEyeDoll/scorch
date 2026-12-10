@@ -274,8 +274,9 @@ class File(Record):
     of them, so a provider states them, even when there are none. A file with
     ``hidden_shares`` has others the service counts but does not place; it
     may still be deleted, and plans warn about them. One with
-    ``unsent_shares`` is shared beyond any selection of channels.
-    ``share_messages`` are the messages that hold its shares, when the
+    ``unsent_shares`` is shared beyond any selection of channels, and
+    ``unsent_channel_ids`` says where those are to be sent, when the provider
+    knows. ``share_messages`` are the messages that hold its shares, when the
     provider can say: every one in every conversation of ``channel_ids``, or
     none at all.
     """
@@ -295,6 +296,12 @@ class File(Record):
     # orphaned: only a plan reaching everywhere deletes it, which removes it
     # from them too.
     unsent_shares: int = Field(default=0, ge=0)
+    # The conversations those unsent messages are to be sent to, where the
+    # provider knows it, such as a scheduled message's; none for a draft
+    # without a recipient, or a provider that cannot tell. A plan reaching
+    # everywhere keeps a file one of them is to take to an excluded channel,
+    # as it keeps a file shared there.
+    unsent_channel_ids: Annotated[tuple[OpaqueId, ...], AfterValidator(unique)] = ()
     share_messages: Annotated[tuple[ShareMessage, ...], AfterValidator(unique)] = ()
     # Adapters must distinguish deletable uploads from placeholders or external refs.
     deletable: bool
@@ -321,6 +328,14 @@ class File(Record):
             )
         return self
 
+    @model_validator(mode="after")
+    def _destinations_counted(self) -> Self:
+        if len(self.unsent_channel_ids) > self.unsent_shares:
+            raise ValueError(
+                "A file's unsent shares go to no more conversations than they count."
+            )
+        return self
+
     def in_listing(self, files_scope: FileScope, channels: Container[OpaqueId]) -> bool:
         """Whether a listing of ``files_scope`` over the selected ``channels``
         returns this file (``FileLister``): for ``channels``, one shared in
@@ -341,6 +356,15 @@ class File(Record):
             channel not in channels for channel in self.channel_ids
         )
 
+    def kept_by(self, protected: Container[OpaqueId]) -> bool:
+        """Whether one of the ``protected`` channels holds this file, or is
+        where an unsent message that links it is to be sent, so a deletion
+        reaching everywhere would take it from there."""
+        return any(
+            channel in protected
+            for channel in (*self.channel_ids, *self.unsent_channel_ids)
+        )
+
     def held_in(self, channels: Container[OpaqueId]) -> list[ShareMessage]:
         """The messages that hold this file in the selected ``channels``."""
         return [
@@ -351,14 +375,16 @@ class File(Record):
         """Whether this file, read again right before its deletion, is no
         longer the one ``planned`` was judged as (``FileDeleter``): it has a
         share the plan did not show, more hidden or unsent shares than the
-        plan counted, or is no longer deletable, as a file whose share list
-        the provider cannot read in full is. A plan that could not count
-        hidden shares counted none."""
+        plan counted, an unsent one to be sent where the plan did not show,
+        or is no longer deletable, as a file whose share list the provider
+        cannot read in full is. A plan that could not count hidden shares
+        counted none."""
         return (
             not self.deletable
             or not set(self.channel_ids) <= set(planned.channel_ids)
             or (self.hidden_shares or 0) > (planned.hidden_shares or 0)
             or self.unsent_shares > planned.unsent_shares
+            or not set(self.unsent_channel_ids) <= set(planned.unsent_channel_ids)
         )
 
 

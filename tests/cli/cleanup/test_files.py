@@ -173,6 +173,31 @@ def test_files_with_unsent_shares_are_counted_and_reach_needs_everywhere(
     assert "general, 2 in messages not sent yet" in shown
 
 
+def test_a_file_unsent_to_an_excluded_channel_is_only_taken_out_everywhere(
+    workspace_cli, with_files
+):
+    # A message not sent yet is to take it to the protected C9: kept there,
+    # as a share there would be, so not counted among the files deleted.
+    with_files.files[0] = file(
+        "F1", "C1", held=True, unsent_shares=1, unsent_to=("C9",)
+    )
+    data = json_output(
+        workspace_cli.run(
+            "files",
+            "delete",
+            "--preview",
+            "--everywhere",
+            "--verbose",
+            output_format="json",
+        )
+    )
+    assert (data["eligible"], data["shares_to_remove"]) == (1, 1)
+    assert "unsent_shares" not in data
+    assert [(item["id"], item["remove_from"]) for item in data["files"]] == [
+        ("F1", ["C1"])
+    ]
+
+
 @pytest.mark.parametrize(("field", "note", "flags"), UNPLACED)
 def test_files_without_unplaced_shares_say_nothing_of_them(
     workspace_cli, with_files, field, note, flags

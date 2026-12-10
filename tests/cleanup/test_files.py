@@ -5,7 +5,7 @@ What files share with messages and reactions is tested once per subject, with
 test_provider_contract.py, and test_retention.py.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 
 import pytest
@@ -159,18 +159,23 @@ async def test_orphan_plans_reject_files_that_regained_a_share_and_vice_versa():
     assert provider.changes == []
 
 
-def versioned(listings: dict[str, list[File]]) -> FileProvider:
-    """A different snapshot of the same file through each channel's listing."""
-    provider = provider_of()
+def versioned(
+    listings: dict[str, list[File]], base: Callable[[], FileProvider] = provider_of
+) -> FileProvider:
+    """A different snapshot of the same file through each channel's listing,
+    from a provider ``base`` makes."""
+    provider = base()
     provider.file_versions = listings
     return provider
 
 
-def either_order(first: File, second: File) -> list[FileProvider]:
+def either_order(
+    first: File, second: File, *, base: Callable[[], FileProvider] = provider_of
+) -> list[FileProvider]:
     """``first`` through C1 and ``second`` through C2, then the other way round."""
     return [
-        versioned({"C1": [first], "C2": [second]}),
-        versioned({"C1": [second], "C2": [first]}),
+        versioned({"C1": [first], "C2": [second]}, base),
+        versioned({"C1": [second], "C2": [first]}, base),
     ]
 
 
@@ -564,6 +569,46 @@ async def test_a_file_in_an_unsent_message_is_shared_beyond_the_selection(
     )
     assert [f.id for f in plan.files] == deleted
     assert [s.file.id for s in plan.shares] == taken_out
+
+
+@pytest.mark.parametrize(
+    ("unsent_to", "deleted", "taken_out"),
+    [((), ["F1"], []), (("C2",), ["F1"], []), (("C2", "C3"), [], ["F1"])],
+    ids=["not-known", "unprotected", "excluded-channel"],
+)
+async def test_reaching_everywhere_keeps_a_file_unsent_to_an_excluded_channel(
+    unsent_to, deleted, taken_out
+):
+    # As a share there would: the file is only taken out of the selected
+    # channels.
+    provider = removing(
+        [file("F1", "C1", held=True, unsent_shares=2, unsent_to=unsent_to)]
+    )
+    plan = await FileCleanup(provider).discover(
+        ["C1"], exclude=["C3"], request=FileRequest(file_reach="everywhere")
+    )
+    assert [f.id for f in plan.files] == deleted
+    assert [s.file.id for s in plan.shares] == taken_out
+    await FileCleanup(provider).apply(plan)
+    assert provider.changes == [
+        *(file_deletion(f) for f in deleted),
+        *(share_removal(f, "C1-1") for f in taken_out),
+    ]
+
+
+async def test_every_destination_any_version_names_for_an_unsent_share_counts():
+    for provider in either_order(
+        file("F1", "C1", "C2", held=True, unsent_shares=1, unsent_to=("C2",)),
+        file("F1", "C1", "C2", held=True, unsent_shares=1, unsent_to=("C3",)),
+        base=removing,
+    ):
+        plan = await FileCleanup(provider).discover(
+            ["C1", "C2"], exclude=["C3"], request=FileRequest(file_reach="everywhere")
+        )
+        # One version takes it to the excluded C3: it is kept, and taken out.
+        assert plan.files == ()
+        [kept] = {share.file for share in plan.shares}
+        assert (kept.unsent_shares, set(kept.unsent_channel_ids)) == (2, {"C2", "C3"})
 
 
 async def test_exclusions_are_resolved_only_after_the_provider_passes_its_checks():

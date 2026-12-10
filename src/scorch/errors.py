@@ -31,14 +31,6 @@ class ChatError(Exception):
     """A chat operation failure with a message safe for user-facing output."""
 
 
-class RefusedInputError(ChatError):
-    """A refusal of the run's inputs or setup before any request.
-
-    An unknown provider or malformed credentials, for example. Its message
-    never includes raw credentials.
-    """
-
-
 # What a change does to an item. A definitive refusal names the one it permits
 # as the fallback: redact after a refused deletion, or delete after a refused edit.
 type ChangeKind = Literal["redact", "delete"]
@@ -171,11 +163,40 @@ COMMON_MEANINGS: Mapping[str, FailureMeaning] = MappingProxyType(
 )
 
 
-def _meaning(code: str, meaning: object) -> FailureMeaning | None:
+def _meaning(code: str | None, meaning: object) -> FailureMeaning | None:
     # A shared code means what COMMON_MEANINGS says from every provider,
-    # whatever meaning it was given; any other code means what it was given,
-    # when that is a meaning a caller could act on.
-    return COMMON_MEANINGS.get(code) or _MEANINGS.find(meaning)
+    # whatever meaning it was given; any other code, or none, means what it
+    # was given, when that is a meaning a caller could act on.
+    common = None if code is None else COMMON_MEANINGS.get(code)
+    return common or _MEANINGS.find(meaning)
+
+
+class RefusedInputError(ChatError):
+    """A refusal of the run's inputs or setup before any request.
+
+    An unknown provider or malformed credentials, for example. Its message
+    never includes raw credentials.
+
+    A provider that refuses an input as it would refuse a request, such as
+    a kind of credential its service turns away, may name its own
+    ``provider_code`` for it and its ``meaning``, as a ``ProviderError``
+    would carry them, so a caller reports both alike. The code is made safe
+    and an unknown meaning dropped, as ``ProviderError`` does.
+    """
+
+    provider_code: str | None = None
+    meaning: FailureMeaning | None = None
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        provider_code: str | None = None,
+        meaning: FailureMeaning | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.provider_code = None if provider_code is None else safe_code(provider_code)
+        self.meaning = _meaning(self.provider_code, meaning)
 
 
 class ProviderError(ChatError):

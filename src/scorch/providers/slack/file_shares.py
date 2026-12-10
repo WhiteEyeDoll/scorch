@@ -20,7 +20,7 @@ from pydantic import MISSING, JsonValue, StrictStr
 from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
-from scorch.models import Array, ReadOnlyMap
+from scorch.models import Array, ReadOnlyMap, Record
 from scorch.providers import shares
 from scorch.providers.models import File, FileShare, RemovalOutcome, ShareMessage
 from scorch.providers.resolution import OwnerCheck
@@ -35,11 +35,14 @@ from scorch.providers.slack.payloads import (
     SlackPayload,
     SlackTimestamp,
 )
-from scorch.providers.slack.validation import CHANNEL_ID, check_message_id
+from scorch.providers.slack.validation import CHANNEL_ID, check_target
 
 # Slack's markup in a message's text, such as a link, <https://...|label>, or
 # a mention: Slack writes a literal "<" as "&lt;".
 _MARKUP = re.compile(r"<[^<>]+>")
+# A history read Slack refuses because the user can no longer read the
+# conversation, as after leaving a private one.
+_UNREADABLE = frozenset({"channel_not_found", "not_in_channel"})
 
 
 class _Attached(SlackPayload):
@@ -64,6 +67,15 @@ class _HolderPage(HistoryPage[_Holder]):
     pass
 
 
+class _Found(Record):
+    """What a history read at one message's timestamp found: the message, or
+    None when history did not return it, and whether Slack said it hides
+    older history, so that a message it did not return may only be hidden."""
+
+    holder: _Holder | None
+    hidden: bool
+
+
 class _Echoed(SlackPayload):
     files: Array[_Attached] = ()
 
@@ -75,16 +87,18 @@ class _Changed(SlackPayload):
     message: _Echoed | MISSING = MISSING
 
 
-async def _holder(client: AsyncWebClient, channel_id: str, ts: str) -> _Holder | None:
+async def _holder(client: AsyncWebClient, channel_id: str, ts: str) -> _Found:
     """The message at ``ts`` in the conversation's history."""
     window = HistoryWindow(channel_id=channel_id, oldest=ts, latest=ts)
+    hidden = False
     async for page in history_pages(
         client, window, _HolderPage, limit=1, purpose="taking files out"
     ):
+        hidden = hidden or page.is_limited
         for row in page.messages:
             if row.ts == ts:
-                return row
-    return None
+                return _Found(holder=row, hidden=hidden)
+    return _Found(holder=None, hidden=hidden)
 
 
 def _refused(holder: _Holder, file_id: str) -> bool:
@@ -131,8 +145,8 @@ async def mark_removable(
     async def judge(
         file: File, message: ShareMessage, conversation: Conversation
     ) -> bool:
-        holder = await _holder(client, message.channel_id, message.message_id)
-        return _removable(holder, conversation, file_id=file.id, user_id=user_id)
+        found = await _holder(client, message.channel_id, message.message_id)
+        return _removable(found.holder, conversation, file_id=file.id, user_id=user_id)
 
     return await shares.mark_removable(
         files, conversations, user_id=user_id, judge=judge
@@ -153,6 +167,33 @@ def _echo(share: ShareMessage, file_id: str, code: AdapterCode) -> Echo[_Changed
     return Echo(model=_Changed, confirms=confirms, code=code)
 
 
+async def _unlisted(
+    client: AsyncWebClient, held: ShareMessage, file_id: str
+) -> RemovalOutcome:
+    """A share ``files.info`` no longer lists: already gone when history
+    shows its message gone, or no longer holding the file among its own
+    files. Slack also drops a share it hides from the user, as in a private
+    conversation they left (docs/providers/slack/behaviour.md), and leaves
+    shares out of a list it says is incomplete, so a message that still
+    holds the file, one that hidden older history may hold, and a
+    conversation the user can no longer read leave the share unverifiable."""
+    try:
+        found = await _holder(client, held.channel_id, held.message_id)
+    except ProviderError as error:
+        if error.code in _UNREADABLE:
+            raise adapter_error("item_unverifiable", outcome="refused") from None
+        raise
+    holder = found.holder
+    may_be_there = (
+        found.hidden
+        if holder is None
+        else any(attached.id == file_id for attached in holder.files)
+    )
+    if may_be_there:
+        raise adapter_error("item_unverifiable", outcome="refused")
+    return "already_gone"
+
+
 async def remove_file_share(
     client: AsyncWebClient, share: FileShare, *, check_owner: OwnerCheck
 ) -> RemovalOutcome:
@@ -161,8 +202,9 @@ async def remove_file_share(
     cannot take out is refused before any request."""
     file, held = share.file, share.message
     check_file(file)
-    CHANNEL_ID.require(held.channel_id)
-    check_message_id(held.message_id)
+    check_target(
+        CHANNEL_ID, held.channel_id, held.author_id, message_id=held.message_id
+    )
     await shares.check_share(share, check_owner=check_owner, refused=adapter_error)
     try:
         _current, record = await reread(client, file)
@@ -171,12 +213,8 @@ async def remove_file_share(
             return "already_gone"
         raise
     if record.entry(held.channel_id, held.message_id) is None:
-        if record.shares_omitted:
-            # Slack left some shares out: this one may be among them.
-            raise adapter_error("item_unverifiable", outcome="refused")
-        # No longer shared by this message: already out of the conversation.
-        return "already_gone"
-    holder = await _holder(client, held.channel_id, held.message_id)
+        return await _unlisted(client, held, file.id)
+    holder = (await _holder(client, held.channel_id, held.message_id)).holder
     if holder is None:
         # Not in the conversation's history, as a thread reply is not.
         raise adapter_error("share_not_removable", outcome="refused")

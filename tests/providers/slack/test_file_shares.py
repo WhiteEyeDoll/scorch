@@ -3,6 +3,8 @@ that shares it is edited to drop it and keep its text, or deleted when it
 holds nothing else, after reading the file and the message again; and
 resolving exclusions on their own."""
 
+from typing import Any
+
 import pytest
 
 from scorch.errors import ProviderError
@@ -26,7 +28,6 @@ from tests.support.slack import (
 )
 
 SHARE = share_of("F1")
-HOLDER = SHARE.message
 
 
 def client_holding(text: str = "see this", files=("F1",), *, holder=None, **row):
@@ -77,6 +78,13 @@ async def test_the_message_keeps_its_formatting():
     assert client.chat_delete.await_count == 0
 
 
+async def test_a_threads_first_message_is_edited_like_any_other():
+    # It states its own timestamp as the thread's; only a reply is left alone.
+    client = client_holding(holder={"thread_ts": "1.0"})
+    assert await remove(client) == "removed"
+    assert client.chat_update.await_count == 1
+
+
 async def test_a_message_holding_nothing_but_the_file_is_deleted():
     client = client_holding(text="")
     assert await remove(client) == "removed"
@@ -119,33 +127,38 @@ async def test_a_message_scorch_does_not_edit_is_refused_unsent(client):
     assert writes(client) == 0
 
 
-@pytest.mark.parametrize(
-    ("changes", "code"),
-    [
-        ({"message_id": "1e9"}, "invalid_message_id"),
-        ({"channel_id": "not-a-channel"}, "invalid_channel_id"),
-        # The listing found Scorch cannot take the file out with it.
-        ({"removable": False}, "share_not_removable"),
-    ],
-)
-async def test_a_share_message_no_listing_offers_is_refused_before_any_request(
-    changes, code
-):
-    client = client_holding()
-    held = HOLDER.model_copy(update=changes)
-    with pytest.raises(ProviderError) as caught:
-        await remove_file_share(
-            client,
-            SHARE.model_copy(update={"message": held}),
-            check_owner=owned_by_identity,
-        )
-    assert (caught.value.code, caught.value.outcome) == (code, "stopped")
-    assert client.files_info.await_count == writes(client) == 0
-
-
 def _gone_file():
     client = client_holding()
     client.files_info.side_effect = api_error("file_not_found")
+    return client
+
+
+# files.info answers that no longer list the share: it names C123 nowhere,
+# names it without any shares, lists another message there, gives the
+# conversation an entry without a timestamp, or says its list is incomplete.
+_UNLISTED: dict[str, dict[str, Any]] = {
+    "named-nowhere": {
+        "channels": ["C999"],
+        "shares": {"public": {"C999": [{"ts": "1.0", "share_user_id": "U123"}]}},
+    },
+    "no-shares": {"shares": {}},
+    "another-message": {"shares": {"public": {"C123": [{"ts": "2.0"}]}}},
+    "no-timestamp": {"shares": {"public": {"C123": [{}]}}},
+    "incomplete": {
+        "shares": {"public": {"C123": [{"ts": "2.0"}]}},
+        "has_more_shares": True,
+    },
+}
+
+
+def _unlisted(answer: str, *, files=("F1",), holder=None, **history):
+    """A client whose files.info leaves the share out as ``answer`` does,
+    and whose history holds the message with ``files`` as ``holder`` says."""
+    client = client_holding(files=files, holder=holder, **_UNLISTED[answer])
+    if history:
+        client.conversations_history.return_value = history_response(
+            client.conversations_history.return_value.data["messages"], **history
+        )
     return client
 
 
@@ -153,24 +166,61 @@ def _gone_file():
     "client",
     [
         _gone_file(),
-        # Shared in C123 by another message now.
-        client_holding(shares={"public": {"C123": [{"ts": "2.0"}]}}),
+        # Slack lists the share no longer, and history no longer holds the
+        # message, or holds it without the file.
+        *(_unlisted(answer, holder=False) for answer in _UNLISTED),
+        *(_unlisted(answer, files=("F2",)) for answer in _UNLISTED),
     ],
-    ids=["file-gone", "share-gone"],
+    ids=[
+        "file-gone",
+        *(f"message-gone-{answer}" for answer in _UNLISTED),
+        *(f"file-out-{answer}" for answer in _UNLISTED),
+    ],
 )
 async def test_a_share_already_gone_is_not_sent(client):
     assert await remove(client) == "already_gone"
     assert writes(client) == 0
 
 
-async def test_a_share_an_incomplete_share_list_leaves_out_is_refused_unsent():
-    # Slack listed only some shares: this one may still be there.
-    client = client_holding(
-        shares={"public": {"C123": [{"ts": "2.0"}]}}, has_more_shares=True
-    )
+def _unreadable(code: str):
+    client = _unlisted("named-nowhere")
+    client.conversations_history.side_effect = api_error(code)
+    return client
+
+
+@pytest.mark.parametrize(
+    "client",
+    [
+        # Slack lists the share no longer, yet its message still holds the
+        # file, as in a private channel the user left.
+        *(_unlisted(answer) for answer in _UNLISTED),
+        # History does not return the message, but hides older history.
+        _unlisted("named-nowhere", holder=False, is_limited=True),
+        # The user can no longer read the conversation.
+        _unreadable("channel_not_found"),
+        _unreadable("not_in_channel"),
+    ],
+    ids=[
+        *(f"still-held-{answer}" for answer in _UNLISTED),
+        "hidden-history",
+        "channel-not-found",
+        "not-in-channel",
+    ],
+)
+async def test_a_share_slack_no_longer_lists_but_does_not_show_gone_is_refused_unsent(
+    client,
+):
     with pytest.raises(ProviderError) as caught:
         await remove(client)
     assert (caught.value.code, caught.value.outcome) == ("item_unverifiable", "refused")
+    assert writes(client) == 0
+
+
+async def test_another_refusal_of_the_history_read_stops_the_run():
+    client = _unreadable("ratelimited")
+    with pytest.raises(ProviderError) as caught:
+        await remove(client)
+    assert (caught.value.code, caught.value.outcome) == ("ratelimited", "stopped")
     assert writes(client) == 0
 
 
@@ -197,6 +247,30 @@ async def test_an_echoed_message_must_no_longer_hold_the_file():
         "invalid_update_response",
         "uncertain",
     )
+    assert writes(client) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "method", "code"),
+    [
+        ("see this", "chat_update", "invalid_update_response"),
+        ("", "chat_delete", "invalid_delete_response"),
+    ],
+    ids=["edit", "delete"],
+)
+@pytest.mark.parametrize(
+    "named", [{"channel": "C999"}, {"ts": "2.0"}], ids=["channel", "message"]
+)
+async def test_an_answer_naming_another_message_leaves_the_change_unknown(
+    text, method, code, named
+):
+    client = client_holding(text=text)
+    getattr(client, method).side_effect = lambda **kwargs: sdk_response(
+        {"ok": True, "channel": kwargs["channel"], "ts": kwargs["ts"]} | named
+    )
+    with pytest.raises(ProviderError) as caught:
+        await remove(client)
+    assert (caught.value.code, caught.value.outcome) == (code, "uncertain")
     assert writes(client) == 1
 
 

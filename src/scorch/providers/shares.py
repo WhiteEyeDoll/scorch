@@ -11,9 +11,8 @@ messages a plan could take a file out with, and the provider judges each.
 
 from collections.abc import Awaitable, Callable, Sequence
 
-from scorch.errors import CommonCode
 from scorch.providers.models import File, FileShare, OpaqueId, ShareMessage
-from scorch.providers.resolution import OwnerCheck, Resolved
+from scorch.providers.resolution import OwnerCheck, Refused, Resolved
 
 # A provider's judgement of one of the user's messages that holds a file in
 # a selected channel, as the provider's own record of that channel: whether
@@ -54,7 +53,7 @@ async def check_share(
     share: FileShare,
     *,
     check_owner: OwnerCheck,
-    refused: Callable[[CommonCode], Exception],
+    refused: Refused,
 ) -> None:
     """Refuse, before any request, a share the listing found Scorch cannot
     take out (``share_not_removable``, worded by ``refused``), and one whose

@@ -19,6 +19,7 @@ from scorch.models import Record
 from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.models import (
     File,
+    FileShare,
     Reaction,
 )
 from scorch.providers.slack.errors import MUTATIONS, adapter_error
@@ -30,10 +31,13 @@ from tests.support.slack import (
     api_error,
     file_info,
     file_row,
+    history_response,
+    history_row,
     message,
     mock_client,
     redaction_request,
     sdk_response,
+    share_of,
 )
 
 CREATED = datetime(2024, 1, 1, 12, tzinfo=UTC)
@@ -71,9 +75,23 @@ def reaction(
     )
 
 
+def file_share(*, id: str = "F1", **changes: Any) -> FileShare:
+    """The user's share of ``id`` in C123; see ``share_of`` for ``changes``."""
+    return share_of(id, **changes)
+
+
 def _file_unchanged(client: AsyncMock) -> None:
     # The re-read before deleting: the planned file, shared nowhere.
     client.files_info.return_value = file_info(file_row("F1", (), shares={}))
+
+
+def _share_unchanged(client: AsyncMock) -> None:
+    # The re-reads before taking the file out: the file still shared by the
+    # message, which keeps its text.
+    client.files_info.return_value = file_info(file_row("F1", ("C123", "C999")))
+    client.conversations_history.return_value = history_response(
+        [history_row("1.0", text="see this", files=[{"id": "F1"}])]
+    )
 
 
 class Subject(Record):
@@ -89,8 +107,8 @@ class Subject(Record):
     # Targets refused before any request, as changes to ``target``, each
     # with the code that refuses it.
     refused: tuple[tuple[dict[str, Any], str], ...]
-    # The target's field naming the user it belongs to.
-    owner: str
+    # The target's fields naming a user it belongs to.
+    owners: tuple[str, ...]
     prepare: Callable[[AsyncMock], None] | None = None
 
 
@@ -114,7 +132,7 @@ SUBJECTS = (
         changed="deleted",
         gone="already_gone",
         refused=_MESSAGE_REFUSALS,
-        owner="author_id",
+        owners=("author_id",),
     ),
     Subject(
         capability="message_redact",
@@ -125,7 +143,7 @@ SUBJECTS = (
         changed="redacted",
         gone="already_gone",
         refused=_MESSAGE_REFUSALS,
-        owner="author_id",
+        owners=("author_id",),
     ),
     Subject(
         capability="file_delete",
@@ -141,8 +159,35 @@ SUBJECTS = (
             ({"owner_id": "B123"}, "invalid_user_id"),
             ({"deletable": False}, "file_not_deletable"),
         ),
-        owner="owner_id",
+        owners=("owner_id",),
         prepare=_file_unchanged,
+    ),
+    Subject(
+        capability="file_share_remove",
+        operation="remove_file_share",
+        sdk_method="chat_update",
+        target=file_share,
+        sent={
+            "channel": "C123",
+            "ts": "1.0",
+            "text": "see this",
+            "file_ids": [],
+            "blocks": None,
+        },
+        changed="removed",
+        gone="already_gone",
+        refused=(
+            ({"message_id": "1e9"}, "invalid_message_id"),
+            ({"channel_id": "not-a-channel"}, "invalid_channel_id"),
+            ({"author_id": "B123"}, "invalid_user_id"),
+            ({"id": "not-a-file"}, "invalid_file_id"),
+            ({"owner_id": "B123"}, "invalid_user_id"),
+            ({"deletable": False}, "file_not_deletable"),
+            # The listing found Scorch cannot take the file out with it.
+            ({"removable": False}, "share_not_removable"),
+        ),
+        owners=("owner_id", "author_id"),
+        prepare=_share_unchanged,
     ),
     Subject(
         capability="reaction_delete",
@@ -161,7 +206,7 @@ SUBJECTS = (
             ({"emoji_id": "unicode_emoji:1f525"}, "invalid_emoji_id"),
             ({"deletable": False}, "reaction_not_removable"),
         ),
-        owner="user_id",
+        owners=("user_id",),
     ),
 )
 
@@ -177,18 +222,15 @@ def client_for(subject: Subject, answer: object = None) -> AsyncMock:
     if subject.prepare is not None:
         subject.prepare(client)
     method = getattr(client, subject.sdk_method)
-    method.side_effect = None
     if answer is None:
-        if subject.capability == "message_redact":
-            # The redaction answer echoes its target; see test_redaction.
-            method.side_effect = mock_client().chat_update.side_effect
-        elif subject.capability == "message_delete":
-            method.side_effect = mock_client().chat_delete.side_effect
-        else:
+        # mock_client's edit and deletion answers echo their target, as
+        # Slack's do; see test_redaction.
+        if method.side_effect is None:
             method.return_value = sdk_response({"ok": True})
     elif isinstance(answer, BaseException):
         method.side_effect = answer
     else:
+        method.side_effect = None
         method.return_value = answer
     return client
 
@@ -296,22 +338,24 @@ async def test_a_malformed_target_is_refused_before_any_request(subject):
 async def test_another_users_item_is_refused_before_any_change(subject):
     # A token with admin rights could change it, so the provider checks the
     # owner itself, against the account the credential signs in as.
-    client = client_for(subject)
-    with pytest.raises(ProviderError) as caught:
-        await apply(subject, client, **{subject.owner: "U999"})
-    assert caught.value.code == "item_owner_mismatch"
-    assert caught.value.outcome == "stopped"
-    assert caught.value.meaning == "other_account"
-    assert [call[0] for call in client.mock_calls] == ["auth_test"]
+    for owner in subject.owners:
+        client = client_for(subject)
+        with pytest.raises(ProviderError) as caught:
+            await apply(subject, client, **{owner: "U999"})
+        assert caught.value.code == "item_owner_mismatch", owner
+        assert caught.value.outcome == "stopped"
+        assert caught.value.meaning == "other_account"
+        assert [call[0] for call in client.mock_calls] == ["auth_test"]
 
 
 async def test_a_bound_provider_checks_the_owner_without_asking_again(subject):
     client = client_for(subject)
     provider = SlackProvider(client)
     await provider.resolve_channels(["C123"])
-    client.reset_mock()
-    with pytest.raises(ProviderError, match="item_owner_mismatch"):
-        await getattr(provider, subject.operation)(
-            subject.target(**{subject.owner: "U999"})
-        )
-    assert client.mock_calls == []
+    for owner in subject.owners:
+        client.reset_mock()
+        with pytest.raises(ProviderError, match="item_owner_mismatch"):
+            await getattr(provider, subject.operation)(
+                subject.target(**{owner: "U999"})
+            )
+        assert client.mock_calls == [], owner

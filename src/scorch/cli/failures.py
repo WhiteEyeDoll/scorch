@@ -40,6 +40,7 @@ from scorch.errors import (
     ProviderError,
     RefusedInputError,
     classification,
+    safe_code,
 )
 from scorch.models import Record
 from scorch.providers.values import RefusedReferenceError
@@ -142,9 +143,17 @@ _ADVICE: Mapping[FailureMeaning, _Advice] = MappingProxyType(
     }
 )
 _SERVICE_FAILED = _Advice(code="service_failed")
+_REFUSED_INPUT = _Advice(code="invalid_configuration")
 
 
-def _advice_for(error: ProviderError) -> _Advice:
+def _advice_for(error: ProviderError | RefusedInputError) -> _Advice:
+    """The advice for the failure's meaning; without one, a refused input is
+    invalid_configuration and any other failure service_failed."""
+    if isinstance(error, RefusedInputError):
+        # A value a provider set after raising may be no meaning at all.
+        meaning = error.meaning
+        advice = _ADVICE.get(meaning) if isinstance(meaning, str) else None
+        return _REFUSED_INPUT if advice is None else advice
     # The attributes are plain, so they are read through classification():
     # one that cannot be read, or a value a provider set afterwards, is no
     # meaning the CLI knows.
@@ -153,11 +162,16 @@ def _advice_for(error: ProviderError) -> _Advice:
     return _SERVICE_FAILED if meaning is None else _ADVICE[meaning]
 
 
+def _hinted(message: str, error: BaseException) -> str:
+    """``message``, then the hint for the provider's failure, if any."""
+    advised = isinstance(error, (ProviderError, RefusedInputError))
+    hint = _advice_for(error).hint if advised else None
+    return message if hint is None else f"{message} {hint}"
+
+
 def _failed_message(error: ChatError, activity: Activity) -> str:
     """``<label> failed: <the error's safe text>``, with its provider hint."""
-    hint = _advice_for(error).hint if isinstance(error, ProviderError) else None
-    message = f"{activity.label} failed: {error}"
-    return message if hint is None else f"{message} {hint}"
+    return _hinted(f"{activity.label} failed: {error}", error)
 
 
 def _unexpected(error: BaseException, activity: Activity) -> str:
@@ -170,6 +184,10 @@ def _unexpected(error: BaseException, activity: Activity) -> str:
 def _provider_code(error: BaseException) -> str | None:
     if isinstance(error, ProviderError):
         return provider_code(error)
+    if isinstance(error, RefusedInputError):
+        # Made safe again: a provider may have set it after raising.
+        code = error.provider_code
+        return None if code is None else safe_code(code)
     return error.provider_code if isinstance(error, ApplicationError) else None
 
 
@@ -211,7 +229,11 @@ def coded_failure(error: CliError | ApplicationError | RefusedInputError) -> Fai
                 code="invalid_configuration", message=error.problem, shown=str(error)
             )
         case _:
-            return Failure(code="invalid_configuration", message=str(error))
+            return Failure(
+                code=_advice_for(error).code,
+                message=_hinted(str(error), error),
+                provider_code=_provider_code(error),
+            )
 
 
 def _incomplete(error: BaseException, activity: Activity, changed_noun: str) -> Failure:
@@ -246,14 +268,15 @@ def failure_of(
     match error:
         case _ if isinstance(error, CANCELLATIONS):
             return Failure(code="cancelled", message=activity.cancelled_message)
-        case CliError() | ApplicationError() | RefusedInputError():
-            return coded_failure(error)
-        case ProviderError():
+        case ProviderError() | RefusedInputError(provider_code=str()):
+            # A provider's refusal of an input as of a request reads alike.
             return Failure(
                 code=_advice_for(error).code,
                 message=_failed_message(error, activity),
-                provider_code=provider_code(error),
+                provider_code=_provider_code(error),
             )
+        case CliError() | ApplicationError() | RefusedInputError():
+            return coded_failure(error)
         case PlanIdentityError():
             return Failure(
                 code="identity_mismatch", message=_failed_message(error, activity)

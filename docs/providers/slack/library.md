@@ -10,7 +10,7 @@ The [library reference](../../library.md) covers the engine and the registry for
 
 | Key | Holds |
 | --- | --- |
-| `token` | A user token: a Slack app's, or a browser session's (`xoxc-`). A bot token (`xoxb-`) is refused with `RefusedInputError`, as `bot_token_unsupported` |
+| `token` | A user token: a Slack app's, or a browser session's (`xoxc-`). A bot token (`xoxb-`) is refused with a `RefusedInputError` whose `provider_code` is `bot_token_unsupported` and `meaning` `setup_required`, as `auth.test`'s `ProviderError` for a bot is |
 | `cookie` | The browser session's raw `d` cookie; required with an `xoxc-` token, and nothing else |
 
 A Slack-app sign-in saves more keys beside the token, such as `client_id` and `refresh_token`, which its renewal reads; the factory ignores them.

@@ -13,7 +13,7 @@ from scorch.providers.sign_in import (
     SignInMethod,
 )
 from scorch.providers.slack import oauth
-from scorch.providers.slack.errors import adapter_error
+from scorch.providers.slack.errors import refused_input
 from scorch.providers.slack.provider import SlackProvider
 from scorch.providers.slack.selector_help import SELECTOR_HELP
 from scorch.providers.slack.session import SlackCredentials, open_client
@@ -43,9 +43,9 @@ def validate_credentials(credentials: Mapping[str, str]) -> SlackCredentials:
         )
     # A bot token acts as the app, so it can neither find nor change the
     # user's own messages; auth.test refuses one without this prefix. The
-    # refusal is the input's, worded and coded as auth.test's is.
+    # refusal is the input's, worded, coded, and meaning as auth.test's is.
     if token.startswith("xoxb-"):
-        raise RefusedInputError(str(adapter_error("bot_token_unsupported")))
+        raise refused_input("bot_token_unsupported")
     return SlackCredentials(token=token, cookie=cookie)
 
 

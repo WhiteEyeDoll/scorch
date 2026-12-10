@@ -459,6 +459,36 @@ def test_unexpected_errors_of_a_factory_are_sanitized(
     )
 
 
+def test_a_providers_refusal_of_an_input_reads_as_its_refusal_of_a_request(
+    *, workspace_cli: CliHarness, isolated_registry: None
+):
+    # One refusal, raised before any request and by a request: a provider
+    # refuses a kind of credential by its look and by the service's answer.
+    reason = "Credentials of this kind act as the app"
+    errors = [
+        ProviderError("app_credentials", message=reason, meaning="setup_required"),
+        RefusedInputError(
+            str(ProviderError("app_credentials", message=reason)),
+            provider_code="app_credentials",
+            meaning="setup_required",
+        ),
+    ]
+
+    def factory(credentials, timeout):
+        raise errors.pop()
+
+    register_fake(factory, provider_class=FakeProvider)
+    results = [
+        workspace_cli.run("messages", "delete", "--preview", output_format="json")
+        for _ in range(2)
+    ]
+    refused_input, refused_request = (json_output(result) for result in results)
+    assert refused_input == refused_request
+    assert refused_input["error"]["code"] == "invalid_configuration"
+    assert refused_input["error"]["provider_code"] == "app_credentials"
+    assert [result.exit_code for result in results] == [2, 2]
+
+
 PREPARATION_ERRORS = [
     (ConfigError("Invalid workspace settings."), 2, "invalid_configuration"),
     (RefusedInputError("Invalid provider settings."), 2, "invalid_configuration"),

@@ -82,6 +82,11 @@ def test_a_bot_token_is_refused_before_any_client_exists(token, monkeypatch):
     with pytest.raises(RefusedInputError, match="bot_token_unsupported") as caught:
         registry.create_provider("slack", {"token": token})
     assert "private-bot-token" not in str(caught.value)
+    # Coded and meaning as auth.test's refusal of a bot token is.
+    assert (caught.value.provider_code, caught.value.meaning) == (
+        "bot_token_unsupported",
+        "setup_required",
+    )
     constructor.assert_not_called()
 
 

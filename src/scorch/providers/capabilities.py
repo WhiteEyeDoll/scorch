@@ -62,8 +62,12 @@ class MessageLister(Protocol):
 class MessageDeleter(Protocol):
     """Optional message deletion with explicit outcomes and sanitized failures.
 
-    A deletion returns ``"already_gone"`` for a missing item. A change that
-    was sent but neither confirmed nor refused raises
+    A deletion returns ``"already_gone"`` for an item the service says is
+    missing. An item a read no longer returns, where the read cannot tell
+    one gone from one hidden from the user or left out of an answer the
+    service says is incomplete, is refused with
+    ProviderError("item_unverifiable", outcome="refused") instead. A change
+    that was sent but neither confirmed nor refused raises
     ProviderError(outcome="uncertain"); any other fatal error raises
     ProviderError(outcome="stopped"). Only a definitive refusal of this one
     item may use outcome="refused", and only it may name a fallback. Never
@@ -261,13 +265,14 @@ class FileShareRemover(Protocol):
     it never deletes the file. Before any request, a share whose message the
     listing marked not ``removable`` is refused with ``share_not_removable``,
     as a file not marked ``deletable`` is with ``file_not_deletable``. Right
-    before the change, it reads the file again, as a deletion does: a file
-    now gone, or a message that no longer holds it, returns
-    ``"already_gone"``; a file whose re-read disagrees on the file itself
-    stops the run. The same sanitized error and no-replay rules as deletion
-    apply. A file listed with a share message is one the provider can remove
-    this way, so a provider that implements this protocol lists them
-    (``File.share_messages``).
+    before the change, it reads the file again, as a deletion does, and the
+    message: a file or share the service shows gone returns
+    ``"already_gone"``, one the reads leave out without showing it gone is
+    refused with ``item_unverifiable``, and a file whose re-read disagrees on
+    the file itself stops the run. The same sanitized error and no-replay
+    rules as message deletion apply. A file listed with a share message is
+    one the provider can remove this way, so a provider that implements this
+    protocol lists them (``File.share_messages``).
     """
 
     async def remove_file_share(self, share: FileShare) -> RemovalOutcome: ...
@@ -300,8 +305,9 @@ class ReactionLister(Protocol):
 class ReactionDeleter(Protocol):
     """Optional removal of one own reaction; the message itself is unchanged.
 
-    Returns ``"already_gone"`` when the reaction or message no longer exists and
-    follows the same sanitized error and no-replay rules as deletion. Before
+    Returns ``"already_gone"`` when the service says the reaction or message
+    no longer exists, and follows the same ``item_unverifiable``, sanitized
+    error, and no-replay rules as message deletion. Before
     any request, a reaction the plan did not mark ``deletable`` is refused
     with ``reaction_not_removable``.
     """

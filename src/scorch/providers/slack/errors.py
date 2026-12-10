@@ -5,9 +5,9 @@ request is described. The scopes each request needs are in ``scopes``.
 A refusal of the run's inputs or setup before any request
 (``RefusedInputError``), such as malformed credentials or an unsupported
 installation, is worded where it is raised. A bot token is the exception: its
-prefix refuses it before any request, as a ``RefusedInputError`` worded and
-coded as ``bot_token_unsupported``, which ``auth.test`` reports for one
-without that prefix.
+prefix refuses it before any request with ``refused_input``, worded, coded,
+and meaning what ``bot_token_unsupported`` does when ``auth.test`` reports
+it for one without that prefix.
 
 Scorch's own codes are ``AdapterCode``: the codes every provider shares
 (``CommonCode``) and Slack's own (``SlackOnlyCode``), each with one message in
@@ -30,6 +30,7 @@ from scorch.errors import (
     FailureMeaning,
     FailureOutcome,
     ProviderError,
+    RefusedInputError,
 )
 from scorch.models import Record
 from scorch.providers.capabilities import ProviderCapability
@@ -286,8 +287,7 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "invalid_search_target": "A search target is malformed",
         "invalid_timestamp": "Slack returned a message timestamp Scorch could not read",
         "invalid_update_response": (
-            "Slack's answer to an edit did not show only the redaction marker; the "
-            "message may be changed"
+            "Slack's answer to an edit did not confirm it; the message may be changed"
         ),
         "invalid_user_id": "A user ID is malformed",
         "invalid_workspace": "Slack returned workspace details Scorch could not verify",
@@ -295,8 +295,8 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
             "The item belongs to another Slack user than the one signed in"
         ),
         "item_unverifiable": (
-            "Slack listed only some of the file's shares, and not this one, so "
-            "Scorch cannot tell whether the file is still there; nothing was changed"
+            "Slack no longer lists this share of the file, but does not show it "
+            "gone, so the file may still be there; nothing was changed"
         ),
         "listing_changed": "Slack's listing changed between its pages; run again",
         "message_metadata_unverified": (
@@ -487,6 +487,16 @@ def adapter_error(
 ) -> ProviderError:
     """One of Scorch's own failures, with its message from ``MESSAGES``."""
     return _WORDING.error(code, message=MESSAGES[code], outcome=outcome)
+
+
+def refused_input(code: AdapterCode) -> RefusedInputError:
+    """One of Scorch's own failures as a refusal of the run's inputs before
+    any request: its message, code, and meaning those ``adapter_error``
+    gives it, so a caller reports both alike."""
+    error = adapter_error(code)
+    return RefusedInputError(
+        str(error), provider_code=error.code, meaning=error.meaning
+    )
 
 
 def refusal(

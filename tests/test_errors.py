@@ -5,6 +5,7 @@ from scorch.errors import (
     AuthenticationError,
     ErrorWording,
     ProviderError,
+    RefusedInputError,
     classification,
 )
 
@@ -74,6 +75,29 @@ def test_a_shared_code_means_the_same_whatever_it_was_given(code, meaning, given
     classified = classification(error)
     assert classified is not None
     assert classified.meaning == meaning
+
+
+def test_a_refused_input_carries_a_providers_code_and_meaning_as_a_failure_does():
+    coded = RefusedInputError(
+        "Refused.", provider_code="kind_unsupported", meaning="setup_required"
+    )
+    assert (coded.provider_code, coded.meaning) == (
+        "kind_unsupported",
+        "setup_required",
+    )
+    plain = RefusedInputError("Refused.")
+    assert (plain.provider_code, plain.meaning) == (None, None)
+    unsafe = RefusedInputError(
+        "Refused.",
+        provider_code="PRIVATE text",
+        meaning="private text",  # ty: ignore[invalid-argument-type]
+    )
+    assert (unsafe.provider_code, unsafe.meaning) == ("unknown_error", None)
+    # A shared code means the same as from a failed request.
+    shared = RefusedInputError(
+        "Refused.", provider_code="item_owner_mismatch", meaning="setup_required"
+    )
+    assert shared.meaning == "other_account"
 
 
 def test_refused_credentials_mean_a_failed_sign_in_unless_told_otherwise():

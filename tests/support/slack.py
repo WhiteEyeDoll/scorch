@@ -370,20 +370,34 @@ def redaction_request(channel: str = "C123", ts: str = FIRST) -> dict[str, Any]:
     }
 
 
-def share_of(file_id: str) -> FileShare:
-    """The user's share in C123 of their file ``file_id``, which a message of
-    theirs also shares in C999."""
-    holder = ShareMessage(channel_id="C123", message_id="1.0", author_id="U123")
+def share_of(
+    file_id: str,
+    *,
+    owner_id: str = "U123",
+    deletable: bool = True,
+    channel_id: str = "C123",
+    message_id: str = "1.0",
+    author_id: str = "U123",
+    removable: bool | None = None,
+) -> FileShare:
+    """``author_id``'s share in ``channel_id`` of ``owner_id``'s file
+    ``file_id``, which a message of the user's also shares in C999."""
+    holder = ShareMessage(
+        channel_id=channel_id,
+        message_id=message_id,
+        author_id=author_id,
+        removable=removable,
+    )
     file = File(
         id=file_id,
-        owner_id="U123",
+        owner_id=owner_id,
         created_at=datetime(2024, 1, 1, 12, tzinfo=UTC),
-        channel_ids=("C123", "C999"),
+        channel_ids=(holder.channel_id, "C999"),
         share_messages=(
             holder,
             ShareMessage(channel_id="C999", message_id="1.0", author_id="U123"),
         ),
-        deletable=True,
+        deletable=deletable,
     )
     return FileShare(file=file, message=holder)
 

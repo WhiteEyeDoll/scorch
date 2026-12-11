@@ -387,7 +387,7 @@ def _structural_message(ctx: ClickContext, error: UsageError) -> str:
     if isinstance(error, NoSuchOption):
         return _unknown_option(ctx.find_root(), failed, error.option_name)
     if isinstance(error, MissingParameter) and isinstance(error.param, TyperArgument):
-        name = error.param.display_name_raw
+        name = error.param.metavar or error.param.name
         return f"Missing {name}. Use '{_help_of(failed)}' for usage."
     # Click names no command for an option given without its value, so the
     # option is repeated only when it is one Scorch defines.

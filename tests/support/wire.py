@@ -147,6 +147,7 @@ def server_tls(directory: Path) -> ssl.SSLContext:
     certificate = directory / "server.pem"
     certificate.write_text(_SERVER_CERTIFICATE + _SERVER_KEY)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.load_cert_chain(certificate)
     return context
 

@@ -103,8 +103,11 @@ Open questions:
 
 ## Pruning the test suite
 
-The suite has about twice as many lines as the code it tests. Much of it was added one fix at a time, so one behaviour is often checked in several places and at several layers, and the suite costs more to run, read, and change than the protection it gives. Prune it without losing what it guards:
+The suite has about twice as many lines as the code it tests. Much of it was added one fix at a time, so one behaviour is often checked in several places and at several layers, and the suite costs more to run, read, and change than the protection it gives. Most of it is in two places: the CLI's tests, about two fifths of the suite, which also drive the application layer's flows because that layer has few tests of its own; and the Slack provider's tests, about three times the Zulip provider's. Prune it without losing what it guards:
 
+- Start by recording which tests run which lines (per-test coverage contexts), to find the rules checked at several layers, instead of judging by line counts.
+- Move the application layer's flows out of the CLI's tests into `tests/application/`, driven through fake callbacks as the [conventions](docs/conventions.md#component-responsibilities) say, and keep the CLI's tests to options, prompts, rendering, and exit statuses.
+- Compare the Slack and Zulip tests topic by topic, and merge or parametrize where Slack checks one behaviour several ways.
 - Keep each rule's test with the component that owns it ([component responsibilities](docs/conventions.md#component-responsibilities)), and drop the copies that check the same rule again through another layer, such as a provider's rule repeated through the CLI.
 - Merge near-identical tests into parametrized ones, and run behaviour the three subjects share as one test parametrized across messages, files, and reactions.
 - Drop tests that assert private attributes, internal call order, or long prose, which the [conventions](docs/conventions.md#tests) already rule out.

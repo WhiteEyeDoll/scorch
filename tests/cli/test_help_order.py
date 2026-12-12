@@ -27,7 +27,7 @@ _ORDER = {
         *_SCOPE,
         "--orphaned",
         *_DATES,
-        "--everywhere",
+        "--whole-files",
         *_SAFEGUARDS,
     ],
     ("reactions", "remove"): [*_SCOPE, "--scan", *_DATES, *_SAFEGUARDS],

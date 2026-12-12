@@ -115,7 +115,7 @@ UNSENT_NOTE = "also shared in messages not sent yet"
 # that reaches everywhere deletes.
 UNPLACED = [
     pytest.param("hidden_shares", HIDDEN_NOTE, [], id="hidden"),
-    pytest.param("unsent_shares", UNSENT_NOTE, ["--everywhere"], id="unsent"),
+    pytest.param("unsent_shares", UNSENT_NOTE, ["--whole-files"], id="unsent"),
 ]
 
 
@@ -157,14 +157,14 @@ def test_files_with_unsent_shares_are_counted_and_reach_needs_everywhere(
     selected = json_output(workspace_cli.run(*preview, output_format="json"))
     assert selected["eligible"] == 0
     data = json_output(
-        workspace_cli.run(*preview, "--everywhere", output_format="json")
+        workspace_cli.run(*preview, "--whole-files", output_format="json")
     )
     assert (data["eligible"], data["unsent_shares"]) == (1, 1)
     assert [(item["id"], item["unsent_shares"]) for item in data["files"]] == [
         ("F1", 2)
     ]
     shown = unwrapped(
-        workspace_cli.run(*preview, "--everywhere", terminal_width=160).stdout
+        workspace_cli.run(*preview, "--whole-files", terminal_width=160).stdout
     )
     assert f"1 file is {UNSENT_NOTE}; deleting it removes it there too" in shown
     # The Reach row says how far the deletion goes, though no channel lies
@@ -186,7 +186,7 @@ def test_a_file_unsent_to_an_excluded_channel_is_only_taken_out_everywhere(
             "files",
             "delete",
             "--preview",
-            "--everywhere",
+            "--whole-files",
             "--verbose",
             output_format="json",
         )
@@ -378,7 +378,7 @@ def test_with_orphaned_shows_both_parts_of_the_scope(workspace_cli, with_files):
     ("flags", "says"),
     [
         (["--orphaned", "only", "--include", "C1"], "--include"),
-        (["--orphaned", "only", "--everywhere"], "--everywhere"),
+        (["--orphaned", "only", "--whole-files"], "--whole-files"),
         # An orphaned file is in no channel, so no exclusion can remove one.
         (["--orphaned", "only", "--exclude", "C1"], "--exclude"),
     ],
@@ -443,7 +443,7 @@ def test_a_file_shared_beyond_the_chosen_channels_is_only_taken_out(
         ).stdout
     )
     assert "1 eligible file to delete · 2 shares to take out" in shown
-    assert "is only taken out of them (--everywhere deletes it)" in shown
+    assert "is only taken out of them (--whole-files deletes it)" in shown
     assert f"2 shares are {TAKEN_OUT}" in shown
     assert "general (taken out), C9" in shown
 
@@ -473,7 +473,7 @@ def test_everywhere_deletes_whole_files_except_where_an_exclusion_protects(
             "files",
             "delete",
             "--preview",
-            "--everywhere",
+            "--whole-files",
             "--verbose",
             output_format="json",
         )
@@ -491,7 +491,7 @@ def test_everywhere_deletes_whole_files_except_where_an_exclusion_protects(
     }
     terminal.stdin = True
     result = workspace_cli.run(
-        "files", "delete", "--everywhere", input="DELETE\n", terminal_width=160
+        "files", "delete", "--whole-files", input="DELETE\n", terminal_width=160
     )
     assert result.exit_code == 0, result.output
     assert _deleted(with_held_files) == ["F1", "F5"]
@@ -509,7 +509,7 @@ def test_everywhere_has_nothing_to_reach_for_orphaned_files(workspace_cli, with_
         "--preview",
         "--orphaned",
         "only",
-        "--everywhere",
+        "--whole-files",
         output_format="json",
     )
     assert result.exit_code != 0

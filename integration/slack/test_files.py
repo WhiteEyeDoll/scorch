@@ -216,11 +216,11 @@ def test_a_file_shared_beyond_the_chosen_channel_is_only_taken_out(
 
 
 def test_everywhere_deletes_a_file_shared_beyond_unless_excluded(live: SlackTarget):
-    """An exclusion keeps --everywhere to taking the file out; without it,
+    """An exclusion keeps --whole-files to taking the file out; without it,
     the whole file is deleted."""
     chosen, beyond = (live.create_channel(suffix).id for suffix in ("all-a", "all-b"))
     file_id = live.upload_shared([chosen, beyond], comment="scorch everywhere probe")
-    selection = ("--all-dates", "--include", chosen, "--everywhere")
+    selection = ("--all-dates", "--include", chosen, "--whole-files")
     protected = eventually(
         lambda: live.cli(
             "files", "delete", "--preview", *selection, "--exclude", beyond

@@ -9,7 +9,7 @@ Use a disposable workspace. The suite creates, edits, and deletes data there.
 ## What the tests cover
 
 - message shapes through preview, redaction, and deletion; archived channels; the search lag after deletions;
-- file scope and orphans, across several channels and both in one run; a file shared beyond the chosen channel taken out of it with the message's text and formatting kept, deleted whole with `--everywhere` unless an excluded channel holds it, and a link preview of a file kept, not planned;
+- file scope and orphans, across several channels and both in one run; a file shared beyond the chosen channel taken out of it with the message's text and formatting kept, deleted whole with `--whole-files` unless an excluded channel holds it, and a link preview of a file kept, not planned;
 - reaction discovery and removal, through Slack's reaction index with an app token and by a history scan with a browser session;
 - channel patterns and sets, including pattern exclusions and `set:archived` excluded, and checks that a private channel is listed; `set:archived` as an inclusion with a Slack-app alias only, because a browser session would scan every archived channel;
 - group direct messages, when the workspace has two other people to open one with;

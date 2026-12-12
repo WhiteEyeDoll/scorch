@@ -376,7 +376,7 @@ _REACH: Mapping[FileReach, str] = MappingProxyType(
     {
         "selected": (
             "A file also shared beyond the chosen channels is only taken out of "
-            "them (--everywhere deletes it)"
+            "them (--whole-files deletes it)"
         ),
         "everywhere": (
             "A file also shared beyond the chosen channels is deleted there too, "

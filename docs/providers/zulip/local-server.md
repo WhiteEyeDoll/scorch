@@ -63,7 +63,7 @@ uv run python -m scripts.integration_tests --workspace sandbox --acknowledge-dis
 Zulip's live tests are in `integration/zulip/`, beside its target (`target.py`) and seeder (`seeding.py`):
 
 - messages found by channel and deleted, with someone else's message left as it is; a redaction that replaces the text; a pattern and a direct message selecting the user's messages in one run, which needs a second member;
-- uploads deleted when every link is in the chosen channel, taken out of the chosen channel with the message's other text kept when a link is beyond it, deleted everywhere with `--everywhere` unless an excluded channel links them, and found orphaned;
+- uploads deleted when every link is in the chosen channel, taken out of the chosen channel with the message's other text kept when a link is beyond it, deleted everywhere with `--whole-files` unless an excluded channel links them, and found orphaned;
 - reactions always scanned, the user's own removed, and someone else's left on the same message.
 
 The tests every provider runs alike, such as moving credentials between stores, run for a Zulip alias too ([integration tests](../../development.md#integration-tests)).

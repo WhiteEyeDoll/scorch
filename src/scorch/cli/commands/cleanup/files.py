@@ -62,13 +62,13 @@ def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
     older_than: Annotated[Duration | None, age_option(FILES, "older")] = None,
     newer_than: Annotated[Duration | None, age_option(FILES, "newer")] = None,
     all_dates: Annotated[bool, all_dates_option(FILES)] = False,
-    everywhere: Annotated[
+    whole_files: Annotated[
         bool,
         typer.Option(
-            "--everywhere",
+            "--whole-files",
             help=(
-                "Delete a file everywhere it is shared, not only in the selected "
-                "channels; an excluded channel still keeps it."
+                "Delete a file whole even when it is also shared beyond the "
+                "selected channels; an excluded channel still keeps it."
             ),
         ),
     ] = False,
@@ -85,7 +85,7 @@ def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
     conflicts = (
         (include is not None, "share-less files and cannot be combined with --include"),
         (exclude is not None, f"{unseen}, so --exclude cannot protect anything{leave}"),
-        (everywhere, f"{unseen}, so --everywhere has nothing to reach{leave}"),
+        (whole_files, f"{unseen}, so --whole-files changes nothing{leave}"),
     )
     for given, conflict in conflicts:
         if orphaned == "only" and given:
@@ -97,7 +97,7 @@ def delete(  # noqa: PLR0913 - Typer declares one parameter per option.
     own = SubjectOptions(
         files=FileRequest(
             files_scope=_FILES_SCOPES[orphaned],
-            file_reach="everywhere" if everywhere else "selected",
+            file_reach="everywhere" if whole_files else "selected",
         ),
     )
     run_cleanup_command(invocation, FILES, cleanup_options(ctx, own))

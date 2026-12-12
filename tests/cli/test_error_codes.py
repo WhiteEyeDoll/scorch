@@ -121,7 +121,7 @@ DELETE = ("messages", "delete", "--no-confirm")
 CASES: dict[ErrorCode, Case] = {
     "usage_error": Case(args=("messages", "delete", "--max-messages", "zero")),
     "invalid_options": Case(
-        args=("files", "delete", "--preview", "--orphaned", "only", "--everywhere")
+        args=("files", "delete", "--preview", "--orphaned", "only", "--whole-files")
     ),
     "invalid_dates": Case(
         args=(*MESSAGES.line("--before", "2025-01-01", "--older-than", "1d"),)

@@ -99,8 +99,8 @@ def test_usage_failures_do_not_echo_private_arguments(
             ),
         ),
         (
-            ["config", "add", "include", "--everywhere"],
-            "--everywhere is an option of files delete, not of config add.",
+            ["config", "add", "include", "--whole-files"],
+            "--whole-files is an option of files delete, not of config add.",
         ),
         (
             ["--scan", "reactions", "remove"],

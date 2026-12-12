@@ -1,5 +1,5 @@
 """Uploads: deleted when every link is in the chosen channels, taken out of
-them when one is beyond, deleted everywhere with --everywhere unless an
+them when one is beyond, deleted everywhere with --whole-files unless an
 exclusion holds one, and found orphaned."""
 
 from integration.zulip.target import ZulipTarget
@@ -42,7 +42,7 @@ def test_everywhere_deletes_an_upload_linked_beyond_unless_excluded(
     upload = live.upload("me", "everywhere.txt")
     live.send("me", chosen, f"[file]({upload.url})")
     live.send("me", beyond, f"[file]({upload.url})")
-    selection = ("--all-dates", "--include", chosen.name, "--everywhere")
+    selection = ("--all-dates", "--include", chosen.name, "--whole-files")
     protected = live.cli(
         "files", "delete", "--preview", *selection, "--exclude", beyond.name
     )

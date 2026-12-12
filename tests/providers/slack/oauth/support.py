@@ -11,8 +11,16 @@ from slack_sdk.web.async_client import AsyncWebClient
 from scorch.providers.sign_in import Grant
 from scorch.providers.slack import oauth, oauth_tokens
 from scorch.providers.slack.oauth_callback import HEADER_LIMIT
-from tests.support.secrets import AUTHORIZATION_CODE, CLIENT_SECRET, COOKIE, TOKEN
-from tests.support.slack import IDENTITY, SCOPE, oauth_access_body, sdk_response
+from tests.support.slack import (
+    AUTHORIZATION_CODE,
+    CLIENT_SECRET,
+    COOKIE,
+    IDENTITY,
+    SCOPE,
+    TOKEN,
+    oauth_access_body,
+    sdk_response,
+)
 
 CLIENT_ID = "123456.789012"
 
@@ -177,7 +185,7 @@ class BrowserFlow:
         finally:
             await asyncio.gather(*self.jobs)
             if self.api_requests:
-                self.factory.assert_called_once_with(timeout=30.0, retries=False)
+                self.factory.assert_called_once_with(None, timeout=30.0, retries=False)
                 self.sdk.oauth_v2_access.assert_not_awaited()
 
     def assert_closed(self):

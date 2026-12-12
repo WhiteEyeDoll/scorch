@@ -5,8 +5,8 @@ of strings, and order-keeping deduplication.
 holds the rules every layer applies to the values themselves.
 """
 
-from collections.abc import Callable, Hashable, Iterable
-from typing import Annotated, TypeAliasType, get_args
+from collections.abc import Callable, Hashable, Iterable, Sequence
+from typing import Annotated, Any, Literal, TypeAliasType, get_args, get_origin
 
 from pydantic import AfterValidator, TypeAdapter, ValidationError
 
@@ -46,9 +46,28 @@ def readable(value: object) -> str | None:
         return None
 
 
+def prose_list(values: Sequence[str], *, conjunction: Literal["and", "or"]) -> str:
+    """``values`` in a sentence: "a or b", or "a, b, or c", or with "and"."""
+    *rest, last = values
+    if len(rest) > 1:
+        return f"{', '.join(rest)}, {conjunction} {last}"
+    return f" {conjunction} ".join(values)
+
+
+def _members(literal: object) -> tuple[Any, ...]:
+    """The strings of a ``Literal``, or of a union of them and of aliases of
+    such unions, in order."""
+    if isinstance(literal, TypeAliasType):
+        return _members(literal.__value__)
+    if get_origin(literal) is Literal:
+        return get_args(literal)
+    return tuple(member for part in get_args(literal) for member in _members(part))
+
+
 class Choice[Member: str]:
     """One value of a ``type X = Literal[...]`` alias, read from the alias, so
-    no check or message can drift from the type.
+    no check or message can drift from the type. The alias may also join
+    such literals and aliases of them, as ``Literal[...] | Other``.
 
     ``values`` are the members in order and ``listed`` names them as prose
     (``a, b, or c``); a caller words its own refusal around them. The one
@@ -59,12 +78,8 @@ class Choice[Member: str]:
 
     def __init__(self, members: TypeAliasType) -> None:
         literal = members.__value__
-        self.values: tuple[Member, ...] = get_args(literal)
-        *rest, last = self.values
-        if len(rest) > 1:
-            self.listed = f"{', '.join(rest)}, or {last}"
-        else:
-            self.listed = " or ".join(self.values)
+        self.values: tuple[Member, ...] = _members(literal)
+        self.listed = prose_list(self.values, conjunction="or")
         self._adapter = TypeAdapter[Member](literal, config=STRICT_ADAPTER_CONFIG)
 
     def find(self, value: object) -> Member | None:

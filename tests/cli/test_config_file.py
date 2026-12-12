@@ -9,8 +9,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from scorch.cli.codes import EXIT_STATUS
-from scorch.cli.config import (
+from scorch.application.config import (
     ConfigError,
     ScorchConfig,
     WorkspaceConfig,
@@ -22,7 +21,8 @@ from scorch.cli.config import (
     select_workspace,
     upsert_workspace,
 )
-from scorch.cli.pins import WorkspacePins, load_pins, save_pins
+from scorch.application.pins import WorkspacePins, load_pins, save_pins
+from scorch.cli.codes import EXIT_STATUS
 from tests.support.cli_harness import CliHarness, json_output
 from tests.support.fake import FAKE
 from tests.support.secrets import TOKEN, assert_sanitized
@@ -60,7 +60,7 @@ def document():
                 },
                 "another": {
                     "workspaces": {
-                        "work": {
+                        "lab": {
                             "include": ["!room:example.org"],
                             "exclude": ["!protected:example.org"],
                         },
@@ -119,8 +119,6 @@ def test_the_request_timeout_is_saved_once_for_every_workspace(tmp_path):
     path = tmp_path / "config.yaml"
     config = document()
     assert config.timeout == 10.0
-    for name in ("work", "personal"):
-        assert select_workspace(config, FAKE, name).request_timeout == 10.0
     save_config(path, config)
     saved = yaml.safe_load(path.read_text())
     assert saved["timeout"] == 10.0
@@ -169,8 +167,8 @@ def test_a_config_without_exclusions_loads_empty_ones_and_saves_none(tmp_path):
         "      personal:\n        include: [other]\n"
     )
     config = load_config(path)
-    work = select_workspace(config, FAKE, "work").settings
-    personal = select_workspace(config, FAKE, "personal").settings
+    work = select_workspace(config, "work").settings
+    personal = select_workspace(config, "personal").settings
     assert work.exclude == personal.exclude == ()
     config = upsert_workspace(
         config,
@@ -191,17 +189,26 @@ def test_upsert_preserves_every_other_workspace_without_mutating_original():
     original = document()
     settings = WorkspaceConfig(include=("new-room",))
     changed = upsert_workspace(original, FAKE, "work", settings=settings)
-    assert select_workspace(original, FAKE, "work").settings.include == (
-        "room/general",
-    )
-    assert select_workspace(changed, FAKE, "work").settings == settings
-    # The shared timeout is kept unless a new one is given.
+    assert select_workspace(original, "work").settings.include == ("room/general",)
+    assert select_workspace(changed, "work").settings == settings
+    # The shared timeout is kept.
     assert changed.timeout == original.timeout == 10.0
-    retimed = upsert_workspace(original, FAKE, "work", settings=settings, timeout=12)
-    assert retimed.timeout == 12.0
-    assert select_workspace(changed, FAKE, "personal") == select_workspace(
-        original, FAKE, "personal"
+    assert select_workspace(changed, "personal") == select_workspace(
+        original, "personal"
     )
+
+
+def test_an_alias_is_saved_under_one_provider_only(tmp_path):
+    # A workspace is selected by its alias alone.
+    with pytest.raises(ConfigError):
+        upsert_workspace(document(), "another", "work", settings=WorkspaceConfig())
+    path = tmp_path / "config.yaml"
+    data = document().model_dump(mode="json")
+    data["providers"]["another"]["workspaces"]["work"] = {"include": ["room"]}
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    path.chmod(0o600)
+    with pytest.raises(ConfigError, match="each alias under one provider only"):
+        load_config(path)
 
 
 def test_new_provider_workspace_can_be_saved_without_being_registered(tmp_path):
@@ -210,7 +217,7 @@ def test_new_provider_workspace_can_be_saved_without_being_registered(tmp_path):
     )
     path = tmp_path / "config.yaml"
     save_config(path, config)
-    selected = select_workspace(load_config(path), None, None)
+    selected = select_workspace(load_config(path), None)
     assert (selected.provider, selected.workspace) == ("future", "my-work")
     assert selected.settings.include == ()
     assert selected.settings.exclude == ()
@@ -416,7 +423,7 @@ def test_save_persists_the_directory_entry_after_the_atomic_replace(
 
     monkeypatch.setattr(Path, "replace", replace)
     monkeypatch.setattr(
-        "scorch.cli.config.sync_directory",
+        "scorch.application.config.sync_directory",
         lambda directory: events.append(("fsync", directory)),
     )
     save_config(path, document())
@@ -429,7 +436,7 @@ def test_failed_directory_sync_is_reported_without_secrets(tmp_path, monkeypatch
     def failed_sync(directory):
         raise OSError(TOKEN)
 
-    monkeypatch.setattr("scorch.cli.config.sync_directory", failed_sync)
+    monkeypatch.setattr("scorch.application.config.sync_directory", failed_sync)
     with pytest.raises(ConfigError) as caught:
         save_config(path, document())
     assert TOKEN not in str(caught.value)
@@ -523,8 +530,11 @@ def test_upsert_rejects_malformed_models_without_warnings_or_secret_output(
 
 @pytest.mark.usefixtures("homeless")
 def test_without_a_home_directory_there_is_no_default():
-    with pytest.raises(ConfigError, match="--config-dir"):
+    with pytest.raises(ConfigError) as refused:
         default_config_dir()
+    # The advice names the setting; the CLI words it as --config-dir.
+    assert refused.value.advice is not None
+    assert refused.value.advice.give == ("config_dir",)
 
 
 @pytest.mark.usefixtures("homeless")
@@ -534,7 +544,7 @@ def test_a_command_without_a_home_directory_is_refused_with_a_code(
 ):
     monkeypatch.delenv("SCORCH_CONFIG_DIR", raising=False)
     result = CliHarness(monkeypatch).invoke(
-        ["--output-format", output_format, "config", "--show"]
+        ["--output-format", output_format, "config", "show"]
     )
     assert result.exit_code == EXIT_STATUS["invalid_configuration"]
     assert result.exception is None or isinstance(result.exception, SystemExit)

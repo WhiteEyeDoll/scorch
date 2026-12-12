@@ -1,5 +1,5 @@
-"""The outcome panel of ``config``, ``auth``, and ``auth --check``, and the
-table of ``config --list``."""
+"""The outcome panel of ``config``, ``auth``, and ``auth check``, the
+table of ``config list``, and the value ``config get`` prints."""
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -8,6 +8,8 @@ from types import MappingProxyType
 from rich.console import Console
 from rich.text import Text
 
+from scorch.application.config import workspace_label
+from scorch.application.errors import SIGN_IN, add_inclusions
 from scorch.cli.console import escape_controls
 from scorch.cli.render.widgets import (
     account_grid,
@@ -20,6 +22,7 @@ from scorch.cli.render.widgets import (
 from scorch.cli.reports import (
     CredentialsEntry,
     NextStep,
+    SettingReport,
     SetupReport,
     SetupStatus,
     WorkspaceList,
@@ -31,6 +34,7 @@ from scorch.models import Record
 _TITLES: Mapping[SetupStatus, str] = MappingProxyType(
     {
         "configured": "Workspace configured",
+        "unchanged": "Workspace unchanged",
         "shown": "Workspace configuration",
         "authenticated": "Signed in",
         "verified": "Sign-in verified",
@@ -39,6 +43,7 @@ _TITLES: Mapping[SetupStatus, str] = MappingProxyType(
 _SUBTITLES: Mapping[SetupStatus, str] = MappingProxyType(
     {
         "configured": "Saved locally · nothing in the chat service changed",
+        "unchanged": "Nothing to change · nothing was written",
         "shown": "Read-only · nothing changed",
         "authenticated": (
             "Credentials saved locally · nothing in the chat service changed"
@@ -46,12 +51,14 @@ _SUBTITLES: Mapping[SetupStatus, str] = MappingProxyType(
         "verified": "Read-only · nothing changed",
     }
 )
-_NEXT_STEPS: Mapping[NextStep, str] = MappingProxyType(
-    {
-        "auth": "Sign in with 'scorch auth'",
-        "config": "Choose the channels to clean with 'scorch config'",
-    }
-)
+
+
+def _next_step(step: NextStep, alias: str) -> str:
+    """The setup step still to run for the workspace ``alias``."""
+    if step == "auth":
+        return f"Sign in with {SIGN_IN}"
+    advice = add_inclusions(alias)
+    return advice[:1].upper() + advice[1:]
 
 
 def _shown_path(path: Path) -> str:
@@ -85,22 +92,37 @@ def _credentials_cell(credentials: CredentialsEntry) -> Text:
     return Text(words, style=palette().muted if credentials.location is None else "")
 
 
+# A saved list without entries, as every view of it says.
+_NO_ENTRIES = "None"
+
+
 def _list_cell(references: Sequence[str]) -> Text:
-    return lines_text(references) if references else Text("None", style=palette().muted)
+    if not references:
+        return Text(_NO_ENTRIES, style=palette().muted)
+    return lines_text(references)
 
 
 def render_setup(report: SetupReport, console: Console) -> None:
     """Which workspace and account, and what is saved for it."""
-    details = account_grid(f"{report.provider}/{report.workspace}", report.identity)
+    details = account_grid(
+        workspace_label(report.provider, report.workspace), report.identity
+    )
     details.add_row("", "")
-    if report.include is not None:
-        details.add_row("Include", _list_cell(report.include))
-        details.add_row("Exclude", _list_cell(report.exclude))
-    if report.timeout is not None:
-        details.add_row("Timeout", Text(f"{report.timeout:g} seconds"))
+    if report.settings is not None:
+        details.add_row("Include", _list_cell(report.settings.include))
+        details.add_row("Exclude", _list_cell(report.settings.exclude))
     details.add_row("Directory", _path_cell(report.directory))
     if report.credentials is not None:
         details.add_row("Credentials", _credentials_cell(report.credentials))
+    if report.removed_exclusions:
+        details.add_row(
+            "Unprotected",
+            Text(
+                "No longer excluded: "
+                + escape_controls(", ".join(report.removed_exclusions)),
+                style=palette().warning,
+            ),
+        )
     if report.dropped_pins:
         count = report.dropped_pins
         details.add_row(
@@ -112,7 +134,11 @@ def render_setup(report: SetupReport, console: Console) -> None:
     if report.next_step is not None:
         details.add_row("", "")
         details.add_row(
-            "Next", Text(_NEXT_STEPS[report.next_step], style=palette().emphasis)
+            "Next",
+            Text(
+                escape_controls(_next_step(report.next_step, report.workspace)),
+                style=palette().emphasis,
+            ),
         )
     if report.warning is not None:
         details.add_row("", "")
@@ -130,7 +156,7 @@ def render_setup(report: SetupReport, console: Console) -> None:
 
 
 class WorkspaceRow(Record):
-    """A saved workspace in ``config --list``."""
+    """A saved workspace in ``config list``."""
 
     configuration: str
     credentials: str
@@ -145,10 +171,11 @@ def render_workspaces(report: WorkspaceList, console: Console) -> None:
             console,
             [
                 WorkspaceRow(
-                    configuration=f"{entry.provider}/{entry.workspace}",
+                    configuration=workspace_label(entry.provider, entry.workspace)
+                    + (" (default)" if entry.default else ""),
                     credentials=_credentials_words(entry.credentials),
-                    include=", ".join(entry.include) or "none",
-                    exclude=", ".join(entry.exclude) or "none",
+                    include=", ".join(entry.include) or _NO_ENTRIES,
+                    exclude=", ".join(entry.exclude) or _NO_ENTRIES,
                 )
                 for entry in report.workspaces
             ],
@@ -156,7 +183,7 @@ def render_workspaces(report: WorkspaceList, console: Console) -> None:
     else:
         console.print(
             Text(
-                "No saved workspaces match; add one with 'scorch auth'.",
+                f"No saved workspaces match; add one with {SIGN_IN}.",
                 style=palette().muted,
             )
         )
@@ -169,3 +196,18 @@ def render_workspaces(report: WorkspaceList, console: Console) -> None:
             style=palette().muted,
         )
     )
+
+
+def render_setting(report: SettingReport, console: Console) -> None:
+    """The value alone, one list entry per line, for a script to read."""
+    value = report.value
+    if value is None:
+        lines = []
+    elif isinstance(value, tuple):
+        lines = [str(entry) for entry in value]
+    elif isinstance(value, str):
+        lines = [value]
+    else:
+        lines = [f"{value:g}"]
+    for line in lines:
+        console.print(escape_controls(line), markup=False, highlight=False)

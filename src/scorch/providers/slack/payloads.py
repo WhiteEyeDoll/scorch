@@ -24,7 +24,6 @@ from pydantic import (
     AfterValidator,
     BaseModel,
     BeforeValidator,
-    ConfigDict,
     Field,
     JsonValue,
     StrictInt,
@@ -35,7 +34,7 @@ from pydantic import (
 )
 
 from scorch.errors import FailureOutcome, RefusedInputError
-from scorch.models import Record
+from scorch.models import Payload, Record
 from scorch.providers.slack.errors import AdapterCode, adapter_error
 from scorch.providers.slack.validation import (
     CHANNEL_ID,
@@ -48,31 +47,8 @@ from scorch.providers.slack.validation import (
 )
 
 
-class SlackPayload(BaseModel):
-    """A record of a Slack response: the fields Scorch reads, strictly typed.
-
-    Unlike ``Record``, unknown fields are ignored: Slack adds them freely.
-    """
-
-    model_config = ConfigDict(
-        frozen=True, strict=True, extra="ignore", hide_input_in_errors=True
-    )
-
-
-def _array(value: object) -> object:
-    # A JSON array, kept immutable; a strict tuple alone would refuse the list.
-    if type(value) is not list:
-        raise ValueError("Expected a JSON array.")
-    return tuple(value)
-
-
-def _shared(value: object) -> object:
-    # ``{"public": {"C…": [...]}, "private": {...}}``: the conversation IDs.
-    if not isinstance(value, dict) or not all(
-        isinstance(scope, dict) for scope in value.values()
-    ):
-        raise ValueError("Expected an object of share objects.")
-    return tuple(key for scope in value.values() for key in scope)
+class SlackPayload(Payload):
+    """A record of a Slack response: the fields Scorch reads, strictly typed."""
 
 
 def _form(id_shape: SlackId) -> AfterValidator:
@@ -99,8 +75,6 @@ def _epoch_seconds(value: object) -> object:
         raise ValueError("Slack time out of range.") from None
 
 
-# A JSON array as an immutable tuple of its validated items.
-type Array[Item] = Annotated[tuple[Item, ...], BeforeValidator(_array)]
 # A non-negative JSON integer; never a boolean.
 type Count = Annotated[StrictInt, Field(ge=0)]
 # A message timestamp, kept as the exact string Slack sent: it is the
@@ -112,8 +86,21 @@ type FileId = Annotated[StrictStr, _form(FILE_ID)]
 type TeamId = Annotated[StrictStr, _form(TEAM_ID)]
 # Whole seconds since the Unix epoch, as an aware UTC instant.
 type EpochSeconds = Annotated[datetime, BeforeValidator(_epoch_seconds)]
-# The conversations a file's ``shares`` object names, in Slack's order.
-type SharedIn = Annotated[tuple[ChannelId, ...], BeforeValidator(_shared)]
+
+
+def _missing_if_malformed(
+    value: object, handler: ValidatorFunctionWrapHandler
+) -> object:
+    try:
+        return handler(value)
+    except ValidationError:
+        return MISSING
+
+
+# A field that only steers what the adapter reads next, never what it
+# finds: a malformed value states nothing, as an absent one does, so it
+# cannot stop a read on a row that is not the adapter's to judge.
+type Hint[Value] = Annotated[Value | MISSING, WrapValidator(_missing_if_malformed)]
 
 
 def failure_code(

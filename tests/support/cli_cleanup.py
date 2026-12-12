@@ -19,6 +19,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
+from types import MappingProxyType
 from typing import Literal, overload
 
 import pytest
@@ -26,26 +27,36 @@ import yaml
 from rich.console import Console
 from typer.testing import Result
 
-from scorch.cli.pins import WorkspacePins, load_pins
+from scorch.application.pins import WorkspacePins, load_pins
+from scorch.cli.subjects import subject_named
 from scorch.models import Record
 from scorch.providers import registry
 from scorch.providers.base import ChatProvider
-from scorch.providers.events import ObserverFailure
+from scorch.providers.events import (
+    ObserverFailure,
+    ResolvedScope,
+    notify_scope,
+    per_channel,
+)
 from scorch.providers.models import (
+    ALL_DATES,
     Channel,
     ChannelReference,
     DeleteOutcome,
     File,
+    FileShare,
+    Identity,
     Limitation,
     Message,
     ProviderName,
     Reaction,
+    TimeBounds,
 )
-from scorch.providers.registration import Registration
 from tests.support import items
 from tests.support.cli_harness import (
     CliHarness,
     TtyStream,
+    assert_error,
     forbid_provider_requests,
     use_consoles,
 )
@@ -53,19 +64,27 @@ from tests.support.fake import FAKE, check_credentials, register_fake
 from tests.support.items import GENERAL, LABELLED_ME
 from tests.support.providers import (
     Call,
+    CoreProvider,
+    ExclusionResolving,
     FakeProvider,
     FileDeleting,
     FileListing,
+    FileShareRemoving,
+    InclusionMatching,
     Item,
     LiteralResolving,
     MessageDeleting,
     MessageRedacting,
     ReactionListing,
     ReactionRemoving,
+    ScheduledDeleting,
+    ScheduledListing,
     deletion,
     file_deletion,
     reaction_removal,
+    share_removal,
 )
+from tests.support.registry import build_registration
 from tests.support.secrets import (
     COOKIE,
     MESSAGE_TEXT,
@@ -73,6 +92,7 @@ from tests.support.secrets import (
     PRIVATE_FILE_NAME,
     REACTED_TEXT,
     TOKEN,
+    assert_private,
 )
 from tests.support.setup import selection_of
 
@@ -96,7 +116,7 @@ RESOLUTION: Mapping[str, Channel | None] = {
 }
 
 
-# A limitation like a platform's hidden file shares, so the CLI's file plans
+# A limitation like a platform's unreported file shares, so the CLI's file plans
 # show a declared one at the plan, in JSON, and where deletion is confirmed.
 UNREPORTED_SHARES = Limitation(
     code="unreported_shares",
@@ -106,13 +126,54 @@ UNREPORTED_SHARES = Limitation(
 )
 
 
-class CleanupProvider(
-    MessageDeleting, FileListing, FileDeleting, ReactionListing, ReactionRemoving
-):
-    """Deletes messages and files and removes reactions, and declares
-    ``UNREPORTED_SHARES``."""
+class _FileSharing(FileListing, FileShareRemoving, ExclusionResolving):
+    """Lists files, takes them out of channels, resolves exclusions, and
+    declares ``UNREPORTED_SHARES``."""
 
     limitations: tuple[Limitation, ...] = (UNREPORTED_SHARES,)
+
+
+class _FileCleanup(_FileSharing, FileDeleting):
+    """Also deletes files."""
+
+
+class _ReactionCleanup(ReactionListing, ReactionRemoving):
+    """Lists and removes reactions."""
+
+
+class CleanupProvider(
+    MessageDeleting,
+    ScheduledListing,
+    ScheduledDeleting,
+    _FileCleanup,
+    _ReactionCleanup,
+    InclusionMatching,
+):
+    """Deletes messages, scheduled ones too, and files, takes files out of
+    channels, removes reactions, resolves exclusions, says which inclusion
+    selected each channel, and declares ``UNREPORTED_SHARES``."""
+
+
+class _NoMessageDeletion(FakeProvider, _FileCleanup, _ReactionCleanup):
+    """The cleanup fake, listing messages without deleting them."""
+
+
+class _NoFileDeletion(MessageDeleting, _FileSharing, _ReactionCleanup):
+    """The cleanup fake, listing files without deleting them."""
+
+
+class _NoReactionRemoval(MessageDeleting, _FileCleanup, ReactionListing):
+    """The cleanup fake, listing reactions without removing them."""
+
+
+# The cleanup fake without each command's own change, by the command's name.
+WITHOUT_CHANGE: Mapping[str, type[FakeProvider]] = MappingProxyType(
+    {
+        "messages": _NoMessageDeletion,
+        "files": _NoFileDeletion,
+        "reactions": _NoReactionRemoval,
+    }
+)
 
 
 class ExpandingSelectors(FakeProvider):
@@ -123,28 +184,10 @@ class ExpandingSelectors(FakeProvider):
     read the same way and subtracted. Calls are recorded as by ``FakeProvider``.
     """
 
-    async def resolve_channels(
-        self,
-        include: Sequence[ChannelReference],
-        *,
-        exclude: Sequence[ChannelReference],
-    ) -> list[Channel]:
-        # Records the call and raises ``resolution_error``; its literal-only
-        # answer is replaced below.
-        await super().resolve_channels(include, exclude=exclude)
-        return [
-            channel
-            for channel in self.channels
-            if _selects(channel, include) and not _selects(channel, exclude)
-        ]
-
-
-def _selects(channel: Channel, references: Iterable[str]) -> bool:
-    return any(
-        reference in ("set:public_channels", channel.id)
-        or fnmatchcase(channel.name, reference)
-        for reference in references
-    )
+    def selects(self, channel: Channel, reference: ChannelReference) -> bool:
+        return reference in ("set:public_channels", channel.id) or fnmatchcase(
+            channel.name, reference
+        )
 
 
 class RedactingCleanupProvider(CleanupProvider, MessageRedacting):
@@ -155,20 +198,52 @@ class PinningProvider(CleanupProvider, LiteralResolving):
     """The cleanup fake that can also pin channel references."""
 
 
+class ReportingProvider(PinningProvider):
+    """Reports its scope, two channels taken out by exclusions among them,
+    and reads its channels one at a time, as a real provider's discovery
+    does."""
+
+    async def resolve_channels(
+        self,
+        include: Sequence[ChannelReference],
+        *,
+        exclude: Sequence[ChannelReference],
+    ) -> list[Channel]:
+        channels = await super().resolve_channels(include, exclude=exclude)
+        notify_scope(ResolvedScope(channels=len(channels), excluded=2))
+        return channels
+
+    async def list_messages(
+        self,
+        identity: Identity,
+        channels: Sequence[Channel],
+        *,
+        bounds: TimeBounds = ALL_DATES,
+    ) -> list[Message]:
+        async def nothing(channel: Channel) -> list[Message]:
+            return []
+
+        await per_channel(channels, nothing, step="search")
+        return await super().list_messages(identity, channels, bounds=bounds)
+
+
 def message(
     index: int | str,
     *,
     text: str = MESSAGE_TEXT,
     channel: str = "C1",
     created_at: datetime = CREATED_AT,
+    scheduled: bool = False,
 ) -> Message:
-    """Alice's message ``opaque:<index>/α`` in general."""
+    """Alice's message ``opaque:<index>/α`` in general; ``scheduled`` makes
+    it one she scheduled to be sent at ``created_at``."""
     return items.message(
         f"opaque:{index}/α",
         channel,
         author=LABELLED_ME.user_id,
         created_at=created_at,
         text=text,
+        scheduled=scheduled,
     )
 
 
@@ -179,8 +254,13 @@ def file(
     day: int = 14,
     name: str = PRIVATE_FILE_NAME,
     created_at: datetime | None = None,
+    hidden_shares: int | None = None,
+    unsent_shares: int = 0,
+    unsent_to: tuple[str, ...] = (),
+    held: bool = False,
 ) -> File:
-    """One of Alice's PDF uploads, shared in ``channels`` (none: orphaned).
+    """One of Alice's PDF uploads, shared in ``channels`` (none: orphaned),
+    its ``unsent_shares`` to be sent to ``unsent_to`` as far as known.
 
     It was uploaded on November ``day``, 2023, unless ``created_at`` says when.
     """
@@ -193,6 +273,10 @@ def file(
         file_type="pdf",
         size=2048,
         name=name,
+        hidden_shares=hidden_shares,
+        unsent_shares=unsent_shares,
+        unsent_to=unsent_to,
+        held=held,
     )
 
 
@@ -223,10 +307,14 @@ class CommandSubject(Record):
     """
 
     name: Literal["messages", "files", "reactions"]
-    # The flag that makes a change, the cap option, and its variable.
-    change_flag: str
+    # The subcommand that makes a change, the word that confirms it, the cap
+    # option, and its variable.
+    change: str
+    confirm: str
     cap_flag: str
     cap_envvar: str
+    # What the cap counts, as its refusal names it.
+    capped: str
     # The label of the result's count of changed items, as the table shows it.
     done_label: str
 
@@ -263,12 +351,27 @@ class CommandSubject(Record):
                 return deletion(item.id)
             case File():
                 return file_deletion(item.id)
+            case FileShare():
+                return share_removal(item.file.id, item.message.message_id)
             case Reaction():
                 return reaction_removal(item.message_id, item.name)
 
     def key(self, item: Item) -> str:
         """The ID the report and the provider's calls name ``item`` by."""
-        return item.message_id if isinstance(item, Reaction) else item.id
+        match item:
+            case Reaction():
+                return item.message_id
+            case FileShare():
+                return item.file.id
+            case Message() | File():
+                return item.id
+
+    def line(self, *flags: str, apply: bool = False) -> list[str]:
+        """The arguments of a preview, or with ``apply`` of a change that
+        asks nothing, then ``flags``."""
+        if apply:
+            return [self.name, self.change, "--no-confirm", *flags]
+        return [self.name, self.change, "--preview", *flags]
 
     def planned_ids(self, document: Mapping[str, object]) -> list[str]:
         """The item IDs a JSON plan lists; messages are listed with --verbose."""
@@ -281,30 +384,51 @@ class CommandSubject(Record):
 COMMANDS = (
     CommandSubject(
         name="messages",
-        change_flag="--delete",
+        change="delete",
+        confirm="DELETE",
         cap_flag="--max-messages",
         cap_envvar="SCORCH_MAX_MESSAGES",
+        capped="eligible messages",
         done_label="Deleted",
     ),
     CommandSubject(
         name="files",
-        change_flag="--delete",
+        change="delete",
+        confirm="DELETE",
         cap_flag="--max-files",
         cap_envvar="SCORCH_MAX_FILES",
+        capped="files to delete and shares to take out",
         done_label="Deleted",
     ),
     CommandSubject(
         name="reactions",
-        change_flag="--remove",
+        change="remove",
+        confirm="REMOVE",
         cap_flag="--max-reactions",
         cap_envvar="SCORCH_MAX_REACTIONS",
+        capped="eligible reactions",
         done_label="Removed",
     ),
 )
+MESSAGES, FILES, REACTIONS = COMMANDS
 # Runs a test once per cleanup command, as its ``command`` argument.
 every_command = pytest.mark.parametrize(
     "command", COMMANDS, ids=[command.name for command in COMMANDS]
 )
+
+
+def assert_unexpected_error(
+    result: Result, output_format: str, *, command: CommandSubject, error_type: str
+) -> None:
+    """``command`` failed with an ``error_type`` it did not expect, named by
+    its type only, with nothing on stdout in the table view and nothing
+    private anywhere."""
+    label = subject_named(command.name).label
+    message = f"{label} failed due to an unexpected error ({error_type})."
+    assert_error(result, output_format, code="unexpected_error", message=message)
+    if output_format != "json":
+        assert result.stdout == ""
+    assert_private(result)
 
 
 def changed(provider: FakeProvider) -> list[str | None]:
@@ -319,13 +443,7 @@ def apply_change(
     output_format: str | None = None,
 ) -> Result:
     """Run ``command``'s change with ``--no-confirm``, so nothing prompts."""
-    return cli.run(
-        command.name,
-        command.change_flag,
-        "--no-confirm",
-        *flags,
-        output_format=output_format,
-    )
+    return cli.run(*command.line(*flags, apply=True), output_format=output_format)
 
 
 async def observer_failed() -> DeleteOutcome:
@@ -336,10 +454,10 @@ async def observer_failed() -> DeleteOutcome:
 @overload
 def workspace_provider() -> CleanupProvider: ...
 @overload
-def workspace_provider[P: CleanupProvider](kind: type[P]) -> P: ...
+def workspace_provider[P: CoreProvider](kind: type[P]) -> P: ...
 def workspace_provider(
-    kind: type[CleanupProvider] = CleanupProvider,
-) -> CleanupProvider:
+    kind: type[CoreProvider] = CleanupProvider,
+) -> CoreProvider:
     """Alice's workspace: general with two of her messages."""
     provider = kind(
         identity=LABELLED_ME, channels=(GENERAL,), messages=(message(1), message(2))
@@ -423,11 +541,18 @@ class Served[P: ChatProvider]:
                 await self.on_exit()
 
 
+def assert_untouched[P: FakeProvider](served: Served[P]) -> None:
+    """No provider was built, so none was opened or asked anything."""
+    assert served.calls == []
+    assert served.opened == 0
+    assert served.provider.log == []
+
+
 def serve[P: ChatProvider](provider: P) -> Served[P]:
     """Register ``provider`` as ``fake``, behind the fake's credential checks;
     only inside ``isolated_registry``."""
     served = Served(provider, check=check_credentials)
-    register_fake(served.factory)
+    register_fake(served.factory, provider_class=type(provider))
     return served
 
 
@@ -438,7 +563,9 @@ def serve_as[P: FakeProvider](
     no metadata and only ``check``; only inside ``isolated_registry``."""
     provider.name = name
     served = Served(provider, check=check)
-    registry.register_provider(Registration(name=name, factory=served.factory))
+    registry.register_provider(
+        build_registration(name, type(provider), factory=served.factory)
+    )
     return served
 
 
@@ -464,7 +591,7 @@ def merge_workspace_settings(
     workspace: str = "work",
     credentials: object = _UNSET,
     account: Mapping[str, str] | None = None,
-    method: str = "manual",
+    method: str = "token",
     **settings: object,
 ) -> None:
     """Update config.yaml settings; ``credentials`` goes to credentials.yaml.
@@ -485,6 +612,18 @@ def merge_workspace_settings(
         if account is not None:
             sign_in["account"] = dict(account)
         _write_record(provider, workspace, {"store": "file", "sign_in": sign_in})
+
+
+def save_remote_workspace(include: Sequence[str], exclude: Sequence[str] = ()) -> None:
+    """Save the ``remote`` workspace of a provider registered as ``custom``,
+    signed in with an API key, selecting ``include`` without ``exclude``."""
+    merge_workspace_settings(
+        provider="custom",
+        workspace="remote",
+        credentials={"api_key": TOKEN},
+        include=list(include),
+        exclude=list(exclude),
+    )
 
 
 def _write_record(provider: str, workspace: str, record: Mapping[str, object]) -> None:
@@ -508,8 +647,8 @@ def write_pins(
     dynamic: Mapping[str, Sequence[str]] | None = None,
 ) -> None:
     """Write one workspace's pins.yaml record: reference -> channel ID per list,
-    and, unless ``dynamic`` is None as in an older file, the references ``pin``
-    found to be sets or patterns."""
+    and, unless ``dynamic`` is None, the sets and patterns an older ``pin``
+    recorded."""
 
     def update(data: dict) -> None:
         record = {
@@ -541,7 +680,7 @@ def write_cleanup_config() -> None:
 
 def saved_pins(workspace: str = "work") -> WorkspacePins | None:
     """One workspace's pins.yaml record; None without one."""
-    return load_pins(CONFIG_DIR, selection_of(CONFIG_DIR, FAKE, workspace))
+    return load_pins(CONFIG_DIR, selection_of(CONFIG_DIR, workspace))
 
 
 @pytest.fixture

@@ -1,1 +1,1 @@
-"""Slack's live suite: its target, its seeding, its tests, and its test-data command."""
+"""Slack's live suite: its target, its seeder, and its tests."""

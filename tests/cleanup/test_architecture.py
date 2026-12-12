@@ -9,8 +9,10 @@ from tests.support.builtins import provider_modules
 from tests.support.imports import imports_in, reaching
 from tests.support.process import run_python
 
-# What the engine never imports: no presentation, and no provider's own code.
-ENGINE_FORBIDDEN = ("rich", "typer", "scorch.cli", *provider_modules())
+# What the engine never imports: no presentation, no configuration, and no
+# provider's own code. No front end either, as for every library package
+# (tests/test_architecture.py).
+ENGINE_FORBIDDEN = ("rich", "typer", "scorch.application", *provider_modules())
 
 
 def _source(package) -> tuple[Path, Path]:
@@ -49,9 +51,11 @@ def test_the_engine_source_imports_no_ui_or_provider_specific_modules():
     assert reaching(imports_in(directory, base=base), ENGINE_FORBIDDEN) == []
 
 
-def test_providers_never_import_the_cli_or_the_configuration():
-    # Providers do not load configuration, prompt, or print: no CLI, Rich, or
-    # Typer, and no configuration module, at import time or inside functions.
+def test_providers_never_import_the_application_or_presentation():
+    # Providers do not load configuration, prompt, or print: no Rich or Typer,
+    # and nothing of the application layer, at import time or inside
+    # functions. No front end either, as for every library package
+    # (tests/test_architecture.py).
     directory, base = _source(scorch.providers)
-    forbidden = ("scorch.cli", "rich", "typer")
+    forbidden = ("scorch.application", "rich", "typer")
     assert reaching(imports_in(directory, base=base), forbidden) == []

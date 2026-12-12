@@ -14,8 +14,14 @@ from pydantic import MISSING, Field, StrictInt, StrictStr
 from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
-from scorch.providers.events import DiscoveryNote, notify_discovery_note
-from scorch.providers.models import DateHints
+from scorch.models import Array
+from scorch.providers.events import (
+    DiscoveryNote,
+    Wait,
+    notify_discovery_note,
+    shown_name,
+)
+from scorch.providers.models import TimeBounds
 from scorch.providers.slack.boundary import read
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.errors import (
@@ -33,7 +39,6 @@ from scorch.providers.slack.pages import (
     numbered_pages,
 )
 from scorch.providers.slack.payloads import (
-    Array,
     ChannelId,
     Count,
     SlackPayload,
@@ -42,7 +47,6 @@ from scorch.providers.slack.payloads import (
     differs,
 )
 from scorch.providers.slack.scopes import MESSAGE_SEARCH
-from scorch.providers.slack.session import Wait
 from scorch.providers.slack.times import widened
 from scorch.providers.slack.validation import require_search_target
 
@@ -178,7 +182,7 @@ _SEARCH_CODES: Mapping[str, AdapterCode] = MappingProxyType(
 
 
 def search_query(
-    user_id: UserId, conversation: Conversation | None, hints: DateHints
+    user_id: UserId, conversation: Conversation | None, bounds: TimeBounds
 ) -> str:
     # Channels are searched by conversation ID and DMs by their verified peer;
     # display names never enter the query. Without a channel the search covers
@@ -187,7 +191,7 @@ def search_query(
     if conversation is not None:
         query += f" in:{require_search_target(conversation.search_target)}"
     # Slack documents calendar dates, not exact UTC instants.
-    wide = widened(hints)
+    wide = widened(bounds)
     if wide.before is not None:
         query += f" before:{wide.before.isoformat()}"
     if wide.after is not None:
@@ -270,13 +274,13 @@ async def settled_search(
     client: AsyncWebClient,
     query: str,
     *,
-    channel_id: ChannelId | None,
+    channel: Conversation | None,
     wait: Wait,
     page_budget: int | None = None,
 ) -> list[SearchMatch]:
     """Restart an inconsistent search from its first page; never merge attempts.
 
-    ``channel_id`` is the searched channel, None for a workspace-wide search.
+    ``channel`` is the searched channel, None for a workspace-wide search.
     After the last attempt the inconsistency is raised with its code, worded
     for search's index lag.
     """
@@ -290,7 +294,13 @@ async def settled_search(
             delay = next(delays, None)
             if delay is None:
                 raise search_inconsistency(error.code) from None
-        notify_discovery_note(DiscoveryNote(kind="search_retry", channel_id=channel_id))
+        notify_discovery_note(
+            DiscoveryNote(
+                kind="search_retry",
+                channel_id=None if channel is None else channel.id,
+                channel_name=None if channel is None else shown_name(channel),
+            )
+        )
         await wait(delay)
 
 
@@ -313,7 +323,7 @@ async def workspace_candidates(
     user_id: UserId,
     conversations: Sequence[Conversation],
     *,
-    hints: DateHints,
+    bounds: TimeBounds,
     wait: Wait,
 ) -> dict[ChannelId, list[SlackTimestamp]] | None:
     """The user's search hits in ``conversations`` from one workspace-wide search.
@@ -331,8 +341,8 @@ async def workspace_candidates(
         try:
             return await settled_search(
                 client,
-                search_query(user_id, None, hints),
-                channel_id=None,
+                search_query(user_id, None, bounds),
+                channel=None,
                 wait=wait,
                 page_budget=budget,
             )

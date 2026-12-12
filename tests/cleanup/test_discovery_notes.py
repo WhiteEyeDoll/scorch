@@ -8,16 +8,23 @@ messages, and reactions record limited history too.
 from datetime import UTC, datetime
 
 import pytest
+from pydantic import ValidationError
 
-from scorch.cleanup import FileCleanup, MessageCleanup, MessagePlan, TimeBounds
+from scorch.cleanup import (
+    FileCleanup,
+    IneligibleCount,
+    MessageCleanup,
+    MessagePlan,
+    TimeBounds,
+)
 from scorch.providers.events import (
     DiscoveryNote,
     DiscoveryNoteKind,
     notify_discovery_note,
 )
-from scorch.providers.models import Message
-from tests.support.items import GENERAL, ME, RANDOM, message, noon
-from tests.support.providers import FakeProvider
+from scorch.providers.models import Ineligibility, Message
+from tests.support.items import GENERAL, ME, RANDOM, file, message, noon
+from tests.support.providers import FakeProvider, FileProvider
 from tests.support.subjects import SUBJECTS, by_name, subjects
 
 
@@ -57,6 +64,61 @@ async def test_plan_records_ineligible_stale_and_limited_notes():
     assert MessagePlan.model_validate(plan.model_dump(mode="python")) == plan
 
 
+ARCHIVED = Ineligibility(code="archived", message="in an archived channel")
+TOO_OLD = Ineligibility(code="too_old", message="past the time limit")
+
+
+@subjects
+async def test_a_plan_counts_the_reasons_a_provider_gave_for_ineligible_items(
+    subject,
+):
+    provider = subject.provider([1])
+    getattr(provider, subject.items_field).extend(
+        [
+            subject.ineligible(2, ARCHIVED),
+            subject.ineligible(3, ARCHIVED),
+            subject.ineligible(4, TOO_OLD),
+            subject.item(5, "me").model_copy(update={"deletable": False}),
+        ]
+    )
+    plan = await subject.engine(provider).discover(["C1"])
+    assert [item.created_at for item in getattr(plan, subject.items_field)] == [noon(1)]
+    assert plan.ineligible == 4
+    assert plan.ineligible_reasons == (
+        IneligibleCount(reason=ARCHIVED, count=2),
+        IneligibleCount(reason=TOO_OLD, count=1),
+    )
+    assert subject.plan.model_validate(plan.model_dump(mode="python")) == plan
+
+
+async def test_a_reason_on_someone_elses_item_is_neither_counted_nor_explained():
+    provider = noting([message("theirs", author="someone", reason=ARCHIVED)], {})
+    plan = await MessageCleanup(provider).discover(["C1"])
+    assert (plan.ineligible, plan.ineligible_reasons) == (0, ())
+
+
+async def test_a_file_keeps_the_reason_any_of_its_versions_gave():
+    provider = FileProvider(
+        identity=ME,
+        channels=(GENERAL, RANDOM),
+        files=[file("F1", "C1"), file("F1", "C1", reason=ARCHIVED)],
+    )
+    plan = await FileCleanup(provider).discover(["C1", "C2"])
+    assert plan.ineligible_reasons == (IneligibleCount(reason=ARCHIVED, count=1),)
+
+
+def test_a_plan_explains_no_more_items_than_it_counts():
+    with pytest.raises(ValidationError, match="explains no more items"):
+        MessagePlan(
+            provider="fake",
+            identity=ME,
+            channels=(GENERAL,),
+            messages=(),
+            ineligible=1,
+            ineligible_reasons=(IneligibleCount(reason=ARCHIVED, count=2),),
+        )
+
+
 async def test_notes_are_forwarded_live_and_search_retries_stay_off_the_plan():
     provider = noting(
         [message("own-ok", "C1")],
@@ -65,9 +127,9 @@ async def test_notes_are_forwarded_live_and_search_retries_stay_off_the_plan():
     seen: list[DiscoveryNote] = []
     plan = await MessageCleanup(provider).discover(["C1"], on_note=seen.append)
     assert seen == [
-        DiscoveryNote(kind="search_retry", channel_id="C1"),
-        DiscoveryNote(kind="search_retry", channel_id="C1"),
-        DiscoveryNote(kind="stale_candidate", channel_id="C1"),
+        DiscoveryNote(kind="search_retry", channel_id="C1", channel_name="general"),
+        DiscoveryNote(kind="search_retry", channel_id="C1", channel_name="general"),
+        DiscoveryNote(kind="stale_candidate", channel_id="C1", channel_name="general"),
     ]
     assert (plan.stale_candidates, plan.history_limited) == (1, False)
     assert "search_retry" not in str(plan.model_dump())
@@ -86,7 +148,9 @@ async def test_notes_reach_the_callback_only_during_discovery(subject):
     assert not isinstance(engine, FileCleanup)
     plan = await engine.discover(["C1"], on_note=seen.append)
     notify_discovery_note(DiscoveryNote(kind="stale_candidate", channel_id="C1"))
-    assert seen == [DiscoveryNote(kind="history_limited", channel_id="C1")]
+    assert seen == [
+        DiscoveryNote(kind="history_limited", channel_id="C1", channel_name="general")
+    ]
     assert plan.history_limited is True
 
 

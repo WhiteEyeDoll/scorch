@@ -1,20 +1,22 @@
 # Slack's live tests
 
-[Development guide](../../development.md#integration-tests) · [Signing in to Slack](sign-in.md) · [Test suite](../../testing.md)
+[Slack](README.md) · [Development guide](../../development.md#integration-tests) · [Signing in to Slack](sign-in.md) · [Test suite](../../testing.md)
 
-Slack's part of the [integration suite](../../development.md#integration-tests) is in `integration/slack/`: the Slack target (`target.py`), the seeding library (`seeding.py`), the live tests, and a command that creates test data (`create_test_data.py`). The development guide describes the shared runner, the suite's configuration directory, and how to run it.
+Slack's part of the [integration suite](../../development.md#integration-tests) is in `integration/slack/`: the Slack target (`target.py`), Slack's seeder (`seeding.py`), which also gives the test-data command its Slack items, and the live tests. The development guide describes the shared runner, the suite's configuration directory, and how to run it.
 
 Use a disposable workspace. The suite creates, edits, and deletes data there.
 
 ## What the tests cover
 
 - message shapes through preview, redaction, and deletion; archived channels; the search lag after deletions;
-- file scope and orphans, across several channels and both in one run;
+- file scope and orphans, across several channels and both in one run; a file shared beyond the chosen channel taken out of it with the message's text and formatting kept, deleted whole with `--whole-files` unless an excluded channel holds it, and a link preview of a file kept, not planned;
 - reaction discovery and removal, through Slack's reaction index with an app token and by a history scan with a browser session;
 - channel patterns and sets, including pattern exclusions and `set:archived` excluded, and checks that a private channel is listed; `set:archived` as an inclusion with a Slack-app alias only, because a browser session would scan every archived channel;
 - group direct messages, when the workspace has two other people to open one with;
 - pinning names to IDs, stale pins, and a channel rename (skipped when workspace policy forbids renaming);
-- moving credentials between stores, and renewing a Slack-app sign-in in place.
+- renewing a Slack-app sign-in in place.
+
+The tests every provider runs alike, such as moving credentials between stores, run for a Slack alias too ([integration tests](../../development.md#integration-tests)).
 
 [Observed Slack behaviour](behaviour.md) records what Scorch relies on and which live test checks it.
 
@@ -27,35 +29,17 @@ Use a disposable workspace. The suite creates, edits, and deletes data there.
 
 ## Disposable test data
 
-`integration/slack/create_test_data.py` creates messages, threads, uploads, and reactions to clean up. It is a command over `seeding.py`, which also seeds the live tests' channels. The [development guide](../../development.md#disposable-test-data) lists the safeguards every such command keeps; this section adds Slack's details. Run it as a module from the repository root.
-
-Name each channel with a message count from 1 to 999999. Only plain names and IDs are accepted, not sets or patterns:
+The [test-data command](../../development.md#disposable-test-data), `integration/create_test_data.py`, creates Slack's items for a Slack alias through `seeding.py`, which also seeds the live tests' channels. The development guide shows how to run it and lists the safeguards; this section adds Slack's details. For example, ten numbered messages, one of every shape, two thread replies, three uploads, and two reactions on every numbered message:
 
 ```sh
-# Show the account, the resolved channels, and the plan; creates nothing.
-uv run python -m integration.slack.create_test_data --workspace sandbox testing:100 testing-private:25
-
-# Ten numbered messages, one message of every shape, two thread replies,
-# three uploads, and two reactions on every numbered message.
-uv run python -m integration.slack.create_test_data --workspace sandbox testing:10 --shapes --threads 2 --files 3 --reactions fire,tada --apply
-
-# Create without asking, in another directory set up for the integration tests.
-uv run python -m integration.slack.create_test_data --config-dir ./sandbox-config --workspace sandbox testing:100 --apply --no-confirm
+uv run python -m integration.create_test_data --workspace sandbox testing:10 --shapes --threads 2 --files 3 --reactions fire,tada --apply
 ```
 
-| Option              | Creates in each channel                                                                                                        |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `CHANNEL:COUNT`     | `COUNT` numbered plain messages                                                                                                |
-| `--shapes`          | One message per shape: non-Latin, mrkdwn, long, emoji, mentions, link, Block Kit, attachments, edited, pinned, `me_message`   |
-| `--threads N`       | `N` replies under the first numbered message                                                                                   |
-| `--files N`         | `N` small text uploads, each shared with a message                                                                             |
-| `--reactions NAMES` | Each comma-separated emoji on every numbered message                                                                           |
-
-- Every channel must exist, be unarchived, and have you as a member. The same channel named twice, once by name and once by ID, is rejected.
-- The `edited` and `pinned` shapes change only the message they just posted. The `pinned` shape needs `pins:write`, which a Slack app made for Scorch lacks: use a browser sign-in, or the [setup app](#choose-a-setup-alias).
-- Each run writes a manifest under `.cache/test-data/`, readable only by you, or to the new file named with `--manifest`; an existing file or link there is never replaced. It records the batch, the account, the channels, the plan, every confirmed item with its timestamp or file ID, and the request in flight, never credentials. Before each request the command saves the manifest by the same private atomic write as `config.yaml`; if a save fails, it stops.
-- A shape that needs a second request (`edited`, `pinned`) is confirmed first and its follow-up recorded separately, with the message's timestamp. An upload is one item, although the SDK's upload helper makes several requests for it.
-- An answer counts as confirmed only once its save succeeded, so a pending record may describe a request that was never sent or one that succeeded: the manifest is for inspection, not a queue to replay. Apart from the SDK's bounded waits on HTTP 429, nothing is retried.
+- A channel is named by its name, with or without `#`, or its ID. It must exist, be unarchived, and have you as a member.
+- The shapes, in the order a channel receives them, are non-Latin, mrkdwn, Block Kit, attachments, edited, pinned, `me_message`, long, emoji, mentions, and link. The `edited` and `pinned` shapes change only the message they just posted, in a follow-up recorded with the message's timestamp. The `pinned` shape needs `pins:write`, which a Slack app made for Scorch lacks: use a browser sign-in, or the [setup app](#choose-a-setup-alias).
+- Replies go in the thread of the first numbered message.
+- A message's ID in the manifest is its timestamp. An upload is one item, although the SDK's upload helper makes several requests for it.
+- Apart from the SDK's bounded waits on HTTP 429, nothing is retried.
 
 ## A Slack-app sign-in
 
@@ -78,15 +62,20 @@ Both aliases live in the suite's own configuration directory (see [integration t
 2. If the suite's directory is new, mark it first with `uv run python -m scripts.integration_tests --init`. Then sign in a new alias; this adds it to the suite's directory, and the tests choose their own channels. On a machine without a browser, approve on another device and paste the address back ([headless machines](sign-in.md#headless-machines)):
 
    ```sh
-   scorch --config-dir ~/.config/scorch-integration --provider slack --workspace sandbox-app auth --no-browser
-   scorch --config-dir ~/.config/scorch-integration --workspace sandbox-app auth --check
+   scorch --config-dir ~/.config/scorch-integration --workspace sandbox-app auth login --provider slack --no-browser
    ```
 
-   `auth --check` should show the same user and workspace IDs as the setup alias.
+   Once it is signed in, check the account it signed in as:
+
+   ```sh
+   scorch --config-dir ~/.config/scorch-integration --workspace sandbox-app auth check
+   ```
+
+   `auth check` should show the same user and workspace IDs as the setup alias.
 
 ## Choose a setup alias
 
-**A browser session of the same person** works without anything else to create: sign in an alias for it in the suite's directory with `auth --manual`. Slack can end a browser session at any time, and the suite then stops at start with `invalid_auth`; sign that alias in again with `auth --manual`.
+**A browser session of the same person** works without anything else to create: sign in an alias for it in the suite's directory with `auth login --method browser-session`. Slack can end a browser session at any time, and the suite then stops at start with `invalid_auth`; sign that alias in again with `auth login --method browser-session`.
 
 **A setup app** lasts longer. Create a second app from this manifest. It has Scorch's scopes plus the three the suite needs, two to manage channels and one to pin a seeded message, and it is only for tests: never give it to users.
 
@@ -134,6 +123,8 @@ Configure and sign in an alias for it (for example `sandbox`) the same way as th
 
 ## Run the suite
 
+Run it with the tested alias and the setup alias:
+
 ```sh
 uv run python -m scripts.integration_tests --workspace sandbox-app \
   --setup-workspace sandbox --acknowledge-disposable
@@ -143,7 +134,7 @@ Run a browser-session alias on its own, without `--setup-workspace`. One run use
 
 ## Testing renewal
 
-A fresh sign-in has about 12 hours left, so on its own a run renews nothing. `test_an_app_token_due_for_renewal_is_renewed_in_place` therefore moves the saved expiry to one minute ahead and runs a preview: the command must renew through Slack's refresh (`oauth.v2.access`), rotate both the access and the refresh token, keep the recorded account, and leave a sign-in that `auth --check` accepts without renewing again. Each run spends one refresh token; if Slack refuses the refresh, sign the alias in again. A browser-session alias skips the test, since such sessions do not renew. A Slack-app refresh token also expires after 30 days, as Slack's [PKCE documentation](https://docs.slack.dev/authentication/using-pkce/) states; after that, sign the alias in again.
+A fresh sign-in has about 12 hours left, so on its own a run renews nothing. `test_an_app_token_due_for_renewal_is_renewed_in_place` therefore moves the saved expiry to one minute ahead and runs a preview: the command must renew through Slack's refresh (`oauth.v2.access`), rotate both the access and the refresh token, keep the recorded account, and leave a sign-in that `auth check` accepts without renewing again. Each run spends one refresh token; if Slack refuses the refresh, sign the alias in again. A browser-session alias skips the test, since such sessions do not renew. A Slack-app refresh token also expires after 30 days, as Slack's [PKCE documentation](https://docs.slack.dev/authentication/using-pkce/) states; after that, sign the alias in again.
 
 ## When something goes wrong
 

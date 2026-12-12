@@ -2,7 +2,7 @@
 
 import pytest
 
-from scorch.cli.pins import WorkspacePins
+from scorch.application.pins import WorkspacePins
 from tests.support.cli_cleanup import (
     PINS_PATH,
     merge_workspace_settings,
@@ -19,14 +19,13 @@ ALL = {"general": "C1", "C0123456789": "C0123456789"}
     ("arguments", "include", "exclude", "dropped"),
     [
         (
-            ("--remove-include", "general", "--include", "C0123456789"),
+            ("remove", "include", "general"),
             {"C0123456789": "C0123456789"},
             {"C9": "C9"},
             1,
         ),
-        (("--clear-exclude",), ALL, {}, 1),
-        (("--remove-include", "general", "--include", "general"), ALL, {"C9": "C9"}, 0),
-        (("--timeout", "45"), ALL, {"C9": "C9"}, 0),
+        (("clear", "exclude"), ALL, {}, 1),
+        (("set", "include", "general", "C0123456789"), ALL, {"C9": "C9"}, 0),
     ],
 )
 def test_config_drops_the_pins_of_entries_it_removes(
@@ -44,7 +43,7 @@ def test_config_drops_the_pins_of_entries_it_removes(
 
 def test_config_without_pins_writes_no_pins_file(workspace_cli, served):
     merge_workspace_settings(include=["general"])
-    result = workspace_cli.run("config", "--include", "C9", output_format="json")
+    result = workspace_cli.run("config", "add", "include", "C9", output_format="json")
     assert result.exit_code == 0, result.output
     assert not PINS_PATH.exists()
 
@@ -52,7 +51,7 @@ def test_config_without_pins_writes_no_pins_file(workspace_cli, served):
 def test_human_config_reports_the_dropped_pins(workspace_cli, served):
     merge_workspace_settings(include=["general", "C9"])
     write_pins({"general": "C1", "C9": "C9"})
-    result = workspace_cli.run("config", "--clear-include", "--include", "C1")
+    result = workspace_cli.run("config", "set", "include", "C1")
     assert result.exit_code == 0, result.output
     assert "2 pins removed with the entries they pinned" in " ".join(
         result.output.split()

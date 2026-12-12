@@ -4,9 +4,10 @@ from datetime import UTC, datetime
 
 import pytest
 
+from scorch.application.runs import readable_participants
 from scorch.cleanup import FilePlan, MessagePlan
-from scorch.cli.reports import readable_labels
-from scorch.providers.models import Channel, File
+from scorch.providers.models import Channel, File, FileShare
+from tests.support import items
 from tests.support.fake import FAKE
 from tests.support.items import GENERAL, ME, RANDOM
 from tests.support.reports import (
@@ -79,6 +80,21 @@ def test_file_scope_reports_total_size_and_unknown_sizes():
     )
 
 
+def test_a_file_plan_that_only_takes_shares_out_shows_no_size():
+    # A share taken out frees nothing, so there is no size to be unknown.
+    shared = items.file("F1", GENERAL.id, "C9", size=None, held=True)
+    plan = FilePlan(
+        provider=FAKE,
+        identity=ME,
+        channels=(GENERAL,),
+        files=(),
+        shares=(FileShare(file=shared, message=shared.share_messages[0]),),
+    )
+    output = unwrapped(rendered(report_of(plan)))
+    assert "1 share to take out" in output
+    assert "size" not in output
+
+
 def test_reaction_scope_counts_reacted_messages_and_dates_them():
     report = reaction_report(
         reacted("1.0", "tada"), reacted("1.0", "fire"), reacted("2.0", "fire", on=3)
@@ -128,7 +144,7 @@ def test_channel_table_shows_conversation_types_when_the_provider_reports_them()
     output = rendered(report)
     rows = table_rows(output, "# Channels")
     assert rows == [
-        ["name", "type", "id", "count"],
+        ["Name", "Type", "ID", "Count"],
         ["mystery", "unknown", "mystery", "1"],
         ["dm:U1", "direct message", "dm", "4"],
         ["general", "public", "room", "7"],
@@ -138,9 +154,9 @@ def test_channel_table_shows_conversation_types_when_the_provider_reports_them()
     assert "private-room" not in output.split("# Channels")[1]
     # Without any kind there is no type column at all.
     assert table_rows(rendered(message_report()), "# Channels")[0] == [
-        "name",
-        "id",
-        "count",
+        "Name",
+        "ID",
+        "Count",
     ]
 
 
@@ -170,7 +186,9 @@ def test_orphaned_preview_has_no_channel_table():
     assert "# Channels" not in output
     assert "Include" not in output
     assert "Exclude" not in output
-    assert "Files Orphaned · your uploads with no remaining shares" in unwrapped(output)
+    assert "Files Orphaned · your uploads with no share you can see" in unwrapped(
+        output
+    )
     assert "1 eligible file · 2.0 KiB · uploaded 2026-01-01 – 2026-01-01" in unwrapped(
         output
     )
@@ -186,7 +204,7 @@ def test_file_table_lists_names_channel_labels_and_compact_utc_timestamps():
     report = report_of(plan, verbose=True)
     rows = table_rows(rendered(report, verbose=True, width=200), "🗎 Files")
     assert rows == [
-        ["name", "file_type", "size", "uploaded_at", "channels"],
+        ["Name", "File type", "Size", "Uploaded at", "Channels"],
         [
             PRIVATE_FILE_NAME,
             "pdf",
@@ -232,7 +250,7 @@ def test_item_tables_keep_text_readable_in_a_narrow_terminal():
     # The text column keeps a usable share of a 100-column terminal.
     header = output.split("✉ Messages", 1)[1]
     text_width = len(
-        next(line for line in header.splitlines() if "text" in line).split("│")[3]
+        next(line for line in header.splitlines() if "Text" in line).split("│")[3]
     )
     assert text_width >= 40
 
@@ -241,7 +259,7 @@ def test_reaction_table_shows_the_emoji_and_message_time_not_the_message_id():
     report = reaction_report(reacted("1700000000.000001"), verbose=True)
     output = rendered(report, verbose=True, width=100)
     rows = table_rows(output, "☺ Reactions")
-    assert rows[0] == ["channel", "reaction", "message_sent_at", "text"]
+    assert rows[0] == ["Channel", "Reaction", "Message sent at", "Text"]
     assert rows[1] == ["general", ":fire:", "2026-01-01 00:00:00Z", REACTED_TEXT]
     assert "1700000000.000001" not in output
 
@@ -263,25 +281,49 @@ def test_item_tables_rule_between_rows_while_the_channel_table_does_not():
     )
 
 
-def test_a_labelled_direct_message_shows_its_label_but_json_keeps_only_the_name():
-    channel = Channel(id="D1", name="dm:U9", kind="direct")
+@pytest.mark.parametrize(
+    ("kind", "label"),
+    [
+        ("direct", "DM with Bo Example"),
+        ("group_direct", "Group DM with Bo Example, Ann"),
+        # Names label only a direct message, whichever provider gave them.
+        ("private", "dm:U9"),
+        (None, "dm:U9"),
+    ],
+)
+def test_a_direct_message_is_labelled_by_its_participants_but_json_keeps_none(
+    kind, label
+):
+    channel = Channel(id="D1", name="dm:U9", kind=kind)
     plan = MessagePlan(
         provider=FAKE,
         identity=ME,
         channels=(channel,),
         messages=(sent(channel="D1"),),
     )
-    report = report_of(plan, verbose=True, labels={"D1": "DM with Bo Example"})
+    names = ("Bo Example",) if kind == "direct" else ("Bo Example", "Ann")
+    report = report_of(plan, verbose=True, participants={"D1": names})
     rows = table_rows(rendered(report, verbose=True), "# Channels")
-    assert rows[1][0] == "DM with Bo Example"
+    assert rows[1][0] == label
     # Other people's names never reach the JSON a person saves or shares.
     document = report.model_dump(mode="json")
-    assert document["channels"] == [{"id": "D1", "kind": "direct", "count": 1}]
+    assert document["channels"] == [
+        {"id": "D1", "count": 1} | ({} if kind is None else {"kind": kind})
+    ]
     assert "Bo Example" not in report.model_dump_json()
 
 
-def test_a_label_a_person_cannot_read_is_left_out():
-    labels = readable_labels(
-        {"D1": "DM with Bo", "D2": "bad\nlabel", "D3": " ", "D4": 7}
+def test_names_a_person_cannot_read_are_left_out():
+    names = readable_participants(
+        {
+            "D1": ("Bo",),
+            "D2": ["Ann", "Bo"],
+            "D3": ("Bo", "bad\nname"),
+            "D4": (" ",),
+            "D5": (),
+            "D6": "Bo",
+            "D7": (7,),
+            7: ("Bo",),
+        }
     )
-    assert labels == {"D1": "DM with Bo"}
+    assert names == {"D1": ("Bo",), "D2": ("Ann", "Bo")}

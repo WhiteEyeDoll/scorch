@@ -1,21 +1,20 @@
 from collections.abc import Sequence
 from typing import Protocol
 
-from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.models import (
-    NO_HINTS,
     Channel,
     ChannelReference,
-    DateHints,
     Identity,
     Limitation,
-    Message,
     ProviderName,
 )
 
 
 class ChatProvider(Protocol):
-    """Async adapter contract for channel-scoped, own-message cleanup.
+    """Async adapter contract for channel-scoped cleanup of the user's own items.
+
+    What a provider lists and changes it implements through the optional
+    protocols in ``scorch.providers.capabilities``, such as ``MessageLister``.
 
     Providers own credentials, reference validation, pagination, rate limits,
     system-message classification and API error translation. Discovery must fail
@@ -23,16 +22,13 @@ class ChatProvider(Protocol):
     and IDs are opaque to the cleanup engine. No methods print or prompt.
     Resource lifetime belongs to the factory's context manager, not this protocol.
 
-    Expected failures are sanitized ChatError/ProviderError instances. Changes
-    are declared explicitly and implemented through separate protocols; reads
-    are implemented through their protocols alone.
+    Expected failures are sanitized ChatError/ProviderError instances. A
+    provider supports a read or a change by implementing its protocol, so an
+    application can tell what it offers from its class.
     """
 
     @property
     def name(self) -> ProviderName: ...
-
-    @property
-    def capabilities(self) -> frozenset[ProviderCapability]: ...
 
     @property
     def limitations(self) -> tuple[Limitation, ...]:
@@ -57,20 +53,8 @@ class ChatProvider(Protocol):
         Invalid or unsupported selectors must fail rather than be ignored. An
         empty inclusion list or final scope must never expand to default/all channels.
         The engine always passes ``exclude``, an empty list when nothing is excluded.
-        """
-        ...
 
-    async def list_messages(
-        self,
-        identity: Identity,
-        channels: Sequence[Channel],
-        *,
-        hints: DateHints = NO_HINTS,
-    ) -> list[Message]:
-        """Return the messages in ``channels``, each confirmed by an
-        authoritative read, no narrower than ``hints``.
-
-        One call covers one discovery: it receives every resolved channel, so a
-        provider can search them all at once when that takes fewer requests.
+        Each returned channel's ``id`` is itself a reference that resolves to
+        that same channel, alone, as pins and reports send it back.
         """
         ...

@@ -5,8 +5,9 @@ request is described. The scopes each request needs are in ``scopes``.
 A refusal of the run's inputs or setup before any request
 (``RefusedInputError``), such as malformed credentials or an unsupported
 installation, is worded where it is raised. A bot token is the exception: its
-prefix refuses it before any request, and ``auth.test`` refuses one without
-that prefix, so both refusals are the one ``bot_token_unsupported``.
+prefix refuses it before any request with ``refused_input``, worded, coded,
+and meaning what ``bot_token_unsupported`` does when ``auth.test`` reports
+it for one without that prefix.
 
 Scorch's own codes are ``AdapterCode``: the codes every provider shares
 (``CommonCode``) and Slack's own (``SlackOnlyCode``), each with one message in
@@ -23,19 +24,22 @@ from typing import Literal
 import aiohttp
 
 from scorch.errors import (
-    AuthenticationError,
     ChangeKind,
     CommonCode,
+    ErrorWording,
     FailureMeaning,
     FailureOutcome,
     ProviderError,
+    RefusedInputError,
 )
 from scorch.models import Record
+from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.slack.scopes import (
     FILE_DELETION,
     MESSAGE_DELETION,
     MESSAGE_REDACTION,
     REACTION_REMOVAL,
+    SHARE_REMOVAL,
     Scope,
 )
 
@@ -67,9 +71,6 @@ REFUSED_BEFORE_CHANGE = _AUTHENTICATION | frozenset(
         "delete_not_allowed",
     }
 )
-
-# One of the changes Scorch makes.
-type Mutation = Literal["delete", "edit", "file_delete", "reaction_remove"]
 
 
 class MutationRules(Record):
@@ -109,9 +110,9 @@ class MutationRules(Record):
         return None
 
 
-MUTATIONS: Mapping[Mutation, MutationRules] = MappingProxyType(
+MUTATIONS: Mapping[ProviderCapability, MutationRules] = MappingProxyType(
     {
-        "delete": MutationRules(
+        "message_delete": MutationRules(
             denials=frozenset(
                 {
                     "cant_delete_message",
@@ -132,7 +133,7 @@ MUTATIONS: Mapping[Mutation, MutationRules] = MappingProxyType(
             ),
             scope=MESSAGE_DELETION,
         ),
-        "edit": MutationRules(
+        "message_redact": MutationRules(
             denials=_EDIT_DENIALS,
             gone=frozenset({"message_not_found"}),
             # Each leaves the message untouched; Slack may still allow deleting it.
@@ -145,7 +146,13 @@ MUTATIONS: Mapping[Mutation, MutationRules] = MappingProxyType(
             gone=FILE_GONE,
             scope=FILE_DELETION,
         ),
-        "reaction_remove": MutationRules(
+        "file_share_remove": MutationRules(
+            # The message keeps the file; the run continues.
+            denials=_EDIT_DENIALS,
+            gone=frozenset({"message_not_found"}),
+            scope=SHARE_REMOVAL,
+        ),
+        "reaction_delete": MutationRules(
             denials=frozenset(),
             # A reaction or message that is already gone is not a failure.
             gone=frozenset({"no_reaction", "message_not_found"}),
@@ -159,20 +166,15 @@ type SlackOnlyCode = Literal[
     "archived_state_unknown",
     "bot_token_unsupported",
     "channel_metadata_changed",
-    "channel_not_resolved",
     "channel_scopes_unverified",
     "channel_workspace_mismatch",
     "incomplete_channel_list",
     "invalid_channel",
-    "invalid_channel_id",
     "invalid_channel_list",
     "invalid_channel_type",
     "invalid_delete_response",
-    "invalid_file",
-    "invalid_file_id",
     "invalid_file_list",
     "invalid_identity",
-    "invalid_message",
     "invalid_message_list",
     "invalid_reaction",
     "invalid_user",
@@ -184,7 +186,6 @@ type SlackOnlyCode = Literal[
     "invalid_update_response",
     "invalid_user_id",
     "invalid_workspace",
-    "item_owner_mismatch",
     "message_metadata_unverified",
     "oauth_authorization_denied",
     "oauth_authorization_timeout",
@@ -200,7 +201,6 @@ type SlackOnlyCode = Literal[
     "reaction_scan_needs_dates",
     "search_result_limit",
     "slack_ambiguous_retry_after",
-    "slack_redirect_rejected",
 ]
 # Every code Scorch's Slack adapter raises itself, the shared ones included.
 # Each has a message in MESSAGES, in Slack's terms.
@@ -230,8 +230,8 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
             "be applied"
         ),
         "bot_token_unsupported": (
-            "This is a Slack bot token, which acts as the app rather than as you; use "
-            "a user token (xoxp-) or a browser session token (xoxc-)"
+            "This is a Slack bot token, which acts as the app rather than as you; "
+            "sign in with the Slack app or a browser session"
         ),
         "channel_identity_mismatch": (
             "The channels were resolved, or the listing asked, for another Slack "
@@ -260,6 +260,9 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "invalid_channel_id": "A channel ID is malformed",
         "invalid_channel_list": "Slack returned a channel list Scorch could not verify",
         "invalid_channel_type": "Slack returned conflicting or missing channel types",
+        "invalid_emoji_id": (
+            "A reaction's emoji name is malformed, or its emoji ID is not that name"
+        ),
         "invalid_delete_response": (
             "Slack's answer to a deletion did not name the message; it may be deleted"
         ),
@@ -268,6 +271,7 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "invalid_file_list": "Slack returned a file list Scorch could not verify",
         "invalid_identity": "Slack returned account details Scorch could not verify",
         "invalid_message": "Slack returned a message Scorch could not verify",
+        "invalid_message_id": "A message timestamp, its ID, is malformed",
         "invalid_message_list": "Slack returned a message list Scorch could not verify",
         "invalid_user": "Slack returned member details Scorch could not verify",
         "invalid_user_list": "Slack returned a member list Scorch could not verify",
@@ -281,15 +285,18 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
             "Slack returned search results Scorch could not verify"
         ),
         "invalid_search_target": "A search target is malformed",
-        "invalid_timestamp": "A message timestamp is malformed",
+        "invalid_timestamp": "Slack returned a message timestamp Scorch could not read",
         "invalid_update_response": (
-            "Slack's answer to an edit did not show only the redaction marker; the "
-            "message may be changed"
+            "Slack's answer to an edit did not confirm it; the message may be changed"
         ),
         "invalid_user_id": "A user ID is malformed",
         "invalid_workspace": "Slack returned workspace details Scorch could not verify",
         "item_owner_mismatch": (
             "The item belongs to another Slack user than the one signed in"
+        ),
+        "item_unverifiable": (
+            "Slack no longer lists this share of the file, but does not show it "
+            "gone, so the file may still be there; nothing was changed"
         ),
         "listing_changed": "Slack's listing changed between its pages; run again",
         "message_metadata_unverified": (
@@ -325,9 +332,10 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
         "ratelimited": (
             "Slack is limiting how fast requests may be sent; try again later"
         ),
+        "redirect_rejected": "Slack's answer redirected elsewhere; Scorch refused it",
+        "reaction_not_removable": "The reaction is not one Scorch may remove",
         "reaction_scan_needs_dates": (
-            "This credential cannot read Slack's reaction index, and scanning channel "
-            "history for reactions needs a date limit"
+            "Scanning channel history for reactions needs a date limit"
         ),
         "repeated_cursor": "Slack repeated a page of a listing",
         "repeated_file": "Slack listed the same file twice",
@@ -337,13 +345,15 @@ MESSAGES: Mapping[str, str] = MappingProxyType(
             "Slack's search result is larger than Slack returns; narrow the dates or "
             "channels"
         ),
+        "share_not_removable": (
+            "The message that shares this file there is one Scorch does not edit, "
+            "such as a thread reply or one with other files and no text; the file "
+            "was kept there"
+        ),
         "selector_no_matches": (
             "A set or pattern in the channel list matched no channel"
         ),
         "slack_ambiguous_retry_after": "Slack sent conflicting rate-limit waits",
-        "slack_redirect_rejected": (
-            "Slack's answer redirected elsewhere; Scorch refused it"
-        ),
         # Slack's codes.
         "invalid_auth": _SIGN_IN_AGAIN,
         "not_authed": _SIGN_IN_AGAIN,
@@ -423,9 +433,10 @@ OAUTH_REFUSALS = frozenset(
 )
 
 
-# What each code that asks something of the user means, in Scorch's shared
-# terms; a refusal of the credentials is an AuthenticationError, which means
-# sign_in_failed by itself.
+# What each Slack code that asks something of the user means, in Scorch's
+# shared terms; the shared codes mean what COMMON_MEANINGS says, and a refusal
+# of the credentials is an AuthenticationError, which means sign_in_failed by
+# itself.
 _MEANINGS: Mapping[str, FailureMeaning] = MappingProxyType(
     {
         # Only renewing (Slack-app) tokens expire.
@@ -460,37 +471,32 @@ _MEANINGS: Mapping[str, FailureMeaning] = MappingProxyType(
         "oauth_callback_unavailable": "callback_unavailable",
         "oauth_callback_timeout": "callback_not_received",
         "reaction_scan_needs_dates": "dates_required",
-        "channel_scopes_unverified": "app_sign_in_required",
-        "channel_identity_mismatch": "other_account",
-        "item_owner_mismatch": "other_account",
+        "channel_scopes_unverified": "other_sign_in_required",
         "oauth_identity_mismatch": "sign_in_other_account",
     }
 )
 
 
-def _error(
-    code: str,
-    message: str | None,
-    *,
-    outcome: FailureOutcome,
-    fallback: ChangeKind | None = None,
-) -> ProviderError:
-    # A refusal of the credentials themselves is an AuthenticationError.
-    kind = AuthenticationError if code in _AUTHENTICATION else ProviderError
-    return kind(
-        code,
-        outcome=outcome,
-        fallback=fallback,
-        message=message,
-        meaning=_MEANINGS.get(code),
-    )
+_WORDING = ErrorWording(
+    messages=MESSAGES, meanings=_MEANINGS, authentication=_AUTHENTICATION
+)
 
 
 def adapter_error(
     code: AdapterCode, *, outcome: FailureOutcome = "stopped"
 ) -> ProviderError:
     """One of Scorch's own failures, with its message from ``MESSAGES``."""
-    return _error(code, MESSAGES[code], outcome=outcome)
+    return _WORDING.error(code, message=MESSAGES[code], outcome=outcome)
+
+
+def refused_input(code: AdapterCode) -> RefusedInputError:
+    """One of Scorch's own failures as a refusal of the run's inputs before
+    any request: its message, code, and meaning those ``adapter_error``
+    gives it, so a caller reports both alike."""
+    error = adapter_error(code)
+    return RefusedInputError(
+        str(error), provider_code=error.code, meaning=error.meaning
+    )
 
 
 def refusal(
@@ -504,7 +510,7 @@ def refusal(
     ``ProviderError`` replaces a code that is not a plain identifier with
     ``unknown_error``, so response text never reaches output.
     """
-    return _error(code, MESSAGES.get(code), outcome=outcome, fallback=fallback)
+    return _WORDING.error(code, outcome=outcome, fallback=fallback)
 
 
 def search_inconsistency(code: str) -> ProviderError:
@@ -514,9 +520,9 @@ def search_inconsistency(code: str) -> ProviderError:
     about half a minute (docs/providers/slack/behaviour.md); only search says
     so, because Slack's other listings do not lag that way.
     """
-    return _error(
+    return _WORDING.error(
         code,
-        "Slack's search kept returning pages that do not add up to one result; "
+        message="Slack's search kept returning pages that do not add up to one result; "
         "right after deletions it can take a minute to settle",
         outcome="stopped",
     )
@@ -528,10 +534,12 @@ def scope_refusal(scope: Scope) -> ProviderError:
     It stops the run. Cleanup records it against an item whose change Slack
     refused, which nothing changed.
     """
-    return _error(
+    return _WORDING.error(
         "missing_scope",
-        f"Slack {scope.purpose} requires the {scope.named()} user scope; add it to "
-        "the Slack app and sign in again",
+        message=(
+            f"Slack {scope.purpose} requires the {scope.named()} user scope; add it "
+            "to the Slack app and sign in again"
+        ),
         outcome="stopped",
     )
 
@@ -567,8 +575,6 @@ def transport_failure(
     ``outcome`` is ``uncertain`` for a change that may have happened before the
     answer was lost.
     """
-    return _error(
-        "request_failed",
-        _transport_description(error),
-        outcome=outcome,
+    return _WORDING.error(
+        "request_failed", message=_transport_description(error), outcome=outcome
     )

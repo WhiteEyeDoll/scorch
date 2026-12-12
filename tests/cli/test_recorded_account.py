@@ -3,9 +3,9 @@
 import pytest
 from pydantic import ValidationError
 
-from scorch.cli.authentication import check_identity
-from scorch.cli.codes import CliError
-from scorch.cli.credentials import RecordedAccount
+from scorch.application.authentication import check_identity
+from scorch.application.credentials import RecordedAccount
+from scorch.application.errors import ApplicationError
 from scorch.providers.models import Identity
 
 LIVE = Identity(user_id="U1", workspace_id="T1")
@@ -22,7 +22,7 @@ LIVE = Identity(user_id="U1", workspace_id="T1")
 )
 def test_saved_ids_bind_the_credentials_to_their_account(account, mismatch):
     if mismatch:
-        with pytest.raises(CliError) as caught:
+        with pytest.raises(ApplicationError) as caught:
             check_identity(account, LIVE)
         assert caught.value.code == "identity_mismatch"
     else:

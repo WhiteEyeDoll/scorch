@@ -8,16 +8,15 @@ from slack_sdk.web.async_slack_response import AsyncSlackResponse
 from scorch.errors import ProviderError, RefusedInputError
 from scorch.providers.sign_in import Grant
 from scorch.providers.slack import oauth
+from scorch.providers.transport import RedirectRefusedError
 from tests.providers.slack.oauth.support import CLIENT_ID, credentials, grant
-from tests.support.secrets import (
+from tests.support.secrets import assert_sanitized
+from tests.support.slack import (
     CLIENT_SECRET,
+    IDENTITY,
     REFRESH_TOKEN,
     ROTATING_TOKEN,
     TOKEN,
-    assert_sanitized,
-)
-from tests.support.slack import (
-    IDENTITY,
     oauth_access_body,
     rotated_access_body,
     sdk_response,
@@ -46,7 +45,7 @@ async def test_refresh_rotates_a_due_token_without_sending_the_client_secret(
     client, factory = sdk
     client.api_call.return_value = sdk_response(rotated_access_body())
     renewed = await oauth.refresh(saved, clock=lambda: 1000)
-    factory.assert_called_once_with(timeout=30.0, retries=False)
+    factory.assert_called_once_with(None, timeout=30.0, retries=False)
     client.api_call.assert_awaited_once_with(
         "oauth.v2.access",
         http_verb="POST",
@@ -175,14 +174,14 @@ async def test_refresh_rejects_a_nested_oauth_access_body_instead_of_top_level_r
         ("api", "oauth_request_failed"),
         ("json", "oauth_request_failed"),
         ("network", "request_failed"),
-        ("redirect", "slack_redirect_rejected"),
+        ("redirect", "redirect_rejected"),
     ],
 )
 async def test_refresh_ambiguous_failures_no_retry_and_no_secret_leak(kind, code, sdk):
     errors = {
         "network": TimeoutError(REFRESH_TOKEN + TOKEN),
         "json": ValueError(REFRESH_TOKEN + TOKEN),
-        "redirect": ProviderError("slack_redirect_rejected"),
+        "redirect": RedirectRefusedError(),
         "api": SlackApiError(
             REFRESH_TOKEN + TOKEN,
             sdk_response({"ok": False, "error": REFRESH_TOKEN + TOKEN}),
@@ -194,7 +193,7 @@ async def test_refresh_ambiguous_failures_no_retry_and_no_secret_leak(kind, code
     assert caught.value.code == code
     assert_sanitized(caught.value)
     sdk[0].api_call.assert_awaited_once()
-    sdk[1].assert_called_once_with(timeout=30.0, retries=False)
+    sdk[1].assert_called_once_with(None, timeout=30.0, retries=False)
 
 
 @pytest.mark.parametrize("code", ["invalid_refresh_token", "invalid_client_id"])

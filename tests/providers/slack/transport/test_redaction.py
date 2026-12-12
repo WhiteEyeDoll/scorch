@@ -7,17 +7,19 @@ from scorch.cleanup import (
     MessageFailure,
     MessagePlan,
 )
-from scorch.providers.slack import session as slack_session
 from scorch.providers.slack.provider import SlackProvider
 from scorch.providers.values import REDACTION_TEXT
-from tests.providers.slack.transport.support import BODY, server
-from tests.support.secrets import COOKIE, TOKEN, assert_sanitized
+from tests.providers.slack.transport.support import BODY, local_client
+from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
     CHANNEL,
+    COOKIE,
     FIRST,
     IDENTITY,
     SECOND,
     THIRD,
+    TOKEN,
+    TOKEN_AND_COOKIE,
     auth_test_body,
     history_row,
     message,
@@ -69,11 +71,7 @@ async def test_real_sdk_marker_formatting_preserves_confirmed_and_uncertain_outc
         echo = history_row(**target, blocks=blocks, attachments=[])
         return web.json_response({"ok": True, **target, "message": echo})
 
-    async with (
-        server(handler) as base_url,
-        slack_session.open_client(TOKEN, cookie=COOKIE) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(handler, TOKEN_AND_COOKIE) as client:
         cleanup = MessageCleanup(SlackProvider(client))
         if bad_at is None:
             result = await cleanup.apply(plan)

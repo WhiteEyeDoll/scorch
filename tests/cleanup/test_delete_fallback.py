@@ -18,25 +18,25 @@ from scorch.cleanup import (
     MessageCleanup,
     MessageFailure,
     MessagePlan,
+    MessageRequest,
 )
 from scorch.errors import ChangeKind, ProviderError
 from scorch.models import Record
-from scorch.providers.models import DeleteOutcome, RedactionOutcome
-from tests.support.items import GENERAL, ME, message
+from scorch.providers.models import DeleteOutcome, Message, RedactionOutcome
+from tests.support.items import message
 from tests.support.providers import (
     Call,
     DeletingRedactingProvider,
     Reply,
     cancel_in_flight,
     deletion,
+    in_general,
     redaction,
 )
 
 
 def provider() -> DeletingRedactingProvider:
-    return DeletingRedactingProvider(
-        identity=ME, channels=[GENERAL], messages=[message("a"), message("b")]
-    )
+    return in_general(message("a"), message("b"))
 
 
 def edit_refused() -> ProviderError:
@@ -46,29 +46,59 @@ def edit_refused() -> ProviderError:
 async def discovered(
     fake: DeletingRedactingProvider, action: MessageAction
 ) -> MessagePlan:
-    return await MessageCleanup(fake).discover(["C1"], action=action)
+    return await MessageCleanup(fake).discover(
+        ["C1"], request=MessageRequest(action=action)
+    )
 
 
 async def run(fake: DeletingRedactingProvider, action: MessageAction) -> CleanupResult:
     return await MessageCleanup(fake).apply(await discovered(fake, action))
 
 
-async def test_a_refused_edit_falls_back_to_deletion_when_asked():
-    # A message nobody can edit stays in the plan, and its refused edit falls
-    # back like any other.
-    fake = DeletingRedactingProvider(
-        identity=ME,
-        channels=[GENERAL],
-        messages=[message("a", editable=False), message("b")],
+@pytest.mark.parametrize(
+    ("action", "flags", "first"),
+    [
+        ("redact_or_delete", {"editable": False}, deletion),
+        ("delete_or_redact", {"deletable": False, "editable": True}, redaction),
+    ],
+)
+async def test_a_message_the_first_change_cannot_reach_starts_with_the_fallback(
+    action, flags, first
+):
+    # The service will not let the user make the first change, so the plan
+    # keeps the message for the other one, and no request is sent that the
+    # service is known to refuse.
+    fake = in_general(message("a", **flags))
+    plan = await discovered(fake, action)
+    assert ([m.id for m in plan.messages], plan.not_editable) == (["a"], 0)
+    await MessageCleanup(fake).apply(plan)
+    assert fake.changes == [first("a")]
+
+
+@pytest.mark.parametrize(
+    ("action", "planned", "not_editable", "ineligible"),
+    [
+        ("delete", ["a", "c"], 0, 1),
+        ("redact", ["a", "b"], 1, 0),
+        ("delete_or_redact", ["a", "b", "c"], 0, 0),
+        ("redact_or_delete", ["a", "b", "c"], 0, 0),
+    ],
+)
+async def test_each_action_takes_the_messages_the_service_lets_it_change(
+    action, planned, not_editable, ineligible
+):
+    # a: both; b: editable past a deletion limit; c: deletable, not editable;
+    # d: neither, such as a system notice.
+    fake = in_general(
+        message("a"),
+        message("b", deletable=False, editable=True),
+        message("c", editable=False),
+        message("d", deletable=False),
     )
-    fake.replies[redaction("a")] = ProviderError(
-        "is_inactive", outcome="refused", fallback="delete"
-    )
-    plan = await discovered(fake, "redact_or_delete")
-    assert plan.not_editable == 0
-    result = await MessageCleanup(fake).apply(plan)
-    assert fake.changes == [redaction("a"), deletion("a"), redaction("b")]
-    assert (result.deleted, result.redacted, result.failed) == (1, 1, 0)
+    plan = await discovered(fake, action)
+    assert [m.id for m in plan.messages] == planned
+    # d counts as ineligible whatever the action.
+    assert (plan.not_editable, plan.ineligible) == (not_editable, ineligible + 1)
 
 
 async def test_redaction_alone_never_deletes():
@@ -91,6 +121,8 @@ class Fallback(Record):
     permits_first: ChangeKind
     # An outcome of the other operation: no valid answer to ``first``.
     wrong_outcome: DeleteOutcome | RedactionOutcome
+    # A message the service lets the user change with ``first`` only.
+    first_only: Message
 
 
 FALLBACKS = [
@@ -103,6 +135,8 @@ FALLBACKS = [
             permits_first="delete",
             # The deletion answering as a redaction.
             wrong_outcome="redacted",
+            # Such as one in an archived channel.
+            first_only=message("a", editable=False),
         ),
         id="redaction",
     ),
@@ -115,6 +149,8 @@ FALLBACKS = [
             permits_first="redact",
             # The redaction answering as a deletion.
             wrong_outcome="deleted",
+            # Such as one past a deletion limit.
+            first_only=message("a", deletable=False, editable=True),
         ),
         id="deletion",
     ),
@@ -223,4 +259,19 @@ async def test_a_refused_fallback_is_final(fallback):
     ]
     assert result.failures == (
         MessageFailure(channel_id="C1", message_id="a", code="refused_too"),
+    )
+
+
+@pytest.mark.parametrize("fallback", FALLBACKS)
+async def test_a_message_the_fallback_cannot_reach_is_sent_no_fallback(fallback):
+    # Its refusal, even one marked for the fallback, is recorded like any
+    # other, and the run goes on.
+    fake = in_general(fallback.first_only, message("b"))
+    fake.replies[fallback.first("a")] = ProviderError(
+        "refused", outcome="refused", fallback=fallback.permits_then
+    )
+    result = await run(fake, fallback.action)
+    assert fake.changes == [fallback.first("a"), fallback.first("b")]
+    assert result.failures == (
+        MessageFailure(channel_id="C1", message_id="a", code="refused"),
     )

@@ -2,22 +2,32 @@
 
 from datetime import UTC, datetime, timedelta
 
-from integration.slack.seeding import SeedPlan
+from integration.seeding import SeedPlan
 from integration.slack.target import SlackTarget
 from integration.support import eventually
+from scorch.providers.models import Channel
 
 
-def test_reactions_are_found_and_removed(live: SlackTarget, channel: str):
-    manifest = live.seed(channel, count=2, plan=SeedPlan(reactions=("fire", "tada")))
+def test_reactions_are_found_and_removed(live: SlackTarget, channel: Channel):
+    manifest = live.seed(channel.id, count=2, plan=SeedPlan(reactions=("fire", "tada")))
     # The report names each reaction by its message; the emoji is content,
     # which JSON never holds. Two emoji on each of two messages.
     reacted = sorted(
-        item.timestamp or "" for item in manifest.confirmed if item.kind == "reaction"
+        item.message_id or "" for item in manifest.confirmed if item.kind == "reaction"
     )
     since = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
     # The JSON report lists the reactions themselves only with --verbose.
     run = eventually(
-        lambda: live.cli("reactions", "--include", channel, "--after", since, "-v"),
+        lambda: live.cli(
+            "reactions",
+            "remove",
+            "--preview",
+            "--include",
+            channel.id,
+            "--after",
+            since,
+            "-v",
+        ),
         lambda run: (
             run.exit_code == 0
             and sorted(r.message_id for r in run.report().reactions or ()) == reacted
@@ -37,10 +47,10 @@ def test_reactions_are_found_and_removed(live: SlackTarget, channel: str):
         assert run.omits("scanned"), run
 
     removed = live.cli(
-        "reactions", "--include", channel, "--after", since, "--remove", "--no-confirm"
+        "reactions", "remove", "--include", channel.id, "--after", since, "--no-confirm"
     )
     assert removed.exit_code == 0, removed
     assert removed.result().deleted == len(reacted), removed
-    for row in live.history(channel):
+    for row in live.history(channel.id):
         for reaction in row.reactions:
             assert live.user_id not in reaction.users

@@ -12,15 +12,13 @@ exit code: 0
   },
   "identity": {
     "user_id": "me",
-    "workspace_id": "ws",
-    "user": "alice",
-    "workspace": "team"
+    "workspace_id": "ws"
   }
 }
 --- stderr ---
 --- config.yaml ---
 version: 1
-timeout: 14.0
+timeout: 14
 providers:
   fake:
     workspaces:

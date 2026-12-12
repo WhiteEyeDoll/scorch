@@ -21,19 +21,21 @@ from scorch.errors import ProviderError
 from scorch.providers.events import (
     DiscoveryNote,
     DiscoveryProgress,
+    Wait,
     notify_discovery_note,
     notify_discovery_progress,
+    per_channel,
 )
-from scorch.providers.models import NO_HINTS, DateHints, Message
+from scorch.providers.models import ALL_DATES, Ineligibility, Message, TimeBounds
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.errors import adapter_error
 from scorch.providers.slack.history import (
     HistoryMessage,
     HistoryRead,
     HistoryWindow,
+    Thread,
     read_targets,
 )
-from scorch.providers.slack.pages import per_channel
 from scorch.providers.slack.payloads import ChannelId, SlackTimestamp, UserId
 from scorch.providers.slack.search import (
     own_hits,
@@ -41,7 +43,6 @@ from scorch.providers.slack.search import (
     settled_search,
     workspace_candidates,
 )
-from scorch.providers.slack.session import Wait
 from scorch.providers.slack.validation import timestamp_instant, user_content
 
 # When one span read across all hits runs out of pages, hits further apart
@@ -77,19 +78,23 @@ class _Read(Protocol):
 
 def _confirming(total: int) -> Callable[[int], None]:
     """A count of the candidates one confirm step has settled, out of
-    ``total``; each advance is reported as discovery progress."""
+    ``total``; the step's start and each advance are reported as discovery
+    progress."""
     done = 0
+
+    def report() -> None:
+        notify_discovery_progress(
+            DiscoveryProgress(step="confirm", unit="candidates", done=done, total=total)
+        )
 
     def settled(count: int) -> None:
         nonlocal done
         if count:
             done += count
-            notify_discovery_progress(
-                DiscoveryProgress(
-                    step="confirm", unit="candidates", done=done, total=total
-                )
-            )
+            report()
 
+    if total:
+        report()
     return settled
 
 
@@ -110,19 +115,23 @@ async def _read_candidates(
     about three.
     """
     found: dict[SlackTimestamp, HistoryMessage] = {}
+    threads: dict[SlackTimestamp, Thread] = {}
     limited = False
+
+    def keep(result: HistoryRead) -> None:
+        nonlocal limited
+        found.update(result.by_timestamp())
+        threads.update((thread.ts, thread) for thread in result.threads)
+        limited = limited or result.limited
 
     async def unreached(group: Sequence[SlackTimestamp]) -> set[SlackTimestamp]:
         """Read one sorted span of hits; the hits it did not settle."""
-        nonlocal limited
         span = await read(
             HistoryWindow(channel_id=channel_id, oldest=group[0], latest=group[-1]),
             set(group),
             page_budget=len(group),
         )
-        settled = span.by_timestamp()
-        found.update(settled)
-        limited = limited or span.limited
+        keep(span)
         # Absent hits a read settled go to the replies check.
         return set(span.unsettled)
 
@@ -135,12 +144,80 @@ async def _read_candidates(
                 remaining |= await unreached(group) if len(group) > 1 else set(group)
             missing = remaining
     for timestamp in sorted(missing, key=Decimal):
-        exact = await read(
-            HistoryWindow(channel_id=channel_id, oldest=timestamp, latest=timestamp),
-            {timestamp},
+        keep(
+            await read(
+                HistoryWindow(
+                    channel_id=channel_id, oldest=timestamp, latest=timestamp
+                ),
+                {timestamp},
+            )
         )
-        found.update(exact.by_timestamp())
-        limited = limited or exact.limited
+    return HistoryRead(
+        messages=tuple(found.values()),
+        limited=limited,
+        threads=tuple(threads.values()),
+    )
+
+
+def _now_limited(result: HistoryRead, channel_id: ChannelId, *, limited: bool) -> bool:
+    """Whether history is limited after ``result``, noting it the first time."""
+    if result.limited and not limited:
+        notify_discovery_note(
+            DiscoveryNote(kind="history_limited", channel_id=channel_id)
+        )
+        return True
+    return limited
+
+
+async def _read_threads(
+    read: _Read,
+    channel_id: ChannelId,
+    threads: Iterable[Thread],
+    *,
+    unsettled: Collection[SlackTimestamp],
+    user_id: UserId,
+) -> HistoryRead:
+    """The ``unsettled`` candidates whole threads hold as replies, read for
+    threads that may hold more than one of them.
+
+    A thread is read once, from its first to its last such candidate, with
+    one page per candidate, and each candidate is looked for in one thread
+    at most: what it leaves unsettled, found nowhere or out of pages, gets
+    its exact replies read, so the pages spent here never pass one per
+    candidate. A single candidate is left to that read, which costs the same.
+    """
+    found: dict[SlackTimestamp, HistoryMessage] = {}
+    limited = False
+    tried: set[SlackTimestamp] = set()
+    for thread in sorted(threads, key=lambda thread: Decimal(thread.ts)):
+        targets = {
+            timestamp
+            for timestamp in unsettled
+            if timestamp not in tried and thread.may_hold(timestamp, user_id)
+        }
+        if len(targets) <= 1:
+            continue
+        tried |= targets
+        ordered = sorted(targets, key=Decimal)
+        try:
+            replies = await read(
+                HistoryWindow(
+                    channel_id=channel_id,
+                    oldest=ordered[0],
+                    latest=ordered[-1],
+                    thread_ts=thread.ts,
+                ),
+                targets,
+                page_budget=len(targets),
+            )
+        except ProviderError as error:
+            # The thread's first message was deleted since history listed
+            # it; its candidates are read exactly, which judges them.
+            if error.code != "thread_not_found":
+                raise
+            continue
+        found.update(replies.by_timestamp())
+        limited = limited or replies.limited
     return HistoryRead(messages=tuple(found.values()), limited=limited)
 
 
@@ -195,11 +272,7 @@ async def _confirm_in_threads(
         # An exact replies read may find a thread reply absent from history.
         # Neither a refusal nor missing metadata is evidence of eligibility.
         replies = await _thread_read(read, channel_id, timestamp, limited=limited)
-        if replies.limited and not limited:
-            limited = True
-            notify_discovery_note(
-                DiscoveryNote(kind="history_limited", channel_id=channel_id)
-            )
+        limited = _now_limited(replies, channel_id, limited=limited)
         reply = replies.by_timestamp().get(timestamp)
         if reply is None:
             if limited:
@@ -216,25 +289,43 @@ async def _confirm_in_threads(
     return stale
 
 
+# Why a message of the user's is not deletable, as a plan's notes say after
+# the number of messages.
+NOT_USER_CONTENT = Ineligibility(
+    code="not_user_content",
+    message="system notices, bot posts, or records Slack hides",
+)
+# Why a message of the user's is not editable: Slack refuses edits in
+# archived channels (is_inactive).
+ARCHIVED_EDITS = Ineligibility(
+    code="archived_channel", message="in archived channels, where Slack refuses edits"
+)
+
+
 def _message(
     row: HistoryMessage, *, conversation: Conversation, user_id: UserId
 ) -> Message:
     """A verified own message, from its authoritative metadata."""
+    deletable = user_content(
+        message_type=row.type,
+        subtype=row.subtype,
+        hidden=row.hidden,
+        bot_id=row.bot_id,
+    )
+    # Slack refuses edits in archived channels. Elsewhere it lets the user
+    # edit what they may delete; an archived state not known counts as
+    # editable, and a refusal is then recorded as a failure.
+    archived = conversation.archived is True
     return Message(
         id=row.ts,
         channel_id=conversation.id,
         author_id=user_id,
         created_at=timestamp_instant(row.ts),
         text=row.text,
-        deletable=user_content(
-            message_type=row.type,
-            subtype=row.subtype,
-            hidden=row.hidden,
-            bot_id=row.bot_id,
-        ),
-        # Slack refuses edits in archived channels (is_inactive); unknown counts
-        # as editable, and a refusal is then recorded as a failure.
-        editable=conversation.archived is not True,
+        deletable=deletable,
+        ineligible_reason=None if deletable else NOT_USER_CONTENT,
+        editable=False if archived else None,
+        not_editable_reason=ARCHIVED_EDITS if archived else None,
     )
 
 
@@ -243,7 +334,7 @@ async def discover_messages(
     user_id: UserId,
     conversations: Sequence[Conversation],
     *,
-    hints: DateHints = NO_HINTS,
+    bounds: TimeBounds = ALL_DATES,
     wait: Wait = asyncio.sleep,
 ) -> list[Message]:
     """Search is only a candidate index; history/replies establish eligibility.
@@ -254,11 +345,11 @@ async def discover_messages(
     a search that covered them all, within each channel otherwise.
     """
     hits_by_channel = await workspace_candidates(
-        client, user_id, conversations, hints=hints, wait=wait
+        client, user_id, conversations, bounds=bounds, wait=wait
     )
     if hits_by_channel is None:
         return await _search_each(
-            client, user_id, conversations, hints=hints, wait=wait
+            client, user_id, conversations, bounds=bounds, wait=wait
         )
     # Only the channels with hits are read; their count is the confirm step's.
     with_hits = [
@@ -288,7 +379,7 @@ async def _search_each(
     user_id: UserId,
     conversations: Sequence[Conversation],
     *,
-    hints: DateHints,
+    bounds: TimeBounds,
     wait: Wait,
 ) -> list[Message]:
     """Search each channel, confirming its hits before the next."""
@@ -296,8 +387,8 @@ async def _search_each(
     async def search(conversation: Conversation) -> list[Message]:
         matches = await settled_search(
             client,
-            search_query(user_id, conversation, hints),
-            channel_id=conversation.id,
+            search_query(user_id, conversation, bounds),
+            channel=conversation,
             wait=wait,
         )
         candidates = own_hits(matches, user_id, {conversation.id}).get(
@@ -311,7 +402,7 @@ async def _search_each(
             settled=_confirming(len(candidates)),
         )
 
-    return await per_channel(conversations, search)
+    return await per_channel(conversations, search, step="search")
 
 
 async def _verified(
@@ -332,13 +423,19 @@ async def _verified(
         return []
     read = partial(read_targets, client, on_found=settled)
     history_read = await _read_candidates(read, conversation.id, set(candidates))
-    if history_read.limited:
-        notify_discovery_note(
-            DiscoveryNote(kind="history_limited", channel_id=conversation.id)
-        )
+    limited = _now_limited(history_read, conversation.id, limited=False)
     found = history_read.by_timestamp()
+    in_threads = await _read_threads(
+        read,
+        conversation.id,
+        history_read.threads,
+        unsettled=[timestamp for timestamp in candidates if timestamp not in found],
+        user_id=user_id,
+    )
+    found.update(in_threads.by_timestamp())
+    limited = _now_limited(in_threads, conversation.id, limited=limited)
     stale = await _confirm_in_threads(
-        read, conversation.id, candidates, found=found, limited=history_read.limited
+        read, conversation.id, candidates, found=found, limited=limited
     )
     settled(len(stale))
     verified: list[Message] = []

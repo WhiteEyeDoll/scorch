@@ -2,7 +2,7 @@
 
 import pytest
 
-from scorch.cleanup import CleanupCancelledError, CleanupStoppedError
+from scorch.cleanup import CleanupInterruptedError, CleanupStoppedError
 from scorch.cleanup._execution import Step, execute
 from scorch.cleanup.models import FailureCause, MessageFailure
 from scorch.errors import ProviderError
@@ -14,7 +14,7 @@ from tests.support.subjects import changes, planned, subjects
 
 async def test_an_interrupt_outside_provider_and_observer_calls_keeps_known_outcomes():
     # A second Ctrl-C can land in the loop's own bookkeeping, here while a
-    # definitive refusal is being recorded; the run still ends as cancellation.
+    # definitive refusal is being recorded; the run still ends as an interrupt.
     # Only the loop itself can reach this point, so it is driven directly.
     calls: list[str] = []
 
@@ -27,10 +27,10 @@ async def test_an_interrupt_outside_provider_and_observer_calls_keeps_known_outc
     def interrupted(item: Message, cause: FailureCause) -> MessageFailure:
         raise KeyboardInterrupt
 
-    with pytest.raises(CleanupCancelledError) as caught:
+    with pytest.raises(CleanupInterruptedError) as caught:
         await execute(
             [message("1"), message("2"), message("3")],
-            Step(call=delete, kind="delete"),
+            lambda _item: Step(call=delete, kind="delete"),
             failure=interrupted,
             on_progress=None,
         )

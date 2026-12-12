@@ -10,6 +10,7 @@ import typer
 
 from scorch.cli.main import app
 from tests.support.cli_cleanup import (
+    MESSAGES,
     CommandSubject,
     every_command,
 )
@@ -19,14 +20,21 @@ from tests.support.secrets import (
     assert_private,
 )
 
+# The options that choose or confirm a change; the subcommand itself, such
+# as delete, is never read from the environment either.
 _ACTIONS = {
-    "--delete",
-    "--redact",
+    "--preview",
     "--redact-on-failure",
     "--delete-on-failure",
-    "--remove",
     "--no-confirm",
 }
+_SUBCOMMANDS = [
+    ("messages", "delete"),
+    ("messages", "redact"),
+    ("files", "delete"),
+    ("reactions", "remove"),
+    ("pin",),
+]
 
 
 def test_root_variables_select_the_workspace_and_the_output(
@@ -36,7 +44,8 @@ def test_root_variables_select_the_workspace_and_the_output(
     # format to the variable.
     plain = CliHarness(monkeypatch, default_output_format=None)
     result = plain.invoke(
-        ["messages"], env={"SCORCH_WORKSPACE": "work", "SCORCH_OUTPUT_FORMAT": "json"}
+        ["messages", "delete", "--preview"],
+        env={"SCORCH_WORKSPACE": "work", "SCORCH_OUTPUT_FORMAT": "json"},
     )
     assert result.exit_code == 0, result.output
     assert json_output(result)["mode"] == "preview"
@@ -45,7 +54,9 @@ def test_root_variables_select_the_workspace_and_the_output(
 
 def test_a_flag_overrides_its_variable(workspace_cli, served):
     result = workspace_cli.run(
-        "messages", output_format="json", env={"SCORCH_WORKSPACE": "missing-alias"}
+        *MESSAGES.line(),
+        output_format="json",
+        env={"SCORCH_WORKSPACE": "missing-alias"},
     )
     assert result.exit_code == 0, result.output
     assert [call.credentials["token"] for call in served.calls] == [TOKEN]
@@ -56,7 +67,7 @@ def test_run_limit_variables_apply_like_their_flags(
     workspace_cli, served, command: CommandSubject
 ):
     result = workspace_cli.run(
-        command.name,
+        *command.line(apply=True),
         output_format="json",
         env={"SCORCH_BEFORE": "2030-01-01", command.cap_envvar: "7"},
     )
@@ -71,6 +82,7 @@ def test_run_limit_variables_apply_like_their_flags(
     [
         "SCORCH_DELETE",
         "SCORCH_REDACT",
+        "SCORCH_PREVIEW",
         "SCORCH_REMOVE",
         "SCORCH_REDACT_ON_FAILURE",
         "SCORCH_DELETE_ON_FAILURE",
@@ -83,15 +95,19 @@ def test_no_variable_turns_a_preview_into_a_change(
     *, workspace_cli, served, provider, command: CommandSubject, variable
 ):
     command.stock_keys(provider, "K1")
-    result = workspace_cli.run(command.name, output_format="json", env={variable: "1"})
+    result = workspace_cli.run(
+        *command.line(),
+        output_format="json",
+        env={variable: "1"},
+    )
     assert result.exit_code == 0, result.output
     assert json_output(result)["mode"] == "preview"
     assert provider.changes == []
 
 
-@pytest.mark.parametrize("command", ["messages", "files", "reactions", "pin"])
+@pytest.mark.parametrize("command", _SUBCOMMANDS, ids=" ".join)
 def test_action_and_confirmation_flags_read_no_variable(command):
-    for parameter in command_parameters(command):
+    for parameter in command_parameters(*command):
         if set(parameter.opts) & _ACTIONS:
             assert not parameter.envvar, parameter.opts
     group = typer.main.get_command(app)
@@ -104,6 +120,7 @@ def test_action_and_confirmation_flags_read_no_variable(command):
         ("SCORCH_TIMEOUT", "--timeout"),
         ("SCORCH_THEME", "--theme"),
         ("SCORCH_OLDER_THAN", "--older-than"),
+        ("SCORCH_NEWER_THAN", "--newer-than"),
         ("SCORCH_MAX_MESSAGES", "--max-messages"),
         # A flag Click itself reads as a boolean.
         ("SCORCH_VERBOSE", "--verbose"),
@@ -112,7 +129,11 @@ def test_action_and_confirmation_flags_read_no_variable(command):
 def test_an_invalid_variable_is_refused_by_name_without_echoing_its_value(
     workspace_cli, served, variable, flag
 ):
-    result = workspace_cli.run("messages", output_format="json", env={variable: TOKEN})
+    result = workspace_cli.run(
+        *MESSAGES.line(apply=True),
+        output_format="json",
+        env={variable: TOKEN},
+    )
     assert result.exit_code == 2, result.output
     error = json_output(result)["error"]
     assert error["code"] == "usage_error"
@@ -123,7 +144,11 @@ def test_an_invalid_variable_is_refused_by_name_without_echoing_its_value(
 
 def test_an_invalid_flag_is_not_blamed_on_its_variable(workspace_cli, served):
     result = workspace_cli.run(
-        "--timeout", "0", "messages", output_format="json", env={"SCORCH_TIMEOUT": "5"}
+        "--timeout",
+        "0",
+        *MESSAGES.line(),
+        output_format="json",
+        env={"SCORCH_TIMEOUT": "5"},
     )
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["message"].startswith("--timeout must be")
@@ -135,10 +160,10 @@ def test_an_invalid_flag_is_not_blamed_on_its_variable(workspace_cli, served):
         "SCORCH_BEFORE",
         "SCORCH_AFTER",
         "SCORCH_OLDER_THAN",
+        "SCORCH_NEWER_THAN",
         "cap",
         "SCORCH_VERBOSE",
         "SCORCH_CONFIG_DIR",
-        "SCORCH_PROVIDER",
         "SCORCH_WORKSPACE",
         "SCORCH_TIMEOUT",
         "SCORCH_OUTPUT_FORMAT",
@@ -152,9 +177,7 @@ def test_an_empty_variable_is_refused_before_sign_in(
     command.stock_keys(provider, "K1")
     name = command.cap_envvar if variable == "cap" else variable
     result = workspace_cli.run(
-        command.name,
-        command.change_flag,
-        "--no-confirm",
+        *command.line(apply=True),
         output_format="json",
         env={name: ""},
     )
@@ -164,3 +187,29 @@ def test_an_empty_variable_is_refused_before_sign_in(
     assert name in error["message"]
     assert not served.calls
     assert provider.changes == []
+
+
+@pytest.mark.parametrize(
+    ("args", "variables"),
+    [
+        (
+            ("messages", "delete", "--preview"),
+            ("SCORCH_MAX_FILES", "SCORCH_MAX_REACTIONS"),
+        ),
+        (("reactions", "remove", "--preview"), ("SCORCH_MAX_MESSAGES",)),
+        (
+            ("config", "list"),
+            ("SCORCH_OLDER_THAN", "SCORCH_MAX_MESSAGES", "SCORCH_VERBOSE"),
+        ),
+        (("providers",), ("SCORCH_BEFORE", "SCORCH_AFTER")),
+    ],
+    ids=["other-caps", "messages-cap", "config-list", "providers"],
+)
+def test_an_empty_variable_of_an_option_the_command_does_not_take_is_ignored(
+    *, workspace_cli, served, args, variables
+):
+    # As a variable with a value is: only the invoked command reads it.
+    result = workspace_cli.run(
+        *args, output_format="json", env=dict.fromkeys(variables, "")
+    )
+    assert result.exit_code == 0, result.output

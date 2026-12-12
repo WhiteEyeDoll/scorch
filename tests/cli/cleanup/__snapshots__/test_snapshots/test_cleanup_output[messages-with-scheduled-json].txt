@@ -1,0 +1,44 @@
+exit code: 0
+--- stdout ---
+{
+  "version": 1,
+  "mode": "preview",
+  "subject": "messages",
+  "provider": "fake",
+  "identity": {
+    "user_id": "me",
+    "workspace_id": "ws"
+  },
+  "action": "delete",
+  "messages_scope": "sent_and_scheduled",
+  "channels": [
+    {
+      "id": "C1",
+      "count": 3
+    }
+  ],
+  "eligible": 3,
+  "oldest": "2023-11-14T22:13:20+00:00",
+  "newest": "2023-11-15T22:13:20+00:00",
+  "scheduled": 1,
+  "messages": [
+    {
+      "channel_id": "C1",
+      "message_id": "opaque:3/α",
+      "created_at": "2023-11-15T22:13:20+00:00",
+      "scheduled": true
+    },
+    {
+      "channel_id": "C1",
+      "message_id": "opaque:1/α",
+      "created_at": "2023-11-14T22:13:20+00:00"
+    },
+    {
+      "channel_id": "C1",
+      "message_id": "opaque:2/α",
+      "created_at": "2023-11-14T22:13:20+00:00"
+    }
+  ],
+  "duration_seconds": 0.0
+}
+--- stderr ---

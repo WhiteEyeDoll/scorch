@@ -4,11 +4,16 @@ from aiohttp import web
 from scorch.cleanup import MessageCleanup
 from scorch.errors import ProviderError
 from scorch.providers.models import Channel
-from scorch.providers.slack import session as slack_session
 from scorch.providers.slack.provider import SlackProvider
-from tests.providers.slack.transport.support import BODY, server
-from tests.support.secrets import TOKEN, assert_sanitized
-from tests.support.slack import READ_SCOPES, auth_test_body, conversation_row
+from tests.providers.slack.transport.support import BODY, local_client
+from tests.support.secrets import assert_sanitized
+from tests.support.slack import (
+    READ_SCOPES,
+    TOKEN,
+    TOKEN_ONLY,
+    auth_test_body,
+    conversation_row,
+)
 
 
 async def test_real_sdk_enumeration_binds_types_archive_and_workspace_on_every_page():
@@ -46,8 +51,7 @@ async def test_real_sdk_enumeration_binds_types_archive_and_workspace_on_every_p
             headers={"x-OAUTH-scopes": READ_SCOPES},
         )
 
-    async with server(handler) as base_url, slack_session.open_client(TOKEN) as client:
-        client.base_url = base_url
+    async with local_client(handler, TOKEN_ONLY) as client:
         found = await SlackProvider(client).resolve_channels(
             ["set:all"], exclude=["set:group_direct_messages"]
         )
@@ -87,8 +91,7 @@ async def test_real_sdk_missing_scope_evidence_fails_instead_of_filtered_results
             headers={"X-OAuth-Scopes": scopes} if scopes is not None else {},
         )
 
-    async with server(handler) as base_url, slack_session.open_client(TOKEN) as client:
-        client.base_url = base_url
+    async with local_client(handler, TOKEN_ONLY) as client:
         with pytest.raises(ProviderError) as caught:
             await SlackProvider(client).resolve_channels(["*"])
         assert caught.value.code == (
@@ -122,8 +125,7 @@ async def test_real_sdk_scope_refusal_reports_requirements_without_response_deta
             headers={"X-OAuth-Scopes": "private_scope_header"},
         )
 
-    async with server(handler) as base_url, slack_session.open_client(TOKEN) as client:
-        client.base_url = base_url
+    async with local_client(handler, TOKEN_ONLY) as client:
         with pytest.raises(ProviderError) as caught:
             await SlackProvider(client).resolve_channels(["set:public_channels"])
         assert caught.value.code == "missing_scope"
@@ -174,8 +176,7 @@ async def test_caller_owned_sdk_token_change_cannot_cross_resolution_context(
             {"ok": True, "user": {"id": changed_user, "team_id": changed_team}}
         )
 
-    async with server(handler) as base_url, slack_session.open_client(TOKEN) as client:
-        client.base_url = base_url
+    async with local_client(handler, TOKEN_ONLY) as client:
         cleanup = MessageCleanup(SlackProvider(client))
         # The listing verifies the account again and stops before any search.
         with pytest.raises(ProviderError, match="channel_identity_mismatch") as caught:

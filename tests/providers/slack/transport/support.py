@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 
 from aiohttp import web
 
+from scorch.providers.slack import session as slack_session
 from tests.support.slack import auth_test_body
 
 # Client deadline for deliberate-failure tests: generous enough for loaded CI
@@ -45,3 +46,15 @@ async def server(handler):
         yield f"http://127.0.0.1:{port}/api/"
     finally:
         await runner.cleanup()
+
+
+@asynccontextmanager
+async def local_client(handler, *args, **kwargs):
+    """A client from ``open_client(*args, **kwargs)`` whose requests reach
+    ``handler`` on a local server."""
+    async with (
+        server(handler) as base_url,
+        slack_session.open_client(*args, **kwargs) as client,
+    ):
+        client.base_url = base_url
+        yield client

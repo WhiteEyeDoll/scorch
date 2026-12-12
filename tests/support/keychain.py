@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 from keyring.errors import PasswordDeleteError
 
-from scorch.cli.credentials import KeychainBackend
+from scorch.application.credentials import KeychainBackend
 
 
 class FakeKeychain(KeychainBackend):

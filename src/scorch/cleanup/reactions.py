@@ -22,30 +22,32 @@ from scorch.cleanup._engine import (
     agreed,
 )
 from scorch.cleanup._execution import ChangeOperations, Operation
-from scorch.cleanup._validation import checked_arguments
-from scorch.cleanup.models import (
-    ALL_DATES,
-    FailureCause,
-    Plan,
-    ReactionFailure,
-    TimeBounds,
-)
+from scorch.cleanup._validation import checked_arguments, checked_request
+from scorch.cleanup.models import FailureCause, Plan, ReactionFailure
 from scorch.errors import ChatError
+from scorch.models import Record
 from scorch.providers.capabilities import (
     ReactionDeleter,
     ReactionLister,
 )
 from scorch.providers.events import DiscoveryNote
-from scorch.providers.models import Channel, LimitationCondition, Reaction
+from scorch.providers.models import (
+    ALL_DATES,
+    Channel,
+    LimitationCondition,
+    Reaction,
+    TimeBounds,
+)
 from scorch.values import unique_by
 
 
 def _key(reaction: Reaction) -> Hashable:
-    # Each user's reaction with one emoji on one message is its own item.
+    # Each user's reaction with one emoji on one message is its own item; the
+    # emoji is its provider ID, because two emoji can share a name.
     return (
         reaction.channel_id,
         reaction.message_id,
-        reaction.name,
+        reaction.emoji_id,
         reaction.user_id,
     )
 
@@ -68,7 +70,9 @@ def _subject_verdict(plan: ReactionPlan) -> Callable[[Reaction], Verdict]:
     selected = frozenset(channel.id for channel in plan.channels)
 
     def verdict(reaction: Reaction) -> Verdict:
-        return "planned" if reaction.channel_id in selected else "outside"
+        if reaction.channel_id not in selected:
+            return "outside"
+        return "planned" if reaction.deletable else "ineligible"
 
     return verdict
 
@@ -91,7 +95,6 @@ def _discovered(
     return plan.model_copy(
         update={
             "reactions": triage.planned,
-            "ineligible": triage.ineligible,
             "scanned": notes.seen("reaction_scan"),
             "history_limited": notes.seen("history_limited"),
         }
@@ -125,12 +128,31 @@ _REACTIONS = SubjectRules[Reaction, ReactionPlan](
         reaction.created_at,
         reaction.message_id,
         reaction.name,
+        reaction.emoji_id,
     ),
     discovered=_discovered,
     collects_notes=True,
     failure=_failure,
     conditions=lambda plan: _SCANNED if plan.scanned else ALWAYS,
+    reason=lambda _plan, reaction: reaction.ineligible_reason,
 )
+
+
+class ReactionRequest(Record):
+    """What a reaction discovery is for: ``scan`` asks the provider to scan
+    the channels' history instead of reading a reaction index."""
+
+    scan: bool = False
+
+
+_INDEXED = ReactionRequest()
+
+
+def _scan_checked(request: ReactionRequest) -> None:
+    """Refuse a request whose ``scan`` is not a bool: a rebuild would refuse
+    it too, but only in pydantic's words."""
+    if not isinstance(request.scan, bool):
+        raise ChatError("Reaction scan must be True or False.")
 
 
 class ReactionCleanup(OneChangeCleanup[Reaction, ReactionPlan]):
@@ -143,20 +165,21 @@ class ReactionCleanup(OneChangeCleanup[Reaction, ReactionPlan]):
         *,
         bounds: TimeBounds = ALL_DATES,
         exclude: Sequence[str] = (),
-        scan: bool = False,
         on_note: Callable[[DiscoveryNote], None] | None = None,
+        request: ReactionRequest = _INDEXED,
     ) -> ReactionPlan:
         """Discover own reactions in the final channel scope within the bounds.
 
-        ``scan=True`` asks the provider to scan the channels' history instead
+        ``request.scan`` asks the provider to scan the channels' history instead
         of reading a reaction index, as it does on its own when it cannot use
         one; the plan records ``scanned`` either way. ``on_note`` receives
         every provider discovery note as it happens, so a caller can show
         that history is being scanned.
         """
         arguments = checked_arguments(include, exclude, bounds, noun="reaction")
-        if not isinstance(scan, bool):
-            raise ChatError("Reaction scan must be True or False.")
+        scan = checked_request(
+            request, ReactionRequest, noun="reaction", check=_scan_checked
+        ).scan
         lister = self._reader(ReactionLister)
         return await self._discover(
             arguments,
@@ -164,7 +187,7 @@ class ReactionCleanup(OneChangeCleanup[Reaction, ReactionPlan]):
             lambda scope: lister.list_reactions(
                 scope.identity,
                 scope.channels,
-                hints=arguments.bounds.hints,
+                bounds=arguments.bounds,
                 scan=scan,
             ),
             draft=partial(ReactionPlan, reactions=()),

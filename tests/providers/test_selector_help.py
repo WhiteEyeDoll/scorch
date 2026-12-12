@@ -6,18 +6,19 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from scorch.errors import RefusedInputError
 from scorch.models import STRICT_ADAPTER_CONFIG
 from scorch.providers import registry
-from scorch.providers.registration import Registration
 from scorch.providers.selector_help import SelectorExample, SelectorHelp, SelectorSet
 from scorch.values import DisplayText
-from tests.support.registry import PROTECTED_EXAMPLE, unreachable_factory
+from tests.support.providers import FakeProvider
+from tests.support.registry import (
+    PROTECTED_EXAMPLE,
+    build_registration,
+)
 
 _DISPLAY_TEXT = TypeAdapter(DisplayText, config=STRICT_ADAPTER_CONFIG)
 _HELP = SelectorHelp(
-    display_name="Exemple privé",  # codespell:ignore exemple
     literals="Opaque references such as !room/one are provider-defined.",
     patterns="Provider-defined patterns, not Slack syntax.",
     sets=(SelectorSet(selector="room:*", description="A provider-defined set."),),
-    platform_limits=("Description, not permission evidence.",),
     examples=(PROTECTED_EXAMPLE,),
 )
 
@@ -34,20 +35,14 @@ def assert_refused(build: Callable[[], object]) -> None:
 
 
 def test_minimal_selector_help_and_example_defaults():
-    metadata = SelectorHelp(
-        display_name="Example",
-        literals="Literal references.",
-    )
+    metadata = SelectorHelp(literals="Literal references.")
     assert metadata.patterns is None
     assert metadata.sets == ()
-    assert metadata.platform_limits == ()
     assert metadata.examples == ()
     example = SelectorExample(description="One target.", include=("opaque-reference",))
     assert example.exclude == ()
     registry.register_provider(
-        Registration(
-            name="example", factory=unreachable_factory, selector_help=metadata
-        )
+        build_registration("example", FakeProvider, selector_help=metadata)
     )
     assert registry.registration_of("example").selector_help is metadata
 
@@ -55,7 +50,7 @@ def test_minimal_selector_help_and_example_defaults():
 @pytest.mark.parametrize(
     ("metadata", "attribute", "value"),
     [
-        (_HELP, "display_name", "Changed"),
+        (_HELP, "literals", "Changed"),
         (_HELP.sets[0], "selector", "deleted"),
         (_HELP.examples[0], "include", ("deleted",)),
     ],
@@ -67,14 +62,13 @@ def test_selector_metadata_is_frozen(metadata: object, attribute: str, value: ob
 
 def test_provider_owned_descriptions_and_examples_are_not_interpreted():
     registry.register_provider(
-        Registration(name="example", factory=unreachable_factory, selector_help=_HELP)
+        build_registration("example", FakeProvider, selector_help=_HELP)
     )
     metadata = registry.registration_of("example").selector_help
     assert metadata is not None
     assert metadata is _HELP
     assert metadata.examples == _HELP.examples
-    assert registry.registration_of("example").credential_fields == ()
-    assert registry.registration_of("example").browser_auth is None
+    assert registry.registration_of("example").sign_in == ()
 
 
 @pytest.mark.parametrize(
@@ -102,9 +96,6 @@ def test_unknown_or_invalid_provider_lookups_are_sanitized(name):
         lambda: replace(_HELP, sets=list(_HELP.sets)),
         lambda: replace(_HELP, sets=("private-invalid-group",)),
         lambda: replace(_HELP, sets=None),
-        lambda: replace(_HELP, platform_limits=list(_HELP.platform_limits)),
-        lambda: replace(_HELP, platform_limits="private-invalid-limitations"),
-        lambda: replace(_HELP, platform_limits=(None,)),
         lambda: replace(_HELP, examples=list(_HELP.examples)),
         lambda: replace(_HELP, examples=("private-invalid-example",)),
         lambda: replace(_HELP, examples=None),
@@ -133,7 +124,6 @@ def test_invalid_selector_help_is_refused_on_construction(build: Callable[[], ob
 @pytest.mark.parametrize(
     "metadata_with_text",
     [
-        pytest.param(lambda text: replace(_HELP, display_name=text), id="display-name"),
         pytest.param(lambda text: replace(_HELP, literals=text), id="literals"),
         pytest.param(lambda text: replace(_HELP, patterns=text), id="patterns"),
         pytest.param(
@@ -145,9 +135,6 @@ def test_invalid_selector_help_is_refused_on_construction(build: Callable[[], ob
                 _HELP, sets=(replace(_HELP.sets[0], description=text),)
             ),
             id="set-description",
-        ),
-        pytest.param(
-            lambda text: replace(_HELP, platform_limits=(text,)), id="limitation"
         ),
         pytest.param(
             lambda text: replace(
@@ -205,17 +192,11 @@ def test_display_text_accepts_printable_unicode():
 
 def test_duplicate_registration_does_not_replace_selector_help():
     registry.register_provider(
-        Registration(name="example", factory=unreachable_factory, selector_help=_HELP)
+        build_registration("example", FakeProvider, selector_help=_HELP)
     )
+    changed = SelectorHelp(literals="Changed literals.")
     with pytest.raises(RefusedInputError, match=r"^Provider is already registered\.$"):
         registry.register_provider(
-            Registration(
-                name="example",
-                factory=unreachable_factory,
-                selector_help=SelectorHelp(
-                    display_name="Changed",
-                    literals="Changed literals.",
-                ),
-            )
+            build_registration("example", FakeProvider, selector_help=changed)
         )
     assert registry.registration_of("example").selector_help is _HELP

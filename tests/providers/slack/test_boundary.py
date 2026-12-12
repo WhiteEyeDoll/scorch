@@ -145,7 +145,7 @@ async def test_only_the_request_is_inside_the_boundary():
     with pytest.raises(KeyError):
         await change(
             answered(sdk_response({"ok": True, "name": "general"})),
-            "delete",
+            "message_delete",
             echo=Echo(model=_Named, confirms=broken, code="invalid_delete_response"),
         )
 
@@ -154,58 +154,78 @@ async def test_only_the_request_is_inside_the_boundary():
 
 
 @pytest.mark.parametrize(
-    ("mutation", "code", "fallback"),
+    ("capability", "code", "fallback"),
     [
-        ("delete", "cant_delete_message", "redact"),
-        ("delete", "message_too_old", "redact"),
-        ("delete", "compliance_exports_prevent_deletion", "redact"),
-        ("delete", "edit_window_closed", None),
-        ("edit", "edit_window_closed", "delete"),
-        ("edit", "cant_update_message", "delete"),
-        ("edit", "is_inactive", "delete"),
+        ("message_delete", "cant_delete_message", "redact"),
+        ("message_delete", "message_too_old", "redact"),
+        ("message_delete", "compliance_exports_prevent_deletion", "redact"),
+        ("message_delete", "edit_window_closed", None),
+        ("message_redact", "edit_window_closed", "delete"),
+        ("message_redact", "cant_update_message", "delete"),
+        ("message_redact", "is_inactive", "delete"),
         ("file_delete", "cant_delete_file", None),
     ],
 )
 async def test_a_definitive_refusal_continues_with_the_fallback_it_permits(
-    mutation, code, fallback
+    capability, code, fallback
 ):
     with pytest.raises(ProviderError) as caught:
-        await change(answered(api_error(code)), mutation)
+        await change(answered(api_error(code)), capability)
     assert caught.value.outcome == "refused"
     assert caught.value.fallback == fallback
 
 
 @pytest.mark.parametrize(
-    ("mutation", "code", "reason"),
+    ("capability", "code", "reason"),
     [
-        ("delete", "message_too_old", "The workspace's time limit for changing"),
-        ("delete", "edit_window_closed", "The workspace's time limit for changing"),
-        ("edit", "edit_window_closed", "The workspace's time limit for changing"),
-        ("delete", "cant_delete_message", "Slack refused to delete this message"),
-        ("edit", "is_inactive", "The channel is archived, frozen, or deleted"),
+        (
+            "message_delete",
+            "message_too_old",
+            "The workspace's time limit for changing",
+        ),
+        (
+            "message_delete",
+            "edit_window_closed",
+            "The workspace's time limit for changing",
+        ),
+        (
+            "message_redact",
+            "edit_window_closed",
+            "The workspace's time limit for changing",
+        ),
+        (
+            "message_delete",
+            "cant_delete_message",
+            "Slack refused to delete this message",
+        ),
+        (
+            "message_redact",
+            "is_inactive",
+            "The channel is archived, frozen, or deleted",
+        ),
     ],
 )
-async def test_a_refusal_explains_itself_for_the_result(mutation, code, reason):
+async def test_a_refusal_explains_itself_for_the_result(capability, code, reason):
     with pytest.raises(ProviderError) as caught:
-        await change(answered(api_error(code)), mutation)
+        await change(answered(api_error(code)), capability)
     assert caught.value.reason is not None
     assert caught.value.reason.startswith(reason)
 
 
 @pytest.mark.parametrize(
-    ("mutation", "code"),
+    ("capability", "code"),
     [
-        ("delete", "is_inactive"),
-        ("delete", "cant_update_message"),
-        ("edit", "cant_delete_message"),
-        ("edit", "compliance_exports_prevent_deletion"),
-        ("reaction_remove", "cant_delete_message"),
+        ("message_delete", "is_inactive"),
+        ("message_delete", "cant_update_message"),
+        ("message_redact", "cant_delete_message"),
+        ("message_redact", "compliance_exports_prevent_deletion"),
+        ("reaction_delete", "cant_delete_message"),
         ("file_delete", "cant_delete_message"),
     ],
 )
-async def test_another_changes_refusal_stops(mutation, code):
+async def test_another_changes_refusal_stops(capability, code):
     with pytest.raises(ProviderError) as caught:
-        await change(answered(api_error(code)), mutation)
+        await change(answered(api_error(code)), capability)
     assert caught.value.outcome != "refused"
     assert caught.value.fallback is None
 

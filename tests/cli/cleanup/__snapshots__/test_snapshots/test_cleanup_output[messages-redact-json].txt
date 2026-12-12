@@ -10,6 +10,7 @@ exit code: 0
     "workspace_id": "ws"
   },
   "action": "redact",
+  "messages_scope": "sent",
   "channels": [
     {
       "id": "C1",

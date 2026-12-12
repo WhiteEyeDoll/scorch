@@ -1,48 +1,21 @@
-"""The adapter's error table: one message per code, and safe transport wording."""
+"""Slack's error table: its codes described, what each asks of the user, and
+safe transport wording."""
 
 import ssl
 
 import aiohttp
 import pytest
 
-from scorch.errors import CommonCode
 from scorch.providers.slack.errors import (
     MESSAGES,
-    SlackOnlyCode,
     adapter_error,
     refusal,
     scope_refusal,
     transport_failure,
 )
 from scorch.providers.slack.scopes import Scope
-from scorch.values import Choice
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import CONNECTION_KEY, COOKIE, TOKEN
-
-# AdapterCode is the shared codes and Slack's own: every one of them.
-ADAPTER_CODES = (
-    *Choice[CommonCode](CommonCode).values,
-    *Choice[SlackOnlyCode](SlackOnlyCode).values,
-)
-
-
-def test_slack_adds_codes_only_for_what_the_shared_ones_do_not_cover():
-    shared = set(Choice[CommonCode](CommonCode).values)
-    assert not shared & set(Choice[SlackOnlyCode](SlackOnlyCode).values)
-
-
-@pytest.mark.parametrize("code", ADAPTER_CODES)
-def test_every_scorch_code_has_its_message(code):
-    error = adapter_error(code)
-    assert error.code == code
-    assert str(error) == f"{MESSAGES[code].rstrip('.')} ({code})."
-
-
-@pytest.mark.parametrize("code", list(MESSAGES))
-def test_no_message_names_a_cli_command_or_option(code):
-    # The CLI adds its own hint from the code.
-    assert "scorch " not in MESSAGES[code]
-    assert "--" not in MESSAGES[code]
 
 
 def test_described_slack_codes_keep_their_code_beside_the_description():
@@ -67,7 +40,7 @@ def test_described_slack_codes_keep_their_code_beside_the_description():
         (adapter_error("oauth_callback_timeout"), "callback_not_received"),
         (adapter_error("oauth_authorization_timeout"), "sign_in_failed"),
         (adapter_error("reaction_scan_needs_dates"), "dates_required"),
-        (adapter_error("channel_scopes_unverified"), "app_sign_in_required"),
+        (adapter_error("channel_scopes_unverified"), "other_sign_in_required"),
         (adapter_error("channel_identity_mismatch"), "other_account"),
         (adapter_error("oauth_identity_mismatch"), "sign_in_other_account"),
         (refusal("not_in_channel"), None),

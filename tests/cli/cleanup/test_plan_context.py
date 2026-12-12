@@ -1,14 +1,16 @@
 """Plans state their action and scope; human results do not repeat the plan."""
 
-import re
-
 import pytest
 
+from scorch.cli.subjects import subject_named
 from scorch.errors import ProviderError
 from scorch.providers.models import Channel, Identity
 from scorch.providers.values import REDACTION_TEXT
 from tests.support.cli_cleanup import (
     COMMANDS,
+    FILES,
+    MESSAGES,
+    REACTIONS,
     CommandSubject,
     ExpandingSelectors,
     RedactingCleanupProvider,
@@ -20,30 +22,28 @@ from tests.support.cli_harness import json_output
 from tests.support.fake import FAKE
 from tests.support.items import ME
 from tests.support.providers import Resolution
-from tests.support.reports import unwrapped
+from tests.support.reports import table_rows, unwrapped
 from tests.support.secrets import (
     assert_private,
 )
 from tests.support.snapshots import steady_duration
 
-MESSAGES, FILES, REACTIONS = COMMANDS
 _DELETE_POLICY = "Delete messages only; no redaction fallback"
 _REDACT_POLICY = "Redact content only; never delete"
 _FALLBACK_POLICY = "Delete; redact content if deletion is refused"
-_FILES_POLICY = (
-    "Delete files; a deleted file disappears from every conversation it is shared in"
-)
+_FILES_POLICY = subject_named("files").words(None).summary
 _REACTIONS_POLICY = (
     "Remove your reactions only; the messages themselves are not changed"
 )
 
 
 def _change(command: CommandSubject, action: str, json_policy: str | None, *counts):
-    """A run of ``command`` under ``action``: its flags, and deleted/redacted counts."""
+    """A run of ``command`` under ``action``: its subcommand and flags, and
+    deleted/redacted counts."""
     flags = {
-        _REDACT_POLICY: ["--redact"],
-        _FALLBACK_POLICY: ["--delete", "--redact-on-failure"],
-    }.get(action, [command.change_flag])
+        _REDACT_POLICY: ["redact"],
+        _FALLBACK_POLICY: ["delete", "--redact-on-failure"],
+    }.get(action, [command.change])
     return pytest.param(
         command, flags, action, json_policy, counts, id=f"{command.name}-{action[:6]}"
     )
@@ -113,8 +113,8 @@ def _assert_plan_context(output: str, command: CommandSubject, action: str | Non
         f"Workspace Remote team · {ME.workspace_id}",
         f"User reviewer@example.test · {ME.user_id}",
         f"Configuration {FAKE}/work",
-        "Include set:public_channels project*",
-        "Exclude C3 C4",
+        "Include 2 entries · 2 as written",
+        "Exclude 2 entries · 2 as written",
         ("Dates From 2023-01-02 00:00 UTC · Until 2024-01-01 00:00 UTC"),
         # Each reaction here is on a message of its own.
         (
@@ -130,9 +130,11 @@ def _assert_plan_context(output: str, command: CommandSubject, action: str | Non
     assert (plain.count(f"Marker {REDACTION_TEXT}") == 1) == redacts
     assert plain.count("Redaction edits content; it is not erasure") == int(redacts)
     assert output.count("# Channels") == 1
-    for name, identifier, count in (("general", "C1", 2), ("project-winter", "C2", 1)):
-        row = rf"│\s*{name}\s*│\s*{identifier}\s*│\s*{count}\s*│"
-        assert len(re.findall(row, output)) == 1, output
+    # The set selected both channels before the pattern matched one of them.
+    assert table_rows(output, "# Channels")[1:] == [
+        ["general", "C1", "set:public_channels", "2"],
+        ["project-winter", "C2", "set:public_channels", "1"],
+    ]
     for absent in ("saved*", "saved-exclusion", "runtime-exclusion"):
         assert absent not in output
 
@@ -153,13 +155,7 @@ def _assert_discovered_once(provider, served) -> None:
 
 PREVIEWS = [
     *[pytest.param(command, [], id=command.name) for command in COMMANDS],
-    *[
-        pytest.param(command, ["--no-confirm"], id=f"{command.name}-no-confirm")
-        for command in COMMANDS
-    ],
-    pytest.param(
-        MESSAGES, ["--redact-on-failure", "--no-confirm"], id="messages-fallback"
-    ),
+    pytest.param(MESSAGES, ["--redact-on-failure"], id="messages-fallback"),
 ]
 
 
@@ -168,14 +164,14 @@ def test_a_preview_states_the_whole_scope_and_no_policy(
     *, workspace_cli, served, provider, command: CommandSubject, flags
 ):
     _stock(provider, command)
-    result = workspace_cli.run(command.name, *SCOPE_FLAGS, *flags)
+    result = workspace_cli.run(*command.line(*SCOPE_FLAGS, *flags))
     assert result.exit_code == 0, result.output
     _assert_plan_context(result.stdout, command, None)
     assert result.stdout.count("Preview (no changes)") == 1
     assert "Read-only" in result.stdout
     assert result.stdout.count("Time taken") == 1
-    assert "Cleanup result" not in result.output
-    assert "Type DELETE" not in result.output
+    assert "Finished" not in result.output
+    assert f"Type {command.confirm}" not in result.output
     assert provider.changes == []
     _assert_discovered_once(provider, served)
     assert_private(result)
@@ -183,15 +179,14 @@ def test_a_preview_states_the_whole_scope_and_no_policy(
 
 def _assert_outcomes_only(output: str, command: CommandSubject, counts) -> None:
     lines = steady_duration(output).splitlines()
-    assert lines[0] == lines[2] == ""
-    assert "Cleanup result" in lines[1]
-    assert output.count("Cleanup result") == 1
+    assert lines[0] == ""
+    assert "✓ Finished" in lines[1]
+    assert output.count("Finished") == 1
     deleted, redacted = counts
-    # Each action counts only the changes it can make.
+    # Only the changes the run made are counted.
     counts = [f"{command.done_label} {deleted}"] * bool(deleted)
     counts += [f"Redacted {redacted}"] * bool(redacted)
-    assert lines[3] == " · ".join([*counts, "Already gone 0", "Failed 0"])
-    assert lines[4] == "Processed 3 of 3 eligible"
+    assert lines[3].strip("│ ") == " · ".join([*counts, "of 3 eligible"])
     assert output.count("Time taken") == 1
     for absent in (
         "Preview (no changes)",
@@ -232,11 +227,13 @@ def test_a_confirmed_run_states_the_plan_before_and_only_outcomes_after(
 ):
     terminal.stdin = True
     items = _stock(provider, command, action)
+    # The word that confirms is the subcommand's name, such as REDACT.
+    word = flags[0].upper()
     result = workspace_cli.run(
-        command.name, *SCOPE_FLAGS, *flags, "--verbose", input="DELETE\n"
+        command.name, *flags, *SCOPE_FLAGS, "--verbose", input=f"{word}\n"
     )
     assert result.exit_code == 0, result.output
-    before_prompt = result.stderr.split("Type DELETE", 1)[0]
+    before_prompt = result.stderr.split(f"Type {word}", 1)[0]
     _assert_plan_context(before_prompt, command, action)
     _assert_outcomes_only(result.stdout, command, counts)
     assert "Cleanup result" not in result.stderr
@@ -254,8 +251,8 @@ def test_json_keeps_the_whole_plan_context(
     items = _stock(provider, command, action)
     result = workspace_cli.run(
         command.name,
-        *SCOPE_FLAGS,
         *flags,
+        *SCOPE_FLAGS,
         "--no-confirm",
         "--verbose",
         output_format="json",

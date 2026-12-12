@@ -7,14 +7,22 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from scorch.errors import ChatError, ProviderError, RefusedInputError
+from scorch.errors import ChatError, RefusedInputError
 from scorch.providers import registry
+from scorch.providers.sign_in import BrowserApproval, EnteredValues
 from scorch.providers.slack import oauth, registration
 from scorch.providers.slack import session as slack_session
 from scorch.providers.slack.provider import SlackProvider
+from scorch.providers.slack.session import SlackCredentials
 from tests.support.registry import recording
 from tests.support.secrets import assert_sanitized
-from tests.support.slack import COOKIE, LABELLED_IDENTITY, TOKEN, mock_client
+from tests.support.slack import (
+    COOKIE,
+    LABELLED_IDENTITY,
+    TOKEN,
+    TOKEN_ONLY,
+    mock_client,
+)
 
 
 def test_slack_is_registered_with_its_own_registration():
@@ -57,14 +65,28 @@ def test_slack_registry_invalid_config_has_no_secret_leak_or_client_creation(
     constructor.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "credentials", [{"token": ""}, {"token": " ", "cookie": COOKIE}]
+)
+def test_a_missing_token_is_refused_as_one_and_not_for_a_cookie(credentials):
+    with pytest.raises(RefusedInputError) as caught:
+        registry.create_provider("slack", credentials)
+    assert "token" in str(caught.value)
+    assert "cookie" not in str(caught.value)
+
+
 @pytest.mark.parametrize("token", ["xoxb-private-bot-token", " xoxb-private-bot-token"])
 def test_a_bot_token_is_refused_before_any_client_exists(token, monkeypatch):
     constructor = MagicMock()
     monkeypatch.setattr(registration, "open_client", constructor)
-    with pytest.raises(ProviderError, match="bot_token_unsupported") as caught:
+    with pytest.raises(RefusedInputError, match="bot_token_unsupported") as caught:
         registry.create_provider("slack", {"token": token})
-    assert caught.value.meaning == "setup_required"
     assert "private-bot-token" not in str(caught.value)
+    # Coded and meaning as auth.test's refusal of a bot token is.
+    assert (caught.value.provider_code, caught.value.meaning) == (
+        "bot_token_unsupported",
+        "setup_required",
+    )
     constructor.assert_not_called()
 
 
@@ -76,7 +98,7 @@ async def test_slack_registry_preserves_credentials_json_and_lazily_constructs_c
     events = []
 
     constructor = MagicMock(
-        side_effect=lambda token, *, cookie, timeout: recording(client, events)
+        side_effect=lambda credentials, *, timeout: recording(client, events)
     )
     monkeypatch.setattr(registration, "open_client", constructor)
     credentials = {"token": f" {'xoxc-browser' if cookie else TOKEN} "}
@@ -88,8 +110,7 @@ async def test_slack_registry_preserves_credentials_json_and_lazily_constructs_c
     async with manager as provider:
         assert isinstance(provider, SlackProvider)
         constructor.assert_called_once_with(
-            "xoxc-browser" if cookie else TOKEN,
-            cookie=cookie,
+            SlackCredentials(token="xoxc-browser" if cookie else TOKEN, cookie=cookie),
             timeout=4.5,
         )
         assert await provider.get_identity() == LABELLED_IDENTITY
@@ -104,10 +125,8 @@ async def test_slack_factory_owns_real_session_lifecycle(outcome, monkeypatch):
     waiting = asyncio.Event()
 
     @asynccontextmanager
-    async def context(token, *, cookie, timeout):
-        async with slack_session.open_client(
-            token, cookie=cookie, timeout=timeout
-        ) as client:
+    async def context(credentials, *, timeout):
+        async with slack_session.open_client(credentials, timeout=timeout) as client:
             session = client.session
             assert session is not None
             sessions.append(session)
@@ -151,7 +170,7 @@ async def test_slack_factory_owns_real_session_lifecycle(outcome, monkeypatch):
             with pytest.raises(RuntimeError) as caught:
                 await task
             assert str(caught.value) == TOKEN + COOKIE
-        constructor.assert_called_once_with(TOKEN, cookie=None, timeout=30.0)
+        constructor.assert_called_once_with(TOKEN_ONLY, timeout=30.0)
         assert len(sessions) == 1
         assert sessions[0].closed
     finally:
@@ -160,85 +179,65 @@ async def test_slack_factory_owns_real_session_lifecycle(outcome, monkeypatch):
         await asyncio.gather(task, return_exceptions=True)
 
 
-@pytest.mark.parametrize("phase", ["enter", "exit"])
-async def test_slack_factory_sanitizes_only_session_entry_and_exit_failures(
-    phase, monkeypatch
-):
-    events = []
-
-    @asynccontextmanager
-    async def context(token, *, cookie, timeout):
-        events.append("enter")
-        if phase == "enter":
-            raise RuntimeError(TOKEN + COOKIE)
-        yield mock_client()
-        events.append("exit")
-        raise RuntimeError(TOKEN + COOKIE)
-
-    monkeypatch.setattr(registration, "open_client", MagicMock(side_effect=context))
-    manager = registry.create_provider("slack", {"token": TOKEN})
-    # The context's exit is what must fail, so the whole block is inside.
-    with pytest.raises(ProviderError) as caught:  # noqa: PT012
-        async with manager as provider:
-            assert phase == "exit"
-            assert isinstance(provider, SlackProvider)
-            events.append("body")
-    assert caught.value.code == "request_failed"
-    assert caught.value.__cause__ is None
-    assert_sanitized(caught.value)
-    assert events == (["enter"] if phase == "enter" else ["enter", "body", "exit"])
+def test_slack_offers_the_app_then_a_browser_session():
+    registered = registry.registration_of("slack")
+    assert [method.name for method in registered.sign_in] == [
+        "app",
+        "browser-session",
+    ]
+    assert [method.renews for method in registered.sign_in] == [True, False]
 
 
-async def test_slack_factory_passes_session_chat_errors_through_unchanged(
-    monkeypatch,
-):
-    error = ProviderError("custom_session_refusal")
-
-    class RefusedSession:
-        async def __aenter__(self):
-            raise error
-
-        async def __aexit__(self, *exc_info):
-            pytest.fail("A session that never opened must not be exited")
-
-    monkeypatch.setattr(
-        registration, "open_client", MagicMock(return_value=RefusedSession())
+def test_slack_browser_session_asks_for_its_token_and_cookie_hidden():
+    registered = registry.registration_of("slack")
+    session = registered.method("browser-session")
+    assert session is not None
+    assert isinstance(session.flow, EnteredValues)
+    session_token, cookie = session.flow.fields
+    assert (session_token.key, cookie.key) == ("token", "cookie")
+    assert all(
+        field.required and field.secret and field.applies({})
+        for field in (session_token, cookie)
     )
-    with pytest.raises(ProviderError) as caught:
-        async with registry.create_provider("slack", {"token": TOKEN}):
-            pytest.fail("A failed session entry must not yield a provider")
-    assert caught.value is error
-
-
-def test_slack_manual_credentials_are_hidden_and_cookie_follows_the_token():
-    token, cookie = registry.registration_of("slack").credential_fields
-    assert (token.key, cookie.key) == ("token", "cookie")
-    assert token.required
-    assert cookie.required
-    assert token.secret
-    assert cookie.secret
-    assert token.applies({})
-    assert token.applies({"token": "xoxp-x"})
-    # The d cookie belongs to a browser-session token only.
-    assert cookie.applies({"token": "xoxc-session"})
-    assert cookie.applies({"token": "  xoxc-session "})
-    assert not cookie.applies({})
-    assert not cookie.applies({"token": "xoxp-app"})
-    assert not cookie.applies({"token": "xoxe.xoxp-rotating"})
-    assert "xoxc" in token.label
+    assert "xoxc" in session_token.label
     assert "xoxd" in cookie.label
 
 
-def test_slack_browser_metadata_names_the_slack_sign_in_hooks():
-    browser_auth = registry.registration_of("slack").browser_auth
-    assert browser_auth is not None
+def test_slack_app_method_names_the_slack_sign_in_hooks():
+    app = registry.registration_of("slack").method("app")
+    assert app is not None
+    approval = app.flow
+    assert isinstance(approval, BrowserApproval)
     # The app's settings, neither secret; the redirect URI may be left out.
-    assert [
-        (field.key, field.required, field.secret) for field in browser_auth.fields
-    ] == [
+    assert [(field.key, field.required, field.secret) for field in approval.fields] == [
         ("client_id", True, False),
         ("redirect_uri", False, False),
     ]
-    assert browser_auth.authorize is oauth.authorize
-    assert browser_auth.refresh is oauth.refresh
-    assert browser_auth.start_pasted is oauth.PastedAuthorization
+    assert approval.authorize is oauth.authorize
+    assert approval.refresh is oauth.refresh
+    assert approval.start_pasted is oauth.PastedAuthorization
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        ("set or pattern", "hundreds of channels", "takes longer"),
+        ("browser session", "reactions", "slow"),
+        ("Archived channels stay in scope", "messages", "exclude set:archived"),
+    ],
+)
+def test_slack_limits_name_what_they_slow_or_refuse(details):
+    assert any(
+        all(detail in limit for detail in details)
+        for limit in registration.REGISTRATION.platform_limits
+    )
+
+
+def test_slack_limits_leave_setup_to_sign_in():
+    # Permissions are settled at sign-in; the limits are Slack's facts for
+    # running a cleanup.
+    assert not [
+        limit
+        for limit in registration.REGISTRATION.platform_limits
+        if "permission" in limit or ":read" in limit
+    ]

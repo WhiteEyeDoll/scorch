@@ -12,10 +12,11 @@ from typing import Never
 import pytest
 
 from scorch.providers import registry
+from scorch.providers.models import ProviderName
 from scorch.providers.registration import ProviderFactory, Registration
 from scorch.providers.registry import register_provider
-from scorch.providers.selector_help import SelectorExample
-from scorch.providers.sign_in import Grant
+from scorch.providers.selector_help import SelectorExample, SelectorHelp
+from scorch.providers.sign_in import Grant, SignInMethods
 
 # A selector-help example in no provider's syntax, for help a test registers.
 PROTECTED_EXAMPLE = SelectorExample(
@@ -62,6 +63,29 @@ def replace_factory(name: str, factory: ProviderFactory) -> None:
 def unreachable_factory(credentials: Mapping[str, str], timeout: float) -> Never:
     """A provider factory for registrations that must never construct a provider."""
     pytest.fail("This test must not construct a provider")
+
+
+def build_registration(
+    name: ProviderName,
+    provider_class: type,
+    *,
+    factory: ProviderFactory = unreachable_factory,
+    display_name: str = "Example",
+    sign_in: SignInMethods = (),
+    selector_help: SelectorHelp | None = None,
+    platform_limits: tuple[str, ...] = (),
+) -> Registration:
+    """A registration of ``provider_class`` under ``name``, whose factory
+    must never run unless one is given."""
+    return Registration(
+        name=name,
+        display_name=display_name,
+        provider_class=provider_class,
+        factory=factory,
+        sign_in=sign_in,
+        selector_help=selector_help,
+        platform_limits=platform_limits,
+    )
 
 
 async def unreachable_authorize(settings: Mapping[str, str], timeout: float) -> Never:

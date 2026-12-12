@@ -21,6 +21,7 @@ exit code: 1
   "newest": "2023-11-14T22:13:20+00:00",
   "ineligible": 1,
   "shared_elsewhere": 1,
+  "file_reach": "selected",
   "limitations": [
     {
       "code": "unreported_shares",

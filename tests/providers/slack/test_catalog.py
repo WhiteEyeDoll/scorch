@@ -14,6 +14,7 @@ from tests.support.slack import (
     TOKEN,
     api_error,
     assert_no_conversation_read,
+    assert_nothing_changed,
     catalog_request,
     catalog_response,
     conversation_row,
@@ -109,8 +110,7 @@ async def test_named_exclusion_adds_private_scope_proof_only_for_broad_resolutio
         LISTED_CONVERSATION
     ]
     client.search_messages.assert_not_awaited()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 @pytest.mark.parametrize(
@@ -164,8 +164,7 @@ async def test_legacy_or_unrecognized_grants_are_not_assumed_to_prove_broad_acce
     assert "private_scope_sentinel" not in diagnostic
     assert client.token not in diagnostic
     assert_sanitized(caught.value)
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 async def test_the_legacy_read_grant_is_checked_on_each_page():
@@ -201,8 +200,7 @@ async def test_slack_scope_refusal_is_distinct_from_local_scope_evidence_failure
     assert caught.value.fallback != "redact"
     assert_sanitized(caught.value)
     assert client.conversations_list.await_count == 2
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 @pytest.mark.parametrize(
@@ -320,7 +318,9 @@ async def test_broad_selectors_require_a_verified_remote_team_id(team_id):
     assert_no_conversation_read(client)
 
 
-@pytest.mark.parametrize("location", ["auth", "page", "row", "info", "info_response"])
+@pytest.mark.parametrize(
+    "location", ["auth", "login", "page", "row", "info", "info_response"]
+)
 @pytest.mark.parametrize("context", ["T999", None, 123, "T123 "])
 async def test_context_team_must_match_verified_request_workspace(location, context):
     client = mock_client()
@@ -497,7 +497,7 @@ async def test_a_listing_reports_each_page_without_a_total():
         await resolve(client, ["set:public_channels"])
     assert reported == [
         DiscoveryProgress(step="channels", unit="pages", done=page)
-        for page in (1, 2, 3)
+        for page in (0, 1, 2, 3)
     ]
 
 
@@ -601,8 +601,7 @@ async def test_broad_sdk_failures_are_sanitized_and_never_return_partial_scope(
     rendered = caplog.text + captured.out + captured.err
     assert TOKEN not in rendered
     assert COOKIE not in rendered
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
     client.session.close.assert_not_awaited()
 
 

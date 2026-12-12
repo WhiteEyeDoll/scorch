@@ -4,9 +4,9 @@ import pytest
 from pydantic import MISSING, StrictStr, TypeAdapter, ValidationError
 
 from scorch.errors import ProviderError
+from scorch.models import Array
 from scorch.providers.slack.errors import AdapterCode
 from scorch.providers.slack.payloads import (
-    Array,
     Count,
     SlackPayload,
     SlackTimestamp,

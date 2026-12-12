@@ -5,15 +5,7 @@ here reads to the end or fails, checks what every page says about the whole,
 and stops at a bound instead of following a listing that never ends.
 """
 
-from collections.abc import (
-    AsyncGenerator,
-    Awaitable,
-    Callable,
-    Iterable,
-    Mapping,
-    Sequence,
-    Sized,
-)
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sized
 from types import MappingProxyType
 from typing import Annotated, Protocol
 
@@ -175,9 +167,14 @@ async def numbered_pages[Page: NumberedPage](
     ``budget`` bounds a listing that covers every selected channel at once, in
     place of one listing per channel: a page that shows more pages than
     ``budget`` raises ``OverBudgetError`` before it is yielded, so the first
-    page decides before anything is yielded. ``report_progress`` reports each
-    page as discovery progress once the caller has finished with it.
+    page decides before anything is yielded. ``report_progress`` reports the
+    listing's start, and each page once the caller has finished with it, as
+    discovery progress.
     """
+    if report_progress:
+        notify_discovery_progress(
+            DiscoveryProgress(step="search", unit="pages", done=0)
+        )
     listing: tuple[int, int, int | None] | None = None
     received = 0
     for number in range(1, NUMBERED_PAGE_LIMIT + 1):
@@ -227,20 +224,3 @@ async def combined_listing[Listing](
         return await listing(len(channels))
     except OverBudgetError:
         return None
-
-
-async def per_channel[Place, Item](
-    channels: Sequence[Place],
-    read: Callable[[Place], Awaitable[Iterable[Item]]],
-) -> list[Item]:
-    """What ``read`` finds in each channel, in order; each channel read is
-    reported as discovery progress of the search step."""
-    found: list[Item] = []
-    for done, channel in enumerate(channels, 1):
-        found.extend(await read(channel))
-        notify_discovery_progress(
-            DiscoveryProgress(
-                step="search", unit="channels", done=done, total=len(channels)
-            )
-        )
-    return found

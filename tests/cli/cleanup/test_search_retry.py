@@ -9,7 +9,7 @@ from collections.abc import Sequence
 import pytest
 
 from scorch.providers.events import DiscoveryNote, notify_discovery_note
-from scorch.providers.models import NO_HINTS, Channel, DateHints, Identity, Message
+from scorch.providers.models import ALL_DATES, Channel, Identity, Message, TimeBounds
 from tests.support.cli_cleanup import (
     COMMANDS,
     CleanupProvider,
@@ -37,11 +37,12 @@ def test_search_retries_are_shown_on_stderr_in_human_mode_only(
 ):
     command.stock_keys(provider, "K1")
     provider.notes["C1"] = ["search_retry", "search_retry"]
-    result = workspace_cli.run(command.name, output_format=output_format)
+    result = workspace_cli.run(*command.line(), output_format=output_format)
     assert result.exit_code == 0, result.output
     if output_format == "table":
         assert result.stderr.count("Retrying…") == 2
-        assert "Search results for C1 are inconsistent" in result.stderr
+        # Shown on the terminal by the channel's name, never in the report.
+        assert "Search results for general are inconsistent" in result.stderr
         assert "Retrying" not in result.stdout
         # The plan itself carries no retry note; it is live status only.
         assert "search_retry" not in result.output
@@ -60,12 +61,12 @@ class _UnsafeNotes(CleanupProvider):
         identity: Identity,
         channels: Sequence[Channel],
         *,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
     ) -> list[Message]:
         notify_discovery_note(
             DiscoveryNote.model_construct(kind="search_retry", channel_id="C1\x1b[2J\n")
         )
-        return await super().list_messages(identity, channels, hints=hints)
+        return await super().list_messages(identity, channels, bounds=bounds)
 
 
 @pytest.fixture
@@ -76,7 +77,7 @@ def unsafe_notes(isolated_registry: None) -> Served:
 def test_retry_status_escapes_control_characters_from_the_provider(
     workspace_cli, unsafe_notes
 ):
-    result = workspace_cli.run("messages")
+    result = workspace_cli.run("messages", "delete", "--preview")
     assert result.exit_code == 0, result.output
     assert "\x1b[2J" not in result.stderr
     assert "Retrying…" in result.stderr

@@ -1,9 +1,9 @@
 """Cleanup reports the CLI could produce, and their table view as text.
 
-Each report is built the way a cleanup command builds it: an engine plan, the
-subject's findings, and a run's ``PlanContext`` go through ``plan_report``;
-``finished`` records outcomes, such as a ``failure`` of a planned item, through
-the run state, and ``timed`` adds the duration the command measures. The items
+Each report is built the way a cleanup command builds it: an engine plan and
+a run's ``PlanContext`` go through the subject's ``report``; ``finished``
+records outcomes, such as a ``failure`` of a planned item, as the command
+adds them, and ``timed`` adds the duration the command measures. The items
 carry planted private content, so a test can check where it appears.
 """
 
@@ -18,6 +18,7 @@ from rich.console import Console
 from rich.style import Style
 from rich.text import Text
 
+from scorch.application.pins import SentReferences
 from scorch.cleanup import (
     ALL_DATES,
     CleanupResult,
@@ -32,17 +33,9 @@ from scorch.cleanup import (
     TimeBounds,
 )
 from scorch.cleanup.models import AnyFailure
-from scorch.cli.commands.cleanup.execution import RunState
 from scorch.cli.render.cleanup import render_cleanup
-from scorch.cli.reports import (
-    CleanupReport,
-    Findings,
-    PlanContext,
-    file_findings,
-    message_findings,
-    plan_report,
-    reaction_findings,
-)
+from scorch.cli.reports import CleanupReport, PlanContext, with_result
+from scorch.cli.subjects import FILES, MESSAGES, REACTIONS
 from scorch.providers.models import (
     Channel,
     File,
@@ -93,6 +86,18 @@ def sent(
     )
 
 
+def reacted(message_id: str, name: str = "fire", *, on: int = 1) -> Reaction:
+    """Your ``name`` reaction on a message in general sent on day ``on``."""
+    return items.reaction(
+        message_id,
+        name,
+        channel=GENERAL.id,
+        user=ME.user_id,
+        created_at=day(on),
+        text=REACTED_TEXT,
+    )
+
+
 def uploaded(
     identifier: str, *channels: str, size: int | None = 2048, on: int = 1
 ) -> File:
@@ -108,28 +113,6 @@ def uploaded(
     )
 
 
-def reacted(message_id: str, name: str = "fire", *, on: int = 1) -> Reaction:
-    """Your ``name`` reaction on a message in general sent on day ``on``."""
-    return items.reaction(
-        message_id,
-        name,
-        channel=GENERAL.id,
-        user=ME.user_id,
-        created_at=day(on),
-        text=REACTED_TEXT,
-    )
-
-
-def _findings(plan: AnyPlan, *, verbose: bool) -> tuple[SubjectName, Findings]:
-    match plan:
-        case MessagePlan():
-            return "messages", message_findings(plan, verbose=verbose)
-        case FilePlan():
-            return "files", file_findings(plan, verbose=verbose)
-        case ReactionPlan():
-            return "reactions", reaction_findings(plan, verbose=verbose)
-
-
 def report_of(
     plan: AnyPlan,
     *,
@@ -138,32 +121,46 @@ def report_of(
     include: Sequence[str] = INCLUDE,
     exclude: Sequence[str] = (),
     older_than: str | None = None,
-    labels: Mapping[str, str] | None = None,
+    newer_than: str | None = None,
+    participants: Mapping[str, tuple[str, ...]] | None = None,
+    selected_by: Mapping[str, str] | None = None,
 ) -> CleanupReport:
-    """The plan's report, for the run that discovered it in workspace ``work``.
+    """The plan's report, for the run that discovered it in workspace ``work``;
+    ``selected_by`` is the inclusion that selected each channel, by its ID.
 
     As in the CLI, an orphaned file run is not scoped by selectors, and an
     empty exclusion list is left out.
     """
-    subject, findings = _findings(plan, verbose=verbose)
     orphaned = isinstance(plan, FilePlan) and plan.files_scope == "orphaned"
-    return plan_report(
-        plan,
-        findings,
-        PlanContext(
+    included = () if orphaned else tuple(include)
+
+    def context(subject: SubjectName) -> PlanContext:
+        return PlanContext(
             subject=subject,
             mode="apply" if apply else "preview",
             workspace="work",
-            include=None if orphaned else tuple(include),
+            include=included or None,
             exclude=None if orphaned or not exclude else tuple(exclude),
-            pinned_by={},
-            pinned=True,
-            can_pin=False,
+            sent=SentReferences(
+                include=included,
+                exclude=tuple(exclude),
+                pinned_by={},
+                workspace_id=ME.workspace_id,
+            ),
             older_than=older_than,
+            newer_than=newer_than,
             cap=None,
-            labels=labels or {},
-        ),
-    )
+            participants=participants or {},
+            selected_by=selected_by or {},
+        )
+
+    match plan:
+        case MessagePlan():
+            return MESSAGES.report(plan, context("messages"), verbose=verbose)
+        case FilePlan():
+            return FILES.report(plan, context("files"), verbose=verbose)
+        case ReactionPlan():
+            return REACTIONS.report(plan, context("reactions"), verbose=verbose)
 
 
 def message_report(
@@ -175,6 +172,7 @@ def message_report(
     apply: bool = False,
     verbose: bool = False,
     older_than: str | None = None,
+    newer_than: str | None = None,
 ) -> CleanupReport:
     """The report of a message plan in ``channels``, by default general; one
     planted message by default."""
@@ -190,6 +188,7 @@ def message_report(
         apply=apply,
         verbose=verbose,
         older_than=older_than,
+        newer_than=newer_than,
     )
 
 
@@ -295,12 +294,9 @@ def failure(
 def finished(
     report: CleanupReport, result: CleanupResult, *, interrupted: bool = False
 ) -> CleanupReport:
-    """The report once a run recorded ``result``, as the run state records it:
+    """The report once a run recorded ``result``, as the command adds it:
     stopped early when the result leaves items unattempted."""
-    state = RunState()
-    state.report = report
-    state.record(result, interrupted=interrupted)
-    return state.report_of_run()
+    return with_result(report, result, interrupted=interrupted)
 
 
 def timed(report: CleanupReport, seconds: float) -> CleanupReport:
@@ -353,24 +349,41 @@ def unwrapped(output: str) -> str:
 
 
 def failure_reasons(output: str) -> list[str]:
-    """The rows under "Why they failed:", each as "COUNT REASON", spaces collapsed."""
+    """The rows under "Why they failed:" in the result panel, each as
+    "COUNT REASON", spaces collapsed; empty when the panel has none."""
+    if "Why they failed:" not in output:
+        return []
     rows: list[str] = []
     for line in output.split("Why they failed:", 1)[1].splitlines()[1:]:
-        if not line.startswith("  ") or not line.strip():
+        row = line.strip().strip("│").strip()
+        if not row or line.startswith("╰"):
             break
-        rows.append(" ".join(line.split()))
+        rows.append(" ".join(row.split()))
     return rows
 
 
-def table_rows(output: str, title: str) -> list[list[str]]:
-    """The header and data cells of the table that follows ``title``."""
+def _rows(output: str) -> list[list[str]]:
+    """The header and data cells of the first table in ``output``."""
     rows: list[list[str]] = []
-    for line in output.split(title, 1)[1].splitlines():
+    for line in output.splitlines():
         if line.startswith("╰"):
             break
         if "│" in line:
             rows.append([cell.strip() for cell in line.split("│")[1:-1]])
     return rows
+
+
+def table_rows(output: str, title: str) -> list[list[str]]:
+    """The header and data cells of the table that follows ``title``."""
+    return _rows(output.split(title, 1)[1])
+
+
+def failure_table(output: str) -> list[list[str]]:
+    """The header and data cells of the verbose failure table, which follows
+    the result panel; empty without one."""
+    # The result panel is the last panel the run prints.
+    after_panel = output.rsplit("╭─ ", 1)[1].split("\n╰", 1)[1]
+    return _rows(after_panel.split("\n", 1)[1]) if "\n" in after_panel else []
 
 
 def styles_at(output: Text, value: str) -> list[Style]:

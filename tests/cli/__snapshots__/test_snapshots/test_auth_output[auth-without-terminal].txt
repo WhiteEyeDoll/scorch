@@ -1,11 +1,11 @@
 exit code: 2
 --- stdout ---
 --- stderr ---
-Credential entry requires an interactive terminal; use auth --check to verify
-credentials already saved.
+Signing in cannot ask for the secret values in JSON mode or without a terminal;
+give them on standard input with --secrets-stdin.
 --- config.yaml ---
 version: 1
-timeout: 14.0
+timeout: 14
 providers:
   fake:
     workspaces:

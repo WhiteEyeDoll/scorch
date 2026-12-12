@@ -12,12 +12,19 @@ from rich.console import Console
 from scorch.errors import ProviderError
 from scorch.providers.models import DeleteOutcome
 from tests.support.cli_cleanup import (
+    MESSAGES,
+    CleanupProvider,
     CommandSubject,
+    ReportingProvider,
     every_command,
+    merge_workspace_settings,
+    workspace_provider,
 )
 from tests.support.cli_harness import TtyStream, json_output, use_consoles
+from tests.support.items import ME
 from tests.support.providers import Item
 from tests.support.secrets import (
+    TOKEN,
     assert_private,
 )
 
@@ -41,8 +48,8 @@ def _stock_private(provider, command: CommandSubject) -> list[Item]:
     return items
 
 
-def _flags(command: CommandSubject, *, verbose: bool) -> list[str]:
-    return [command.change_flag, "--no-confirm", *(["--verbose"] * verbose)]
+def _change(command: CommandSubject, *, verbose: bool) -> list[str]:
+    return command.line(*(["--verbose"] * verbose), apply=True)
 
 
 @pytest.fixture
@@ -72,19 +79,19 @@ def test_without_a_capable_terminal_there_is_no_progress_line(
 ):
     errors = request.getfixturevalue("dumb_errors") if terminal == "dumb" else None
     _stock_private(provider, command)
-    result = workspace_cli.run(command.name, *_flags(command, verbose=verbose))
+    result = workspace_cli.run(*_change(command, verbose=verbose))
     assert result.exit_code == 0, result.output
     shown = errors.getvalue() if errors is not None else result.stderr
     assert "Cleaning up" not in shown
     assert "2/2" not in shown
-    assert "Cleanup result" not in shown
+    assert "✓ Finished" not in shown
     # Item content is in the verbose plan only, never on a progress line.
     for index in (1, 2):
         assert shown.count(SHOWN[command.name].format(index)) == int(verbose)
         assert SHOWN[command.name].format(index) not in result.stdout
-    assert result.stdout.count("Cleanup result") == 1
+    assert result.stdout.count("✓ Finished") == 1
     assert result.stdout.count(f"{command.done_label} 2") == 1
-    assert result.stdout.count("Processed 2 of 2 eligible") == 1
+    assert result.stdout.count("· of 2 eligible") == 1
     assert len(provider.changes) == 2
     assert_private(result, verbose=verbose)
 
@@ -105,7 +112,7 @@ def test_a_terminal_shows_the_line_while_changing_and_the_result_once(
     screens: list[str] = []
     for item in _stock_private(provider, command):
         provider.replies[command.change_of(item)] = _noting_change(tty_errors, screens)
-    result = workspace_cli.run(command.name, *_flags(command, verbose=verbose))
+    result = workspace_cli.run(*_change(command, verbose=verbose))
     assert result.exit_code == 0, result.output
     first, second = screens
     assert "▶ Cleaning up" in first
@@ -113,10 +120,10 @@ def test_a_terminal_shows_the_line_while_changing_and_the_result_once(
     assert "1/2" in second
     # The item in flight, shown only with --verbose.
     assert (SHOWN[command.name].format(2) in second) == verbose
-    assert "Cleanup" not in result.stderr
+    assert "Finished" not in result.stderr
     assert "\x1b[2K" in tty_errors.getvalue()  # The line is erased at the end.
     assert "Cleaning up" not in result.stdout
-    assert result.stdout.count("Cleanup result") == 1
+    assert result.stdout.count("✓ Finished") == 1
     assert result.stdout.count(f"{command.done_label} 2") == 1
     assert_private(result, verbose=verbose)
 
@@ -141,7 +148,7 @@ def test_the_line_follows_every_event_to_the_end_of_the_run(
     *, workspace_cli, served, provider, tty_errors, command: CommandSubject, scenario
 ):
     _stock_three(provider, command, scenario)
-    result = workspace_cli.run(command.name, command.change_flag, "--no-confirm")
+    result = workspace_cli.run(*command.line(apply=True))
     assert result.exit_code == int(scenario != "complete"), result.output
     attempted = 3 if scenario == "complete" else 2
     status = STOPS[scenario][1] if scenario in STOPS else "Complete"
@@ -150,9 +157,9 @@ def test_the_line_follows_every_event_to_the_end_of_the_run(
     assert f"{attempted}/3" in final
     assert status in final
     heading = {
-        "complete": "Cleanup result",
-        "stopped": "Cleanup stopped early",
-        "cancelled": "Cleanup interrupted",
+        "complete": "✓ Finished",
+        "stopped": "⚠ Stopped before finishing",
+        "cancelled": "⚠ Interrupted before finishing",
     }[scenario]
     assert result.stdout.count(heading) == 1
     assert served.opened == served.closed == 1
@@ -165,9 +172,7 @@ def test_a_json_run_reports_the_events_without_a_line(
     *, workspace_cli, served, provider, tty_errors, command: CommandSubject, scenario
 ):
     items = _stock_three(provider, command, scenario)
-    result = workspace_cli.run(
-        command.name, command.change_flag, "--no-confirm", output_format="json"
-    )
+    result = workspace_cli.run(*command.line(apply=True), output_format="json")
     assert result.exit_code == int(scenario != "complete"), result.output
     data = json_output(result)
     assert tty_errors.getvalue() == ""
@@ -179,3 +184,118 @@ def test_a_json_run_reports_the_events_without_a_line(
         (failure,) = data["result"]["failures"]
         assert command.key(items[1]) in failure.values()
     assert_private(result)
+
+
+@pytest.fixture
+def reading() -> ReportingProvider:
+    return workspace_provider(ReportingProvider)
+
+
+def _drawn(terminal: TtyStream) -> str:
+    return "\n".join(terminal.frames())
+
+
+@pytest.mark.parametrize("provider", ["reading"], indirect=True)
+def test_a_terminal_says_each_stage_the_scope_and_the_channel_being_read(
+    *, workspace_cli, served, provider, tty_errors
+):
+    # A recorded account is checked before anything is read.
+    merge_workspace_settings(
+        credentials={"token": TOKEN},
+        account={"user_id": ME.user_id, "workspace_id": ME.workspace_id},
+    )
+    result = workspace_cli.run("messages", "delete", "--no-confirm")
+    assert result.exit_code == 0, result.output
+    drawn = _drawn(tty_errors)
+    for said in (
+        "▶ Signing in…",
+        "▶ Checking the account…",
+        "▶ Resolving channels…",
+        "▶ 1 channel (2 excluded) · reading…",
+        "0 of 1 channels · general",
+        "▶ Cleaning up",
+    ):
+        assert said in drawn
+    # Every line is erased: the screen ends with the result's own output.
+    assert "▶" not in tty_errors.screen()
+    assert_private(result)
+
+
+@pytest.fixture
+def provider(request) -> CleanupProvider:
+    """The suite's provider, or the one a test names by its fixture."""
+    if hasattr(request, "param"):
+        return request.getfixturevalue(request.param)
+    return workspace_provider()
+
+
+@every_command
+def test_an_interrupted_run_says_it_is_stopping_until_it_has_ended(
+    *, workspace_cli, served, provider, tty_errors, command: CommandSubject
+):
+    _stock_three(provider, command, "cancelled")
+    result = workspace_cli.run(*command.line(apply=True))
+    assert result.exit_code == 1, result.output
+    assert "▶ Stopping; the outcomes so far are kept…" in _drawn(tty_errors)
+    assert "▶" not in tty_errors.screen()
+    assert result.stdout.count("⚠ Interrupted before finishing") == 1
+
+
+@pytest.mark.parametrize(
+    ("flags", "output_format", "shown"),
+    [
+        (["--verbose"], "table", True),
+        ([], "table", False),
+        (["--verbose"], "json", False),
+    ],
+    ids=["verbose", "lean", "json"],
+)
+def test_a_verbose_table_run_ends_with_the_time_each_phase_took(
+    *, workspace_cli, served, provider, flags, output_format, shown
+):
+    result = workspace_cli.run(
+        *MESSAGES.line(*flags, apply=True),
+        output_format=output_format,
+        terminal_width=120,
+    )
+    assert result.exit_code == 0, result.output
+    phases = [line for line in result.stderr.splitlines() if "Time by phase" in line]
+    if not shown:
+        assert phases == []
+        return
+    (line,) = phases
+    assert [part.rsplit(" ", 2)[0] for part in line.split(": ", 1)[1].split(" · ")] == [
+        "signing in",
+        "finding",
+        "waiting for you",
+        "changing",
+    ]
+
+
+class _Clock:
+    """A ``monotonic`` that jumps four minutes at each reading after the first."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        now = self.now
+        self.now += 240.0
+        return now
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["prompt-at-once", "prompt-late"])
+def test_a_prompt_long_after_the_plan_says_how_old_the_plan_is(
+    *, terminal, workspace_cli, served, provider, monkeypatch, late
+):
+    terminal.stdin = terminal.stdout = True
+    if late:
+        monkeypatch.setattr("scorch.cli.commands.cleanup.execution.monotonic", _Clock())
+    result = workspace_cli.run("messages", "delete", input="DELETE\n")
+    assert result.exit_code == 0, result.output
+    assert ("Planned" in result.stderr) == late
+    if late:
+        assert "Planned 4 min ago; nothing has been found again. Type DELETE" in (
+            result.stderr
+        )
+    assert len(provider.changes) == 2

@@ -1,18 +1,22 @@
-"""Wording the CLI's messages share: the commands they advise, and counts.
+"""Wording the CLI's messages share: clauses made sentences, options, and
+counts.
 
-Every module that advises signing in again uses these clauses, so the
-advice names the command the same way wherever it appears. A clause starts
-in lowercase to follow a semicolon; ``sentence`` makes one stand alone.
+The advice the application's refusals give, such as signing in again, is
+the application's (``scorch.application.errors``); ``sentence`` makes one of
+its clauses stand alone, and ``option_name`` names the option of a setting
+it names by its key.
 """
-
-SIGN_IN_AGAIN = "run 'scorch auth' to sign in again"
-# Switching a workspace's recorded account is a deliberate step of its own.
-RESET_ACCOUNT = "run 'scorch auth --reset'"
 
 
 def sentence(clause: str) -> str:
     """``clause`` as a sentence of its own."""
     return f"{clause[0].upper()}{clause[1:]}."
+
+
+def option_name(key: str) -> str:
+    """The option of a setting or a credential field, by its key: such as
+    ``--workspace`` for ``workspace``, ``--client-id`` for ``client_id``."""
+    return "--" + key.replace("_", "-")
 
 
 def word(count: int, singular: str, plural: str) -> str:

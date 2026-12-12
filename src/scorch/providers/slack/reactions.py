@@ -21,6 +21,7 @@ from pydantic import (
 from slack_sdk.web.async_client import AsyncWebClient
 
 from scorch.errors import ProviderError
+from scorch.models import Array
 from scorch.providers.events import (
     DiscoveryNote,
     DiscoveryProgress,
@@ -28,12 +29,13 @@ from scorch.providers.events import (
     notify_discovery_progress,
 )
 from scorch.providers.models import (
-    NO_HINTS,
-    DateHints,
+    ALL_DATES,
     DeleteOutcome,
     Limitation,
     Reaction,
+    TimeBounds,
 )
+from scorch.providers.resolution import OwnerCheck
 from scorch.providers.slack.boundary import DELETED, change, read
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.errors import adapter_error
@@ -45,7 +47,6 @@ from scorch.providers.slack.pages import (
     cursor_pages,
 )
 from scorch.providers.slack.payloads import (
-    Array,
     ChannelId,
     Count,
     Malformed,
@@ -57,11 +58,9 @@ from scorch.providers.slack.payloads import (
     essentials,
 )
 from scorch.providers.slack.scopes import REACTION_DISCOVERY
-from scorch.providers.slack.times import day_start, widened
+from scorch.providers.slack.times import message_ts
 from scorch.providers.slack.validation import (
     CHANNEL_ID,
-    AccountUser,
-    check_owner,
     check_target,
     timestamp_instant,
     valid_emoji_name,
@@ -75,10 +74,7 @@ _INDEX_PAGE_SIZE = 100
 # returns only inside the date limits; the index has no such gap.
 SCAN_THREADS = Limitation(
     code="scan_reaches_threads_in_window",
-    message=(
-        "Reactions on thread replies are found only in threads whose first "
-        "message is within the date limits"
-    ),
+    message="Reactions on replies are found only in threads started within the dates",
     subjects=frozenset({"reactions"}),
     condition="scanned",
 )
@@ -233,6 +229,8 @@ async def _reactions_on(
                     channel_id=channel_id,
                     message_id=message.ts,
                     user_id=user_id,
+                    # Slack's emoji names are unique, so the name is the emoji.
+                    emoji_id=name,
                     name=name,
                     created_at=timestamp_instant(message.ts),
                     text=message.text,
@@ -259,6 +257,7 @@ async def _index(
 
     index: list[_IndexedMessage] = []
     pages = 0
+    notify_discovery_progress(DiscoveryProgress(step="search", unit="pages", done=0))
     try:
         async for listed in cursor_pages(page):
             index.extend(
@@ -283,19 +282,20 @@ async def _scan(
     user_id: UserId,
     conversation: Conversation,
     *,
-    hints: DateHints,
+    bounds: TimeBounds,
     on_read: Callable[[int], None],
 ) -> list[Reaction]:
     """Own reactions in ``conversation``'s history and threads within the
     limits; ``on_read`` receives how many messages each page held once they
     are checked, a thread's replies without its first message."""
-    wide = widened(hints)
     found: list[Reaction] = []
     limited = False
+    # History reads take exact timestamps, so the bounds' exact limits are
+    # read, never widened as search's day-granular filters need.
     window = HistoryWindow(
         channel_id=conversation.id,
-        oldest=day_start(wide.after, as_message_ts=True),
-        latest=day_start(wide.before, as_message_ts=True),
+        oldest=message_ts(bounds.start),
+        latest=message_ts(bounds.end),
     )
     async for page in history_pages(
         client, window, _ScanPage, limit=CURSOR_PAGE_SIZE, purpose="reaction scanning"
@@ -349,7 +349,7 @@ async def list_reactions(
     user_id: UserId,
     conversations: Sequence[Conversation],
     *,
-    hints: DateHints = NO_HINTS,
+    bounds: TimeBounds = ALL_DATES,
     scan: bool = False,
 ) -> list[Reaction]:
     """Own reactions in the given channels, via the index when the token can use it.
@@ -359,7 +359,7 @@ async def list_reactions(
     """
     index = None if scan else await _index(client, user_id)
     if index is None:
-        if hints == NO_HINTS:
+        if bounds == ALL_DATES:
             raise adapter_error("reaction_scan_needs_dates")
 
         # A scan reads everyone's messages, so one busy channel can take long:
@@ -373,13 +373,14 @@ async def list_reactions(
                 DiscoveryProgress(step="scan", unit="messages", done=read)
             )
 
+        count(0)
         scanned: list[Reaction] = []
         for conversation in conversations:
             notify_discovery_note(
                 DiscoveryNote(kind="reaction_scan", channel_id=conversation.id)
             )
             scanned.extend(
-                await _scan(client, user_id, conversation, hints=hints, on_read=count)
+                await _scan(client, user_id, conversation, bounds=bounds, on_read=count)
             )
         return scanned
     found: list[Reaction] = []
@@ -398,26 +399,32 @@ async def list_reactions(
 
 
 def _check_target(reaction: Reaction) -> None:
-    """Refuse, before any request, a reaction Scorch could not have found."""
+    """Refuse, before any request, a reaction Scorch could not have found,
+    or one the plan did not mark deletable."""
     check_target(
-        CHANNEL_ID, reaction.channel_id, reaction.user_id, timestamp=reaction.message_id
+        CHANNEL_ID,
+        reaction.channel_id,
+        reaction.user_id,
+        message_id=reaction.message_id,
     )
-    if not valid_emoji_name(reaction.name):
-        raise adapter_error("invalid_reaction")
+    if not valid_emoji_name(reaction.name) or reaction.emoji_id != reaction.name:
+        raise adapter_error("invalid_emoji_id")
+    if reaction.deletable is not True:
+        raise adapter_error("reaction_not_removable")
 
 
 async def delete_reaction(
-    client: AsyncWebClient, reaction: Reaction, *, account_user: AccountUser
+    client: AsyncWebClient, reaction: Reaction, *, check_owner: OwnerCheck
 ) -> DeleteOutcome:
     """Remove one own reaction; reactions.remove acknowledges without an echo."""
     _check_target(reaction)
-    await check_owner(reaction.user_id, account_user)
+    await check_owner(reaction.user_id)
     applied = await change(
         client.reactions_remove(
             name=reaction.name,
             channel=reaction.channel_id,
             timestamp=reaction.message_id,
         ),
-        "reaction_remove",
+        "reaction_delete",
     )
     return DELETED[applied]

@@ -19,7 +19,7 @@ Please include, with synthetic or redacted data:
 - what you expected, what happened, the likely impact, and a minimal reproduction;
 - sanitized output or a proposed fix, if you have one.
 
-Never send tokens, cookies, authorization codes, client secrets, credential files, or real messages. Table output names accounts and channels, and JSON setup and pin reports name the account and hold the channel references you saved, pin reports with the channels' current names; JSON plan reports identify accounts and channels by ID only. Verbose table output contains message text, which JSON reports never do. Check every attachment before sending it, even privately.
+Never send tokens, cookies, authorization codes, client secrets, credential files, or real messages. Table output names accounts and channels; JSON reports identify accounts and channels by ID and never hold a name the service gave, and only `config show`, `config list`, and `config get` repeat the channel references you saved, besides a `config` change naming the exclusions it removed. Verbose table output contains message text, which JSON reports never do. Check every attachment before sending it, even privately.
 
 Reproduce with fake providers or disposable files where you can. Do not test against accounts, workspaces, or data you are not authorized to use; a report is not permission for destructive testing.
 

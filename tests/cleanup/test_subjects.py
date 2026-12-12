@@ -6,21 +6,48 @@ interface. Progress, stops, and refused applies are in test_progress.py; each
 subject's own discovery rules stay in its module.
 """
 
+import asyncio
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import cast
+from typing import NoReturn, cast
 
 import pytest
 
-from scorch.cleanup import CleanupCancelledError, PlanIdentityError, TimeBounds
+from scorch.cleanup import (
+    CleanupCancelledError,
+    CleanupInterruptedError,
+    FileCleanup,
+    FileRequest,
+    MessageAction,
+    MessageCleanup,
+    MessageRequest,
+    MessageScope,
+    PlanIdentityError,
+    ReactionCleanup,
+    ReactionRequest,
+    TimeBounds,
+)
 from scorch.errors import ChatError, ProviderError
-from scorch.providers.models import Identity
+from scorch.providers.models import FileReach, FileScope, Identity, Ineligibility
+from scorch.values import Choice
 from tests.support.items import GENERAL, ME, RANDOM
-from tests.support.providers import ALL_CAPABILITIES, FakeProvider, other_parameters
-from tests.support.subjects import SUBJECTS, by_name, changes, planned, subjects
+from tests.support.providers import (
+    CoreProvider,
+    FakeProvider,
+    other_parameters,
+)
+from tests.support.subjects import (
+    SUBJECTS,
+    changes,
+    every_change,
+    planned,
+    subjects,
+)
+
+NOT_DELETABLE = Ineligibility(code="archived", message="in an archived channel")
 
 
-@subjects
+@every_change
 async def test_a_refusal_keeps_the_providers_own_words(subject):
     provider, plan = await planned(subject)
     provider.replies[subject.change("1")] = ProviderError(
@@ -39,33 +66,74 @@ async def test_a_refusal_keeps_the_providers_own_words(subject):
 
 
 @pytest.mark.parametrize("where", ["request", "observer"])
-@subjects
-async def test_a_keyboard_interrupt_ends_apply_like_cancellation(subject, where):
+@every_change
+async def test_a_keyboard_interrupt_ends_apply_keeping_the_known_outcomes(
+    subject, where
+):
     # A second Ctrl-C raises KeyboardInterrupt in whichever frame is running.
     provider, plan = await planned(subject)
 
     def observer(event):
-        if where == "observer" and event.status == "deleted":
+        if where == "observer" and event.status == subject.changed:
             raise KeyboardInterrupt
 
     if where == "request":
         provider.replies[subject.change("2")] = KeyboardInterrupt()
-    with pytest.raises(CleanupCancelledError) as caught:
+    with pytest.raises(CleanupInterruptedError) as caught:
         await subject.engine(provider).apply(plan, on_progress=observer)
     result = caught.value.result
+    changed = getattr(result, subject.changed)
     if where == "request":
         assert provider.changes == changes(subject, "1", "2")
-        assert (result.deleted, result.failed) == (1, 1)
+        assert (changed, result.failed) == (1, 1)
         assert result.failures == (subject.failure("2", "interrupted", True),)
     else:
         assert provider.changes == changes(subject, "1")
-        assert (result.deleted, result.failed) == (1, 0)
+        assert (changed, result.failed) == (1, 0)
+
+
+async def suspending_forever() -> NoReturn:
+    """A reply that never answers, until the task is cancelled."""
+    await asyncio.Event().wait()
+    raise AssertionError("unreachable")
+
+
+@subjects
+def test_an_interrupted_run_is_never_lost_in_a_task_group(subject):
+    # Nothing cancelled the task: a group must not take the interrupt for a
+    # cancellation of its own and end as if the run had finished. Like any
+    # KeyboardInterrupt in a task, it ends the event loop itself, so the run
+    # gets a loop of its own here.
+    async def run() -> None:
+        provider, plan = await planned(subject)
+        provider.replies[subject.change("2")] = KeyboardInterrupt()
+        async with asyncio.TaskGroup() as group:
+            group.create_task(subject.engine(provider).apply(plan))
+
+    with pytest.raises(CleanupInterruptedError) as caught:
+        asyncio.run(run())
+    assert caught.value.result.deleted == 1
+
+
+@subjects
+async def test_a_cancelled_run_stays_a_cancellation_its_canceller_handles(subject):
+    # A timeout cancels the task and turns the cancellation into its own
+    # TimeoutError; the known outcomes are on the error it came from.
+    provider, plan = await planned(subject)
+    provider.replies[subject.change("2")] = suspending_forever
+    with pytest.raises(TimeoutError) as caught:
+        async with asyncio.timeout(0.01):
+            await subject.engine(provider).apply(plan)
+    cancelled = caught.value.__cause__
+    assert isinstance(cancelled, CleanupCancelledError)
+    assert cancelled.result.deleted == 1
 
 
 @pytest.mark.parametrize(
     "tampered",
     [
         pytest.param("not-own", id="not-own"),
+        pytest.param("not-deletable", id="not-deletable"),
         pytest.param("after-upper-limit", id="after-upper-limit"),
         pytest.param(
             TimeBounds(end=datetime(2024, 1, 10, tzinfo=UTC)), id="narrowed-end"
@@ -88,6 +156,8 @@ async def test_apply_rechecks_every_planned_item_before_any_change(subject, tamp
     provider, plan = await planned(subject, [10])
     if tampered == "not-own":
         update = {subject.items_field: (subject.item(10, "someone"),)}
+    elif tampered == "not-deletable":
+        update = {subject.items_field: (subject.ineligible(10, NOT_DELETABLE),)}
     elif tampered == "after-upper-limit":
         update = {subject.items_field: (subject.item(20, "me"),)}
     else:
@@ -97,20 +167,14 @@ async def test_apply_rechecks_every_planned_item_before_any_change(subject, tamp
     assert provider.changes == []
 
 
-@pytest.mark.parametrize(
-    "problem", ["undeclared", "missing", "uncallable", "mismatched"]
-)
+@pytest.mark.parametrize("problem", ["missing", "uncallable", "mismatched"])
 @subjects
 async def test_an_unusable_change_operation_is_refused_before_changes(subject, problem):
     _, plan = await planned(subject, [1])
     provider = subject.provider([1])
-    if problem == "undeclared":
-        # Implemented, but declared only for the other subjects.
-        provider.capabilities = ALL_CAPABILITIES - {subject.capability}
-    elif problem == "missing":
-        # Declared, but the protocol method is absent.
+    if problem == "missing":
+        # The protocol method is absent: this fake changes nothing.
         provider = FakeProvider(identity=ME, channels=(GENERAL, RANDOM))
-        provider.capabilities = frozenset({subject.capability})
     elif problem == "mismatched":
         # Written against another version of the protocol.
         setattr(provider, subject.change("1").operation, other_parameters)
@@ -136,14 +200,113 @@ async def test_discovery_refuses_other_bounds_and_a_scope_that_resolves_to_nothi
     assert provider.changes == []
 
 
-@pytest.mark.parametrize("listing", ["missing", "other-parameters"])
 @pytest.mark.parametrize(
-    "subject", [s for s in SUBJECTS if s.name != "message"], ids=by_name
+    ("engine", "unfit", "noun"),
+    [
+        (MessageCleanup, FileRequest(), "Message"),
+        (FileCleanup, MessageRequest(), "File"),
+        (ReactionCleanup, FileRequest(), "Reaction"),
+        (MessageCleanup, {"action": "delete"}, "Message"),
+        # Made without its fields, it would rebuild as the defaults.
+        (MessageCleanup, MessageRequest.__new__(MessageRequest), "Message"),
+        (FileCleanup, FileRequest.__new__(FileRequest), "File"),
+        (ReactionCleanup, ReactionRequest.__new__(ReactionRequest), "Reaction"),
+    ],
+    ids=[
+        "message-of-file",
+        "file-of-message",
+        "reaction-of-file",
+        "message-of-dict",
+        "message-without-fields",
+        "file-without-fields",
+        "reaction-without-fields",
+    ],
 )
+async def test_discovery_refuses_anything_but_the_subjects_request(engine, unfit, noun):
+    provider = FakeProvider()
+    refusal = rf"^{noun} cleanup options must be a {noun}Request\.$"
+    with pytest.raises(ChatError, match=refusal):
+        await engine(provider).discover(["C1"], request=unfit)
+    assert provider.log == []
+
+
+@pytest.mark.parametrize(
+    ("name", "unchecked", "refusal", "offered"),
+    [
+        pytest.param(
+            "message",
+            MessageRequest.model_construct(action="purge"),
+            "Unknown message action",
+            MessageAction,
+            id="message-action",
+        ),
+        pytest.param(
+            "message",
+            MessageRequest.model_construct(messages_scope="drafts"),
+            "Unknown message scope",
+            MessageScope,
+            id="message-scope",
+        ),
+        pytest.param(
+            "message",
+            MessageRequest.model_construct(action="redact", messages_scope="scheduled"),
+            "only ever deleted",
+            None,
+            id="message-redaction-of-scheduled",
+        ),
+        *(
+            pytest.param(
+                "file",
+                FileRequest.model_construct(files_scope=files_scope),
+                "Unknown file scope",
+                FileScope,
+                id=f"file-scope-{files_scope}",
+            )
+            for files_scope in ("channels and orphaned", "", None, True)
+        ),
+        pytest.param(
+            "file",
+            FileRequest.model_construct(file_reach="anywhere"),
+            "Unknown file reach",
+            FileReach,
+            id="file-reach",
+        ),
+        *(
+            pytest.param(
+                "reaction",
+                ReactionRequest.model_construct(scan=scan),
+                "scan must be True or False",
+                None,
+                id=f"reaction-scan-{scan}",
+            )
+            for scan in (1, "yes", None)
+        ),
+    ],
+)
+async def test_a_request_built_without_validation_is_refused_before_any_call(
+    name, unchecked, refusal, offered
+):
+    subject = next(subject for subject in SUBJECTS if subject.name == name)
+    provider = subject.provider([1])
+    engine = subject.engine(provider)
+    with pytest.raises(ChatError, match=refusal) as caught:
+        await engine.discover(["C1"], request=unchecked)
+    if isinstance(engine, MessageCleanup):
+        with pytest.raises(ChatError, match=refusal):
+            engine.check_changes(unchecked)
+    assert provider.log == []
+    # The refusal of a value outside a closed set offers every member.
+    if offered is not None:
+        members = Choice[str](offered).values
+        assert all(member in str(caught.value) for member in members)
+
+
+@pytest.mark.parametrize("listing", ["missing", "other-parameters"])
+@subjects
 async def test_discovery_needs_the_subjects_listing_protocol(subject, listing):
-    # Message listing is part of every provider; files and reactions are optional.
+    # Each subject's listing is optional: a provider lists what it can.
     if listing == "missing":
-        provider = FakeProvider(identity=ME, channels=(GENERAL,))
+        provider = CoreProvider(identity=ME, channels=(GENERAL,))
     else:
         provider = subject.provider([1])
         setattr(provider, f"list_{subject.items_field}", other_parameters)
@@ -152,9 +315,7 @@ async def test_discovery_needs_the_subjects_listing_protocol(subject, listing):
     assert provider.log == []
 
 
-@pytest.mark.parametrize(
-    "method", ["get_identity", "resolve_channels", "list_messages"]
-)
+@pytest.mark.parametrize("method", ["get_identity", "resolve_channels"])
 @subjects
 async def test_a_core_method_with_other_parameters_is_refused_before_any_call(
     subject, method

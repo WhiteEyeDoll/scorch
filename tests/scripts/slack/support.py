@@ -3,10 +3,9 @@
 ``FakeSlack`` answers the SDK methods seeding and the live target call, and
 records each request with the manifest as it was on disk when the request was
 sent. It never checks anything itself; the tests read what it recorded.
-``suite_directory`` builds the live suite's marked configuration directory.
+``seeding`` is Slack's seeding for the test-data command, opening this fake.
 """
 
-import json
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,16 +15,11 @@ from pydantic import JsonValue
 from slack_sdk.web.async_client import AsyncWebClient
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
-from integration.directory import initialize
-from scorch.cli.config import (
-    ScorchConfig,
-    WorkspaceConfig,
-    config_file,
-    save_config,
-    upsert_workspace,
-)
+from integration.seeding import ProviderSeeding
+from integration.slack.seeding import SEEDING
 from scorch.models import Record
 from scorch.providers.models import Identity
+from tests.scripts.support import manifest_on_disk
 from tests.support.slack import sdk_response
 
 TOKEN = "xoxp-private-seeding-token"
@@ -60,23 +54,6 @@ def channel_row(channel_id: str, name: str, **flags: object) -> dict[str, object
         "is_member": True,
         **flags,
     }
-
-
-def configure_suite(path: Path, *aliases: str, include: str) -> None:
-    """Save ``aliases`` as Slack workspaces that each include ``include``."""
-    config = ScorchConfig()
-    for alias in aliases:
-        config = upsert_workspace(
-            config, "slack", alias, settings=WorkspaceConfig(include=(include,))
-        )
-    save_config(config_file(path), config)
-
-
-def suite_directory(path: Path, *aliases: str, include: str) -> Path:
-    """A directory marked for the live suite, with ``aliases`` configured."""
-    initialize(path)
-    configure_suite(path, *aliases, include=include)
-    return path
 
 
 class FakeSlack:
@@ -123,6 +100,13 @@ class FakeSlack:
         finally:
             self.closed += 1
 
+    def seeding(self, provider: str) -> ProviderSeeding[AsyncWebClient]:
+        """The test-data command's ``seeding`` seam: Slack's, opening this
+        workspace's client, for an alias of any provider."""
+        del provider
+        # A callable, which validation would only check is one.
+        return SEEDING.model_copy(update={"connect": self.connect})
+
     def sent(self, *methods: str) -> list[Request]:
         """The requests to ``methods``, or every request without any."""
         return [
@@ -157,11 +141,7 @@ class FakeSlack:
         channel: str | None = None,
         sent: str | None = None,
     ) -> AsyncSlackResponse:
-        manifest = (
-            json.loads(self.manifest.read_text())
-            if self.manifest is not None and self.manifest.exists()
-            else None
-        )
+        manifest = manifest_on_disk(self.manifest)
         request = Request(method=method, channel=channel, sent=sent, manifest=manifest)
         self.requests.append(request)
         if self.on_request is not None:

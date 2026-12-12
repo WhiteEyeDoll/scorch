@@ -5,9 +5,10 @@ from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
 
-from scorch.cli.config import (
+from scorch.application.config import (
     CredentialStore,
     ScorchConfig,
+    ThemeMode,
     WorkspaceConfig,
     WorkspaceSelection,
     config_file,
@@ -15,18 +16,16 @@ from scorch.cli.config import (
     save_config,
     upsert_workspace,
 )
-from scorch.cli.credentials import (
+from scorch.application.credentials import (
     RecordedAccount,
     SignIn,
-    SignInMethod,
     credentials_path,
     load_sign_in,
     save_sign_in,
     store_of,
 )
+from scorch.application.pins import pins_path
 from scorch.cli.invocation import CliOptions
-from scorch.cli.pins import pins_path
-from scorch.cli.theme import ThemeMode
 from scorch.models import Record
 from tests.support.fake import FAKE
 from tests.support.items import LABELLED_ME
@@ -48,7 +47,9 @@ def write_credentials(
     provider: str,
     workspace: str,
     store: CredentialStore = "file",
-    method: SignInMethod = "manual",
+    # The name of the provider's sign-in method, the fake's typed token
+    # unless a test says otherwise.
+    method: str = "token",
     account: RecordedAccount | None = None,
     expires_at: datetime | None = None,
 ) -> None:
@@ -77,11 +78,10 @@ def replace_config_with_workspace(
     """Write a config.yaml that holds one workspace's inclusions alone, and
     the ``theme`` when one is given."""
     config = upsert_workspace(
-        ScorchConfig(theme=theme),
+        ScorchConfig(theme=theme, timeout=timeout),
         provider,
         workspace,
         settings=WorkspaceConfig(include=include),
-        timeout=timeout,
     )
     save_config(config_file(directory), config)
 
@@ -92,14 +92,13 @@ def seeded_config(
     """The config.yaml ``seed_workspace`` writes: the fake's ``work`` workspace,
     and with ``multiple`` its ``personal`` one and an uninstalled provider's."""
     config = upsert_workspace(
-        ScorchConfig(),
+        ScorchConfig(timeout=14.0),
         FAKE,
         "work",
         settings=WorkspaceConfig(
             include=tuple(include) if include is not None else ("old-channel",),
             exclude=exclude,
         ),
-        timeout=14.0,
     )
     if multiple:
         config = upsert_workspace(
@@ -153,17 +152,12 @@ def seed_workspace(
     return config
 
 
-def selection_of(
-    directory: Path, provider=FAKE, workspace="work"
-) -> WorkspaceSelection:
-    invocation = CliOptions(
-        config_dir=directory, provider=provider, workspace=workspace
-    )
-    return invocation.saved_workspace()
+def selection_of(directory: Path, workspace="work") -> WorkspaceSelection:
+    return CliOptions(config_dir=directory, workspace=workspace).saved_workspace()
 
 
-def saved_settings(directory: Path, provider=FAKE, workspace="work"):
-    return selection_of(directory, provider, workspace).settings
+def saved_settings(directory: Path, workspace="work"):
+    return selection_of(directory, workspace).settings
 
 
 def saved_timeout(directory: Path) -> float | None:
@@ -171,19 +165,19 @@ def saved_timeout(directory: Path) -> float | None:
     return load_config(config_file(directory)).timeout
 
 
-def saved_sign_in(directory: Path, provider=FAKE, workspace="work") -> SignIn | None:
+def saved_sign_in(directory: Path, workspace="work") -> SignIn | None:
     """The sign-in as the CLI loads it for this workspace."""
-    return load_sign_in(directory, selection_of(directory, provider, workspace))
+    return load_sign_in(directory, selection_of(directory, workspace))
 
 
-def saved_credentials(directory: Path, provider=FAKE, workspace="work"):
+def saved_credentials(directory: Path, workspace="work"):
     """The saved sign-in's credentials, or None when none is saved."""
-    sign_in = saved_sign_in(directory, provider, workspace)
+    sign_in = saved_sign_in(directory, workspace)
     return None if sign_in is None else dict(sign_in.credentials)
 
 
-def saved_store(directory: Path, provider=FAKE, workspace="work") -> CredentialStore:
-    return store_of(directory, selection_of(directory, provider, workspace))
+def saved_store(directory: Path, workspace="work") -> CredentialStore:
+    return store_of(directory, selection_of(directory, workspace))
 
 
 def bind(
@@ -225,3 +219,9 @@ def saved_files(directory: Path) -> SavedFiles:
         )
     )
     return SavedFiles(config=config, credentials=credentials, pins=pins)
+
+
+def seeded_files(directory: Path, *, multiple: bool = False) -> SavedFiles:
+    """``seed_workspace``'s files, to prove what a command did not write."""
+    seed_workspace(directory, multiple=multiple)
+    return saved_files(directory)

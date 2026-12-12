@@ -1,22 +1,19 @@
 """Seeding: each item recorded as pending, then confirmed, and never sent twice."""
 
-import json
 from pathlib import Path
 
 import pytest
 from slack_sdk.errors import SlackApiError
 
-from integration.slack.seeding import (
-    SHAPES,
-    ChannelCount,
-    Manifest,
-    ManifestData,
-    SeedError,
-    SeedPlan,
-    SlackSeeder,
-    post_items,
-)
+from integration.seeding import ChannelCount, SeedError, SeedPlan
+from integration.slack.seeding import SHAPES, SlackSeeder
 from scorch.errors import ProviderError
+from tests.scripts.support import (
+    assert_every_kind_in_order,
+    assert_stopped_at_the_second,
+    read_manifest,
+    seed,
+)
 
 from .support import CREATIONS, FOLLOW_UPS, IDENTITY, FakeSlack, Request
 
@@ -33,21 +30,7 @@ def slack(path: Path) -> FakeSlack:
 
 async def _seed(slack: FakeSlack, path: Path, plan: SeedPlan, count: int = 2) -> None:
     seeder = SlackSeeder(slack.client, IDENTITY)
-    channels = await seeder.resolve([ChannelCount(channel="C123", count=count)])
-    data = ManifestData(
-        batch="batch",
-        workspace="lab",
-        team_id="T123",
-        user_id="U123",
-        channels=tuple(channels),
-        plan=plan,
-        requested=plan.total(channels),
-    )
-    await post_items(seeder, Manifest(path, data))
-
-
-def _manifest(path: Path) -> dict:
-    return json.loads(path.read_text())
+    await seed(seeder, path, plan, channel="C123", count=count)
 
 
 async def test_every_item_is_recorded_as_pending_before_it_is_sent(
@@ -56,23 +39,13 @@ async def test_every_item_is_recorded_as_pending_before_it_is_sent(
     plan = SeedPlan(shapes=True, threads=2, files=1, reactions=("fire",))
     await _seed(slack, path, plan)
 
-    done = _manifest(path)
-    assert done["status"] == "complete"
-    assert "pending" not in done
-    assert len(done["confirmed"]) == done["requested"] == 2 * 2 + len(SHAPES) + 3
-    assert [item["kind"] for item in done["confirmed"]] == [
-        *("message", "reaction") * 2,
-        *("shape",) * len(SHAPES),
-        "reply",
-        "reply",
-        "file",
-    ]
+    done = assert_every_kind_in_order(path, SHAPES)
     first = done["confirmed"][0]
     assert first["user_id"] == "U123"
-    assert first["timestamp"]
+    assert first["message_id"]
     assert {
-        item["thread"] for item in done["confirmed"] if item["kind"] == "reply"
-    } == {first["timestamp"]}
+        item["reply_to"] for item in done["confirmed"] if item["kind"] == "reply"
+    } == {first["message_id"]}
     assert done["confirmed"][-1]["file_id"] == "F0001"
     # Each creation was on disk as pending, after everything before it.
     creations = slack.sent(*CREATIONS)
@@ -82,7 +55,7 @@ async def test_every_item_is_recorded_as_pending_before_it_is_sent(
         assert isinstance(pending, dict)
         assert pending["channel_id"] == request.channel
         assert request.manifest["confirmed"] == done["confirmed"][:created]
-    # A follow-up repeats its created shape with the timestamp, not as unconfirmed.
+    # A follow-up repeats its created shape with its ID, not as unconfirmed.
     [edit] = slack.sent("chat_update")
     assert isinstance(edit.manifest, dict)
     assert isinstance(edit.manifest["pending"], dict)
@@ -110,10 +83,7 @@ async def test_an_unanswered_request_stays_pending_and_nothing_follows(
     slack.failures[("chat_postMessage", 2)] = failure
     with pytest.raises((ProviderError, type(failure))):
         await _seed(slack, path, SeedPlan(), count=3)
-    stopped = _manifest(path)
-    assert stopped["status"] == "stopped"
-    assert [item["number"] for item in stopped["confirmed"]] == [1]
-    assert stopped["pending"]["number"] == 2
+    assert_stopped_at_the_second(path)
     assert len(slack.sent("chat_postMessage")) == 2
 
 
@@ -131,7 +101,7 @@ async def test_an_answer_that_cannot_be_recorded_stays_pending(
     with pytest.raises(FileNotFoundError):
         await _seed(slack, path, SeedPlan(), count=3)
     assert len(slack.sent("chat_postMessage")) == 1
-    kept = _manifest(moved / path.name)
+    kept = read_manifest(moved / path.name)
     assert kept["confirmed"] == []
     assert kept["pending"]["number"] == 1
 
@@ -161,7 +131,7 @@ async def test_a_message_by_another_author_is_recorded_and_stops_the_run(
     }
     with pytest.raises(SeedError, match="unexpected author"):
         await _seed(slack, path, SeedPlan(), count=3)
-    stopped = _manifest(path)
+    stopped = read_manifest(path)
     assert [item["user_id"] for item in stopped["confirmed"]] == ["U999"]
     assert "pending" not in stopped
     assert stopped["status"] == "stopped"
@@ -172,7 +142,7 @@ async def test_a_failed_follow_up_keeps_its_created_shape(slack: FakeSlack, path
     slack.failures[("chat_update", 1)] = SlackApiError("no answer", None)
     with pytest.raises(ProviderError):
         await _seed(slack, path, SeedPlan(shapes=True), count=1)
-    stopped = _manifest(path)
+    stopped = read_manifest(path)
     edited = stopped["confirmed"][-1]
     assert edited["shape"] == "edited"
     assert "follow_up" not in edited
@@ -205,7 +175,7 @@ async def test_an_answer_that_does_not_confirm_the_creation_is_ambiguous(
     slack.answers[(method, 1)] = {"ok": True, **answer}
     with pytest.raises(SeedError, match="ambiguous"):
         await _seed(slack, path, SeedPlan(shapes=True, files=1), count=1)
-    stopped = _manifest(path)
+    stopped = read_manifest(path)
     assert stopped["status"] == "stopped"
     assert "pending" in stopped
     assert len(slack.sent(method)) == 1

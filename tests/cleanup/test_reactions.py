@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
-from scorch.cleanup import DiscoveryNote, ReactionCleanup, TimeBounds
+from scorch.cleanup import DiscoveryNote, ReactionCleanup, ReactionRequest, TimeBounds
 from scorch.errors import ChatError
 from scorch.providers.models import Limitation, Reaction
 from tests.support.items import GENERAL, ME, RANDOM, reaction
@@ -55,6 +55,17 @@ async def test_only_own_reactions_in_scope_are_planned_once():
     ]
 
 
+async def test_two_emoji_of_one_name_are_two_reactions():
+    # Such as a Unicode emoji and a custom one named alike, on one message.
+    unicode, custom = (
+        reaction("1.0", "octopus", emoji_id=emoji) for emoji in ("u:1f419", "c:7")
+    )
+    plan = await ReactionCleanup(provider_of([unicode, custom, custom])).discover(
+        ["C1"]
+    )
+    assert [r.emoji_id for r in plan.reactions] == ["c:7", "u:1f419"]
+
+
 async def test_scan_flag_and_notes_are_forwarded_and_recorded():
     provider = provider_of([reaction("1.0")])
     provider.notes = {"C1": ["reaction_scan", "history_limited"]}
@@ -62,31 +73,23 @@ async def test_scan_flag_and_notes_are_forwarded_and_recorded():
     plan = await ReactionCleanup(provider).discover(
         ["C1"],
         bounds=TimeBounds(start=datetime(2024, 1, 2, tzinfo=UTC)),
-        scan=True,
         on_note=seen.append,
+        request=ReactionRequest(scan=True),
     )
     assert plan.scanned is True
     assert plan.history_limited is True
     assert seen == [
-        DiscoveryNote(kind="reaction_scan", channel_id="C1"),
-        DiscoveryNote(kind="history_limited", channel_id="C1"),
+        DiscoveryNote(kind="reaction_scan", channel_id="C1", channel_name="general"),
+        DiscoveryNote(kind="history_limited", channel_id="C1", channel_name="general"),
     ]
     assert provider.listings == [
         Listing(
             operation="list_reactions",
             channel_ids=("C1",),
-            hints=TimeBounds(start=datetime(2024, 1, 2, tzinfo=UTC)).hints,
+            bounds=TimeBounds(start=datetime(2024, 1, 2, tzinfo=UTC)),
             scan=True,
         )
     ]
-
-
-@pytest.mark.parametrize("scan", [1, "yes", None])
-async def test_the_scan_flag_must_be_a_bool(scan):
-    provider = provider_of([reaction("1.0")])
-    with pytest.raises(ChatError, match="scan must be True or False"):
-        await ReactionCleanup(provider).discover(["C1"], scan=scan)
-    assert provider.log == []
 
 
 @pytest.mark.parametrize(

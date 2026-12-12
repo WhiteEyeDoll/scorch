@@ -12,14 +12,15 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from scorch.application.config import WorkspaceConfig
 from scorch.cli.codes import EXIT_STATUS, ErrorCode
-from scorch.cli.config import WorkspaceConfig
 from scorch.errors import AuthenticationError, FailureMeaning, ProviderError
 from scorch.models import Record
 from scorch.providers.models import Channel, DeleteOutcome
 from scorch.values import Choice
 from tests.support import cli_cleanup
 from tests.support.cli_cleanup import (
+    MESSAGES,
     PinningProvider,
     Served,
     merge_workspace_settings,
@@ -116,33 +117,44 @@ class Case(Record):
     printing_fails: bool = False
 
 
-DELETE = ("messages", "--delete", "--no-confirm")
+DELETE = ("messages", "delete", "--no-confirm")
 CASES: dict[ErrorCode, Case] = {
-    "usage_error": Case(args=("messages", "--max-messages", "zero")),
-    "invalid_options": Case(args=("messages", "--delete", "--redact")),
-    "invalid_dates": Case(
-        args=("messages", "--before", "2025-01-01", "--older-than", "1d")
+    "usage_error": Case(args=("messages", "delete", "--max-messages", "zero")),
+    "invalid_options": Case(
+        args=("files", "delete", "--preview", "--orphaned", "only", "--whole-files")
     ),
-    "confirmation_required": Case(args=("messages", "--delete")),
-    "interactive_auth_required": Case(args=("auth",)),
+    "invalid_dates": Case(
+        args=(*MESSAGES.line("--before", "2025-01-01", "--older-than", "1d"),)
+    ),
+    "confirmation_required": Case(args=("messages", "delete")),
+    "input_required": Case(
+        args=(
+            "auth",
+            "login",
+        )
+    ),
     "invalid_configuration": Case(
-        args=("messages",),
+        args=("messages", "delete", "--preview"),
         setup=_resolution_fails(
             ProviderError("missing_scope", meaning="setup_required")
         ),
         provider_code="missing_scope",
     ),
-    "identity_mismatch": Case(args=("messages",), setup=_other_account),
-    "stale_pins": Case(args=("messages",), setup=_stale_pin),
-    "refused_before_change": Case(args=("messages",), setup=_nothing_matches),
+    "identity_mismatch": Case(
+        args=("messages", "delete", "--preview"), setup=_other_account
+    ),
+    "stale_pins": Case(args=("messages", "delete", "--preview"), setup=_stale_pin),
+    "refused_before_change": Case(
+        args=("messages", "delete", "--preview"), setup=_nothing_matches
+    ),
     "authentication_failed": Case(
-        args=("messages",),
+        args=("messages", "delete", "--preview"),
         setup=_resolution_fails(AuthenticationError("invalid_auth")),
         provider_code="invalid_auth",
     ),
     "plan_too_large": Case(args=(*DELETE, "--max-messages", "1")),
     "service_failed": Case(
-        args=("messages",),
+        args=("messages", "delete", "--preview"),
         setup=_resolution_fails(ProviderError("channel_not_found")),
         provider_code="channel_not_found",
     ),
@@ -150,9 +162,13 @@ CASES: dict[ErrorCode, Case] = {
         args=("pin", "--no-confirm"), setup=_short_pin_answer
     ),
     "unexpected_error": Case(
-        args=("messages",), setup=_resolution_fails(RuntimeError(TOKEN))
+        args=("messages", "delete", "--preview"),
+        setup=_resolution_fails(RuntimeError(TOKEN)),
     ),
-    "cancelled": Case(args=("messages",), setup=_resolution_fails(KeyboardInterrupt())),
+    "cancelled": Case(
+        args=("messages", "delete", "--preview"),
+        setup=_resolution_fails(KeyboardInterrupt()),
+    ),
     "apply_incomplete": Case(args=DELETE, setup=_escape_mid_change),
     "connection_close_failed": Case(args=DELETE, closing_fails=True),
     "output_failed": Case(args=DELETE, printing_fails=True),
@@ -222,11 +238,11 @@ FAILURES = [
     (RuntimeError(TOKEN), "unexpected_error", None),
 ]
 COMMANDS = [
-    ("messages",),
-    ("files",),
-    ("reactions", "--after", "2020-01-01"),
+    ("messages", "delete", "--preview"),
+    ("files", "delete", "--preview"),
+    ("reactions", "remove", "--preview", "--after", "2020-01-01"),
     ("pin", "--no-confirm"),
-    ("auth", "--check"),
+    ("auth", "check"),
 ]
 
 
@@ -279,7 +295,9 @@ def _validation_error() -> ValidationError:
 RESOLUTION_FAILURES = [
     (_validation_error(), "unexpected_error", None, "(ValidationError)."),
     (
-        ProviderError("channel_identity_mismatch", meaning="other_account"),
+        # A shared code means the same without being told, as a custom
+        # provider may raise it.
+        ProviderError("channel_identity_mismatch"),
         "identity_mismatch",
         "channel_identity_mismatch",
         "reported channel_identity_mismatch.",
@@ -288,19 +306,19 @@ RESOLUTION_FAILURES = [
         AuthenticationError("account_inactive"),
         "authentication_failed",
         "account_inactive",
-        "Run 'scorch auth' to sign in again.",
+        "Run 'scorch auth login' to sign in again.",
     ),
     (
         ProviderError("oauth_callback_unavailable", meaning="callback_unavailable"),
         "invalid_configuration",
         "oauth_callback_unavailable",
-        "then run 'scorch auth' again.",
+        "then run 'scorch auth login' again.",
     ),
     (
         ProviderError("oauth_callback_timeout", meaning="callback_not_received"),
         "authentication_failed",
         "oauth_callback_timeout",
-        "run 'scorch auth --no-browser' and paste the address instead.",
+        "run 'scorch auth login --no-browser' and paste the address instead.",
     ),
 ]
 
@@ -318,7 +336,7 @@ def test_a_provider_failure_is_reported_by_what_it_means(
     ending: str,
 ) -> None:
     provider.resolution_error = failure
-    result = workspace_cli.run("messages", output_format="json")
+    result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
     error = _error(result)
     assert (error["code"], error.get("provider_code")) == (code, provider_code)
     assert error["message"].endswith(ending)
@@ -330,7 +348,9 @@ def test_every_meaning_has_a_cli_code_whatever_the_provider_calls_it(
     *, workspace_cli: CliHarness, provider: PinningProvider, meaning: FailureMeaning
 ) -> None:
     provider.resolution_error = ProviderError("any_provider_code", meaning=meaning)
-    error = _error(workspace_cli.run("messages", output_format="json"))
+    error = _error(
+        workspace_cli.run("messages", "delete", "--preview", output_format="json")
+    )
     assert error["code"] != "service_failed"
     assert error["provider_code"] == "any_provider_code"
 
@@ -341,7 +361,9 @@ def test_a_code_without_a_meaning_is_a_service_failure_whatever_it_is(
     # The CLI knows no provider's codes: one that another provider would mean
     # something by is only a failed request here.
     provider.resolution_error = ProviderError("missing_scope")
-    error = _error(workspace_cli.run("messages", output_format="json"))
+    error = _error(
+        workspace_cli.run("messages", "delete", "--preview", output_format="json")
+    )
     assert (error["code"], error["provider_code"]) == (
         "service_failed",
         "missing_scope",
@@ -354,7 +376,7 @@ def test_a_meaning_set_after_construction_is_a_service_failure(
     failure = ProviderError("refused_by_service")
     failure.meaning = f"private {TOKEN}"  # ty: ignore[invalid-assignment]
     provider.resolution_error = failure
-    result = workspace_cli.run("messages", output_format="json")
+    result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
     error = _error(result)
     assert (error["code"], error["provider_code"]) == (
         "service_failed",

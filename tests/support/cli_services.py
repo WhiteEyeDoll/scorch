@@ -1,4 +1,4 @@
-"""Fake providers for the setup commands: sign-in, ``auth --check``, and renewal.
+"""Fake providers for the setup commands: sign-in, ``auth check``, and renewal.
 
 The provider is the engine tests' ``FakeProvider``, registered as ``fake`` (or
 under another name) in the isolated registry, so the CLI reaches it only
@@ -6,20 +6,20 @@ through the registry as it reaches a real one. The browser sign-in and
 renewal hooks are registered with it and record what the CLI asked of them.
 """
 
-import asyncio
 from collections.abc import Callable, Mapping
 from datetime import datetime
 
-import pytest
-
 from scorch.models import Record
+from scorch.providers.events import ApprovalWait, notify_approval
 from scorch.providers.models import Identity, ProviderName
-from scorch.providers.sign_in import BrowserAuth, CredentialField, Grant
+from scorch.providers.sign_in import BrowserApproval, CredentialField, Grant
 from tests.support.cli_cleanup import FactoryCheck, Served
+from tests.support.cli_harness import ConfigDirCli
 from tests.support.fake import FAKE, FAKE_FIELDS, check_credentials, register_fake
 from tests.support.items import LABELLED_ME
 from tests.support.providers import FakeProvider
 from tests.support.registry import unreachable_authorize, unreachable_refresh
+from tests.support.setup import SavedFiles, saved_files
 
 
 class ServedSignIn(Served[FakeProvider]):
@@ -37,18 +37,27 @@ class ServedSignIn(Served[FakeProvider]):
         self.provider.on_identity = raise_error
 
 
+def assert_nothing_written(
+    cli: ConfigDirCli, served: ServedSignIn, original: SavedFiles
+) -> None:
+    """The command left ``cli``'s configuration directory as ``original`` and
+    built no provider."""
+    assert saved_files(cli.config_dir) == original
+    assert served.calls == []
+
+
 def serve_sign_in(
     name: ProviderName = FAKE,
     *,
-    credential_fields: tuple[CredentialField, ...] = FAKE_FIELDS,
-    browser_auth: BrowserAuth | None = None,
+    fields: tuple[CredentialField, ...] = FAKE_FIELDS,
+    approval: BrowserApproval | None = None,
     identity: Identity = LABELLED_ME,
     check: FactoryCheck | None = check_credentials,
 ) -> ServedSignIn:
     """Register a fake provider as ``name``; only inside ``isolated_registry``.
 
     Its factory runs ``check``, the fake's credential checks unless a test of
-    other ``credential_fields`` replaces them. It has no selector help, so
+    other ``fields`` replaces them. It has no selector help, so
     ``config`` shows no syntax hint.
     """
     provider = FakeProvider(identity=identity, channels=())
@@ -56,9 +65,10 @@ def serve_sign_in(
     served = ServedSignIn(provider, check=check)
     register_fake(
         served.factory,
+        provider_class=FakeProvider,
         name=name,
-        credential_fields=credential_fields,
-        browser_auth=browser_auth,
+        fields=fields,
+        approval=approval,
         selector_help=None,
     )
     return served
@@ -102,10 +112,10 @@ class FakeBrowserSignIn:
         self.pasted: list[str] = []
         self.finished: list[float] = []
 
-    def browser_auth(self, *, pasted: bool = True) -> BrowserAuth:
-        """The registration's browser sign-in; without ``pasted``, it has no
-        --no-browser."""
-        return BrowserAuth(
+    def approval(self, *, pasted: bool = True) -> BrowserApproval:
+        """The registration's approval in the browser; without ``pasted``, it
+        has no --no-browser."""
+        return BrowserApproval(
             fields=self.fields,
             authorize=self._authorize,
             refresh=unreachable_refresh,
@@ -125,8 +135,14 @@ class FakeBrowserSignIn:
         )
 
     async def _authorize(self, settings: Mapping[str, str], timeout: float) -> Grant:
+        """Approved at once, after reporting a two-minute wait for it, as a
+        provider's approval in the browser does."""
         self.authorized.append(SignInCall(settings=dict(settings), timeout=timeout))
-        return self._grant(settings)
+        notify_approval(ApprovalWait(seconds=120))
+        try:
+            return self._grant(settings)
+        finally:
+            notify_approval(ApprovalWait())
 
     def _start_pasted(self, settings: Mapping[str, str]) -> PastedAttempt:
         self.started.append(dict(settings))
@@ -148,9 +164,6 @@ class PastedAttempt:
         self._settings = settings
 
     def check(self, pasted: str) -> str | None:
-        # The prompt runs outside the event loop, so one Ctrl-C cancels it.
-        with pytest.raises(RuntimeError):
-            asyncio.get_running_loop()
         self._sign_in.pasted.append(pasted)
         if len(self._sign_in.pasted) < self._sign_in.paste_attempts:
             return "That is not the address the service sent you to"
@@ -175,8 +188,8 @@ class FakeRenewal:
         self.on_refresh: Callable[[], None] | None = None
         self.calls: list[RenewalCall] = []
 
-    def browser_auth(self) -> BrowserAuth:
-        return BrowserAuth(
+    def approval(self) -> BrowserApproval:
+        return BrowserApproval(
             fields=(), authorize=unreachable_authorize, refresh=self._refresh
         )
 

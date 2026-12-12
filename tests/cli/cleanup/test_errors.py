@@ -12,10 +12,11 @@ import pytest
 import typer
 from pydantic import BaseModel, ValidationError
 
+from scorch.application.config import ConfigError
+from scorch.application.errors import add_inclusions
 from scorch.cleanup import TimeBounds
 from scorch.cli.codes import EXIT_STATUS, ErrorCode
 from scorch.cli.commands.cleanup import request
-from scorch.cli.config import ConfigError
 from scorch.cli.subjects import subject_named
 from scorch.errors import (
     AuthenticationError,
@@ -23,16 +24,21 @@ from scorch.errors import (
     ProviderError,
     RefusedInputError,
 )
+from scorch.providers.values import RefusedReferenceError
 from tests.support.cli_cleanup import (
     CONFIG_PATH,
+    MESSAGES,
     CleanupProvider,
     CommandSubject,
     Served,
+    assert_unexpected_error,
     every_command,
     merge_workspace_settings,
 )
 from tests.support.cli_harness import CliHarness, assert_error, json_output
-from tests.support.fake import FAKE, register_fake
+from tests.support.fake import register_fake
+from tests.support.providers import FakeProvider
+from tests.support.reports import unwrapped
 from tests.support.secrets import (
     COOKIE,
     MESSAGE_TEXT,
@@ -57,9 +63,7 @@ def test_an_unknown_selected_provider_is_a_safe_usage_error(
         credentials={"api_key": TOKEN},
         include=["room"],
     )
-    result = workspace_cli.run(
-        "--provider", "unregistered", "messages", workspace="remote"
-    )
+    result = workspace_cli.run("messages", "delete", "--preview", workspace="remote")
     assert result.exit_code == 2, result.output
     assert "Unknown provider" in result.output
     assert served.calls == []
@@ -70,15 +74,14 @@ def test_an_unknown_selected_provider_is_a_safe_usage_error(
     "selectors",
     [
         [],
-        ["--provider", FAKE],
         ["--workspace", "missing"],
-        ["--provider", "missing", "--workspace", "work"],
+        ["-w", "missing"],
     ],
 )
 def test_a_run_selects_exactly_one_workspace(
     workspace_cli, served: Served, provider: CleanupProvider, selectors
 ):
-    result = workspace_cli.invoke([*selectors, "messages", "--delete", "--no-confirm"])
+    result = workspace_cli.invoke([*selectors, "messages", "delete", "--no-confirm"])
     assert result.exit_code == 2, result.output
     assert "workspace" in result.output.lower()
     assert served.calls == []
@@ -89,7 +92,7 @@ def test_a_run_selects_exactly_one_workspace(
 
 def test_workspace_credentials_are_not_inherited(workspace_cli, served: Served):
     merge_workspace_settings(workspace="personal", credentials={})
-    result = workspace_cli.run("messages", workspace="personal")
+    result = workspace_cli.run("messages", "delete", "--preview", workspace="personal")
     assert result.exit_code == 2, result.output
     assert served.calls == []
     assert served.opened == 0
@@ -140,7 +143,7 @@ def test_workspace_credentials_are_not_inherited(workspace_cli, served: Served):
 def test_an_invalid_date_is_a_safe_usage_error(
     *, workspace_cli, served: Served, option, value
 ):
-    result = workspace_cli.run("messages", option, value)
+    result = workspace_cli.run("messages", "delete", "--preview", option, value)
     assert result.exit_code == 2, result.output
     message = " ".join(result.output.split())
     assert f"{option} must be a date (YYYY-MM-DD) or a time" in message
@@ -160,21 +163,19 @@ def test_date_limits_refused_for_another_reason_are_an_unexpected_error(
 
     monkeypatch.setattr(request, "TimeBounds", refused)
     result = workspace_cli.run(
-        "messages", "--after", "2025-01-01", output_format=output_format
+        *MESSAGES.line("--after", "2025-01-01"),
+        output_format=output_format,
     )
     assert result.exit_code == 1, result.output
-    assert_error(
-        result,
-        output_format,
-        code="unexpected_error",
-        message="Message cleanup failed due to an unexpected error (ValidationError).",
+    assert_unexpected_error(
+        result, output_format, command=MESSAGES, error_type="ValidationError"
     )
     assert served.calls == []
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "-inf", "PRIVATE_TIMEOUT"])
 def test_the_timeout_must_be_finite_and_positive(workspace_cli, served: Served, value):
-    result = workspace_cli.run("--timeout", value, "messages")
+    result = workspace_cli.run("--timeout", value, "messages", "delete", "--preview")
     assert result.exit_code == 2, result.output
     assert "finite positive" in result.output
     assert "PRIVATE_TIMEOUT" not in result.output
@@ -187,9 +188,10 @@ def test_an_empty_channel_scope_is_refused(
     workspace_cli, served: Served, provider: CleanupProvider, command: CommandSubject
 ):
     merge_workspace_settings(include=[])
-    result = workspace_cli.run(command.name, command.change_flag, "--no-confirm")
+    result = workspace_cli.run(*command.line(apply=True), output_format="json")
     assert result.exit_code == 2, result.output
-    assert "scorch config" in result.output
+    # The workspace's own command to choose its channels.
+    assert add_inclusions("work") in json_output(result)["error"]["message"]
     assert served.calls == []
     assert provider.changes == []
 
@@ -198,7 +200,7 @@ def test_a_missing_configuration_file_is_a_safe_usage_error(
     workspace_cli, served: Served
 ):
     CONFIG_PATH.unlink()
-    result = workspace_cli.run("messages")
+    result = workspace_cli.run("messages", "delete", "--preview")
     assert result.exit_code == 2
     assert served.calls == []
     assert_private(result)
@@ -220,7 +222,7 @@ def test_a_missing_configuration_file_is_a_safe_usage_error(
 )
 def test_bad_credentials_are_not_echoed(workspace_cli, served: Served, data):
     merge_workspace_settings(credentials=data)
-    result = workspace_cli.run("messages")
+    result = workspace_cli.run("messages", "delete", "--preview")
     assert result.exit_code == 2, result.output
     assert served.calls == []
     assert served.opened == 0
@@ -229,7 +231,7 @@ def test_bad_credentials_are_not_echoed(workspace_cli, served: Served, data):
 
 def test_a_non_utf8_configuration_file_is_safe(workspace_cli, served: Served):
     CONFIG_PATH.write_bytes(b"\xffPRIVATE")
-    result = workspace_cli.run("messages")
+    result = workspace_cli.run("messages", "delete", "--preview")
     assert result.exit_code == 2
     assert "PRIVATE" not in result.output
     assert served.calls == []
@@ -237,7 +239,7 @@ def test_a_non_utf8_configuration_file_is_safe(workspace_cli, served: Served):
 
 def test_malformed_yaml_is_safe(workspace_cli, served: Served):
     CONFIG_PATH.write_text('providers: ["' + TOKEN, encoding="utf-8")
-    result = workspace_cli.run("messages")
+    result = workspace_cli.run("messages", "delete", "--preview")
     assert result.exit_code == 2
     assert served.calls == []
     assert_private(result)
@@ -256,7 +258,7 @@ LIBRARY_ERRORS = [
     pytest.param(
         AuthenticationError("invalid_auth"),
         "authentication_failed",
-        "Run 'scorch auth' to sign in again.",
+        "Run 'scorch auth login' to sign in again.",
         id="authentication",
     ),
     pytest.param(
@@ -290,7 +292,7 @@ def test_discovery_failures_show_safe_diagnostics(
 ):
     provider.listing_error = error
     result = workspace_cli.run(
-        "messages", "--delete", "--no-confirm", output_format=output_format
+        "messages", "delete", "--no-confirm", output_format=output_format
     )
     assert result.exit_code == EXIT_STATUS[code], result.output
     if output_format == "json":
@@ -323,7 +325,7 @@ def test_invalid_service_data_does_not_print_its_input(
         Response.model_validate({"count": MESSAGE_TEXT + TOKEN})
     except ValidationError as error:
         provider.listing_error = error
-    result = workspace_cli.run("messages")
+    result = workspace_cli.run("messages", "delete", "--preview")
     assert result.exit_code == 1
     assert "failed due to an unexpected error (ValidationError)" in result.stderr
     assert_private(result)
@@ -337,12 +339,12 @@ def test_an_unexpected_error_during_a_change_is_uncertain_and_not_printed(
     provider.replies[command.change_of(first)] = ValueError(
         TOKEN + COOKIE + MESSAGE_TEXT
     )
-    result = workspace_cli.run(command.name, command.change_flag, "--no-confirm")
+    result = workspace_cli.run(*command.line(apply=True))
     assert result.exit_code == 1, result.output
     assert len(provider.changes) == 1
     assert served.closed == 1
-    assert result.stdout.count("Cleanup stopped early") == 1
-    assert "there is no rollback." in " ".join(result.stdout.split())
+    assert result.stdout.count("⚠ Stopped before finishing") == 1
+    assert "Nothing was rolled back." in unwrapped(result.stdout)
     assert "failed" not in result.stderr.lower()
     assert_private(result)
 
@@ -354,7 +356,7 @@ def test_credentials_refused_during_a_run_are_an_authentication_failure(
     # Credentials revoked after sign-in surface mid-run; it is a sign-in
     # problem, not a failed cleanup step.
     provider.listing_error = AuthenticationError("token_revoked")
-    result = workspace_cli.run(command.name, output_format="json")
+    result = workspace_cli.run(*command.line(), output_format="json")
     assert result.exit_code == 1, result.output
     error = json_output(result)["error"]
     assert (error["code"], error["provider_code"]) == (
@@ -362,7 +364,7 @@ def test_credentials_refused_during_a_run_are_an_authentication_failure(
         "token_revoked",
     )
     assert error["message"].startswith(f"{_label(command)} failed:")
-    assert error["message"].endswith("Run 'scorch auth' to sign in again.")
+    assert error["message"].endswith("Run 'scorch auth login' to sign in again.")
     assert_private(result)
 
 
@@ -371,22 +373,44 @@ def test_a_provider_configuration_error_during_resolution_is_a_usage_error(
     *, workspace_cli, served: Served, provider: CleanupProvider, output_format: str
 ):
     provider.resolution_error = RefusedInputError("Invalid channel reference.")
-    result = workspace_cli.run(
-        "messages", "--delete", "--no-confirm", output_format=output_format
+    result = workspace_cli.run(*MESSAGES.line(apply=True), output_format=output_format)
+    assert_error(
+        result,
+        output_format,
+        code="invalid_configuration",
+        message="Invalid channel reference.",
+        exit_code=2,
     )
-    assert result.exit_code == 2, result.output
-    if output_format == "json":
-        assert json_output(result) == {
-            "version": 1,
-            "error": {
-                "code": "invalid_configuration",
-                "message": "Invalid channel reference.",
-            },
-        }
-    else:
-        assert "Invalid channel reference." in result.stderr
     assert provider.changes == []
     assert served.closed == 1
+    assert_private(result)
+
+
+@every_command
+@pytest.mark.parametrize("output_format", ["table", "json"])
+def test_a_refused_reference_is_repeated_only_in_the_table(
+    *,
+    workspace_cli,
+    served: Served,
+    provider: CleanupProvider,
+    command: CommandSubject,
+    output_format: str,
+):
+    # The reference, often a channel's name, helps the person find it; a
+    # JSON error, which may be saved, names the problem alone.
+    provider.resolution_error = RefusedReferenceError(
+        "planted-reference", before="Invalid fake reference", after="; check it."
+    )
+    result = workspace_cli.run(*command.line(), output_format=output_format)
+    assert result.exit_code == 2, result.output
+    if output_format == "json":
+        assert json_output(result)["error"] == {
+            "code": "invalid_configuration",
+            "message": "Invalid fake reference; check it.",
+        }
+        assert "planted-reference" not in result.output
+    else:
+        assert "Invalid fake reference 'planted-reference'; check it." in result.stderr
     assert_private(result)
 
 
@@ -427,14 +451,42 @@ def test_unexpected_errors_of_a_factory_are_sanitized(
     factory,
     error_type,
 ):
-    register_fake(factory)
-    result = workspace_cli.run(command.name, output_format=output_format)
+    register_fake(factory, provider_class=FakeProvider)
+    result = workspace_cli.run(*command.line(), output_format=output_format)
     assert result.exit_code == 1, result.output
-    message = f"{_label(command)} failed due to an unexpected error ({error_type})."
-    assert_error(result, output_format, code="unexpected_error", message=message)
-    if output_format != "json":
-        assert result.stdout == ""
-    assert_private(result)
+    assert_unexpected_error(
+        result, output_format, command=command, error_type=error_type
+    )
+
+
+def test_a_providers_refusal_of_an_input_reads_as_its_refusal_of_a_request(
+    *, workspace_cli: CliHarness, isolated_registry: None
+):
+    # One refusal, raised before any request and by a request: a provider
+    # refuses a kind of credential by its look and by the service's answer.
+    reason = "Credentials of this kind act as the app"
+    errors = [
+        ProviderError("app_credentials", message=reason, meaning="setup_required"),
+        RefusedInputError(
+            str(ProviderError("app_credentials", message=reason)),
+            provider_code="app_credentials",
+            meaning="setup_required",
+        ),
+    ]
+
+    def factory(credentials, timeout):
+        raise errors.pop()
+
+    register_fake(factory, provider_class=FakeProvider)
+    results = [
+        workspace_cli.run("messages", "delete", "--preview", output_format="json")
+        for _ in range(2)
+    ]
+    refused_input, refused_request = (json_output(result) for result in results)
+    assert refused_input == refused_request
+    assert refused_input["error"]["code"] == "invalid_configuration"
+    assert refused_input["error"]["provider_code"] == "app_credentials"
+    assert [result.exit_code for result in results] == [2, 2]
 
 
 PREPARATION_ERRORS = [
@@ -461,8 +513,10 @@ def test_preparation_keeps_typed_errors_exits_and_cancellation(
     def factory(credentials, timeout):
         raise error
 
-    register_fake(factory)
-    result = workspace_cli.run("messages", output_format=output_format)
+    register_fake(factory, provider_class=FakeProvider)
+    result = workspace_cli.run(
+        "messages", "delete", "--preview", output_format=output_format
+    )
     assert result.exit_code == exit_code, result.output
     if code is None:
         assert result.stdout == result.stderr == ""

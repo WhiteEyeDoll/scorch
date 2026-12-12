@@ -10,6 +10,7 @@ exit code: 1
     "workspace_id": "ws"
   },
   "action": "delete",
+  "messages_scope": "sent",
   "channels": [
     {
       "id": "C1",

@@ -7,8 +7,12 @@ import pytest
 from scorch.errors import ProviderError
 from scorch.providers.slack import oauth
 from tests.providers.slack.oauth.support import CLIENT_ID, free_port, refuses, visit
-from tests.support.secrets import AUTHORIZATION_CODE, TOKEN
-from tests.support.slack import oauth_access_body, sdk_response
+from tests.support.slack import (
+    AUTHORIZATION_CODE,
+    TOKEN,
+    oauth_access_body,
+    sdk_response,
+)
 
 
 async def test_cancellation_while_the_browser_opens_closes_the_listener(sdk):

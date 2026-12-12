@@ -275,9 +275,9 @@ def test_plan_panel_frames_and_text_use_their_theme_roles(
     assert_roles(
         after(output, "✉ Messages"),
         {
-            "channel": DARK.table_header,
-            "sent_at": DARK.table_header,
-            "text": DARK.table_header,
+            "Channel": DARK.table_header,
+            "Sent at": DARK.table_header,
+            "Text": DARK.table_header,
             "general": DARK.body,
             "[red]literal body[/red]": DARK.body,
             "2026-01-01 00:00:00Z": DARK.muted,
@@ -302,26 +302,33 @@ def test_result_keeps_frame_and_text_colors_separate_with_status_in_title(
         result,
     )
     output = styled(report, verbose=True)
-    icon = "⚠" if stopped else "✗" if failed else "✓"
     title = (
-        "Cleanup stopped early (known partial counts)" if stopped else "Cleanup result"
+        "⚠ Stopped before finishing"
+        if stopped
+        else "✗ Finished with failures"
+        if failed
+        else "✓ Finished"
     )
     assert_roles(
         output,
         {
-            f"{icon} {title}": DARK.error if stopped or failed else DARK.success,
+            # The heading of every panel is bold.
+            title: f"bold {DARK.error if stopped or failed else DARK.success}",
             "─────": DARK.border,
-            "Failed ": DARK.body,
+            f"of {result.eligible} eligible": DARK.muted,
         },
     )
-    count = output.plain.index("Failed ") + len("Failed ")
-    assert_role(
-        output[count : count + 1], str(failed), DARK.error if failed else DARK.muted
-    )
-    assert WORDMARK not in output.plain
-    assert output.plain.count("╭") == failed
     if failed:
-        assert_roles(after(output, "╭"), {"╭": DARK.border, "code": DARK.table_header})
+        assert_roles(output, {"Failed ": DARK.body})
+        count = output.plain.index("Failed ") + len("Failed ")
+        assert_role(output[count : count + 1], "1", f"bold {DARK.error}")
+    else:
+        assert "Failed" not in output.plain
+    # The result panel, then the verbose failure table when anything failed.
+    assert output.plain.count("╭") == 1 + failed
+    if failed:
+        table = output[output.plain.rindex("╭") :]
+        assert_roles(table, {"╭": DARK.border, "Code": DARK.table_header})
 
 
 def test_channels_table_renders_semantic_roles_and_right_aligned_counts():
@@ -338,9 +345,9 @@ def test_channels_table_renders_semantic_roles_and_right_aligned_counts():
         channels,
         {
             "# Channels": DARK.header,
-            "name": DARK.table_header,
-            "id": DARK.table_header,
-            "count": DARK.table_header,
+            "Name": DARK.table_header,
+            "ID": DARK.table_header,
+            "Count": DARK.table_header,
             "[red]general[/red]": DARK.body,
             "random": DARK.body,
             "room": DARK.muted,
@@ -372,11 +379,11 @@ def test_an_empty_item_list_is_a_muted_no_results():
 @pytest.mark.parametrize(
     ("subject", "identifiers"),
     [
-        ("files", {"file_id": DARK.table_header, "F0": DARK.muted}),
+        ("files", {"File ID": DARK.table_header, "F0": DARK.muted}),
         (
             "reactions",
             {
-                "reaction": DARK.table_header,
+                "Reaction": DARK.table_header,
                 "C1": DARK.muted,
                 "0.0": DARK.muted,
                 "fire": DARK.muted,
@@ -385,8 +392,8 @@ def test_an_empty_item_list_is_a_muted_no_results():
         (
             "messages",
             {
-                "channel_id": DARK.table_header,
-                "message_id": DARK.table_header,
+                "Channel ID": DARK.table_header,
+                "Message ID": DARK.table_header,
                 "0.0": DARK.muted,
             },
         ),
@@ -406,13 +413,13 @@ def test_failure_tables_mute_identifiers_highlight_codes_and_drop_kind(
             **identifiers,
             "denied": DARK.error,
             "Why they failed:": DARK.label,
-            "Processed 1 of 1 eligible": DARK.muted,
+            "of 1 eligible": DARK.muted,
             "Time taken: 3.25 seconds": DARK.muted,
         },
     )
     assert_role(
-        after(output, "file_id" if subject == "files" else "channel_id"),
-        "code",
+        after(output, "File ID" if subject == "files" else "Channel ID"),
+        "Code",
         DARK.table_header,
     )
 

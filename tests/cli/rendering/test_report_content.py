@@ -25,6 +25,7 @@ def test_a_default_report_is_a_summary_without_message_ids_or_bodies(apply):
         **PREVIEW_REPORT,
         "mode": "apply" if apply else "preview",
         "action": "delete",
+        "messages_scope": "sent",
         "channels": [{"id": "C1", "count": 1}],
         "eligible": 1,
         "oldest": "2026-01-01T00:00:00+00:00",
@@ -75,4 +76,4 @@ def test_channel_counts_use_eligible_messages_by_id_including_empty_channels(
         {"id": "C3", "count": 0},
     ]
     assert report.eligible == 3
-    assert "count" in rendered(report, verbose=verbose)
+    assert "Count" in rendered(report, verbose=verbose)

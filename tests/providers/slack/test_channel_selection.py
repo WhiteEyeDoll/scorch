@@ -5,6 +5,7 @@ from scorch.providers.models import Channel
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.provider import SlackProvider
 from scorch.providers.slack.selector_help import SELECTOR_HELP
+from scorch.providers.values import RefusedReferenceError, shown_reference
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
     DIRECT_MESSAGE,
@@ -15,6 +16,7 @@ from tests.support.slack import (
     SECOND,
     SESSION_SCOPES,
     THIRD,
+    assert_nothing_changed,
     auth_test,
     catalog_request,
     catalog_response,
@@ -26,6 +28,7 @@ from tests.support.slack import (
     mock_client,
     resolve,
     search_hit,
+    search_request,
     search_response,
 )
 
@@ -70,23 +73,21 @@ async def test_unknown_set_names_the_entry_and_lists_the_supported_sets():
     with pytest.raises(RefusedInputError) as caught:
         await resolve(client, [unknown])
     diagnostic = str(caught.value)
-    # test_selector_help pins the sets the help advertises.
+    # The help lists every set of the grammar.
     for supported in SELECTOR_HELP.sets:
         assert supported.selector in diagnostic
     assert unknown in diagnostic
     assert client.mock_calls == []
 
 
-async def test_invalid_selector_is_named_with_controls_escaped_and_length_capped():
+@pytest.mark.parametrize("selector", ["bad name\x1b[2J", "x" * 200])
+async def test_an_invalid_selector_is_repeated_as_every_provider_does(selector):
     client = mock_client()
-    with pytest.raises(RefusedInputError) as caught:
-        await resolve(client, ["bad name\x1b[2J"])
-    assert "bad name\\x1b[2J" in str(caught.value)
+    with pytest.raises(RefusedReferenceError) as caught:
+        await resolve(client, [selector])
+    assert shown_reference(selector) in str(caught.value)
     assert "\x1b" not in str(caught.value)
-    with pytest.raises(RefusedInputError) as caught:
-        await resolve(client, ["x" * 200 + " "])
-    assert "x" * 77 + "..." in str(caught.value)
-    assert "x" * 78 not in str(caught.value)
+    assert shown_reference(selector) not in caught.value.problem
     assert client.mock_calls == []
 
 
@@ -130,8 +131,7 @@ async def test_mixed_selectors_deduplicate_and_exclusions_always_win():
         catalog_request(cursor) for cursor in (None, "next=")
     ]
     client.search_messages.assert_not_awaited()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
     client.session.close.assert_not_awaited()
 
 
@@ -412,14 +412,9 @@ async def test_enumerated_dm_reuses_verified_peer_and_own_author_discovery_guard
     )
     assert [(message.id, message.text) for message in messages] == [(FIRST, "verified")]
     client.search_messages.assert_awaited_once_with(
-        query="from:<@U123> in:<@U456>",
-        sort="timestamp",
-        sort_dir="asc",
-        count=100,
-        page=1,
+        **search_request("from:<@U123> in:<@U456>")
     )
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
     client.session.close.assert_not_awaited()
 
 

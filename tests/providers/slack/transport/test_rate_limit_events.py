@@ -6,10 +6,9 @@ from aiohttp import web
 
 from scorch.providers.events import observe_rate_limits
 from scorch.providers.slack import SlackProvider
-from scorch.providers.slack import session as slack_session
-from tests.providers.slack.transport.support import server
-from tests.support.slack import RecordedWaits
+from tests.providers.slack.transport.support import local_client
 from tests.support.slack import message as slack_message
+from tests.support.wire import RecordedWaits
 
 
 async def test_notifications_surround_actual_wait_before_retry(monkeypatch):
@@ -29,11 +28,7 @@ async def test_notifications_surround_actual_wait_before_retry(monkeypatch):
         return web.json_response({"ok": True})
 
     with observe_rate_limits(lambda wait: events.append(wait.seconds)):
-        async with (
-            server(handler) as base_url,
-            slack_session.open_client(wait=sleep) as client,
-        ):
-            client.base_url = base_url
+        async with local_client(handler, wait=sleep) as client:
             assert (await client.chat_delete(channel="C123", ts="1.0"))["ok"]
     assert events == ["request", 60, ("sleep", 60), None, "request"]
 
@@ -65,12 +60,8 @@ async def test_callback_failure_aborts_without_replay(
     # The observer's own error passes every error translation and reaches the
     # scope that installed it unchanged.
     # The client's exit is inside the block on purpose: the error passes it too.
-    with pytest.raises(error_type) as caught, observe_rate_limits(observe):  # noqa: PT012
-        async with (
-            server(handler) as base_url,
-            slack_session.open_client(wait=waits) as client,
-        ):
-            client.base_url = base_url
+    with pytest.raises(error_type) as caught, observe_rate_limits(observe):
+        async with local_client(handler, wait=waits) as client:
             await client.chat_delete(channel="C123", ts="1.0")
     assert caught.value is error
     assert client.session is not None
@@ -108,11 +99,7 @@ async def test_wait_failure_preserved_when_end_notification_fails(
         )
 
     with observe_rate_limits(observe):
-        async with (
-            server(handler) as base_url,
-            slack_session.open_client(wait=sleep) as client,
-        ):
-            client.base_url = base_url
+        async with local_client(handler, wait=sleep) as client:
             with pytest.raises(error_type) as caught:
                 await client.chat_delete(channel="C123", ts="1.0")
             assert caught.value is error
@@ -145,17 +132,16 @@ async def test_task_cancellation_ends_wait_without_replay(monkeypatch, cleanup_f
 
     with observe_rate_limits(observe):
         async with (
-            server(handler) as base_url,
-            slack_session.open_client(wait=sleep) as client,
+            local_client(handler, wait=sleep) as client,
+            asyncio.TaskGroup() as group,
+            asyncio.timeout(5),
         ):
-            client.base_url = base_url
-            async with asyncio.TaskGroup() as group, asyncio.timeout(5):
-                task = group.create_task(client.chat_delete(channel="C123", ts="1.0"))
-                await waiting.wait()
-                task.cancel("stop waiting")
-                with pytest.raises(asyncio.CancelledError, match="stop waiting"):
-                    await task
-                assert task.cancelled()
+            task = group.create_task(client.chat_delete(channel="C123", ts="1.0"))
+            await waiting.wait()
+            task.cancel("stop waiting")
+            with pytest.raises(asyncio.CancelledError, match="stop waiting"):
+                await task
+            assert task.cancelled()
         assert client.session is not None
         assert client.session.closed
     assert len(calls) == 1
@@ -172,8 +158,7 @@ async def test_a_provider_never_reports_an_observer_failure_as_a_request_failure
         raise RuntimeError("observer failed")
 
     message = slack_message("1.0")
-    async with server(handler) as base_url, slack_session.open_client() as client:
-        client.base_url = base_url
+    async with local_client(handler) as client:
         with (
             pytest.raises(RuntimeError, match="observer failed"),
             observe_rate_limits(observe),

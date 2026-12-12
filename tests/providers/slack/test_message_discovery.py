@@ -1,31 +1,34 @@
 import random
 from datetime import date
 from decimal import Decimal
+from unittest.mock import AsyncMock
 
 import pytest
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
 from scorch.errors import ProviderError
 from scorch.providers.events import observe_discovery_notes
-from scorch.providers.models import NO_HINTS, DateHints
-from scorch.providers.slack.message_discovery import discover_messages
-from scorch.providers.slack.times import widened
+from scorch.providers.models import ALL_DATES
+from scorch.providers.slack.message_discovery import ARCHIVED_EDITS, discover_messages
+from tests.support.items import excluding
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
     CONVERSATION,
     FIRST,
     SECOND,
     THIRD,
-    RecordedWaits,
     api_error,
+    assert_nothing_changed,
     discover,
     discovery_client,
+    failed_discovery,
     history_response,
     history_row,
     sdk_response,
     search_hit,
     search_response,
 )
+from tests.support.wire import RecordedWaits
 
 
 @pytest.fixture
@@ -71,8 +74,7 @@ async def test_consistent_secondary_pagination_includes_a_partial_last_page(coun
     ]
     assert [item.id for item in await discover(client)] == [FIRST, SECOND, THIRD]
     assert client.search_messages.await_count == 2
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 @pytest.mark.parametrize(("pages", "first", "last"), [(0, 1, 0), (1, 1, 0), (0, 0, 0)])
@@ -142,8 +144,7 @@ async def test_malformed_or_inconsistent_secondary_pagination_stops_before_metad
     assert "private pagination" not in str(caught.value)
     client.conversations_history.assert_not_awaited()
     client.conversations_replies.assert_not_awaited()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 @pytest.mark.parametrize(
@@ -162,8 +163,7 @@ async def test_secondary_search_cap_cannot_be_hidden_by_smaller_primary_totals(
     assert caught.value.outcome != "refused"
     assert caught.value.fallback != "redact"
     client.conversations_history.assert_not_awaited()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 @pytest.mark.parametrize(("count", "per_page"), [(True, 1), (100.0, 100)])
@@ -184,8 +184,7 @@ async def test_secondary_capacity_cannot_normalize_malformed_primary_count(
     assert client.search_messages.await_count == 4
     client.conversations_history.assert_not_awaited()
     client.conversations_replies.assert_not_awaited()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 async def test_secondary_per_page_checks_page_count_when_primary_count_is_absent():
@@ -221,9 +220,8 @@ async def test_invalid_or_truncated_pagination_cannot_make_a_plan(total, pages, 
     client.search_messages.return_value = search_response(
         [search_hit()], total=total, pages=pages, count=count
     )
-    with pytest.raises(ProviderError) as caught:
-        await discover(client)
-    assert caught.value.outcome != "refused"
+    error = await failed_discovery(client)
+    assert error.outcome != "refused"
     client.conversations_history.assert_not_awaited()
 
 
@@ -271,9 +269,7 @@ async def test_invalid_or_truncated_pagination_cannot_make_a_plan(total, pages, 
 async def test_malformed_search_metadata_is_sanitized(data):
     client = discovery_client()
     client.search_messages.return_value = sdk_response(data)
-    with pytest.raises(ProviderError) as caught:
-        await discover(client)
-    assert_sanitized(caught.value)
+    await failed_discovery(client)
 
 
 @pytest.mark.parametrize(
@@ -349,16 +345,8 @@ async def test_other_authors_channels_and_authorless_events_are_not_hydrated():
     client.conversations_replies.assert_not_awaited()
 
 
-def test_hints_that_cannot_be_widened_are_omitted():
-    assert widened(DateHints(before=date.max)) == NO_HINTS
-    assert widened(DateHints(after=date.min)) == NO_HINTS
-    assert widened(DateHints(before=date(2024, 1, 10), after=date(2024, 1, 5))) == (
-        DateHints(before=date(2024, 1, 11), after=date(2024, 1, 3))
-    )
-
-
 @pytest.mark.parametrize("before", [None, date(2025, 1, 1)])
-async def test_lower_hint_narrows_the_search_subject_to_the_same_cap(before):
+async def test_lower_limit_narrows_the_search_subject_to_the_same_cap(before):
     client = discovery_client()
 
     async def search(*, query, **kwargs):
@@ -368,35 +356,35 @@ async def test_lower_hint_narrows_the_search_subject_to_the_same_cap(before):
 
     client.search_messages.side_effect = search
     with pytest.raises(ProviderError, match="search_result_limit"):
-        await discover(client, hints=DateHints(before=before))
+        await discover(client, bounds=excluding(before=before))
     client.conversations_history.assert_not_awaited()
     assert [
         item.id
         for item in await discover(
-            client, hints=DateHints(before=before, after=date(2023, 11, 14))
+            client, bounds=excluding(before=before, after=date(2023, 11, 14))
         )
     ] == [FIRST]
     assert client.search_messages.await_count == 2
     client.conversations_history.assert_awaited_once()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 @pytest.mark.parametrize("before", [None, date(2025, 1, 1)])
-async def test_lower_hint_does_not_bypass_cap_or_hydrate_partial_results(before):
+async def test_lower_limit_does_not_bypass_cap_or_hydrate_partial_results(before):
     client = discovery_client()
     client.search_messages.return_value = search_response(
         [search_hit()], total=10000, pages=100, count=100
     )
     with pytest.raises(ProviderError, match="search_result_limit") as caught:
-        await discover(client, hints=DateHints(before=before, after=date(2023, 11, 14)))
+        await discover(
+            client, bounds=excluding(before=before, after=date(2023, 11, 14))
+        )
     assert caught.value.outcome != "refused"
     assert caught.value.fallback != "redact"
     assert "after:2023-11-12" in client.search_messages.await_args.kwargs["query"]
     client.conversations_history.assert_not_awaited()
     client.conversations_replies.assert_not_awaited()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 async def test_exact_decimal_bounds_not_float_or_lexicographic():
@@ -457,11 +445,11 @@ async def test_inconsistent_search_is_restarted_until_it_settles(stale_attempt, 
     client.search_messages.side_effect = [*stale_attempt, *stale_attempt, *settled]
     notes = []
     with observe_discovery_notes(
-        lambda note: notes.append((note.kind, note.channel_id))
+        lambda note: notes.append((note.kind, note.channel_id, note.channel_name))
     ):
         found = await discover(client, wait=waits)
     assert [message.id for message in found] == [FIRST, SECOND]
-    assert notes == [("search_retry", "C123")] * 2
+    assert notes == [("search_retry", "C123", "general")] * 2
     assert waits.delays == [10, 10]
     pages = [call.kwargs["page"] for call in client.search_messages.await_args_list]
     assert pages == [*range(1, len(stale_attempt) + 1)] * 2 + [1, 2]
@@ -685,14 +673,217 @@ async def test_close_hits_share_one_read_that_gives_up_early_on_a_dense_span():
 
 
 @pytest.mark.parametrize(
-    ("archived", "editable"), [(True, False), (False, True), (None, True)]
+    ("archived", "editable", "reason"),
+    [(True, False, ARCHIVED_EDITS), (False, None, None), (None, None, None)],
 )
 async def test_messages_in_archived_channels_are_marked_not_editable(
-    archived, editable
+    archived, editable, reason
 ):
-    # Slack refuses edits in archived channels (is_inactive); unknown stays editable.
+    # Slack refuses edits in archived channels (is_inactive). Elsewhere, an
+    # unknown state included, a message may be edited when it may be deleted.
     client = discovery_client([search_hit()])
     channel = CONVERSATION.model_copy(update={"archived": archived})
-    found = await discover_messages(client, "U123", [channel], hints=NO_HINTS)
-    assert [message.editable for message in found] == [editable]
+    found = await discover_messages(client, "U123", [channel], bounds=ALL_DATES)
+    assert [(m.editable, m.not_editable_reason) for m in found] == [(editable, reason)]
+    assert [message.can_edit for message in found] == [archived is not True]
     assert all(message.deletable for message in found)
+
+
+# A thread started by someone else, whose replies follow it a second apart.
+PARENT = _ts(1700000000)
+
+
+def _reply(number: int) -> str:
+    return _ts(1700000000 + number)
+
+
+def _parent(replies: int, **summary) -> dict:
+    """The thread's first message as history lists it, summarizing its
+    ``replies``: by default the user and one other person replied."""
+    return history_row(
+        PARENT,
+        user="U999",
+        thread_ts=PARENT,
+        reply_count=replies,
+        latest_reply=_reply(replies),
+        **({"reply_users": ["U999", "U123"], "reply_users_count": 2} | summary),
+    )
+
+
+def _thread_client(own: list[int], replies: int, *, parent: dict) -> AsyncMock:
+    """A channel holding the user's top-level message, then ``parent``'s
+    thread with ``replies`` replies, ``own`` of them the user's, all found
+    by search. Replies come oldest first, ``limit`` to a page after the
+    parent, which every page repeats; a reply's own ``ts`` reads its thread,
+    as the parent's does, and any other answers ``thread_not_found``."""
+    earlier = _ts(1690000000)
+    thread = [
+        history_row(_reply(number), user="U123" if number in own else "U999")
+        for number in range(1, replies + 1)
+    ]
+    client = discovery_client(
+        [search_hit(earlier), *(search_hit(_reply(number)) for number in own)]
+    )
+    _channel_history(client, [history_row(earlier), parent])
+
+    async def replies_read(*, channel, ts, oldest, latest, inclusive, limit, cursor):
+        assert (channel, inclusive) == ("C123", True)
+        if ts != PARENT and ts not in {row["ts"] for row in thread}:
+            raise api_error("thread_not_found")
+        window = [
+            row
+            for row in thread
+            if Decimal(oldest) <= Decimal(row["ts"]) <= Decimal(latest)
+        ]
+        start = int(cursor or 0)
+        page = [parent, *window[start : start + limit]]
+        if start + limit >= len(window):
+            return history_response(page)
+        return history_response(
+            page, response_metadata={"next_cursor": str(start + limit)}
+        )
+
+    client.conversations_replies.side_effect = replies_read
+    return client
+
+
+def _thread_reads(client) -> list[tuple[str, str, str]]:
+    return [
+        (call.kwargs["ts"], call.kwargs["oldest"], call.kwargs["latest"])
+        for call in client.conversations_replies.await_args_list
+    ]
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        {},
+        # Slack's list of repliers need not name everyone: one shorter than
+        # its count may leave the user out.
+        {"reply_users": ["U999"], "reply_users_count": 7},
+        {"reply_users": ["U999", "U123"], "reply_users_count": "two"},
+    ],
+)
+async def test_a_thread_holding_many_candidates_is_read_once(summary):
+    own = list(range(2, 42, 2))
+    client = _thread_client(own, 60, parent=_parent(60, **summary))
+    found = await discover(client)
+    assert sorted(message.id for message in found) == sorted(
+        [_ts(1690000000), *map(_reply, own)], key=Decimal
+    )
+    assert _thread_reads(client) == [(PARENT, _reply(own[0]), _reply(own[-1]))]
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        # Every replier is named, and the user is not among them.
+        {"reply_users": ["U999"], "reply_users_count": 1},
+        # Summaries a read cannot use, on someone else's message, state
+        # nothing and stop nothing.
+        {"latest_reply": 1700000060},
+        {"reply_count": "60"},
+        {"thread_ts": None},
+    ],
+)
+async def test_candidates_outside_any_thread_that_may_hold_them_are_read_exactly(
+    summary,
+):
+    own = [5, 10, 15]
+    client = _thread_client(own, 60, parent=_parent(60) | summary)
+    found = await discover(client)
+    assert len(found) == 1 + len(own)
+    assert _thread_reads(client) == [(_reply(n), _reply(n), _reply(n)) for n in own]
+
+
+async def test_a_single_candidate_in_a_thread_keeps_its_exact_read():
+    client = _thread_client([7], 60, parent=_parent(60))
+    assert len(await discover(client)) == 2
+    assert _thread_reads(client) == [(_reply(7), _reply(7), _reply(7))]
+
+
+async def test_a_thread_read_out_of_pages_leaves_the_rest_to_exact_reads():
+    # Two candidates 450 replies apart: the thread read may take two pages,
+    # one per candidate, and finds only the first.
+    client = _thread_client([1, 451], 500, parent=_parent(500))
+    found = await discover(client)
+    assert len(found) == 3
+    assert _thread_reads(client) == [
+        *[(PARENT, _reply(1), _reply(451))] * 2,
+        (_reply(451), _reply(451), _reply(451)),
+    ]
+
+
+async def test_a_candidate_gone_from_a_read_thread_is_still_stale():
+    client = _thread_client([3, 6, 9], 60, parent=_parent(60))
+    # The reply at 6 was deleted after search listed it.
+    rows = client.conversations_replies.side_effect
+    deleted = _reply(6)
+
+    async def without_deleted(**request):
+        answer = await rows(**request)
+        answer.data["messages"] = [
+            row for row in answer.data["messages"] if row["ts"] != deleted
+        ]
+        if request["ts"] == deleted:
+            raise api_error("thread_not_found")
+        return answer
+
+    client.conversations_replies.side_effect = without_deleted
+    notes = []
+    with observe_discovery_notes(lambda note: notes.append(note.kind)):
+        found = await discover(client)
+    assert deleted not in {message.id for message in found}
+    assert len(found) == 3
+    assert notes == ["stale_candidate"]
+    assert _thread_reads(client) == [
+        (PARENT, _reply(3), _reply(9)),
+        (deleted, deleted, deleted),
+    ]
+
+
+async def test_a_thread_deleted_after_history_listed_it_falls_back_to_exact_reads():
+    client = _thread_client([3, 6], 60, parent=_parent(60))
+    rows = client.conversations_replies.side_effect
+
+    async def parent_gone(**request):
+        if request["ts"] == PARENT:
+            raise api_error("thread_not_found")
+        return await rows(**request)
+
+    client.conversations_replies.side_effect = parent_gone
+    assert len(await discover(client)) == 3
+    assert [read[0] for read in _thread_reads(client)] == [
+        PARENT,
+        _reply(3),
+        _reply(6),
+    ]
+
+
+async def test_a_candidate_is_looked_for_in_one_thread_at_most():
+    # An earlier thread whose replies span the same time may hold them too;
+    # once it is read without them, they are read exactly, never in a
+    # second thread, so the thread reads stay within a page per candidate.
+    own = [3, 6]
+    earlier = history_row(
+        _ts(1699999990),
+        user="U999",
+        thread_ts=_ts(1699999990),
+        reply_count=9,
+        latest_reply=_reply(60),
+    )
+    client = _thread_client(own, 60, parent=_parent(60))
+    _channel_history(client, [history_row(_ts(1690000000)), earlier, _parent(60)])
+    rows = client.conversations_replies.side_effect
+
+    async def replies(**request):
+        if request["ts"] == earlier["ts"]:
+            return history_response([earlier])
+        return await rows(**request)
+
+    client.conversations_replies.side_effect = replies
+    assert len(await discover(client)) == 3
+    assert [read[0] for read in _thread_reads(client)] == [
+        earlier["ts"],
+        *map(_reply, own),
+    ]

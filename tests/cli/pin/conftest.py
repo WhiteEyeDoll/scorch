@@ -1,12 +1,16 @@
 import pytest
 
-from tests.support import cli_cleanup
-from tests.support.cli_cleanup import PinningProvider, workspace_provider
+from tests.support.cli_cleanup import (
+    PinningProvider,
+    no_network,
+    served,
+    tty_errors,
+    workspace_cli,
+    workspace_provider,
+)
 
-workspace_cli = cli_cleanup.workspace_cli
-no_network = cli_cleanup.no_network
-served = cli_cleanup.served
-tty_errors = cli_cleanup.tty_errors
+# The fixtures the cleanup and pin suites share, which take ``provider``.
+__all__ = ["no_network", "provider", "served", "tty_errors", "workspace_cli"]
 
 
 @pytest.fixture

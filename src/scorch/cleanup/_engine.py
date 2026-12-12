@@ -30,6 +30,7 @@ from pydantic import Field
 from scorch.cleanup._execution import (
     ChangeOperations,
     FailureBuilder,
+    Step,
     execute,
     first_step,
 )
@@ -42,9 +43,9 @@ from scorch.cleanup._validation import (
 from scorch.cleanup.models import (
     CleanupProgress,
     CleanupResult,
+    IneligibleCount,
     ItemNoun,
     Plan,
-    TimeBounds,
 )
 from scorch.errors import ChatError
 from scorch.models import Record
@@ -64,15 +65,27 @@ from scorch.providers.events import (
 from scorch.providers.models import (
     Channel,
     File,
+    FileShare,
     Identity,
+    Ineligibility,
     Limitation,
     LimitationCondition,
     Message,
     ProviderName,
     Reaction,
     SubjectName,
+    TimeBounds,
 )
 from scorch.values import Choice
+
+
+def every_item[Item](
+    provider: ChatProvider, change: ChangeOperations[Item]
+) -> Callable[[Item], Step[Item]]:
+    """``change``'s first step for every item, bound to ``provider`` now, so
+    a change it cannot make is refused before the first one."""
+    first = first_step(provider, change)
+    return lambda _item: first
 
 
 class PlanIdentityError(ChatError):
@@ -104,17 +117,27 @@ class DiscoveryNotes:
 
 # What a plan's rules make of one item of the user's inside its bounds.
 # ``outside`` is not counted anywhere; the other skips are discovery notes.
+# ``partly_planned`` admits a listed item for a part of it, such as a file's
+# shares in the selected channels, which the plan holds as items of their own.
 type Verdict = Literal[
-    "planned", "outside", "ineligible", "not_editable", "shared_elsewhere"
+    "planned",
+    "partly_planned",
+    "outside",
+    "ineligible",
+    "not_editable",
+    "shared_elsewhere",
 ]
 
 
-class Triage[Item: (Message, File, Reaction)](Record):
+class Triage[Item: (Message, File | FileShare, Reaction)](Record):
     """Listed items sorted for a plan: those it admits, in the plan's order,
-    and the counted skips."""
+    those it admits a part of, and the counted skips."""
 
     planned: tuple[Item, ...]
+    partly: tuple[Item, ...] = ()
     ineligible: int = Field(ge=0)
+    # The ineligible items the provider said why for, by reason.
+    reasons: tuple[IneligibleCount, ...] = ()
     not_editable: int = Field(ge=0)
     shared_elsewhere: int = Field(ge=0)
 
@@ -139,7 +162,7 @@ ALWAYS: frozenset[LimitationCondition] = frozenset({"always"})
 _CONDITIONS = Choice[LimitationCondition](LimitationCondition)
 
 
-class SubjectRules[Item: (Message, File, Reaction), PlanT: Plan](Record):
+class SubjectRules[Item: (Message, File | FileShare, Reaction), PlanT: Plan](Record):
     """What one kind of item supplies to the shared discovery and apply."""
 
     noun: ItemNoun
@@ -159,7 +182,7 @@ class SubjectRules[Item: (Message, File, Reaction), PlanT: Plan](Record):
     # For a plan, the verdict on each item of the user's inside its bounds.
     subject_verdict: Callable[[PlanT], Callable[[Item], Verdict]]
     # The order of a plan's items, which apply() changes them in.
-    order: Callable[[Item], tuple[str | datetime, ...]]
+    order: Callable[[Item], tuple[bool | str | datetime, ...]]
     # The discovered plan: the draft with the planned items and what its
     # subject records of the triage's skips and the provider's notes. Every
     # value it records is already validated.
@@ -168,8 +191,15 @@ class SubjectRules[Item: (Message, File, Reaction), PlanT: Plan](Record):
     # record none leaves a caller's own discovery observer in place.
     collects_notes: bool
     failure: FailureBuilder[Item]
+    # For a plan, why the provider said an item it judged ineligible cannot
+    # be changed as the plan would: not deletable, or for a redaction, not
+    # editable; None when it did not say.
+    reason: Callable[[PlanT, Item], Ineligibility | None]
     # The limitation conditions a plan meets, such as a scan it records.
     conditions: Callable[[PlanT], frozenset[LimitationCondition]] = lambda _plan: ALWAYS
+    # The codes of the ``deletes_marked`` limitations a plan meets: the
+    # provider's marks on the items it may delete.
+    marked: Callable[[PlanT], frozenset[str]] = lambda _plan: frozenset()
 
     @property
     def label(self) -> str:
@@ -206,7 +236,7 @@ class Scope(Record):
     limitations: tuple[Limitation, ...] = ()
 
 
-def triage[Item: (Message, File, Reaction), PlanT: Plan](
+def triage[Item: (Message, File | FileShare, Reaction), PlanT: Plan](
     rules: SubjectRules[Item, PlanT], plan: PlanT, listed: Iterable[Item]
 ) -> Triage[Item]:
     """Judge every listed version of each item together, against ``plan``.
@@ -221,7 +251,9 @@ def triage[Item: (Message, File, Reaction), PlanT: Plan](
         versions.setdefault(rules.key(item), []).append(item)
     verdict = rules.verdict(plan)
     planned: list[Item] = []
+    partly: list[Item] = []
     skipped: Counter[Verdict] = Counter()
+    reasons: Counter[Ineligibility] = Counter()
     for item_versions in versions.values():
         item = rules.reconcile(item_versions)
         if item is None:
@@ -231,22 +263,33 @@ def triage[Item: (Message, File, Reaction), PlanT: Plan](
         judged = verdict(item)
         if judged == "planned":
             planned.append(item)
-        else:
-            skipped[judged] += 1
+            continue
+        if judged == "partly_planned":
+            partly.append(item)
+            continue
+        skipped[judged] += 1
+        reason = rules.reason(plan, item) if judged == "ineligible" else None
+        if reason is not None:
+            reasons[reason] += 1
     return Triage(
         planned=tuple(sorted(planned, key=rules.order)),
+        partly=tuple(sorted(partly, key=rules.order)),
         ineligible=skipped["ineligible"],
+        reasons=tuple(
+            IneligibleCount(reason=reason, count=count)
+            for reason, count in reasons.items()
+        ),
         not_editable=skipped["not_editable"],
         shared_elsewhere=skipped["shared_elsewhere"],
     )
 
 
-class Cleanup[Item: (Message, File, Reaction), PlanT: Plan](ABC):
+class Cleanup[Item: (Message, File | FileShare, Reaction), PlanT: Plan](ABC):
     """Discovery and apply of one subject through ``provider``.
 
     The provider's resources belong to the caller; an engine keeps nothing
     between calls. Each subject says how a plan changes its items
-    (``_changes``).
+    (``_steps``).
     """
 
     _rules: SubjectRules[Item, PlanT]
@@ -255,8 +298,10 @@ class Cleanup[Item: (Message, File, Reaction), PlanT: Plan](ABC):
         self.provider = provider
 
     @abstractmethod
-    def _changes(self, plan: PlanT) -> ChangeOperations[Item]:
-        """How ``plan`` changes each of its items."""
+    def _steps(self, plan: PlanT) -> Callable[[Item], Step[Item]]:
+        """How ``plan`` changes each of its items: the first step for each,
+        bound to the provider, or ``ChatError`` before any change when the
+        provider cannot make one the plan needs."""
 
     def _provider_name(self) -> ProviderName:
         """The provider's name, or ``ChatError``: a plan is bound to it."""
@@ -284,13 +329,19 @@ class Cleanup[Item: (Message, File, Reaction), PlanT: Plan](ABC):
         self, declared: Iterable[Limitation], plan: PlanT
     ) -> tuple[Limitation, ...]:
         """The ``declared`` limitations ``plan`` must state: those whose
-        condition it meets. A condition that is not one Scorch defines fails
-        safe: the limitation applies."""
+        condition it meets, a ``deletes_marked`` one when an item the plan may
+        delete carries its code. A condition that is not one Scorch defines
+        fails safe: the limitation applies."""
         met = self._rules.conditions(plan)
+        marked = self._rules.marked(plan)
         stated: list[Limitation] = []
         for limitation in declared:
             condition = _CONDITIONS.find(limitation.condition)
-            if condition is None or condition in met:
+            if condition == "deletes_marked":
+                applies = limitation.code in marked
+            else:
+                applies = condition is None or condition in met
+            if applies:
                 stated.append(limitation)
         return tuple(stated)
 
@@ -327,11 +378,16 @@ class Cleanup[Item: (Message, File, Reaction), PlanT: Plan](ABC):
             channels=scope.channels,
             bounds=arguments.bounds,
         )
-        found = rules.discovered(plan, triage(rules, plan, listed), notes)
-        # How the plan was found, such as by a scan, decides which apply;
-        # every value is a validated Limitation.
+        counted = triage(rules, plan, listed)
+        found = rules.discovered(plan, counted, notes)
+        # How the plan was found, such as by a scan, decides which limitations
+        # apply; every value is validated.
         return found.model_copy(
-            update={"limitations": self._stated(scope.limitations, found)}
+            update={
+                "ineligible": counted.ineligible,
+                "ineligible_reasons": counted.reasons,
+                "limitations": self._stated(scope.limitations, found),
+            }
         )
 
     async def _scope(self, arguments: DiscoveryArguments) -> Scope:
@@ -383,7 +439,7 @@ class Cleanup[Item: (Message, File, Reaction), PlanT: Plan](ABC):
             raise ChatError(
                 f"{rules.label.capitalize()} contains ineligible {rules.noun}s."
             )
-        first = first_step(self.provider, self._changes(snapshot))
+        first = self._steps(snapshot)
         identity = provided(
             await self.provider.get_identity(), Identity, noun="identity"
         )
@@ -415,16 +471,16 @@ class Cleanup[Item: (Message, File, Reaction), PlanT: Plan](ABC):
         return snapshot
 
 
-class OneChangeCleanup[Item: (Message, File, Reaction), PlanT: Plan](
+class OneChangeCleanup[Item: (Message, File | FileShare, Reaction), PlanT: Plan](
     Cleanup[Item, PlanT]
 ):
     """A subject whose every plan makes the same change, ``_change``."""
 
     _change: ChangeOperations[Item]
 
-    def _changes(self, plan: PlanT) -> ChangeOperations[Item]:
+    def _steps(self, plan: PlanT) -> Callable[[Item], Step[Item]]:
         del plan
-        return self._change
+        return every_item(self.provider, self._change)
 
     def check_changes(self) -> None:
         """Refuse, with ``ChatError``, a provider that cannot make this

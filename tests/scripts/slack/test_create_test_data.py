@@ -1,4 +1,5 @@
-"""The test-data command: preview by default, consent, its directory, and privacy."""
+"""The test-data command through Slack's seeding: preview by default,
+consent, its directory, and privacy."""
 
 import json
 import re
@@ -9,22 +10,16 @@ import pytest
 from slack_sdk.errors import SlackApiError
 from typer.testing import CliRunner, Result
 
+from integration.create_test_data import command
 from integration.directory import MARKER
-from integration.slack.create_test_data import command
-from scorch.cli.config import CredentialStore, default_config_dir
-from scorch.cli.credentials import RecordedAccount
+from scorch.application.config import CredentialStore, default_config_dir
+from scorch.application.credentials import RecordedAccount
 from scorch.providers.events import RateLimitWait, notify_rate_limit
+from tests.scripts.support import configure_suite, owner, suite_directory
 from tests.support.cli_harness import Terminal, patch_terminal
 from tests.support.setup import write_credentials
 
-from .support import (
-    CREATIONS,
-    TOKEN,
-    FakeSlack,
-    Request,
-    configure_suite,
-    suite_directory,
-)
+from .support import CREATIONS, TOKEN, FakeSlack, Request
 
 
 def _sign_in(
@@ -35,6 +30,7 @@ def _sign_in(
         {"token": TOKEN},
         provider="slack",
         workspace="lab",
+        method="browser-session",
         store=store,
         account=RecordedAccount(user_id=user, workspace_id="T123"),
     )
@@ -44,7 +40,7 @@ def _sign_in(
 def suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # Default manifests go under the working directory.
     monkeypatch.chdir(tmp_path)
-    path = suite_directory(tmp_path / "suite", "lab", include="other")
+    path = suite_directory(tmp_path / "suite", "slack", "lab", include="other")
     _sign_in(path)
     return path
 
@@ -58,7 +54,7 @@ def _invoke(
     slack: FakeSlack, directory: Path, *args: str, answer: str | None = None
 ) -> Result:
     return CliRunner().invoke(
-        command(slack.connect),
+        command(slack.seeding),
         ["--config-dir", str(directory), *args],
         input=answer,
     )
@@ -141,11 +137,7 @@ def test_created_items_are_recorded_in_a_new_private_manifest(
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     document = json.loads(path.read_text())
     assert document["status"] == "complete"
-    assert (document["workspace"], document["team_id"], document["user_id"]) == (
-        "lab",
-        "T123",
-        "U123",
-    )
+    assert owner(document) == ("slack", "lab", "T123", "U123")
     assert f"Created 3 items. Manifest: {path.relative_to(tmp_path)}" in _said(result)
 
 
@@ -179,7 +171,7 @@ def test_only_a_directory_marked_for_the_live_suite_is_used(
     else:
         directory = tmp_path / "someones-settings"
         directory.mkdir()
-    configure_suite(directory, "lab", include="other")
+    configure_suite(directory, "slack", "lab", include="other")
     _sign_in(directory)
     result = _invoke(slack, directory, *_apply(slack, "testing:1"))
     assert result.exit_code == 2

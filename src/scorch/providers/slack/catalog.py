@@ -9,7 +9,7 @@ from pydantic import MISSING, Field, JsonValue, StrictBool
 from slack_sdk.web.async_client import AsyncWebClient
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
-from scorch.models import Record
+from scorch.models import Array, Record
 from scorch.providers.events import DiscoveryProgress, notify_discovery_progress
 from scorch.providers.models import Channel, ChannelKind
 from scorch.providers.slack.boundary import ok_response, read
@@ -21,7 +21,6 @@ from scorch.providers.slack.pages import (
     cursor_pages,
 )
 from scorch.providers.slack.payloads import (
-    Array,
     ChannelId,
     Malformed,
     SlackPayload,
@@ -317,6 +316,7 @@ async def enumerate_conversations(
 
     unseen = None if names is None else set(names)
     pages = 0
+    notify_discovery_progress(DiscoveryProgress(step="channels", unit="pages", done=0))
     async for listed in cursor_pages(page):
         for row in listed.channels:
             name = essentials(row).name

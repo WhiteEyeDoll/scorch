@@ -1,6 +1,6 @@
 import os
 import sys
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as installed_version
@@ -8,34 +8,56 @@ from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
 import typer
-from typer.core import TyperGroup, TyperOption
+from typer.core import TyperArgument, TyperGroup, TyperOption
 
+from scorch.application.config import (
+    ThemeMode,
+    default_config_dir,
+    observe_lock_waits,
+    stoppable_waits,
+)
+from scorch.application.errors import ApplicationError
 from scorch.cli._click import (
+    BadOptionUsage,
     BadParameter,
     Command,
-    NoArgsIsHelpError,
+    MissingParameter,
     NoSuchOption,
+    Parameter,
     ParameterSource,
     UsageError,
 )
 from scorch.cli._click import Context as ClickContext
 from scorch.cli.codes import CliError
-from scorch.cli.commands.auth import auth
-from scorch.cli.commands.cleanup.files import files
-from scorch.cli.commands.cleanup.messages import messages
-from scorch.cli.commands.cleanup.reactions import reactions
-from scorch.cli.commands.config import config
+from scorch.cli.commands.auth import auth_app
+from scorch.cli.commands.cleanup.files import files_app
+from scorch.cli.commands.cleanup.messages import messages_app
+from scorch.cli.commands.cleanup.reactions import reactions_app
+from scorch.cli.commands.config import config_app
 from scorch.cli.commands.pin import pin
-from scorch.cli.config import default_config_dir
+from scorch.cli.commands.providers import providers
 from scorch.cli.console import (
+    announce_lock_wait,
     interactive,
+    interruptible,
     quiet_error_console,
     replacing_unencodable,
+    terminations_as_interrupts,
+    unwritable_output_discarded,
     without_colour,
 )
 from scorch.cli.debug import to_error_console, to_file, tracing
 from scorch.cli.failures import coded_failure, report_error, report_failure
-from scorch.cli.invocation import CliOptions, OutputFormat, OutputMode, ScorchCommand
+from scorch.cli.invocation import (
+    CliOptions,
+    OutputFormat,
+    OutputMode,
+    ScorchCommand,
+    UnknownCommandError,
+    help_without_arguments,
+    refuse_unknown,
+    untyped,
+)
 from scorch.cli.parsers import (
     OUTPUT_MODES,
     THEME_MODES,
@@ -43,18 +65,15 @@ from scorch.cli.parsers import (
     parse_config_dir,
     parse_timeout,
 )
-from scorch.cli.provider_help import ProviderHelpCommand
 from scorch.cli.release import describe
-from scorch.cli.theme import ThemeMode, drawing_in
+from scorch.cli.subjects import FILES, MESSAGES, REACTIONS
+from scorch.cli.theme import drawing_in
 from scorch.errors import RefusedInputError
+from scorch.values import prose_list
 
 
 class MissingCommandError(UsageError):
     """Root options were given, but no command."""
-
-
-class UnknownCommandError(UsageError):
-    """The command named is not one of Scorch's."""
 
 
 def resolve_output_format(mode: OutputMode) -> OutputFormat:
@@ -66,6 +85,19 @@ def resolve_output_format(mode: OutputMode) -> OutputFormat:
 # Typer's tab-completion options: set up once, they would take a quarter of
 # --help at 80 columns. They still work, and docs/cli.md lists them.
 _COMPLETION = frozenset({"install_completion", "show_completion"})
+# The order --help lists the commands in: what the providers offer, setup in
+# the order a new workspace needs it, then the three cleanup commands. Typer
+# would list a plain command, such as pin, before every command with
+# subcommands.
+_HELP_ORDER = (
+    "providers",
+    "auth",
+    "config",
+    "pin",
+    "messages",
+    "files",
+    "reactions",
+)
 
 
 class RootGroup(TyperGroup):
@@ -81,8 +113,18 @@ class RootGroup(TyperGroup):
         for parameter in self.params:
             if parameter.name in _COMPLETION and isinstance(parameter, TyperOption):
                 parameter.hidden = True
-        with replacing_unencodable():
+        with (
+            unwritable_output_discarded(),
+            replacing_unencodable(),
+            terminations_as_interrupts(),
+        ):
             return super().main(*args, **kwargs)
+
+    def list_commands(self, ctx: ClickContext) -> list[str]:
+        return sorted(super().list_commands(ctx), key=_HELP_ORDER.index)
+
+    def get_params(self, ctx: ClickContext) -> list[Parameter]:
+        return untyped(super().get_params(ctx))
 
     def _root_options(self, ctx: ClickContext) -> dict[str, tuple[TyperOption, bool]]:
         """Each root flag spelling, with its option and whether it switches it on.
@@ -132,29 +174,32 @@ class RootGroup(TyperGroup):
                 no_colour = enabled
         ctx.meta["output_format"] = resolve_output_format(mode)
         ctx.meta["no_colour"] = no_colour
+        # The command line as typed after the program's name, for a preview
+        # to name the command that makes its change.
+        ctx.meta["arguments"] = tuple(args)
         with without_colour(disabled=no_colour):
+            # The help screen is human-readable even in JSON mode.
+            help_without_arguments(self, ctx, args)
             try:
                 remaining = super().parse_args(ctx, args)
-                self._refuse_empty_variables()
-            except NoArgsIsHelpError:
-                # The ordinary no-arguments help screen is intentionally human-readable.
-                raise
             except UsageError as error:
                 self._report_usage_error(ctx, error)
-            except CliError as error:
+            except (CliError, ApplicationError) as error:
                 # An option's default that cannot be resolved, such as the
                 # configuration directory without a home directory.
                 report_failure(_output_format_of(ctx), coded_failure(error))
         return remaining
 
-    def _refuse_empty_variables(self) -> None:
-        """Refuse a Scorch variable that is set but empty, for every command.
+    def _refuse_empty_variables(self, ctx: ClickContext, args: Sequence[str]) -> None:
+        """Refuse a Scorch variable that is set but empty when the root or
+        the command ``args`` invoke takes its option.
 
         Click reads an empty variable as unset, so ``SCORCH_OLDER_THAN=`` from
-        an unset shell variable would quietly run without a date limit. Root
-        help and --version answer before this check.
+        an unset shell variable would quietly run without a date limit. A
+        command without the option ignores the variable, as it ignores one
+        with a value. Root help and --version answer before this check.
         """
-        for command in (self, *self.commands.values()):
+        for command in _invoked(self, ctx, args):
             for parameter in command.params:
                 name = parameter.envvar
                 if (
@@ -171,20 +216,24 @@ class RootGroup(TyperGroup):
     def resolve_command(
         self, ctx: ClickContext, args: list[str]
     ) -> tuple[str | None, Command | None, list[str]]:
-        if self.get_command(ctx, args[0]) is None and not args[0].startswith("-"):
-            raise UnknownCommandError("Unknown command.", ctx)
+        refuse_unknown(self, ctx, args[0])
+        # Before the root callback runs: the command and its arguments, which
+        # parsing the root options left, are known only now.
+        self._refuse_empty_variables(ctx, args)
         return super().resolve_command(ctx, args)
 
     def invoke(self, ctx: ClickContext) -> Any:
         with (
             without_colour(disabled=ctx.meta.get("no_colour", False)),
             quiet_error_console(enabled=ctx.meta.get("output_format") == "json"),
+            observe_lock_waits(announce_lock_wait),
+            stoppable_waits(interruptible),
         ):
             try:
                 return super().invoke(ctx)
             except UsageError as error:
                 self._report_usage_error(ctx, error)
-            except (CliError, RefusedInputError) as error:
+            except (CliError, ApplicationError, RefusedInputError) as error:
                 # The last boundary: a refusal a command did not report itself,
                 # such as an unknown provider in help, still ends as a coded
                 # error, never a traceback. Both carry only safe messages.
@@ -202,6 +251,24 @@ class RootGroup(TyperGroup):
         else:
             message = _structural_message(ctx, error)
         report_error(_output_format_of(ctx), "usage_error", message)
+
+
+def _invoked(
+    group: TyperGroup, ctx: ClickContext, args: Sequence[str]
+) -> Generator[Command]:
+    """``group`` and each command ``args`` name below it, in order, as far as
+    they name one: what Click will invoke. ``args`` follow the root's
+    options, and no other group takes any, so the names come first."""
+    command: Command = group
+    yield command
+    for name in args:
+        if not isinstance(command, TyperGroup):
+            return
+        found = command.get_command(ctx, name)
+        if found is None:
+            return
+        command = found
+        yield command
 
 
 def _output_format_of(ctx: ClickContext) -> OutputFormat:
@@ -229,26 +296,107 @@ def _named(error: BadParameter) -> str:
     return flag if variable is None else f"{flag} from {variable}"
 
 
+def _flags(params: Sequence[Parameter]) -> set[str]:
+    return {flag for param in params for flag in (*param.opts, *param.secondary_opts)}
+
+
+def _commands_taking(root: ClickContext, flag: str) -> list[str]:
+    """The commands, after the program's name, that take the option
+    ``flag``, such as ``messages delete``: names Scorch defines."""
+    found: list[str] = []
+
+    def visit(command: Command, path: tuple[str, ...]) -> None:
+        if path and flag in _flags(command.params):
+            found.append(" ".join(path))
+        if isinstance(command, TyperGroup):
+            for name in command.list_commands(root):
+                subcommand = command.get_command(root, name)
+                if subcommand is not None:
+                    visit(subcommand, (*path, name))
+
+    visit(root.command, ())
+    return found
+
+
+def _help_of(failed: ClickContext) -> str:
+    """The help command of the command that failed, such as ``scorch
+    messages delete --help``: names Scorch defines, never a value."""
+    return " ".join(["scorch", *failed.command_path.split()[1:], "--help"])
+
+
+def _subcommand_first(failed: ClickContext, command: str) -> str | None:
+    """For a group below the root, such as ``config``, that a subcommand
+    names what to do, listing them; None for any other command. It comes
+    first: what an option given to a group was meant to change is most
+    likely a subcommand's, as ``config add include`` changes the inclusions."""
+    group = failed.command
+    if not isinstance(group, TyperGroup) or failed.parent is None:
+        return None
+    subcommands = prose_list(group.list_commands(failed), conjunction="or")
+    return (
+        f"{command} names what to do with a subcommand, {subcommands}, and takes "
+        "its options after it."
+    )
+
+
+def _where_it_belongs(
+    root: ClickContext, failed: ClickContext, flag: str, *, command: str
+) -> str | None:
+    """Where an option Scorch takes elsewhere belongs; None for one it does
+    not take anywhere."""
+    if failed is not root and flag in _flags(root.command.get_params(root)):
+        return (
+            f"{flag} is an option for scorch itself; put it before the command, "
+            f"as in: scorch {flag} ... {command}."
+        )
+    owners = [owner for owner in _commands_taking(root, flag) if owner != command]
+    if not owners:
+        return None
+    here = command if failed is not root else "scorch itself"
+    taking = prose_list(owners, conjunction="and")
+    return f"{flag} is an option of {taking}, not of {here}."
+
+
+def _unknown_option(root: ClickContext, failed: ClickContext, flag: str) -> str:
+    """What a group's subcommands do, and where an option Scorch does not
+    take here belongs, when it is one of Scorch's own; the option is
+    repeated only then."""
+    # The command as typed after the program's name, such as
+    # "messages delete": names Scorch defines, never a value.
+    command = " ".join(failed.command_path.split()[1:])
+    said = [
+        sentence
+        for sentence in (
+            _subcommand_first(failed, command),
+            _where_it_belongs(root, failed, flag, command=command),
+        )
+        if sentence is not None
+    ]
+    if not said:
+        return "Unknown option. Use --help to list the options."
+    return " ".join([*said, f"Use '{_help_of(failed)}' to list the options here."])
+
+
 def _structural_message(ctx: ClickContext, error: UsageError) -> str:
     """Describe a parse failure by its kind, never by the text that was typed.
 
-    Only names Scorch defines (its root flags and command names) are repeated.
+    Only names Scorch defines (its flags, arguments, and command names) are
+    repeated.
     """
     failed = error.ctx or ctx
-    root = ctx.find_root()
     if isinstance(error, NoSuchOption):
-        root_flags = {
-            flag
-            for parameter in root.command.get_params(root)
-            for flag in (*parameter.opts, *parameter.secondary_opts)
-        }
-        if failed is not root and error.option_name in root_flags:
-            return (
-                f"{error.option_name} is an option for scorch itself; put it before "
-                f"the command, as in: scorch {error.option_name} ... "
-                f"{failed.info_name}"
-            )
-        return "Unknown option. Use --help to list the options."
+        return _unknown_option(ctx.find_root(), failed, error.option_name)
+    if isinstance(error, MissingParameter) and isinstance(error.param, TyperArgument):
+        name = error.param.metavar or error.param.name
+        return f"Missing {name}. Use '{_help_of(failed)}' for usage."
+    # Click names no command for an option given without its value, so the
+    # option is repeated only when it is one Scorch defines.
+    root = ctx.find_root()
+    flag = error.option_name if isinstance(error, BadOptionUsage) else None
+    if flag is not None and (
+        flag in _flags(root.command.get_params(root)) or _commands_taking(root, flag)
+    ):
+        return f"{flag} needs a value. Use --help for usage."
     if isinstance(error, MissingCommandError):
         return "Missing command. Use --help to list the commands."
     if isinstance(error, UnknownCommandError):
@@ -276,6 +424,10 @@ app = typer.Typer(
     # Inherited by every command's context, so -h works everywhere.
     context_settings={"help_option_names": ["-h", "--help"]},
     pretty_exceptions_enable=False,
+    help=(
+        "Clean up your own messages, files, and reactions: preview the plan, and "
+        "change it only once you confirm."
+    ),
 )
 
 
@@ -293,29 +445,19 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             metavar="DIR",
             show_default=False,
             help=(
-                "Directory holding config.yaml, credentials.yaml, and pins.yaml "
-                "(default: ~/.config/scorch, or $XDG_CONFIG_HOME/scorch when that "
-                "is an absolute path)."
+                "Where the settings and credentials are saved (default: "
+                "~/.config/scorch, or $XDG_CONFIG_HOME/scorch)."
             ),
         ),
     ],
-    provider: Annotated[
-        str | None,
-        typer.Option(
-            envvar="SCORCH_PROVIDER",
-            metavar="NAME",
-            help=(
-                "Provider to use, by name; needed only when several are "
-                "configured, or before --help for its channel syntax."
-            ),
-        ),
-    ] = None,
     workspace: Annotated[
         str | None,
         typer.Option(
+            "--workspace",
+            "-w",
             envvar="SCORCH_WORKSPACE",
             metavar="ALIAS",
-            help="Configured workspace to use, by its alias.",
+            help="The saved workspace to use, by its alias.",
         ),
     ] = None,
     timeout: Annotated[
@@ -324,9 +466,7 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             envvar="SCORCH_TIMEOUT",
             parser=parse_timeout,
             metavar="SECONDS",
-            help=(
-                "Request timeout in seconds for this run, overriding the saved timeout."
-            ),
+            help="Seconds to wait for each request, for this run only.",
         ),
     ] = None,
     output_format: Annotated[
@@ -335,10 +475,7 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             envvar="SCORCH_OUTPUT_FORMAT",
             parser=OUTPUT_MODES.parse,
             metavar=OUTPUT_MODES.metavar,
-            help=(
-                "Output style: table, json, or auto (table in a terminal, json when "
-                "piped or redirected)."
-            ),
+            help="Output format; auto is table in an interactive terminal, else json.",
         ),
     ] = "auto",
     theme: Annotated[
@@ -347,11 +484,7 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             envvar="SCORCH_THEME",
             parser=THEME_MODES.parse,
             metavar=THEME_MODES.metavar,
-            help=(
-                "Colours for a dark or a light terminal background; auto (the "
-                "default) reads COLORFGBG, else keeps the terminal's own text "
-                "colour."
-            ),
+            help="Colours for a dark or a light background; auto reads COLORFGBG.",
             show_default=False,
         ),
     ] = None,
@@ -361,12 +494,16 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
         typer.Option(
             "--no-colour/--colour",
             "--no-color/--color",
-            help=(
-                "Turn terminal colours off (NO_COLOR is also respected); --colour "
-                "returns to automatic detection."
-            ),
+            help="Turn colours off; --colour turns detection back on.",
             # The default is detection, which "[default: colour]" misstates.
             show_default=False,
+        ),
+    ] = False,
+    no_pager: Annotated[
+        bool,
+        typer.Option(
+            "--no-pager",
+            help="Print a long plan straight through instead of offering the pager.",
         ),
     ] = False,
     debug: Annotated[
@@ -375,8 +512,8 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             "--debug",
             envvar="SCORCH_DEBUG",
             help=(
-                "Trace each request and where an unexpected error happened, on "
-                "standard error; never credentials, content, or names."
+                "Trace requests and unexpected errors on standard error, without "
+                "credentials, content, or names."
             ),
         ),
     ] = False,
@@ -386,7 +523,7 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             "--debug-file",
             envvar="SCORCH_DEBUG_FILE",
             metavar="PATH",
-            help="Write the --debug trace to this file instead (owner-only).",
+            help="Write the --debug trace to this file instead.",
         ),
     ] = None,
     version: Annotated[
@@ -395,18 +532,18 @@ def main(  # noqa: PLR0913 - Typer declares one parameter per option.
             "--version",
             callback=_show_version,
             is_eager=True,
-            help="Show the installed version and exit.",
+            help="Show the version and exit.",
         ),
     ] = False,
 ) -> None:
-    """Preview and, only when asked, delete your own messages, files, and reactions."""
+    """Read the root options; the app's help says what Scorch does."""
     ctx.obj = CliOptions(
         config_dir=config_dir,
-        provider=provider,
         workspace=workspace,
         timeout=timeout,
         output_format=resolve_output_format(output_format),
         theme=theme,
+        paging=not no_pager,
     )
     if ctx.invoked_subcommand is None:
         raise MissingCommandError("Missing command.", ctx)
@@ -443,14 +580,13 @@ def _debug_trace(invocation: CliOptions, path: Path | None) -> Generator[None]:
         yield
 
 
-# --help lists the commands in this order: setup in the order a new workspace
-# needs it, then the three cleanup commands.
-app.command("auth", cls=ScorchCommand)(auth)
-app.command("config", cls=ProviderHelpCommand)(config)
+app.command("providers", cls=ScorchCommand)(providers)
+app.add_typer(auth_app, name="auth")
+app.add_typer(config_app, name="config")
 app.command("pin", cls=ScorchCommand)(pin)
-app.command("messages", cls=ProviderHelpCommand)(messages)
-app.command("files", cls=ProviderHelpCommand)(files)
-app.command("reactions", cls=ProviderHelpCommand)(reactions)
+app.add_typer(messages_app, name=MESSAGES.name)
+app.add_typer(files_app, name=FILES.name)
+app.add_typer(reactions_app, name=REACTIONS.name)
 
 if __name__ == "__main__":
     app()

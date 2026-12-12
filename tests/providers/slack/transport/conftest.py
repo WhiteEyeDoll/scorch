@@ -3,16 +3,9 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def no_external_proxy(monkeypatch):
-    for name in (
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "http_proxy",
-        "https_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-    ):
-        monkeypatch.delenv(name, raising=False)
+def loopback_bypasses_proxies(monkeypatch):
+    """Loopback servers are reached directly unless a test clears NO_PROXY,
+    so a test that names a proxy shows which requests bypass it."""
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
 

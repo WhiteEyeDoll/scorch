@@ -20,11 +20,11 @@ from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
 from scorch.errors import FailureOutcome, ProviderError, safe_code
 from scorch.models import Record
-from scorch.providers.models import DeleteOutcome, RedactionOutcome
+from scorch.providers.capabilities import ProviderCapability
+from scorch.providers.models import DeleteOutcome, RedactionOutcome, RemovalOutcome
 from scorch.providers.slack.errors import (
     MUTATIONS,
     AdapterCode,
-    Mutation,
     adapter_error,
     refusal,
     scope_refusal,
@@ -32,10 +32,12 @@ from scorch.providers.slack.errors import (
 )
 from scorch.providers.slack.payloads import SlackPayload, parse
 from scorch.providers.slack.scopes import Scope
+from scorch.providers.transport import RedirectRefusedError
 
 # How a change ended: Slack confirmed it, or the item was already gone.
 type Applied = Literal["changed", "gone"]
-# The outcome each ending reports, for a deletion and for a redaction.
+# The outcome each ending reports, for a deletion, a redaction, and the
+# removal of a file's share.
 DELETED: Mapping[Applied, DeleteOutcome] = MappingProxyType(
     {
         "changed": "deleted",
@@ -45,6 +47,12 @@ DELETED: Mapping[Applied, DeleteOutcome] = MappingProxyType(
 REDACTED: Mapping[Applied, RedactionOutcome] = MappingProxyType(
     {
         "changed": "redacted",
+        "gone": "already_gone",
+    }
+)
+REMOVED: Mapping[Applied, RemovalOutcome] = MappingProxyType(
+    {
+        "changed": "removed",
         "gone": "already_gone",
     }
 )
@@ -106,18 +114,21 @@ def _status(response: object) -> int | None:
     return status if type(status) is int else None
 
 
-def _sanitized_failure(error: Exception, mutation: Mutation | None) -> ProviderError:
+def _sanitized_failure(
+    error: Exception, capability: ProviderCapability | None
+) -> ProviderError:
     """A sanitized error for a failed request; for a change, judged by its rules.
 
     A failure without a definitive answer leaves a change uncertain.
     """
-    unanswered: FailureOutcome = "stopped" if mutation is None else "uncertain"
+    unanswered: FailureOutcome = "stopped" if capability is None else "uncertain"
+    if isinstance(error, RedirectRefusedError):
+        # The session refused to follow it (session.py); a redirect answers a
+        # request already sent, so a change's outcome is unknown.
+        return adapter_error("redirect_rejected", outcome=unanswered)
     if isinstance(error, ProviderError):
-        # The session's own refusals (session.py). Conflicting waits came with a
-        # 429, a refusal; a redirect answers a request already sent, so a
-        # change's outcome is unknown.
-        if mutation is not None and error.code == "slack_redirect_rejected":
-            return adapter_error("slack_redirect_rejected", outcome="uncertain")
+        # The session's own refusal of conflicting waits, which came with a
+        # 429, a refusal.
         return error
     if not isinstance(error, SlackApiError):
         return transport_failure(error, outcome=unanswered)
@@ -130,9 +141,9 @@ def _sanitized_failure(error: Exception, mutation: Mutation | None) -> ProviderE
     code = _refused_code(response)
     if code is None:
         return adapter_error("http_error", outcome=unanswered)
-    if mutation is None:
+    if capability is None:
         return refusal(code)
-    return MUTATIONS[mutation].refused(code)
+    return MUTATIONS[capability].refused(code)
 
 
 async def ok_response(
@@ -171,11 +182,11 @@ async def read[Payload: SlackPayload](
 
 async def change[Answer: SlackPayload](
     request: Awaitable[AsyncSlackResponse],
-    mutation: Mutation,
+    capability: ProviderCapability,
     *,
     echo: Echo[Answer] | None = None,
 ) -> Applied:
-    """Send one change once and judge Slack's answer by the mutation's rules.
+    """Send one change once and judge Slack's answer by the change's rules.
 
     A definitive "already gone" refusal is an outcome. A missing scope stops
     with the scope to add. A definitive refusal stops or continues as the
@@ -186,11 +197,12 @@ async def change[Answer: SlackPayload](
     try:
         response = await request
     except Exception as error:  # noqa: BLE001 - Uncertain-outcome boundary: SDK failures may hold credentials.
-        failure = _sanitized_failure(error, mutation)
-        if failure.code in MUTATIONS[mutation].gone:
+        failure = _sanitized_failure(error, capability)
+        rules = MUTATIONS[capability]
+        if failure.code in rules.gone:
             return "gone"
         if failure.code == "missing_scope":
-            raise scope_refusal(MUTATIONS[mutation].scope) from None
+            raise scope_refusal(rules.scope) from None
         raise failure from None
     answer = definitive(response, ok=True)
     if answer is None:
@@ -226,6 +238,8 @@ async def exchange(
         )
         if code is not None and code in refusals:
             raise refusal(code) from None
+        if isinstance(error, RedirectRefusedError):
+            raise adapter_error("redirect_rejected") from None
         if isinstance(error, ProviderError):
             raise error from None
         if isinstance(error, (aiohttp.ClientError, OSError)):

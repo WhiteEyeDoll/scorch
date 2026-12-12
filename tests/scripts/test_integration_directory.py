@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from integration import directory
-from scorch.cli.config import (
+from scorch.application.config import (
     ConfigError,
     ScorchConfig,
     WorkspaceConfig,
@@ -18,7 +18,7 @@ from scorch.cli.config import (
     select_workspace,
     upsert_workspace,
 )
-from scorch.cli.pins import pins_path
+from scorch.application.pins import pins_path
 
 
 @pytest.fixture
@@ -115,10 +115,10 @@ def test_a_run_starts_by_clearing_protections_and_pins(real: Path):
     )
     save_config(config_file(suite), config)
     pins_path(suite).write_text("version: 1\nworkspaces: {}\n")
-    directory.reset(suite, select_workspace(config, "slack", "lab"))
+    directory.reset(suite, select_workspace(config, "lab"))
     after = load_config(config_file(suite))
-    assert select_workspace(after, "slack", "lab").settings.exclude == ()
-    assert select_workspace(after, "slack", "lab").settings.include == ("general",)
+    assert select_workspace(after, "lab").settings.exclude == ()
+    assert select_workspace(after, "lab").settings.include == ("general",)
     assert not pins_path(suite).exists()
 
 

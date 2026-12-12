@@ -13,6 +13,7 @@ from typing import Annotated
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
@@ -31,6 +32,47 @@ class Record(BaseModel):
     model_config = ConfigDict(
         frozen=True, strict=True, extra="forbid", hide_input_in_errors=True
     )
+
+
+class MutableRecord(Record):
+    """A record whose fields change after construction, each assignment
+    validated as construction is.
+
+    Only for state that must change while one operation runs; a subclass's
+    docstring says why. Everything else is a ``Record``.
+    """
+
+    model_config = ConfigDict(
+        frozen=False,
+        validate_assignment=True,
+        strict=True,
+        extra="forbid",
+        hide_input_in_errors=True,
+    )
+
+
+class Payload(BaseModel):
+    """A record of a service's answer: the fields Scorch reads, strictly typed.
+
+    Unlike ``Record``, unknown fields are ignored, because a platform adds
+    fields without notice. Each provider subclasses it for its own answers,
+    such as Slack's ``SlackPayload``.
+    """
+
+    model_config = ConfigDict(
+        frozen=True, strict=True, extra="ignore", hide_input_in_errors=True
+    )
+
+
+def _array(value: object) -> object:
+    # A JSON array, kept immutable; a strict tuple alone would refuse the list.
+    if type(value) is not list:
+        raise ValueError("Expected a JSON array.")
+    return tuple(value)
+
+
+# A JSON array in a ``Payload``, as an immutable tuple of its items.
+type Array[Item] = Annotated[tuple[Item, ...], BeforeValidator(_array)]
 
 
 # The configuration of a TypeAdapter over plain types, such as a tuple of

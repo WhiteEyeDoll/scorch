@@ -1,11 +1,11 @@
-"""Resolve channel selectors to concrete conversations of one workspace."""
+"""Resolve selectors to concrete conversations of one workspace."""
 
 from collections.abc import Mapping, Sequence
 
 from slack_sdk.web.async_client import AsyncWebClient
 
-from scorch.errors import RefusedInputError
 from scorch.providers.models import Channel
+from scorch.providers.resolution import Selected, matched, subtract
 from scorch.providers.slack.catalog import (
     Conversation,
     add_conversation,
@@ -90,32 +90,36 @@ async def _catalog(
 
 async def resolve_channels(
     client: AsyncWebClient, selection: ChannelSelection, *, team_id: TeamId
-) -> list[Conversation]:
-    """The final cleanup scope in workspace ``team_id``: inclusions minus exclusions.
+) -> Selected[Conversation]:
+    """The final cleanup scope in workspace ``team_id``: inclusions minus
+    exclusions, with the first inclusion that matched each conversation.
 
     ``team_id`` must be the workspace ``auth.test`` verified for this client.
     """
     catalog = await _catalog(client, selection, team_id)
-    included: set[str] = set()
-    for selector in selection.included:
-        matches = _matches(selector, catalog)
-        # An inclusion that names nothing is a mistake; an exclusion may not.
-        if not matches:
-            raise adapter_error("selector_no_matches")
-        included.update(matches)
-    excluded: set[str] = set()
-    for selector in selection.excluded:
-        excluded.update(_matches(selector, catalog))
-    selected = [catalog[channel_id] for channel_id in included - excluded]
-    # An empty selection never means every channel (ChatProvider); the engine
-    # refuses one too and stays authoritative. This says why, in Slack's terms.
-    if not selected:
-        raise RefusedInputError(
-            "Slack channel selection is empty: the exclusions remove every "
-            "selected conversation."
-        )
+    return Selected.of(
+        subtract(
+            selection,
+            matches=lambda selector: _matches(selector, catalog),
+            refused=adapter_error,
+        ),
+        catalog,
+        order=lambda conversation: (conversation.name, conversation.id),
+    )
+
+
+async def resolve_exclusions(
+    client: AsyncWebClient, selection: ChannelSelection, *, team_id: TeamId
+) -> list[Conversation]:
+    """Every conversation of workspace ``team_id`` the selection's exclusions
+    match, matched as ``resolve_channels`` subtracts them; it may be none."""
+    catalog = await _catalog(client, selection, team_id)
+    excluded = matched(
+        selection.excluded, matches=lambda selector: _matches(selector, catalog)
+    )
     return sorted(
-        selected, key=lambda conversation: (conversation.name, conversation.id)
+        (catalog[channel_id] for channel_id in excluded),
+        key=lambda conversation: (conversation.name, conversation.id),
     )
 
 

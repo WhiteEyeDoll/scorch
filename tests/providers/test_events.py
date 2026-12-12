@@ -4,14 +4,22 @@ from collections.abc import Callable
 import pytest
 from pydantic import ValidationError
 
+from scorch.models import Record
 from scorch.providers.events import (
+    RATE_LIMITS,
     DiscoveryNote,
     DiscoveryProgress,
+    RateLimits,
     RateLimitWait,
+    RequestTrace,
     notify_discovery_note,
     notify_rate_limit,
     observe_discovery_notes,
+    observe_discovery_progress,
     observe_rate_limits,
+    observe_requests,
+    per_channel,
+    trace_request,
 )
 
 ENDED = RateLimitWait()
@@ -150,3 +158,139 @@ def test_discovery_progress_may_reach_its_total_or_have_none():
     assert (done.done, done.total) == (2, 2)
     # A listing that only names its next page has no total to pass.
     assert DiscoveryProgress(step="channels", unit="pages", done=7).total is None
+
+
+class Place(Record):
+    """A provider's record of a channel, as ``per_channel`` reads it."""
+
+    id: str
+    name: str
+
+
+@pytest.mark.parametrize("step", ["search", "scan"])
+async def test_a_channel_by_channel_read_names_each_channel_as_it_starts(step):
+    events: list[str | DiscoveryProgress] = []
+
+    async def read(channel: Place) -> list[str]:
+        events.append(f"read {channel.id}")
+        if channel.id == "C3":
+            raise RuntimeError("read failed")
+        return [f"{channel.id}-1", f"{channel.id}-2"]
+
+    def reading(done: int, total: int, channel_id: str | None) -> DiscoveryProgress:
+        return DiscoveryProgress(
+            step=step,
+            unit="channels",
+            done=done,
+            total=total,
+            channel_id=channel_id,
+            channel_name=None if channel_id is None else f"name of {channel_id}",
+        )
+
+    def places(*ids: str) -> list[Place]:
+        return [Place(id=place, name=f"name of {place}") for place in ids]
+
+    with observe_discovery_progress(events.append):
+        assert await per_channel(places("C1", "C2"), read, step=step) == [
+            "C1-1",
+            "C1-2",
+            "C2-1",
+            "C2-2",
+        ]
+        # A failed read ends nothing: no step's end follows it.
+        with pytest.raises(RuntimeError):
+            await per_channel(places("C3"), read, step=step)
+        # Nothing to read reports nothing.
+        assert await per_channel([], read, step=step) == []
+    assert events == [
+        reading(0, 2, "C1"),
+        "read C1",
+        reading(1, 2, "C2"),
+        "read C2",
+        reading(2, 2, None),
+        reading(0, 1, "C3"),
+        "read C3",
+    ]
+    # The name is for a display, never for a log that prints the record.
+    assert "name of" not in repr(events[0])
+
+
+async def test_a_channel_without_a_readable_name_is_named_by_its_id_alone():
+    events: list[DiscoveryProgress] = []
+
+    async def read(channel: Place) -> list[str]:
+        return []
+
+    with observe_discovery_progress(events.append):
+        await per_channel([Place(id="C1", name="bad\x1b[2J")], read, step="search")
+    assert (events[0].channel_id, events[0].channel_name) == ("C1", None)
+
+
+def test_a_trace_holds_what_it_cannot_name_as_unknown():
+    traces: list[RequestTrace] = []
+    unnamed = type("not a name", (Exception,), {})
+    with observe_requests(traces.append):
+        trace_request(
+            "no such/operation",
+            seconds=-1.0,
+            status=600,
+            failure=unnamed(),
+            retry_after=-1,
+        )
+        trace_request("chat.delete", seconds=0.5, status=429, retry_after=7)
+    assert traces == [
+        RequestTrace(operation="unknown", seconds=0.0, failure="unknown"),
+        RequestTrace(operation="chat.delete", seconds=0.5, status=429, retry_after=7),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("value", "seconds"),
+    [
+        (0, 0),
+        (0.2, 1),
+        ("59.1", 60),
+        (60, 60),
+        (60.5, None),
+        (-1, None),
+        ("soon", None),
+        (True, None),
+        (None, None),
+        (float("nan"), None),
+        (10**400, None),
+        ("1" + "0" * 400, None),
+        ("1_0", None),
+        (" 5 ", None),
+        ("1e1", None),
+        ("٥", None),
+    ],
+)
+def test_a_wait_in_seconds_is_rounded_up_within_the_longest(value, seconds):
+    assert RATE_LIMITS.seconds(value) == seconds
+
+
+@pytest.mark.parametrize(
+    ("values", "seconds"),
+    [
+        (["0"], 0),
+        (["10"], 10),
+        (["60"], 60),
+        (["61"], None),
+        (["060"], None),
+        (["1.5"], None),
+        ([" 5"], None),
+        (["-1"], None),
+        (["Wed, 21 Oct 2015 07:28:00 GMT"], None),
+        (["٥"], None),
+        ([], None),
+        (["5", "5"], None),
+    ],
+)
+def test_a_retry_after_header_is_one_whole_number_of_seconds(values, seconds):
+    assert RATE_LIMITS.header(values) == seconds
+
+
+def test_a_provider_may_set_bounds_of_its_own():
+    shorter = RateLimits(waits=1, longest=5)
+    assert (shorter.header(["5"]), shorter.header(["6"])) == (5, None)
+    assert shorter.seconds(5.5) is None

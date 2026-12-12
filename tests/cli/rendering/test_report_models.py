@@ -7,9 +7,10 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from scorch.application.config import WorkspaceConfig, WorkspaceSelection
+from scorch.application.pinning import PinEntry
+from scorch.application.pins import RenamedEntry
 from scorch.cleanup import CleanupResult, MessageFailure
-from scorch.cli.commands.cleanup.execution import RunState
-from scorch.cli.config import WorkspaceConfig, WorkspaceSelection
 from scorch.cli.reports import (
     ChannelEntry,
     CleanupReport,
@@ -17,11 +18,11 @@ from scorch.cli.reports import (
     CredentialsEntry,
     ErrorDocument,
     MessageEntry,
-    PinEntry,
     PinReport,
-    RenamedEntry,
+    ReferenceEntry,
     SetupReport,
     pin_report,
+    with_result,
 )
 from tests.support.fake import FAKE
 from tests.support.items import ME
@@ -31,7 +32,6 @@ SELECTION = WorkspaceSelection(
     provider=FAKE,
     workspace="work",
     settings=WorkspaceConfig(include=("room/general",)),
-    timeout=30.0,
 )
 
 
@@ -94,7 +94,6 @@ def stopped_run() -> CleanupReport:
         renamed=(
             RenamedEntry(list="include", reference="old", id="C1", name="general"),
         ),
-        pinned_by={"C1": "old"},
         channels=(
             ChannelEntry(
                 count=1, pinned_as="old", kind="public", name="general", id="C1"
@@ -105,8 +104,9 @@ def stopped_run() -> CleanupReport:
         end=datetime(2026, 1, 1, tzinfo=UTC),
         start=datetime(2025, 1, 2, tzinfo=UTC),
         older_than="30d",
-        exclude=("protected",),
-        include=("old",),
+        newer_than="1y",
+        exclude=(ReferenceEntry(reference="protected", kind="name"),),
+        include=(ReferenceEntry(reference="C1", pinned_as="old", kind="id"),),
         identity=ME,
         workspace="work",
         provider=FAKE,
@@ -126,6 +126,7 @@ def test_document_keys_follow_the_contract_order_whatever_the_fill_order():
         "identity",
         "start",
         "end",
+        "newer_than",
         "older_than",
         "action",
         "cap",
@@ -218,47 +219,34 @@ def test_a_pin_document_without_renamed_entries_omits_the_list():
     assert "renamed" not in document
     # tests/cli/pin/test_pin.py checks each entry's fields, and the renamed
     # entries a document lists, in the JSON report.
-    assert [pin["reference"] for pin in document["pins"]] == [
-        "set:public_channels",
-        "general",
-    ]
+    assert [pin.get("id") for pin in document["pins"]] == [None, "C1"]
 
 
-def test_outcomes_reach_the_report_only_once_a_run_records_them():
-    state = RunState()
-    state.report = minimal()
-    # A teardown failure before any outcome has nothing to mark.
-    state.mark_teardown_failed()
-    assert state.recorded() is None
-    assert not state.report.stopped
-    state.record(CleanupResult(eligible=0))
-    assert state.recorded() is state.report
-    state.mark_teardown_failed()
-    report = state.report_of_run()
-    # Every item was reached, so the run did not stop early.
+def test_a_result_that_reached_every_item_did_not_stop_early():
+    report = with_result(minimal(), CleanupResult(eligible=0))
     assert not report.stopped
-    assert report.error is not None
-    assert report.error.code == "connection_close_failed"
+    assert not report.interrupted
     assert report.result == CleanupResult(eligible=0)
 
 
-@pytest.mark.parametrize("unattempted", [0, 2, -1, "1", True, 1.0])
+@pytest.mark.parametrize("unattempted", [0, 2, -1, "1", True, 1.0, None, "absent"])
 def test_a_read_back_result_must_agree_with_its_unattempted_count(unattempted):
     document = stopped_run().model_dump(mode="json")
-    document["result"]["unattempted"] = unattempted
+    if unattempted == "absent":
+        del document["result"]["unattempted"]
+    else:
+        document["result"]["unattempted"] = unattempted
     with pytest.raises(ValidationError, match="unattempted count"):
         CleanupReport.model_validate_json(json.dumps(document))
 
 
-def test_a_result_reads_back_with_or_without_its_unattempted_count():
+def test_a_result_reads_back_with_its_unattempted_count():
     report = stopped_run()
     assert report.result is not None
     document = report.model_dump(mode="json")
     assert document["result"]["unattempted"] == report.result.unattempted
     read = CleanupReport.model_validate_json(json.dumps(document))
     assert read.result == report.result
-    del document["result"]["unattempted"]
-    assert CleanupReport.model_validate_json(json.dumps(document)).result == read.result
 
 
 @pytest.mark.parametrize(

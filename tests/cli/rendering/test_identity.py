@@ -60,7 +60,8 @@ def test_remote_names_are_literal_unicode_and_controls_are_safe_at_narrow_widths
     identity = Identity(
         user_id="U1",
         workspace_id="T1",
-        **{"user": None, "workspace": None, field: name},
+        user=name if field == "user" else None,
+        workspace=name if field == "workspace" else None,
     )
     report = message_report(identity=identity)
     output = rendered(report, width=width)

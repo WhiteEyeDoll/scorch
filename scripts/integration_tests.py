@@ -1,7 +1,8 @@
 """Run the integration suite against a disposable environment.
 
 Usage: uv run python -m scripts.integration_tests --workspace ALIAS
-                [--config-dir DIR] [--tag TAG] [--setup-workspace ALIAS] [--keep]
+                [--config-dir DIR] [--tag TAG]
+                [--setup-workspace ALIAS] [--keep]
                 [--acknowledge-disposable] [pytest args...]
        uv run python -m scripts.integration_tests --init [--config-dir DIR]
 
@@ -25,7 +26,7 @@ from typing import Protocol
 
 from integration.directory import default_directory, initialize, refuse_real
 from integration.support import ACKNOWLEDGEMENT, scorch_variables
-from scorch.cli.config import ConfigError
+from scorch.application.config import ConfigError
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -76,8 +77,8 @@ def main(argv: Sequence[str] | None = None, *, call: Call = subprocess.call) -> 
             initialize(directory)
             print(
                 f"Marked {directory} for the live suite. Sign in its aliases with "
-                f"'scorch --config-dir {directory} --provider PROVIDER --workspace "
-                "NAME auth'."
+                f"'scorch --config-dir {directory} --workspace NAME auth login "
+                "--provider PROVIDER'."
             )
             return 0
         # The suite cannot see SCORCH_CONFIG_DIR, which is cleared below.

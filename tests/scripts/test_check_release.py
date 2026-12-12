@@ -49,6 +49,8 @@ def make_archives(
     wheel = directory / "scorch-0.1.0-py3-none-any.whl"
     with zipfile.ZipFile(wheel, "w") as archive:
         archive.writestr("scorch/__init__.py", "")
+        if missing != "py.typed":
+            archive.writestr("scorch/py.typed", "")
         archive.writestr("scorch-0.1.0.dist-info/METADATA", metadata)
         if missing != "wheel-license":
             archive.writestr("scorch-0.1.0.dist-info/licenses/LICENSE", "MIT")
@@ -99,6 +101,7 @@ def test_current_runtime_and_source_archives_are_accepted(tmp_path: Path) -> Non
         ({"wheel_extra": "tests/private.py"}, "outside runtime"),
         ({"wheel_extra": "scorch/../outside"}, "unsafe path"),
         ({"missing": "wheel-license"}, "missing its license"),
+        ({"missing": "py.typed"}, "missing scorch/py.typed"),
         ({"version": "9.0.0"}, "Wheel metadata"),
         ({"source_extra": "../outside"}, "unsafe path"),
         ({"source_extra": "/outside"}, "unsafe path"),

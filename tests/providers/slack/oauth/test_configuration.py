@@ -3,7 +3,8 @@ import pytest
 from scorch.errors import RefusedInputError
 from scorch.providers.slack import oauth
 from tests.providers.slack.oauth.support import CLIENT_ID
-from tests.support.secrets import CLIENT_SECRET, assert_sanitized
+from tests.support.secrets import assert_sanitized
+from tests.support.slack import CLIENT_SECRET
 
 
 @pytest.mark.parametrize(

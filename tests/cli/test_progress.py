@@ -17,11 +17,11 @@ from rich.text import Text
 
 from scorch.cleanup import CleanupProgress, CleanupResult, MessageAction
 from scorch.cleanup.models import CleanupProgressStatus
-from scorch.cli.progress import ChangeDisplay
+from scorch.cli.progress import ChangeDisplay, approvals_shown
 from scorch.cli.render.cleanup import render_cleanup
 from scorch.cli.subjects import FILES, MESSAGES, REACTIONS, Subject
 from scorch.cli.theme import DARK, LIGHT, drawing_in
-from scorch.providers.events import RateLimitWait
+from scorch.providers.events import ApprovalWait, RateLimitWait, notify_approval
 from scorch.providers.models import File, Message, Reaction
 from scorch.values import Choice
 from tests.support.ansi import colour_styles
@@ -105,6 +105,7 @@ def event(
         processed=processed,
         deleted=deleted,
         redacted=redacted,
+        removed=0,
         already_gone=already_gone,
         failed=failed,
         item=item,
@@ -504,21 +505,21 @@ def test_rate_limit_countdown_preserves_counts_and_restores_the_status(
         progress.update(event(status, processed=1, deleted=1))
         before = progress.state
         progress.rate_limited(RateLimitWait(seconds=10))
-        assert "Too many requests · waiting 10s" in frame(progress)
+        assert "Rate limited · 10s" in frame(progress)
         clock[0] = 102.2
-        assert "Too many requests · waiting 8s" in frame(progress)
+        assert "Rate limited · 8s" in frame(progress)
         clock[0] = 111.0
-        assert "Too many requests · waiting 0s" in frame(progress)
+        assert "Rate limited · 0s" in frame(progress)
         progress.rate_limited(RateLimitWait(seconds=4))
         clock[0] = 112.0
-        assert "Too many requests · waiting 3s" in frame(progress)
+        assert "Rate limited · 3s" in frame(progress)
         # Waiting processes nothing.
         assert progress.state.model_copy(update={"retry_at": None}) == before
         progress.rate_limited(RateLimitWait())
         assert progress.state == before
     assert stream.getvalue() == ""
     output = frame(progress)
-    assert "Too many requests" not in output
+    assert "Rate limited" not in output
     assert shown in output
     assert "1/4" in output
 
@@ -534,7 +535,7 @@ def test_a_wait_before_the_first_change_starts_the_line_and_the_final_event_wins
         assert "-:--:--" in frame(progress)
         progress.rate_limited(RateLimitWait(seconds=5))
         assert "-:--:--" not in frame(progress)
-        assert "Too many requests · waiting" in frame(progress)
+        assert "Rate limited ·" in frame(progress)
         progress.update(event(status))
         progress.rate_limited(RateLimitWait())
         assert progress.state.retry_at is None
@@ -558,9 +559,9 @@ def test_a_redirected_wait_is_silent_but_its_frame_has_two_lines():
     assert len(lines) == 2
     assert "▶ Cleaning up" in lines[0]
     assert "1/4" in lines[0]
-    assert "Too many requests" not in lines[0]
+    assert "Rate limited" not in lines[0]
     assert "deleted 1 · gone 0 · failed 0" in lines[1]
-    assert "Too many requests · waiting" in lines[1]
+    assert "Rate limited ·" in lines[1]
 
 
 def test_rate_limit_status_requires_an_active_line():
@@ -578,11 +579,11 @@ def test_rate_limit_warning_keeps_its_own_colour_and_restores_action_style():
     with progress:
         progress.update(event("deleting", processed=1, deleted=1))
         progress.rate_limited(RateLimitWait(seconds=3))
-        assert_role(styled_frame(progress), "Too many requests · waiting", DARK.warning)
+        assert_role(styled_frame(progress), "Rate limited ·", DARK.warning)
         assert progress.state.counts.processed == 1
         progress.rate_limited(RateLimitWait())
         output = styled_frame(progress)
-        assert "Too many requests" not in output.plain
+        assert "Rate limited" not in output.plain
         assert_role(output, "Deleting", DARK.apply)
         assert progress.state.counts.processed == 1
 
@@ -715,7 +716,8 @@ def test_the_bar_keeps_its_width_whatever_the_status_and_countdown(
         lines = frame(progress, width=width).rstrip().splitlines()
         assert len(lines) == (3 if verbose else 2)
         assert "2000/4000" in lines[0]
-        assert status in lines[1]
+        # A narrow line may cut the status short.
+        assert status.split(maxsplit=1)[0] in lines[1]
         assert all(Text(shown).cell_len <= width for shown in lines)
         bar = re.search(r"[━╸╺]+", lines[0])
         assert bar is not None
@@ -733,9 +735,9 @@ def test_the_bar_keeps_its_width_whatever_the_status_and_countdown(
         )
         snapshot("Deleting")
         progress.rate_limited(RateLimitWait(seconds=10))
-        snapshot("Too many requests · waiting 10s")
+        snapshot("Rate limited · 10s")
         clock[0] = 109.1
-        snapshot("Too many requests · waiting 1s")
+        snapshot("Rate limited · 1s")
         progress.rate_limited(RateLimitWait())
         snapshot("Deleting")
         progress.update(
@@ -797,9 +799,9 @@ def test_transient_terminal_rows_are_erased_before_the_final_result(status, verb
     # Captured bytes include old frames. Only content after the final row erasure
     # belongs to the remaining screen, so do not treat ANSI history as duplication.
     remaining = Text.from_ansi(stream.getvalue().rsplit("\x1b[2K", 1)[1]).plain
-    assert ("Cleanup result" in remaining) == (status == "complete")
-    assert remaining.count("Deleted 1 · Already gone 0 · Failed 1") == 1
-    assert f"Processed 2 of {eligible} eligible" in remaining
+    assert ("Finished with failures" in remaining) == (status == "complete")
+    assert remaining.count("Deleted 1 · Failed 1 · ") == 1
+    assert f"of {eligible} eligible" in remaining
     assert "▶ Cleaning up" not in remaining
     assert "LIVE-BODY" not in remaining
     assert "deleted 1" not in remaining
@@ -808,3 +810,50 @@ def test_transient_terminal_rows_are_erased_before_the_final_result(status, verb
 def progress_console(stream: StringIO) -> Console:
     """A second console on the progress line's terminal, as the CLI's stderr."""
     return Console(file=stream, force_terminal=True, color_system=None, width=180)
+
+
+class _Clock:
+    """A ``monotonic`` the test moves on."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.mark.parametrize("width", [60, 100])
+def test_a_rate_limit_wait_takes_the_status_place_without_moving_the_line(
+    monkeypatch, width
+):
+    clock = _Clock()
+    monkeypatch.setattr("scorch.cli.progress.monotonic", clock)
+    progress, _ = line(eligible=20, width=width)
+    with progress:
+        progress.update(event(eligible=20))
+        for count in range(1, 6):
+            clock.now += 1.0
+            progress.update(
+                event("deleted", eligible=20, processed=count, deleted=count)
+            )
+        before = frame(progress, width=width).splitlines()[1]
+        progress.rate_limited(RateLimitWait(seconds=30))
+        during = frame(progress, width=width).splitlines()[1]
+    # The counts stay whole at the left; the wait takes the status's place in
+    # the fixed right group, aligned to the line's end.
+    for shown, status in ((before, "Deleted"), (during, "Rate limited · 30s")):
+        assert shown.startswith("deleted 5 · gone 0 · failed 0 ")
+        assert shown.rstrip().endswith(f" {status}")
+    assert len(during.rstrip()) == len(before.rstrip())
+    assert " left" not in before + during
+
+
+def test_the_approval_line_is_erased_as_soon_as_the_wait_ends():
+    stream = TtyStream()
+    console = Console(file=stream, force_terminal=True, color_system=None, width=100)
+    with approvals_shown(console):
+        notify_approval(ApprovalWait(seconds=90))
+        assert "1:30 left" in stream.screen()
+        notify_approval(ApprovalWait())
+        # Erased before the sign-in goes on to verify the account.
+        assert "Waiting for you" not in stream.screen()

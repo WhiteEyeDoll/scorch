@@ -1,12 +1,19 @@
 """Slack file listing and deletion: pagination, conversion, outcomes, and scopes."""
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 
 from scorch.errors import ProviderError
-from scorch.providers.models import DateHints, File
-from scorch.providers.slack.files import HIDDEN_SHARES, delete_file, list_files
+from scorch.providers.models import File, ShareMessage, TimeBounds
+from scorch.providers.slack.files import (
+    NOT_AN_UPLOAD,
+    SHARES_INCOMPLETE,
+    UNREPORTED_SHARES,
+    UNSENT_ATTACHMENTS,
+    delete_file,
+    list_files,
+)
 from scorch.providers.slack.provider import SlackProvider
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
@@ -17,8 +24,8 @@ from tests.support.slack import (
     file_page,
     file_row,
     mock_client,
+    owned_by_identity,
     sdk_response,
-    signed_in_user,
 )
 
 
@@ -30,16 +37,24 @@ def unchanged(client):
     return client
 
 
+# The message that shares a file_row file in C123, its owner's.
+OWN_SHARE = ShareMessage(channel_id="C123", message_id="1.0", author_id="U123")
+
+
 async def test_files_are_converted_with_every_share_and_only_for_the_owner():
     client = mock_client()
+    shared = file_row(
+        "F1",
+        groups=["G456"],
+        ims=["D789"],
+        shares={"public": {"C123": []}, "private": {"G456": [], "G999": []}},
+    )
+    # Shared beyond the selection without its share messages, so it is read
+    # again for them; the re-read names none either.
+    client.files_info.return_value = file_info(shared)
     client.files_list.return_value = file_page(
         [
-            file_row(
-                "F1",
-                groups=["G456"],
-                ims=["D789"],
-                shares={"public": {"C123": []}, "private": {"G456": [], "G999": []}},
-            ),
+            shared,
             file_row("F2", user="U999"),
             file_row("F3", mode="tombstone", title="", name="gone.txt"),
             file_row("F4", mode="external", filetype=""),
@@ -62,7 +77,9 @@ async def test_files_are_converted_with_every_share_and_only_for_the_owner():
             owner_id="U123",
             created_at=datetime(2024, 1, 1, 12, tzinfo=UTC),
             channel_ids=("C123",),
+            share_messages=(OWN_SHARE,),
             deletable=False,
+            ineligible_reason=NOT_AN_UPLOAD,
             file_type="text",
             size=35,
             name="gone.txt",
@@ -72,7 +89,9 @@ async def test_files_are_converted_with_every_share_and_only_for_the_owner():
             owner_id="U123",
             created_at=datetime(2024, 1, 1, 12, tzinfo=UTC),
             channel_ids=("C123",),
+            share_messages=(OWN_SHARE,),
             deletable=False,
+            ineligible_reason=NOT_AN_UPLOAD,
             file_type="external",
             size=35,
             name="Private title",
@@ -116,7 +135,7 @@ async def test_an_empty_title_falls_back_to_the_name_and_size_is_optional(title)
     assert found.size is None
 
 
-async def test_pages_are_walked_completely_and_date_hints_are_widened():
+async def test_pages_are_walked_completely_and_time_bounds_are_read_exactly():
     client = mock_client()
     client.files_list.side_effect = [
         file_page([file_row("F1")], total=2, page=1, pages=2, count=1),
@@ -126,7 +145,10 @@ async def test_pages_are_walked_completely_and_date_hints_are_widened():
         client,
         "U123",
         [CONVERSATION],
-        hints=DateHints(before=date(2024, 1, 10), after=date(2024, 1, 2)),
+        bounds=TimeBounds(
+            start=datetime(2024, 1, 3, 9, 30, 0, 500000, tzinfo=UTC),
+            end=datetime(2024, 1, 10, 12, 30, 0, 1, tzinfo=UTC),
+        ),
         files_scope="channels",
     )
     assert [f.id for f in found] == ["F1", "F2"]
@@ -136,8 +158,11 @@ async def test_pages_are_walked_completely_and_date_hints_are_widened():
             "channel": "C123",
             "count": 100,
             "page": page,
-            "ts_from": "1703980800",  # 2023-12-31T00:00Z: two days before `after`
-            "ts_to": "1704931200",  # 2024-01-11T00:00Z: one day after `before`
+            # files.list takes exact timestamps in whole seconds: the limits
+            # themselves, the start rounded down and the end up, not the
+            # midnights around them.
+            "ts_from": "1704274200",  # 2024-01-03T09:30:00Z
+            "ts_to": "1704889801",  # 2024-01-10T12:30:01Z
         }
 
 
@@ -201,7 +226,7 @@ FILE_READS = {
     ),
     # The re-read right before a deletion.
     "files_info": lambda client: delete_file(
-        client, PLANNED, account_user=signed_in_user
+        client, PLANNED, check_owner=owned_by_identity
     ),
 }
 
@@ -239,7 +264,7 @@ async def test_a_file_that_changed_since_the_plan_is_not_deleted(current):
     client = mock_client()
     client.files_info.return_value = file_info(current)
     with pytest.raises(ProviderError, match="file_changed") as caught:
-        await delete_file(client, PLANNED, account_user=signed_in_user)
+        await delete_file(client, PLANNED, check_owner=owned_by_identity)
     assert caught.value.outcome == "refused"  # nothing changed; the run continues
     client.files_info.assert_awaited_once_with(file="F1")
     client.files_delete.assert_not_awaited()
@@ -253,7 +278,7 @@ async def test_a_re_read_that_disagrees_on_identity_stops(current):
     client = mock_client()
     client.files_info.return_value = file_info(current)
     with pytest.raises(ProviderError, match="invalid_file") as caught:
-        await delete_file(client, PLANNED, account_user=signed_in_user)
+        await delete_file(client, PLANNED, check_owner=owned_by_identity)
     assert caught.value.outcome != "refused"
     client.files_delete.assert_not_awaited()
 
@@ -262,21 +287,23 @@ async def test_a_file_gone_before_deletion_is_already_gone_and_fewer_shares_are_
     client = mock_client()
     client.files_info.side_effect = api_error("file_not_found")
     assert (
-        await delete_file(client, PLANNED, account_user=signed_in_user)
+        await delete_file(client, PLANNED, check_owner=owned_by_identity)
         == "already_gone"
     )
     client.files_delete.assert_not_awaited()
     client.files_info.side_effect = None
     client.files_info.return_value = file_info(file_row(channels=[], shares={}))
     client.files_delete.return_value = sdk_response({"ok": True})
-    assert await delete_file(client, PLANNED, account_user=signed_in_user) == "deleted"
+    assert (
+        await delete_file(client, PLANNED, check_owner=owned_by_identity) == "deleted"
+    )
 
 
 async def test_a_failed_re_read_stops_before_deleting():
     client = mock_client()
     client.files_info.side_effect = RuntimeError("private detail")
     with pytest.raises(ProviderError, match="request_failed") as caught:
-        await delete_file(client, PLANNED, account_user=signed_in_user)
+        await delete_file(client, PLANNED, check_owner=owned_by_identity)
     assert caught.value.outcome != "refused"
     assert_sanitized(caught.value)
     client.files_delete.assert_not_awaited()
@@ -412,6 +439,7 @@ async def test_files_whose_complete_shares_are_unavailable_are_not_deletable(fla
     client.files_info.return_value = file_info(file_row("F1", **{flag: True}))
     [found] = await list_files(client, "U123", [CONVERSATION], files_scope="channels")
     assert found.deletable is False
+    assert found.ineligible_reason == SHARES_INCOMPLETE
     assert found.channel_ids == ("C123",)
     unshared = file_row("F1", channels=[], shares={}, **{flag: True})
     client.files_list.return_value = file_page([unshared])
@@ -483,32 +511,45 @@ async def test_the_total_only_bounds_the_listing():
 
 
 @pytest.mark.parametrize(
-    ("after", "expected"),
+    ("start", "expected"),
     [
-        (date.min, None),
-        (date.min + timedelta(days=1), None),
-        (date.min + timedelta(days=2), "0"),
+        # Before the epoch, the listing starts at the epoch.
+        (datetime.min.replace(tzinfo=UTC), "0"),
+        (datetime(1969, 12, 31, 23, 59, 59, tzinfo=UTC), "0"),
+        (datetime(1970, 1, 1, 0, 0, 1, 1, tzinfo=UTC), "1"),
     ],
 )
-async def test_unrepresentable_lower_hints_are_omitted_not_underflowed(after, expected):
+async def test_lower_limits_outside_the_epoch_are_clamped(start, expected):
     client = mock_client()
     client.files_list.return_value = file_page([])
     await list_files(
         client,
         "U123",
         [CONVERSATION],
-        hints=DateHints(after=after),
+        bounds=TimeBounds(start=start),
         files_scope="channels",
     )
     assert client.files_list.await_args.kwargs["ts_from"] == expected
 
 
-def test_slack_declares_hidden_shares_as_a_files_limitation_shown_at_confirmation():
+def test_slack_declares_unreported_shares_as_a_files_limitation_shown_at_confirmation():
     # Slack drops shares in private conversations the user is not a member of,
     # such as one they left, without a sign, and files.delete still removes the
     # file there (safety contract 8).
     provider = SlackProvider(mock_client())
-    assert HIDDEN_SHARES in provider.limitations
-    assert HIDDEN_SHARES.subjects == frozenset({"files"})
-    assert HIDDEN_SHARES.at_confirmation
-    assert "private conversations you are not a member of" in HIDDEN_SHARES.message
+    assert UNREPORTED_SHARES in provider.limitations
+    assert UNREPORTED_SHARES.subjects == frozenset({"files"})
+    assert UNREPORTED_SHARES.at_confirmation
+    assert "private conversations you are not a member of" in UNREPORTED_SHARES.message
+
+
+def test_slack_declares_unsent_attachments_on_plans_of_orphaned_files():
+    # A file attached in Slack's app to a scheduled message or a draft has no
+    # share Slack reports, so it is listed as orphaned.
+    provider = SlackProvider(mock_client())
+    assert UNSENT_ATTACHMENTS in provider.limitations
+    assert (
+        UNSENT_ATTACHMENTS.subjects,
+        UNSENT_ATTACHMENTS.condition,
+        UNSENT_ATTACHMENTS.at_confirmation,
+    ) == (frozenset({"files"}), "orphaned", True)

@@ -1,7 +1,9 @@
 """One way to run the Scorch CLI in tests, and the checks every CLI suite shares."""
 
+import itertools
 import json
 import os
+import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from io import StringIO
 from pathlib import Path
@@ -13,8 +15,8 @@ from rich.text import Text
 from typer.core import TyperGroup
 from typer.testing import CliRunner, Result
 
+from scorch.application.config import config_file
 from scorch.cli import console, main
-from scorch.cli.config import config_file
 from scorch.cli.main import app
 from tests.support.builtins import builtin_names, profile
 
@@ -22,24 +24,39 @@ type ResultCheck = Callable[[Result], None]
 
 
 class Terminal:
-    """Whether the CLI's stdin and stdout checks see a terminal; tests flip it."""
+    """Whether the CLI's checks of its standard streams see a terminal; tests
+    flip it."""
 
-    def __init__(self, *, stdin: bool = False, stdout: bool = False) -> None:
+    def __init__(
+        self, *, stdin: bool = False, stdout: bool = False, stderr: bool = False
+    ) -> None:
         self.stdin = stdin
         self.stdout = stdout
+        self.stderr = stderr
 
 
 class _TerminalStream:
-    def __init__(self, is_terminal: Callable[[], bool]) -> None:
+    """A standard stream that answers ``isatty`` from the test, and is the
+    stream the runner set up, read when called, for everything else."""
+
+    def __init__(
+        self, stream: Callable[[], object], is_terminal: Callable[[], bool]
+    ) -> None:
+        self._stream = stream
         self.isatty = is_terminal
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._stream(), name)
 
 
 class _TerminalSys:
-    """Stands in for ``sys`` in modules that only ask whether a stream is a TTY."""
+    """Stands in for ``sys`` in modules that ask whether a stream is a TTY,
+    such as before a prompt, or read standard input."""
 
     def __init__(self, terminal: Terminal) -> None:
-        self.stdin = _TerminalStream(lambda: terminal.stdin)
-        self.stdout = _TerminalStream(lambda: terminal.stdout)
+        self.stdin = _TerminalStream(lambda: sys.stdin, lambda: terminal.stdin)
+        self.stdout = _TerminalStream(lambda: sys.stdout, lambda: terminal.stdout)
+        self.stderr = _TerminalStream(lambda: sys.stderr, lambda: terminal.stderr)
 
 
 class TtyStream(StringIO):
@@ -66,8 +83,10 @@ class TtyStream(StringIO):
 def patch_terminal(monkeypatch: pytest.MonkeyPatch, terminal: Terminal) -> None:
     """Answer the CLI's terminal checks from ``terminal``.
 
-    ``console.interactive()`` decides whether a prompt can be answered, and the
-    root callback detects ``--output-format auto``; nothing else reads a TTY.
+    ``console.interactive()`` decides whether a prompt can be answered,
+    ``console.announce_lock_wait()`` whether a person sees a wait for the
+    configuration directory, and the root callback detects
+    ``--output-format auto``; nothing else reads a TTY.
     """
 
     for module in (console, main):
@@ -78,7 +97,9 @@ def forbid_provider_requests(monkeypatch: pytest.MonkeyPatch, reason: str) -> No
     """Fail the test on any built-in provider's SDK request; ``reason`` states
     the suite's rule. Each provider's profile names its request methods."""
 
-    async def forbidden(*args: object, **kwargs: object) -> None:
+    # Fails when called, before anything is awaited or sent, for an async
+    # method and for one a worker thread runs alike.
+    def forbidden(*args: object, **kwargs: object) -> None:
         pytest.fail(reason)
 
     for name in builtin_names():
@@ -105,8 +126,21 @@ def use_consoles(
 
 
 _CLEANUP_COMMANDS = frozenset({"messages", "files", "reactions"})
-_DATE_OPTIONS = ("--before", "--after", "--older-than", "--all-dates")
-_DATE_VARIABLES = ("SCORCH_BEFORE", "SCORCH_AFTER", "SCORCH_OLDER_THAN")
+_DATE_OPTIONS = ("--before", "--after", "--older-than", "--newer-than", "--all-dates")
+_DATE_VARIABLES = (
+    "SCORCH_BEFORE",
+    "SCORCH_AFTER",
+    "SCORCH_OLDER_THAN",
+    "SCORCH_NEWER_THAN",
+)
+
+
+def _runs_cleanup(args: Sequence[str]) -> bool:
+    """Whether the arguments name a cleanup command and then its subcommand."""
+    return any(
+        argument in _CLEANUP_COMMANDS and not following.startswith("-")
+        for argument, following in itertools.pairwise(args)
+    )
 
 
 def _names_dates(args: Sequence[str], env: Mapping[str, str] | None) -> bool:
@@ -123,7 +157,7 @@ class CliHarness:
     Unless the arguments choose ``--output-format``, every run uses
     ``default_output_format``, so table tests never depend on terminal
     detection; output-mode tests pass ``None`` to exercise detection itself.
-    A cleanup command that names no dates, in its arguments or the
+    A cleanup subcommand that names no dates, in its arguments or the
     environment, gets ``--all-dates``, which every such run needs; tests of
     that requirement pass ``all_dates=False``.
     The terminal width comes from ``COLUMNS`` unless a run sets its own, and is
@@ -162,7 +196,7 @@ class CliHarness:
         ``--all-dates`` as the class says."""
 
         arguments = [*self._global_args, *args]
-        if all_dates and _CLEANUP_COMMANDS & set(args) and not _names_dates(args, env):
+        if all_dates and _runs_cleanup(args) and not _names_dates(args, env):
             arguments.append("--all-dates")
         if self._default_output_format is not None and not any(
             argument.startswith("--output-format") for argument in arguments
@@ -234,14 +268,16 @@ class ConfigDirCli(CliHarness):
         self.config_file = config_file(config_dir)
 
 
-def command_parameters(command: str):
-    """The Click parameters of ``scorch <command>``, in declaration order."""
+def command_parameters(*path: str):
+    """The Click parameters of ``scorch <path>``, such as ``messages delete``,
+    in declaration order."""
 
-    group = typer.main.get_command(app)
-    assert isinstance(group, TyperGroup)
-    ctx = group.make_context("scorch", [command, "--help"], resilient_parsing=True)
-    found = group.get_command(ctx, command)
-    assert found is not None
+    found = typer.main.get_command(app)
+    for name in path:
+        assert isinstance(found, TyperGroup)
+        ctx = found.make_context(name, ["--help"], resilient_parsing=True)
+        found = found.get_command(ctx, name)
+        assert found is not None
     return found.params
 
 
@@ -260,16 +296,21 @@ def assert_error(
     code: str,
     message: str | None = None,
     naming: Iterable[str] = (),
+    exit_code: int | None = None,
 ) -> None:
     """The failure a run reports: in JSON, the one error document with ``code``;
     in the table view, on stderr, however the console wrapped it.
 
     ``message`` is the whole message; a contract that only says what the
     message must name, such as the option that fixes it, gives ``naming``.
+    ``exit_code``, when given, is the status the run exits with.
     """
+    if exit_code is not None:
+        assert result.exit_code == exit_code, result.output
     if output_format == "json":
         document = json_output(result)
         assert set(document) == {"version", "error"}
+        assert document["version"] == 1
         assert document["error"]["code"] == code
         shown = document["error"]["message"]
         if message is not None:

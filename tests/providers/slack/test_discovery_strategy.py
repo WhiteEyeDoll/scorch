@@ -19,12 +19,13 @@ from scorch.providers.events import (
     observe_discovery_notes,
     observe_discovery_progress,
 )
-from scorch.providers.models import NO_HINTS, DateHints
+from scorch.providers.models import ALL_DATES
 from scorch.providers.slack.catalog import Conversation
 from scorch.providers.slack.files import list_files
 from scorch.providers.slack.pages import OverBudgetError
 from scorch.providers.slack.provider import SlackProvider
 from scorch.providers.slack.reactions import list_reactions
+from tests.support.items import excluding
 from tests.support.slack import (
     CONVERSATION,
     FIRST,
@@ -48,19 +49,37 @@ CHANNELS = [CONVERSATION, RANDOM]
 MANY = [search_hit(f"1700000001.{n:06d}", channel="C999") for n in range(100)]
 
 
-def channels_done(
-    total: int, step: DiscoveryStep = "search"
+def channels_read(
+    *channels: Conversation, step: DiscoveryStep = "search"
 ) -> list[DiscoveryProgress]:
+    """A channel-by-channel step: each channel named as its read starts,
+    then the step's end."""
+    total = len(channels)
     return [
-        DiscoveryProgress(step=step, unit="channels", done=done, total=total)
-        for done in range(1, total + 1)
+        *(
+            DiscoveryProgress(
+                step=step,
+                done=done,
+                unit="channels",
+                total=total,
+                channel_name=channel.name,
+                channel_id=channel.id,
+            )
+            for done, channel in enumerate(channels)
+        ),
+        DiscoveryProgress(step=step, unit="channels", done=total, total=total),
     ]
 
 
+# A listing across every channel, reported as it starts.
+LISTING_STARTS = DiscoveryProgress(step="search", unit="pages", done=0)
+
+
 def candidates_done(total: int) -> list[DiscoveryProgress]:
+    """A confirm step, from its start to its total."""
     return [
         DiscoveryProgress(step="confirm", unit="candidates", done=done, total=total)
-        for done in range(1, total + 1)
+        for done in range(total + 1)
     ]
 
 
@@ -68,10 +87,10 @@ def history_by_channel(rows: dict[str, list[dict]]):
     return lambda *, channel, **kwargs: history_response(rows.get(channel, []))
 
 
-async def discover_with_progress(client, channels=CHANNELS, *, hints=NO_HINTS):
+async def discover_with_progress(client, channels=CHANNELS, *, bounds=ALL_DATES):
     progress: list[DiscoveryProgress] = []
     with observe_discovery_progress(progress.append):
-        found = await discover(client, channels, hints=hints)
+        found = await discover(client, channels, bounds=bounds)
     return found, progress
 
 
@@ -92,7 +111,7 @@ async def test_several_channels_are_searched_once_and_hits_kept_by_channel():
         {"C123": [history_row(FIRST)], "C456": [history_row(SECOND)]}
     )
     found, progress = await discover_with_progress(
-        client, hints=DateHints(before=date(2024, 1, 10), after=date(2024, 1, 5))
+        client, bounds=excluding(before=date(2024, 1, 10), after=date(2024, 1, 5))
     )
     assert [(item.channel_id, item.id) for item in found] == [
         ("C123", FIRST),
@@ -108,6 +127,7 @@ async def test_several_channels_are_searched_once_and_hits_kept_by_channel():
     # One page of search, then the candidates of both channels are confirmed
     # as one count.
     assert progress == [
+        LISTING_STARTS,
         DiscoveryProgress(step="search", unit="pages", done=1, total=1),
         *candidates_done(2),
     ]
@@ -158,10 +178,17 @@ async def test_each_channel_is_searched_when_that_takes_fewer_requests(first_pag
         "from:<@U123> in:<#C123>",
         "from:<@U123> in:<#C456>",
     ]
-    # The abandoned search reports no pages; each channel's candidates are
-    # confirmed before the channel counts as searched.
-    first, second = channels_done(2)
-    assert progress == [*candidates_done(1), first, *candidates_done(1), second]
+    # The abandoned search reports its start but no pages; each channel's
+    # candidates are confirmed before the channel counts as searched.
+    first, second, end = channels_read(CONVERSATION, RANDOM)
+    assert progress == [
+        LISTING_STARTS,
+        first,
+        *candidates_done(1),
+        second,
+        *candidates_done(1),
+        end,
+    ]
 
 
 async def test_a_single_channel_is_searched_with_its_own_scope():
@@ -171,7 +198,8 @@ async def test_a_single_channel_is_searched_with_its_own_scope():
     found, progress = await discover_with_progress(client, [CONVERSATION])
     assert [item.id for item in found] == [FIRST]
     assert queries(client) == ["from:<@U123> in:<#C123>"]
-    assert progress == [*candidates_done(1), *channels_done(1)]
+    start, end = channels_read(CONVERSATION)
+    assert progress == [start, *candidates_done(1), end]
 
 
 async def test_a_candidate_that_is_gone_still_counts_as_confirmed():
@@ -184,7 +212,8 @@ async def test_a_candidate_that_is_gone_still_counts_as_confirmed():
     client.conversations_history.return_value = history_response([history_row(FIRST)])
     found, progress = await discover_with_progress(client, [CONVERSATION])
     assert [item.id for item in found] == [FIRST]
-    assert progress == [*candidates_done(2), *channels_done(1)]
+    start, end = channels_read(CONVERSATION)
+    assert progress == [start, *candidates_done(2), end]
 
 
 async def test_an_inconsistent_workspace_search_is_restarted_without_a_channel():
@@ -225,11 +254,18 @@ async def test_several_channels_share_one_listing_of_the_users_files():
     (call,) = client.files_list.await_args_list
     assert call.kwargs["channel"] is None
     assert call.kwargs["user"] == "U123"
-    assert progress == [DiscoveryProgress(step="search", unit="pages", done=1, total=1)]
+    assert progress == [
+        LISTING_STARTS,
+        DiscoveryProgress(step="search", unit="pages", done=1, total=1),
+    ]
 
 
 async def test_file_discovery_across_channels_keeps_the_scope_rule():
     client = discovery_client([])
+    # The message that shares F2 in C456, which can take it out of there.
+    client.conversations_history.return_value = history_response(
+        [history_row("1.0", files=[{"id": "F2"}])]
+    )
     client.files_list.return_value = file_page(
         [
             file_row("F1", ("C123",)),
@@ -239,10 +275,12 @@ async def test_file_discovery_across_channels_keeps_the_scope_rule():
         ]
     )
     plan = await FileCleanup(SlackProvider(client)).discover(["C123", "C456"])
-    # Shared only inside the scope: planned. Also shared outside it: skipped,
-    # because deleting it would remove it there too. Elsewhere only: not counted.
+    # Shared only inside the scope: deleted. Also shared outside it: only
+    # taken out of the selected channel, because deleting it would remove it
+    # there too. Elsewhere only: not counted.
     assert [file.id for file in plan.files] == ["F1", "F3"]
-    assert plan.shared_elsewhere == 1
+    assert [(s.file.id, s.message.channel_id) for s in plan.shares] == [("F2", "C456")]
+    assert plan.shared_elsewhere == 0
     (call,) = client.files_list.await_args_list
     assert call.kwargs["channel"] is None
 
@@ -263,7 +301,7 @@ async def test_each_channel_is_listed_when_the_users_files_take_more_pages():
     assert [file.id for file in found] == ["F1", "F2"]
     listed = [call.kwargs["channel"] for call in client.files_list.await_args_list]
     assert listed == [None, "C123", "C456"]
-    assert progress == channels_done(2)
+    assert progress == [LISTING_STARTS, *channels_read(CONVERSATION, RANDOM)]
 
 
 async def test_a_reaction_scan_counts_the_messages_it_reads_across_channels():
@@ -291,12 +329,13 @@ async def test_a_reaction_scan_counts_the_messages_it_reads_across_channels():
             client,
             "U123",
             CHANNELS,
-            hints=DateHints(after=date(2024, 1, 1)),
+            bounds=excluding(after=date(2024, 1, 1)),
             scan=True,
         )
     assert found == []
     assert progress == [
-        DiscoveryProgress(step="scan", unit="messages", done=done) for done in (2, 4, 5)
+        DiscoveryProgress(step="scan", unit="messages", done=done)
+        for done in (0, 2, 4, 5)
     ]
 
 
@@ -362,9 +401,61 @@ async def test_the_orphan_listing_reports_its_pages():
     progress: list[DiscoveryProgress] = []
     with observe_discovery_progress(progress.append):
         await list_files(client, "U123", [], files_scope="orphaned")
-    assert progress == [DiscoveryProgress(step="search", unit="pages", done=1, total=1)]
+    assert progress == [
+        LISTING_STARTS,
+        DiscoveryProgress(step="search", unit="pages", done=1, total=1),
+    ]
 
 
 def test_a_listing_over_its_budget_is_a_safe_chat_error():
     assert issubclass(OverBudgetError, ChatError)
     assert "budget" in str(OverBudgetError())
+
+
+async def test_each_step_is_reported_before_its_first_request():
+    client = mock_client()
+    client.search_messages.return_value = search_response([search_hit(FIRST)])
+    client.conversations_history.return_value = history_response([history_row()])
+    seen: list[str] = []
+    client.search_messages.side_effect = lambda **_: (
+        seen.append("search.messages") or client.search_messages.return_value
+    )
+    client.conversations_history.side_effect = lambda **_: (
+        seen.append("conversations.history")
+        or client.conversations_history.return_value
+    )
+    with observe_discovery_progress(
+        lambda event: seen.append(f"{event.step} {event.done}")
+    ):
+        await discover(client, CHANNELS)
+    assert seen == [
+        "search 0",
+        "search.messages",
+        "search 1",
+        "confirm 0",
+        "conversations.history",
+        "confirm 1",
+    ]
+
+
+async def test_a_file_listed_in_several_channels_has_its_share_messages_read_once():
+    client = discovery_client([])
+    client.conversations_history.return_value = history_response(
+        [history_row("1.0", files=[{"id": "F2"}])]
+    )
+
+    def files_list(*, channel, **kwargs):
+        if channel is None:
+            many = [file_row(f"F{n}", ("C999",)) for n in range(100)]
+            return file_page(many, total=300, pages=3)
+        # Shared in both selected channels and beyond: listed for each.
+        return file_page([file_row("F2", ("C123", "C456", "C999"))])
+
+    client.files_list.side_effect = files_list
+    plan = await FileCleanup(SlackProvider(client)).discover(["C123", "C456"])
+    assert [(s.file.id, s.message.channel_id) for s in plan.shares] == [
+        ("F2", "C123"),
+        ("F2", "C456"),
+    ]
+    # One read of each of its messages in the selected channels.
+    assert client.conversations_history.await_count == 2

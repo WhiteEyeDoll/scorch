@@ -7,6 +7,7 @@ exact layouts are in test_snapshots.
 
 import errno
 import io
+from pathlib import Path
 
 import pytest
 import typer
@@ -47,7 +48,7 @@ def test_auto_mode_selects_tables_for_a_terminal_and_quiet_json_otherwise(
 ):
     terminal.stdin = stdin
     terminal.stdout = stdout
-    result = workspace_cli.run("messages", output_format="auto")
+    result = workspace_cli.run("messages", "delete", "--preview", output_format="auto")
     assert result.exit_code == 0, result.output
     if stdin and stdout:
         assert "Preview (no changes)" in result.stdout
@@ -59,7 +60,11 @@ def test_auto_mode_selects_tables_for_a_terminal_and_quiet_json_otherwise(
 
 @pytest.mark.parametrize(
     "args",
-    [["--help"], ["messages", "--help"], ["--provider", FAKE, "messages", "--help"]],
+    [
+        ["--help"],
+        ["messages", "delete", "--preview", "--help"],
+        ["--workspace", "work", "messages", "--help"],
+    ],
 )
 def test_help_reads_no_files(workspace_cli, served: Served, args):
     CONFIG_PATH.unlink()
@@ -80,7 +85,7 @@ def test_a_preview_reports_the_conversation_type_of_each_channel(
         provider.messages[0].model_copy(update={"id": "D", "channel_id": "D2"})
     )
     merge_workspace_settings(include=["general", "dm:U9"])
-    result = workspace_cli.run("messages", output_format="json")
+    result = workspace_cli.run("messages", "delete", "--preview", output_format="json")
     channels = json_output(result)["channels"]
     assert [(entry["id"], entry["kind"]) for entry in channels] == [
         ("C1", "public"),
@@ -97,7 +102,7 @@ def test_the_consent_escapes_formatting_controls_without_changing_the_identity(
     name = "Remote\u202eabc\u202c\ud800"
     provider.identity = provider.identity.model_copy(update={"workspace": name})
     terminal.stdin = True
-    result = workspace_cli.run("messages", "--delete", input="", terminal_width=width)
+    result = workspace_cli.run("messages", "delete", input="", terminal_width=width)
     assert result.exit_code == 1, result.output
     before_prompt = result.stderr.split("Type DELETE", 1)[0]
     compact_scope = "".join(before_prompt.replace("│", "").split())
@@ -114,7 +119,9 @@ def test_the_consent_escapes_formatting_controls_without_changing_the_identity(
 def test_a_verbose_json_preview_lists_the_messages_by_id(
     *, workspace_cli, served: Served, provider, flag
 ):
-    result = workspace_cli.run("messages", flag, output_format="json")
+    result = workspace_cli.run(
+        "messages", "delete", "--preview", flag, output_format="json"
+    )
     assert result.exit_code == 0, result.output
     assert json_output(result)["messages"] == [
         {
@@ -135,7 +142,7 @@ def test_a_verbose_consent_lists_the_messages_once_before_the_prompt(
 ):
     terminal.stdin = True
     result = workspace_cli.run(
-        "messages", "--verbose", "--delete", input=answer, terminal_width=240
+        "messages", "delete", "--verbose", input=answer, terminal_width=240
     )
     accepted = answer == "DELETE\n"
     assert result.exit_code == (0 if accepted else 1), result.output
@@ -149,7 +156,7 @@ def test_a_verbose_consent_lists_the_messages_once_before_the_prompt(
         [deletion(message_id) for message_id in MESSAGE_IDS] if accepted else []
     )
     if accepted:
-        assert result.stdout.count("Cleanup result") == 1
+        assert result.stdout.count("✓ Finished") == 1
     else:
         assert result.stdout == ""
     assert_private(result, verbose=True)
@@ -159,7 +166,7 @@ def test_a_json_apply_prints_the_result_without_the_messages(
     workspace_cli, served: Served, provider
 ):
     result = workspace_cli.run(
-        "messages", "--delete", "--no-confirm", output_format="json"
+        "messages", "delete", "--no-confirm", output_format="json"
     )
     assert result.exit_code == 0, result.output
     data = json_output(result)
@@ -186,7 +193,7 @@ def test_the_stages_have_one_blank_line_between_them(
         )
     confirm = ["--no-confirm"] if skip_confirmation else []
     result = workspace_cli.run(
-        "messages", "--delete", *confirm, input="DELETE\n", terminal_width=240
+        "messages", "delete", *confirm, input="DELETE\n", terminal_width=240
     )
     assert result.exit_code == (1 if stopped else 0), result.output
     if not skip_confirmation:
@@ -194,9 +201,11 @@ def test_the_stages_have_one_blank_line_between_them(
         assert before.endswith("\n\n")
         assert not before.endswith("\n\n\n")
     lines = result.stdout.splitlines()
-    assert lines[0] == lines[2] == ""
-    assert lines[3].startswith("Deleted ")
-    assert lines[4].startswith("Processed ")
+    # One blank line, then the result panel, its first row blank padding.
+    assert lines[0] == ""
+    assert lines[1].startswith("╭─ ")
+    assert lines[2].strip("│ ") == ""
+    assert lines[3].strip("│ ").startswith(("Deleted ", "Failed "))
 
 
 def test_pretty_exceptions_never_show_locals():
@@ -217,7 +226,7 @@ def test_the_module_entry_point_prints_help(github_actions):
     assert result.returncode == 0, result.stderr
     plain_help = Text.from_ansi(result.stdout).plain
     assert "messages" in plain_help
-    assert "--provider" in plain_help
+    assert "--workspace" in plain_help
 
 
 def _unprintable(*args: object, **kwargs: object) -> None:
@@ -226,23 +235,49 @@ def _unprintable(*args: object, **kwargs: object) -> None:
 
 @every_command
 @pytest.mark.parametrize("output_format", ["table", "json"])
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        (OSError(errno.ENOSPC, "No space left on device"), "output_failed"),
+        (RuntimeError("a defect"), "output_failed"),
+        (KeyboardInterrupt(), "cancelled"),
+    ],
+    ids=["stream", "defect", "interrupt"],
+)
+@pytest.mark.parametrize("outcome", ["refused", "uncertain"])
 def test_a_report_that_cannot_be_printed_leaves_its_counts_on_stderr(
-    *, workspace_cli, served: Served, provider, command: CommandSubject, output_format
+    *,
+    workspace_cli,
+    served: Served,
+    provider,
+    command: CommandSubject,
+    output_format,
+    failure: BaseException,
+    code: str,
+    outcome,
 ):
     items = command.stock_keys(provider, "K1", "K2", "K3")
     provider.replies[command.change_of(items[2])] = ProviderError(
-        "denied", outcome="refused"
+        "denied", outcome=outcome
     )
+
+    def unprintable(*args: object, **kwargs: object) -> None:
+        raise failure
+
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr("scorch.cli.commands.cleanup.flow.emit", _unprintable)
+        patch.setattr("scorch.cli.commands.cleanup.flow.emit", unprintable)
         result = apply_change(workspace_cli, command, output_format=output_format)
     assert result.exit_code == 1, result.output
     assert result.stdout == ""
-    # The counts are exact, not "unknown": only the output failed.
-    assert "output_failed" in result.stderr
+    # The counts are exact, not "unknown": only printing them failed.
+    assert f"({code}); the outcomes were recorded" in result.stderr
     assert f"{command.done_label} 2" in result.stderr
     assert "Failed 1" in result.stderr
-    assert "unknown" not in result.stderr
+    # Only a failure that may have changed its item says so.
+    assert ("1 failed request has an unknown outcome" in result.stderr) == (
+        outcome == "uncertain"
+    )
+    assert ("unknown" in result.stderr) == (outcome == "uncertain")
 
 
 @pytest.mark.parametrize("output_format", ["table", "json"])
@@ -257,6 +292,29 @@ def test_an_error_that_cannot_be_printed_still_exits_with_its_status(
         with pytest.raises(typer.Exit) as caught:
             report_error(output_format, "invalid_dates", "No dates.")
     assert caught.value.exit_code == 2
+
+
+# Runs the CLI with the given descriptors pointed at a device that is always
+# full, as a disk can be, so every write to them fails.
+_ON_A_FULL_DEVICE = """
+import os, sys
+full = os.open("/dev/full", os.O_WRONLY)
+for descriptor in map(int, sys.argv[1].split(",")):
+    os.dup2(full, descriptor)
+from scorch.cli.main import app
+sys.argv = ["scorch", "--output-format", "json", "messages", "delete", "--preview"]
+app()
+"""
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+@pytest.mark.parametrize("streams", ["1", "1,2"], ids=["stdout", "both"])
+def test_an_error_on_a_full_device_exits_with_its_own_status(streams: str):
+    # Python's final flush would fail on what is left in the buffer, and
+    # end the process with status 120.
+    result = run_python("-c", _ON_A_FULL_DEVICE, streams)
+    assert result.returncode == 2, result.stderr
+    assert "Exception ignored" not in result.stderr
 
 
 class _ClosedPipe(io.StringIO):

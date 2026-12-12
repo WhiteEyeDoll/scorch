@@ -1,14 +1,16 @@
 """--after: the lower bound, early range checks, and exact UTC boundaries."""
 
-from datetime import UTC, date, datetime, time, timedelta, timezone
+from datetime import UTC, datetime, time, timedelta, timezone
 
 import pytest
 
+from scorch.cleanup import TimeBounds
 from scorch.errors import ProviderError
 from tests.support.cli_cleanup import (
     CONFIG_PATH,
     CommandSubject,
     RedactingCleanupProvider,
+    assert_untouched,
     every_command,
     message,
     workspace_provider,
@@ -110,7 +112,6 @@ def test_an_empty_range_fails_before_reading_the_configuration(
     *,
     workspace_cli,
     served,
-    provider,
     command: CommandSubject,
     output_format,
     after,
@@ -119,15 +120,14 @@ def test_an_empty_range_fails_before_reading_the_configuration(
     # Without a configuration, any later step would fail differently.
     CONFIG_PATH.unlink()
     result = workspace_cli.run(
-        command.name, "--after", after, *upper, output_format=output_format
+        *command.line("--after", after, *upper),
+        output_format=output_format,
     )
     assert result.exit_code == 2, result.output
     if output_format == "json":
         assert json_output(result)["error"]["code"] == "invalid_dates"
     assert "leave no time" in _error_message(result, output_format)
-    assert not served.calls
-    assert served.opened == 0
-    assert provider.log == []
+    assert_untouched(served)
     assert_private(result)
 
 
@@ -148,20 +148,18 @@ def test_the_window_excludes_exactly_the_days_and_times_it_names(
 ):
     items = {key: command.item(key, created_at) for key, created_at in window}
     command.stock(provider, items.values())
-    flags = [command.change_flag, "--no-confirm"] if apply else []
     result = workspace_cli.run(
-        command.name, *window_flags, *flags, output_format="json"
+        *command.line(*window_flags, apply=apply), output_format="json"
     )
     assert result.exit_code == 0, result.output
     data = json_output(result)
     assert (data["start"], data["end"]) == limits
     assert data["eligible"] == len(inside)
     assert command.planned_ids(data) == [command.key(items[key]) for key in inside]
-    # Providers still filter by whole days, never narrower than the window.
+    # Providers receive the window's exact limits.
     (listing,) = provider.listings
-    assert (listing.hints.after, listing.hints.before) == (
-        date(2024, 2, 28),
-        date(2024, 3, 1),
+    assert listing.bounds == TimeBounds(
+        start=datetime.fromisoformat(limits[0]), end=datetime.fromisoformat(limits[1])
     )
     changes = [command.change_of(items[key]) for key in inside] if apply else []
     assert provider.changes == changes
@@ -173,8 +171,8 @@ def test_the_window_excludes_exactly_the_days_and_times_it_names(
 @pytest.mark.parametrize(
     ("flags", "redacted"),
     [
-        (["--redact", "--no-confirm"], INSIDE),
-        (["--delete", "--redact-on-failure", "--no-confirm"], ["first"]),
+        (["redact", "--no-confirm"], INSIDE),
+        (["delete", "--redact-on-failure", "--no-confirm"], ["first"]),
     ],
 )
 def test_message_policies_change_only_the_window(
@@ -184,7 +182,7 @@ def test_message_policies_change_only_the_window(
     provider.replies[deletion(message("first").id)] = ProviderError(
         "delete_refused", outcome="refused", fallback="redact"
     )
-    result = workspace_cli.run("messages", *WINDOW_FLAGS, *flags, output_format="json")
+    result = workspace_cli.run("messages", *flags, *WINDOW_FLAGS, output_format="json")
     assert result.exit_code == 0, result.output
     data = json_output(result)
     assert data["result"]["redacted"] == len(redacted)
@@ -213,12 +211,7 @@ def test_after_and_rolling_retention_use_the_exact_cutoff_as_the_end(
     }
     command.stock(provider, items.values())
     result = workspace_cli.run(
-        command.name,
-        "--after",
-        "2024-02-28",
-        "--older-than",
-        "24h",
-        "--verbose",
+        *command.line("--after", "2024-02-28", "--older-than", "24h", "--verbose"),
         output_format="json",
     )
     assert result.exit_code == 0, result.output
@@ -232,8 +225,7 @@ def test_after_and_rolling_retention_use_the_exact_cutoff_as_the_end(
         command.key(items[key]) for key in ("lower", "last")
     ]
     (listing,) = provider.listings
-    assert listing.hints.after == date(2024, 2, 28)
-    assert listing.hints.before == end.date() + timedelta(days=1)
+    assert listing.bounds == TimeBounds(start=LOWER, end=end)
 
 
 @every_command
@@ -246,7 +238,8 @@ def test_a_time_at_midnight_still_excludes_only_itself(
     }
     command.stock(provider, items.values())
     result = workspace_cli.run(
-        command.name, "--after", "2024-03-01T00:00Z", "--verbose", output_format="json"
+        *command.line("--after", "2024-03-01T00:00Z", "--verbose"),
+        output_format="json",
     )
     assert result.exit_code == 0, result.output
     assert command.planned_ids(json_output(result)) == [command.key(items["next"])]
@@ -254,9 +247,9 @@ def test_a_time_at_midnight_still_excludes_only_itself(
 
 @every_command
 def test_a_human_preview_shows_times_in_utc(
-    workspace_cli, served, provider, command: CommandSubject
+    workspace_cli, served, command: CommandSubject
 ):
-    result = workspace_cli.run(command.name, *TIME_FLAGS[:-1])
+    result = workspace_cli.run(*command.line(*TIME_FLAGS[:-1]))
     assert result.exit_code == 0, result.output
     output = unwrapped(result.stdout)
     assert ("From 2024-02-29 07:30 UTC · Until 2024-02-29 17:00:30 UTC") in output
@@ -267,7 +260,7 @@ def test_a_human_preview_shows_times_in_utc(
 def test_a_human_preview_names_the_lower_bound_and_no_upper_limit(
     workspace_cli, served, provider, command: CommandSubject
 ):
-    result = workspace_cli.run(command.name, "--after", "2023-01-01")
+    result = workspace_cli.run(*command.line("--after", "2023-01-01"))
     assert result.exit_code == 0, result.output
     output = unwrapped(result.stdout)
     assert "Preview (no changes)" in output
@@ -275,7 +268,7 @@ def test_a_human_preview_names_the_lower_bound_and_no_upper_limit(
     assert "no upper limit" in output
     assert "All dates" not in output
     (listing,) = provider.listings
-    assert (listing.hints.after, listing.hints.before) == (date(2023, 1, 1), None)
+    assert listing.bounds == TimeBounds(start=datetime(2023, 1, 2, tzinfo=UTC))
     assert provider.changes == []
     assert_private(result)
 
@@ -288,7 +281,8 @@ def test_a_malformed_date_is_a_usage_error_that_hides_the_value(
 ):
     for option in ("--after", "--before"):
         result = workspace_cli.run(
-            command.name, option, value, output_format=output_format
+            *command.line(option, value),
+            output_format=output_format,
         )
         assert result.exit_code == 2, result.output
         assert value not in result.output
@@ -305,7 +299,8 @@ def test_the_last_supported_date_is_a_usage_error(
     workspace_cli, served, command: CommandSubject, output_format
 ):
     result = workspace_cli.run(
-        command.name, "--after", "9999-12-31", output_format=output_format
+        *command.line("--after", "9999-12-31"),
+        output_format=output_format,
     )
     assert result.exit_code == 2, result.output
     assert "last supported date" in " ".join(result.output.split())

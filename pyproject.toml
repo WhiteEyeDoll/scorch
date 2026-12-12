@@ -1,6 +1,6 @@
 [project]
 name = "scorch"
-version = "0.1.3"
+version = "0.2.0"
 description = "Clean up your own chat messages"
 readme = "README.md"
 license = "MIT"
@@ -35,6 +35,9 @@ dependencies = [
     # Imported directly for its error types; the version pydantic 2.14.0 pins.
     "pydantic-core>=2.50.0",
     "pyyaml>=6.0.1",
+    # Imported directly by Zulip's session for its hooks and error types; the
+    # first release with its current certificate verification fixes.
+    "requests>=2.32.4,<3",
     # The output tests read terminal output back with Text.from_ansi, which
     # drops newlines before 15.0.0.
     "rich>=15.0.0",
@@ -44,6 +47,10 @@ dependencies = [
     # Capped below the first release not checked: scorch.cli._click imports
     # Typer's private vendored Click, which 0.26 introduced.
     "typer>=0.26.8,<0.30",
+    # Capped below the next major, pinned to the only release checked: the
+    # Zulip session overrides its ensure_session and relies on its request
+    # loop (docs/providers/zulip/sdk-integration.md).
+    "zulip>=0.9.1,<0.10",
     # Imported directly for proxy URLs; the range aiohttp itself requires.
     "yarl>=1.17.0,<2",
 ]
@@ -64,19 +71,20 @@ build-backend = "uv_build"
 # uv.lock pins the exact tool versions every check uses. The test tools'
 # minimums are the lowest the lowest-dependencies job passes with. Nothing runs
 # ruff, ty, pylint, codespell, or pip-audit at another version, and their
-# findings change between releases, so their minimums are the locked versions.
+# findings change between releases, so their minimums are the locked versions:
+# a lock update that moves one raises its minimum by hand.
 dev = [
     "codespell>=2.4.3",
     # The release check reads Markdown links with it; Rich installs it too.
     "markdown-it-py>=2.2.0",
-    "pylint>=4.1.4",
+    "pylint>=4.1.5",
     "pytest>=8.2.0",
     "pytest-asyncio>=1.1.0",
     "pytest-cov>=7.0.0",
     "pytest-socket>=0.8.0",
     "ruff>=0.17.6",
     "syrupy>=5.0.0",
-    "ty>=0.0.108",
+    "ty>=0.0.113",
 ]
 release = ["pip-audit>=2.10.1"]
 
@@ -97,10 +105,16 @@ branch = true
 source = [
     "src/scorch",
     "scripts",
+    "integration.cli",
+    "integration.create_test_data",
     "integration.directory",
-    "integration.slack.create_test_data",
+    "integration.seeding",
     "integration.slack.seeding",
     "integration.slack.target",
+    "integration.target",
+    "integration.zulip.seeding",
+    "integration.zulip.server",
+    "integration.zulip.target",
 ]
 relative_files = true
 patch = ["subprocess"]
@@ -191,8 +205,10 @@ ignore = [
 "tests/support/*.py" = ["PLR0913"]
 # The live suite asserts and compares with expected numbers.
 "integration/**" = ["S101", "PLR2004"]
-# The release, install, and live-suite scripts run fixed commands.
+# The release, install, and live-suite scripts, and the local Zulip server's
+# command, run fixed commands.
 "scripts/**" = ["S603", "S607"]
+"integration/zulip/server.py" = ["S603", "S607"]
 
 # The limits docs/conventions.md sets for every function.
 [tool.ruff.lint.mccabe]
@@ -229,10 +245,11 @@ enable = ["duplicate-code"]
 [tool.pylint.reports]
 score = false
 
-# pylint's default length, the "few lines" past which a block is a copy.
-# Imports, signatures, docstrings, and comments repeat legitimately.
+# pylint reports a block longer than this many lines, so four identical lines
+# in two places fail (docs/conventions.md#duplication). Imports, signatures,
+# docstrings, and comments repeat legitimately.
 [tool.pylint.similarities]
-min-similarity-lines = 4
+min-similarity-lines = 3
 ignore-imports = true
 ignore-signatures = true
 ignore-docstrings = true
@@ -252,7 +269,7 @@ source-include = [
     "docs/cli.md",
     "docs/design/architecture.md",
     "docs/library.md",
-    "docs/providers/slack/library.md",
+    "docs/providers/*/library.md",
     "docs/providers/slack/live-tests.md",
     "docs/providers/slack/sign-in.md",
 ]

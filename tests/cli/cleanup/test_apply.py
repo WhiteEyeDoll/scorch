@@ -19,9 +19,10 @@ from tests.support.cli_cleanup import (
     FactoryCall,
     Served,
     merge_workspace_settings,
+    save_remote_workspace,
     serve_as,
 )
-from tests.support.cli_harness import CliHarness, Terminal, json_output
+from tests.support.cli_harness import CliHarness, Terminal, assert_error, json_output
 from tests.support.providers import cancel_in_flight, deletion
 from tests.support.secrets import (
     COOKIE,
@@ -40,7 +41,7 @@ MESSAGE = Message(
     deletable=True,
     text=MESSAGE_TEXT,
 )
-ARGS = ("--provider", "custom", "--workspace", "remote", "messages")
+ARGS = ("--workspace", "remote", "messages")
 
 
 def _requires_api_key(credentials: Mapping[str, str], timeout: float) -> None:
@@ -63,12 +64,7 @@ def custom(
         check=_requires_api_key,
     )
     merge_workspace_settings(include=["general"], credentials={"token": OTHER_TOKEN})
-    merge_workspace_settings(
-        provider="custom",
-        workspace="remote",
-        credentials={"api_key": TOKEN},
-        include=["#開発:α", "room/β", "#開発:α"],
-    )
+    save_remote_workspace(include=["#開発:α", "room/β", "#開発:α"])
     return custom
 
 
@@ -88,7 +84,7 @@ def test_help_builds_no_provider(workspace_cli: CliHarness, custom: Served):
 def test_preview_sends_the_saved_scope_and_reports_opaque_ids(
     workspace_cli: CliHarness, custom: Served
 ):
-    result = _run(workspace_cli)
+    result = _run(workspace_cli, "delete", "--preview")
     assert result.exit_code == 0, result.output
     payload = json_output(result)
     assert payload["provider"] == "custom"
@@ -107,13 +103,13 @@ def test_preview_sends_the_saved_scope_and_reports_opaque_ids(
 def test_unconfirmable_and_refused_deletions_change_nothing(
     workspace_cli: CliHarness, custom: Served, terminal: Terminal
 ):
-    refused = _run(workspace_cli, "--delete", input="DELETE\n")
+    refused = _run(workspace_cli, "delete", input="DELETE\n")
     assert refused.exit_code == 2
     assert json_output(refused)["error"]["code"] == "confirmation_required"
     assert custom.calls == []
     assert custom.opened == 0
     terminal.stdin = True
-    declined = _run(workspace_cli, "--delete", output_format="table", input="no\n")
+    declined = _run(workspace_cli, "delete", output_format="table", input="no\n")
     # Declining is a cancellation, which changes nothing.
     assert declined.exit_code == EXIT_STATUS["cancelled"]
     assert "Type DELETE" in declined.stderr
@@ -126,7 +122,7 @@ def test_unconfirmable_and_refused_deletions_change_nothing(
 def test_apply_deletes_the_message_by_its_opaque_id(
     workspace_cli: CliHarness, custom: Served
 ):
-    result = _run(workspace_cli, "--delete", "--no-confirm")
+    result = _run(workspace_cli, "delete", "--no-confirm")
     assert result.exit_code == 0, result.output
     assert json_output(result)["result"]["deleted"] == 1
     assert custom.provider.changes == [deletion(MESSAGE.id)]
@@ -138,7 +134,7 @@ def test_an_interrupted_deletion_is_reported_by_its_opaque_ids(
     workspace_cli: CliHarness, custom: Served
 ):
     custom.provider.replies[deletion(MESSAGE.id)] = cancel_in_flight
-    result = _run(workspace_cli, "--delete", "--no-confirm")
+    result = _run(workspace_cli, "delete", "--no-confirm")
     assert result.exit_code == 1, result.output
     stopped = json_output(result)
     # The one message was reached: interrupted, not stopped before others.
@@ -165,14 +161,13 @@ def test_the_factorys_own_refusal_is_a_configuration_error(
         workspace="remote",
         credentials={"token": TOKEN, "api_key": COOKIE},
     )
-    result = _run(workspace_cli)
+    result = _run(workspace_cli, "delete", "--preview")
     assert result.exit_code == 2, result.output
-    assert json_output(result) == {
-        "version": 1,
-        "error": {
-            "code": "invalid_configuration",
-            "message": "Custom provider requires an api_key string.",
-        },
-    }
+    assert_error(
+        result,
+        "json",
+        code="invalid_configuration",
+        message="Custom provider requires an api_key string.",
+    )
     assert custom.opened == 0
     assert_private(result)

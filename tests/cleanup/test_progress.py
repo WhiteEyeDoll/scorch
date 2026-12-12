@@ -28,7 +28,7 @@ from tests.support.items import noon
 from tests.support.providers import (
     GET_IDENTITY,
     Call,
-    FakeProvider,
+    CoreProvider,
     ProgressCounts,
     Reply,
     assert_progress_invariants,
@@ -45,12 +45,17 @@ from tests.support.subjects import (
     Plan,
     Subject,
     changes,
+    every_change,
     planned,
     planned_messages,
     subjects,
 )
 
 NO_OUTCOMES = ProgressCounts()
+# Stands for the outcome of another change than the subject's, and for the
+# code that records an answer that is none of the subject's outcomes.
+OTHER_CHANGE = "<another change's outcome>"
+INVALID_OUTCOME = "<the subject's invalid outcome>"
 
 
 def progress(**fields: object) -> dict[str, object]:
@@ -59,6 +64,7 @@ def progress(**fields: object) -> dict[str, object]:
         "processed": 0,
         "deleted": 0,
         "redacted": 0,
+        "removed": 0,
         "already_gone": 0,
         "failed": 0,
         "status": "starting",
@@ -67,13 +73,11 @@ def progress(**fields: object) -> dict[str, object]:
 
 def test_progress_is_a_frozen_strict_snapshot_of_every_count():
     event = CleanupProgress.model_validate(progress())
+    counts = "deleted redacted removed already_gone failed"
     assert list(CleanupProgress.model_fields) == [
         "eligible",
         "processed",
-        "deleted",
-        "redacted",
-        "already_gone",
-        "failed",
+        *counts.split(),
         "status",
         "item",
     ]
@@ -105,7 +109,7 @@ def test_progress_keeps_the_subjects_own_item(subject):
         event.item.created_at = noon(2)  # ty: ignore[invalid-assignment]
 
 
-@subjects
+@every_change
 async def test_each_event_reports_the_known_counts_and_its_planned_item(subject):
     provider, plan = await planned(subject, [1, 2, 3, 4])
     provider.replies[subject.change("2")] = "already_gone"
@@ -123,12 +127,13 @@ async def test_each_event_reports_the_known_counts_and_its_planned_item(subject)
     result = await subject.engine(provider).apply(plan, on_progress=observe)
 
     items = getattr(plan, subject.items_field)
+    changing, changed = subject.changing, subject.changed
     assert [event.status for event in events] == [
         "starting",
-        *("deleting", "deleted"),
-        *("deleting", "already_gone"),
-        *("deleting", "failed"),
-        *("deleting", "deleted"),
+        *(changing, changed),
+        *(changing, "already_gone"),
+        *(changing, "failed"),
+        *(changing, changed),
         "complete",
     ]
     # Each item is announced before its change and settled after it.
@@ -142,22 +147,22 @@ async def test_each_event_reports_the_known_counts_and_its_planned_item(subject)
     assert [progress_counts(event) for event in events] == [
         NO_OUTCOMES,
         NO_OUTCOMES,
-        ProgressCounts(processed=1, deleted=1),
-        ProgressCounts(processed=1, deleted=1),
-        ProgressCounts(processed=2, deleted=1, already_gone=1),
-        ProgressCounts(processed=2, deleted=1, already_gone=1),
-        ProgressCounts(processed=3, deleted=1, already_gone=1, failed=1),
-        ProgressCounts(processed=3, deleted=1, already_gone=1, failed=1),
-        ProgressCounts(processed=4, deleted=2, already_gone=1, failed=1),
-        ProgressCounts(processed=4, deleted=2, already_gone=1, failed=1),
+        ProgressCounts(processed=1, **{changed: 1}),
+        ProgressCounts(processed=1, **{changed: 1}),
+        ProgressCounts(processed=2, already_gone=1, **{changed: 1}),
+        ProgressCounts(processed=2, already_gone=1, **{changed: 1}),
+        ProgressCounts(processed=3, already_gone=1, failed=1, **{changed: 1}),
+        ProgressCounts(processed=3, already_gone=1, failed=1, **{changed: 1}),
+        ProgressCounts(processed=4, already_gone=1, failed=1, **{changed: 2}),
+        ProgressCounts(processed=4, already_gone=1, failed=1, **{changed: 2}),
     ]
     assert_progress_invariants(events, 4)
     assert result == CleanupResult(
         eligible=4,
-        deleted=2,
         already_gone=1,
         failed=1,
         failures=(subject.failure("3", "permission_denied", False),),
+        **{changed: 2},
     )
 
 
@@ -171,10 +176,10 @@ async def test_each_event_reports_the_known_counts_and_its_planned_item(subject)
         (RuntimeError("private token must not leak"), "request_failed", True),
         (TimeoutError("private token must not leak"), "request_failed", True),
         # A redaction's outcome, another spelling, or no outcome word at all.
-        ("redacted", "invalid_delete_outcome", True),
-        ("Deleted", "invalid_delete_outcome", True),
-        ("removed", "invalid_delete_outcome", True),
-        (None, "invalid_delete_outcome", True),
+        ("redacted", INVALID_OUTCOME, True),
+        ("Deleted", INVALID_OUTCOME, True),
+        (OTHER_CHANGE, INVALID_OUTCOME, True),
+        (None, INVALID_OUTCOME, True),
     ],
     ids=[
         "refusal",
@@ -188,10 +193,14 @@ async def test_each_event_reports_the_known_counts_and_its_planned_item(subject)
         "no-outcome",
     ],
 )
-@subjects
+@every_change
 async def test_a_stop_reports_the_failed_item_once_as_stopped(
     subject, reply, code, uncertain
 ):
+    if reply == OTHER_CHANGE:
+        reply = "deleted" if subject.changed == "removed" else "removed"
+    if code == INVALID_OUTCOME:
+        code = subject.invalid_outcome
     provider, plan = await planned(subject)
     provider.replies[subject.change("2")] = reply
     events: list[CleanupProgress] = []
@@ -199,14 +208,12 @@ async def test_a_stop_reports_the_failed_item_once_as_stopped(
         await subject.engine(provider).apply(plan, on_progress=events.append)
     assert [event.status for event in events] == [
         "starting",
-        "deleting",
-        "deleted",
-        "deleting",
-        "stopped",
+        *(subject.changing, subject.changed),
+        *(subject.changing, "stopped"),
     ]
     assert subject.key(events[-1].item) == "2"
     assert progress_counts(events[-1]) == ProgressCounts(
-        processed=2, deleted=1, failed=1
+        processed=2, failed=1, **{subject.changed: 1}
     )
     assert_progress_invariants(events, 3)
     assert caught.value.result.failures == (subject.failure("2", code, uncertain),)
@@ -215,7 +222,7 @@ async def test_a_stop_reports_the_failed_item_once_as_stopped(
 
 
 @pytest.mark.parametrize("cancel_task", [False, True], ids=["raised", "task"])
-@subjects
+@every_change
 async def test_cancellation_inside_a_change_stays_cancellation_and_is_reported_once(
     subject, cancel_task
 ):
@@ -232,14 +239,12 @@ async def test_cancellation_inside_a_change_stays_cancellation_and_is_reported_o
     assert not isinstance(caught.value, Exception)
     assert [event.status for event in events] == [
         "starting",
-        "deleting",
-        "deleted",
-        "deleting",
-        "cancelled",
+        *(subject.changing, subject.changed),
+        *(subject.changing, "cancelled"),
     ]
     assert subject.key(events[-1].item) == "2"
     assert progress_counts(events[-1]) == ProgressCounts(
-        processed=2, deleted=1, failed=1
+        processed=2, failed=1, **{subject.changed: 1}
     )
     assert_progress_invariants(events, 3)
     # The cancelled change may have happened, and nothing after it is tried.
@@ -403,7 +408,7 @@ class Scenario(Record):
             return "already_gone" if gone else "redacted"
         return "already_gone" if gone else "deleted"
 
-    async def prepared(self) -> tuple[FakeProvider, Plan]:
+    async def prepared(self) -> tuple[CoreProvider, Plan]:
         """A plan of the items keyed "1" to "3", each first attempt refused
         when the action has a fallback."""
         if self.action == "delete":
@@ -426,7 +431,9 @@ SCENARIOS = [
         for action in ("redact", "delete_or_redact", "redact_or_delete")
     ),
 ]
-_STEPS = frozenset({"deleting", "deleted", "redacting", "redacted"})
+_STEPS = frozenset(
+    {"deleting", "deleted", "redacting", "redacted", "removing", "removed"}
+)
 ABORT_POINTS = [
     pytest.param(scenario, status, id=f"{scenario.name}-{status}")
     for scenario in SCENARIOS

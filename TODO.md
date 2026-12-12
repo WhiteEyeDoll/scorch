@@ -1,10 +1,10 @@
 # To do
 
-Planned for a future release. Nothing here is implemented yet.
+Planned for a future release. Nothing here is implemented yet, unless an entry says which part is done.
 
 ## Reading saved reports: `scorch report FILE`
 
-JSON cleanup reports hold only IDs, times, counts, and codes: no message text, file names, emoji, channel or workspace names, email, local alias, or selectors as typed. That keeps a saved or shared report free of what people wrote and what anything is called. A `report` command would read such reports back. Like the other commands it is a single noun, and its variations are flags.
+JSON cleanup reports hold only IDs, times, counts, and codes: no message text, file names, emoji, channel or workspace names, email, local alias, or selectors as typed. That keeps a saved or shared report free of what people wrote and what anything is called. A `report` command would read such reports back. Its modes are written below as options; whether they become subcommands instead, as the other commands' variations are, such as `messages delete` and `auth check`, is open.
 
 `report` never changes anything. Every mode only reads the file and, where it says so, the workspace.
 
@@ -19,7 +19,7 @@ JSON cleanup reports hold only IDs, times, counts, and codes: no message text, f
 
 **`--offline`**: the same table from the file alone, with IDs where names would be. It signs in to nothing, so it works without credentials, on another machine, or for a workspace that is no longer reachable.
 
-**`--check`**: compare the report with the workspace now. For each item the run planned or recorded as failed, read whether it still exists, and say so: for example, 117 of 120 deleted messages are gone and 3 still exist, and both failed messages are still there. It audits a past run, which matters after scheduled runs, after a service's search lag (Slack's, for one), and after an outcome the report records as unknown. Like `auth --check`, it verifies without changing anything.
+**`--check`**: compare the report with the workspace now. For each item the run planned or recorded as failed, read whether it still exists, and say so: for example, 117 of 120 deleted messages are gone and 3 still exist, and both failed messages are still there. It audits a past run, which matters after scheduled runs, after a service's search lag (Slack's, for one), and after an outcome the report records as unknown. Like `auth check`, it verifies without changing anything.
 
 ### Later
 
@@ -29,17 +29,19 @@ JSON cleanup reports hold only IDs, times, counts, and codes: no message text, f
 
 ### Not in `report`
 
-Retrying a report's failures is a change, and every change goes through a cleanup command's preview, confirmation, and fresh discovery. It belongs there, for example as `messages --from-report FILE --delete`, which would plan only the report's failed items and confirm them as usual ([applying a saved preview](#applying-a-saved-preview---from-report-file)). `report` stays read-only.
+Retrying a report's failures is a change, and every change goes through a cleanup command's preview, confirmation, and fresh discovery. It belongs there, for example as `messages delete --from-report FILE`, which would plan only the report's failed items and confirm them as usual ([applying a saved preview](#applying-a-saved-preview---from-report-file)). `report` stays read-only.
 
 Comparing two reports channel by channel is left out: a diff of IDs is rarely what someone needs, and totals across files cover most of it.
 
-### Open question
+### Open questions
+
+Whether `--offline` and `--check` stay options or become subcommands, such as `report check FILE`, as `auth check` is.
 
 How much of the original run's context, such as the selectors as typed, is worth reconstructing from the current configuration, which may have changed since the run.
 
 ## Applying a saved preview: `--from-report FILE`
 
-A large discovery is slow: wide selections, history scans, and a service's search lag and retries (Slack's, for one) can take many minutes, and today a change repeats all of it, because `--delete` discovers afresh. A preview could save its plan as JSON instead, such as `scorch --output-format json messages --older-than 1y --verbose > plan.json`, and a later run would change those items, such as `messages --from-report plan.json --delete`, without searching again. One option would serve both this and retrying a result report's failed items.
+A large discovery is slow: wide selections, history scans, and a service's search lag and retries (Slack's, for one) can take many minutes, and today a change repeats all of it, because `messages delete` discovers afresh. A preview could save its plan as JSON instead, such as `scorch --output-format json messages delete --older-than 1y --verbose --preview > plan.json`, and a later run would change those items, such as `messages delete --from-report plan.json`, without searching again. One option would serve both this and retrying a result report's failed items.
 
 What a saved plan holds already. A `--verbose` JSON preview lists every planned item by ID, with its channel ID and time, and holds no text, names, or emoji. Two things are missing:
 
@@ -54,9 +56,25 @@ What the run must still do, because a file is not a plan the engine can trust:
 - Decide what the date limits mean. The file's limits were computed when it was saved: `--older-than 1y` then is not `--older-than 1y` now. Either the file's limits stand, as a narrowing only, or the run's own limits must be given and the stricter of the two wins.
 - Keep the three subjects alike: files already re-read each file before deleting it, and messages and reactions would need the same per-item reads.
 
+Deferred beyond the next release: measured, the gain is too small to build it yet.
+
+Measured live against a disposable Slack workspace with the Slack-app sign-in: 660 of the user's messages, thread replies included, and 20 uploads in 4 channels, timed after search had indexed them all. The probe ran the engine's discovery, and for the saved path the provider's own confirming reads (`_verified` for messages, `files.reread` for files) over the same items.
+
+| Path                                                   | Time            | Requests                         |
+| ------------------------------------------------------ | --------------- | -------------------------------- |
+| Messages: full discovery, first and second run         | 10.3 s / 12.5 s | 66, of which 9 `search.messages` |
+| Messages: resolving the scope only                     | 1.1 s           | 6                                |
+| Messages: resolving, then confirming the saved items   | 8.5 s           | 57                               |
+| Files: full discovery                                  | 1.9 s           | 11, of which 2 `files.list`      |
+| Files: resolving, then re-reading each saved file      | 34.5 s          | 29, of which 20 `files.info`     |
+
+- Messages: the search is a small part of the cost. The history and thread reads that confirm each item dominate, and a saved plan keeps them, so it saves seconds, not minutes, at this size.
+- Files: re-reading each saved file is much slower than one listing, so a saved plan would make file runs slower. Files would need a batched read, such as the listing filtered to the saved IDs, before this helps them.
+- Not measured: a very large history, where search pages of 100 hits at a low rate limit, and search lag with its retries, may dominate. Seeding such a history is impractical; time a read-only preview with `--debug` on a real large workspace first, and count the search requests in the trace, to see whether this is worth building.
+
 Open questions:
 
-- Cost. Re-reading items one by one is not free: for a large plan, the platform's rate limits on per-item reads may make it slower than one search. Batching by channel and time range, as discovery does, may be needed, and the gain has to be measured live before this is worth building.
+- Cost. Settled by the measurement above for histories of hundreds of messages; open for very large ones.
 - Age. Whether a file older than some limit should be refused, or only warned about, since everything in it is re-read anyway.
 - Design. The [architecture](docs/design/architecture.md#goals-and-non-goals) says plans are never saved as authorizations or resumed later. This stays true only if the file is treated as a list of candidates, never as a confirmed plan, and the design documents must say so.
 
@@ -65,9 +83,9 @@ Open questions:
 `--debug` traces each request and where an unexpected error happened. The trace could also say why a run takes the path it does, so a slow or surprising run explains itself without reading the code:
 
 - The provider's own error code beside a request that the service refused with HTTP 200, such as Slack's `missing_scope` or `not_in_channel` in an `"ok": false` answer. A provider's adapter reads that code where it turns the answer into an error (Slack's in `providers/slack/boundary.py`), so it would come from there, not from the HTTP layer, which never reads a body.
-- Discovery decisions: one search across every selected channel or one per channel, and why (for example "3 pages for 2 channels"); candidates found and confirmed per step, as counts; a fallback from the reaction index to a history scan; the permission evidence a channel listing carried for sets and patterns.
+- Discovery decisions: why a provider chose one search across every selected channel or one per channel (for example "3 pages for 2 channels"); candidates found and confirmed per step, as counts; the permission evidence a channel listing carried for sets and patterns. Done: the trace names each discovery step as it starts, by what it counts (pages of one listing across every channel, or channels), the scope as counts, and the kind of each discovery note, a fallback to a reaction scan among them.
 - How each refused change was classified: a definitive refusal that continues, a stop, a refusal that permits the fallback, or an outcome that is unknown, by code and never by item.
-- Phase timings: sign-in, channel resolution, each discovery step, confirmation wait, and the changes.
+- Done: phase timings. The trace names each stage a run reaches with its time, and `--verbose` ends a table run with the time each phase took.
 
 Each would be a new provider-neutral event in `providers/events.py`, carrying counts, codes, and kinds only, never IDs, names, or content, with the same privacy tests as the request trace. Like the request trace, an event a provider sends after a change was sent must drop its observer's failure.
 
@@ -83,27 +101,13 @@ Open questions:
 - Failure isolation. A plugin that fails to import, for example because its SDK is missing, should leave the other providers usable and be reported, unlike a broken built-in, which fails loudly.
 - Optional built-ins. The same question arises if a built-in moves to an optional dependency group (`scorch[name]`).
 
-## Configuration by key: `config KEY VALUE`
-
-`config` has a pair or a trio of options for every setting (`--include`, `--remove-include`, `--clear-include`, and the same for exclusions), and each new setting adds more. Instead, a setting would be named by a dotted key that follows `config.yaml`, such as `providers.slack.workspaces.work.include`, with shell tab completion for the keys and for the saved entries. One code path would read, check, and write every key, and a new setting would need no new option.
-
-What it has to keep:
-
-- **Saved exclusions are never dropped by accident** (safety contract 3). Setting a whole list, as `config ...exclude "[a, b]"` would, silently removes every exclusion it leaves out. Lists therefore need verbs that say what happens: add, remove, and an explicit clear or replace, as `git config --add` and `--unset` do, with replacing an exclusion list stated as removing what it drops.
-- **Keys with side effects.** Changing the credential store moves credentials, and removing an inclusion or exclusion drops its pins. These stay the command's work, not a plain write of a value.
-- **Validation at the edge.** A value is parsed once into the same models `config.yaml` is read with, and the whole file is checked before anything is written. A value such as `"[test-1, test-2]"` needs one documented syntax that survives shell quoting.
-- **The file layout becomes an interface.** Keys mirror `config.yaml`, so renaming a field there renames a key that scripts use.
-
-Open questions:
-
-- Full paths, or keys relative to the selected workspace (`scorch --workspace work config add exclude test-1`), which are shorter and keep `--provider` and `--workspace` as the one way to choose a workspace.
-- Whether `--show` and `--list` become `config get KEY` and `config list`.
-- How completion is installed (Click's shell completion, enabled per shell), and whether completing saved entries may read `config.yaml` on every key press.
-
 ## Pruning the test suite
 
-The suite has about twice as many lines as the code it tests. Much of it was added one fix at a time, so one behaviour is often checked in several places and at several layers, and the suite costs more to run, read, and change than the protection it gives. Prune it without losing what it guards:
+The suite has about twice as many lines as the code it tests. Much of it was added one fix at a time, so one behaviour is often checked in several places and at several layers, and the suite costs more to run, read, and change than the protection it gives. Most of it is in two places: the CLI's tests, about two fifths of the suite, which also drive the application layer's flows because that layer has few tests of its own; and the Slack provider's tests, about three times the Zulip provider's. Prune it without losing what it guards:
 
+- Start by recording which tests run which lines (per-test coverage contexts), to find the rules checked at several layers, instead of judging by line counts.
+- Move the application layer's flows out of the CLI's tests into `tests/application/`, driven through fake callbacks as the [conventions](docs/conventions.md#component-responsibilities) say, and keep the CLI's tests to options, prompts, rendering, and exit statuses.
+- Compare the Slack and Zulip tests topic by topic, and merge or parametrize where Slack checks one behaviour several ways.
 - Keep each rule's test with the component that owns it ([component responsibilities](docs/conventions.md#component-responsibilities)), and drop the copies that check the same rule again through another layer, such as a provider's rule repeated through the CLI.
 - Merge near-identical tests into parametrized ones, and run behaviour the three subjects share as one test parametrized across messages, files, and reactions.
 - Drop tests that assert private attributes, internal call order, or long prose, which the [conventions](docs/conventions.md#tests) already rule out.
@@ -117,6 +121,39 @@ Parts of the code are more complicated than the behaviour needs: features and fi
 - Start with the largest modules and the functions closest to the size limits, and reshape them along their [responsibilities](docs/conventions.md#component-responsibilities) until the special cases, flags, and parallel paths are gone.
 - Keep each simplification a behaviour-preserving change of its own, apart from any contract change, with every safety contract and its tests left in place.
 - Do it alongside [pruning the test suite](#pruning-the-test-suite): tests bound to internals make a refactor look riskier than it is.
+
+## Separating the application from the CLI
+
+The application layer, `scorch.application`, holds what every front end does alike: the configuration, credential, and pin files (`config.py`, `credentials.py`, `pins.py`); choosing, adding, and changing a saved workspace (`workspaces.py`); signing in and checking the saved sign-in (`sign_in.py`); token renewal before a run and binding a sign-in to its account (`authentication.py`); pinning a workspace's channels (`pinning.py`); a cleanup run from the saved workspace to its outcomes (`runs.py`), with each subject's engine calls (`subjects.py`); and its refusals with their codes (`errors.py`). It asks and prints nothing: a sign-in asks the front end through `SignInPrompts` (a name, a value, someone to approve in a browser, an address pasted back, a notice), a run through `RunCallbacks` (showing discovery and its notes, authorizing the change, showing apply, a teardown failure to trace), pinning shows its lookup in a scope the front end gives, a wait for the configuration directory reaches the front end through an observer, and the front end lets a stop end a wait on the directory or the OS keychain through a scope it gives (`stoppable_waits`). Its entry points that reach a service are coroutines, which the CLI runs with `asyncio.run` while one handler for the whole command makes SIGTERM and SIGHUP act as Ctrl-C, and it returns plain records, from which the CLI builds its reports. It imports no front end, nor Typer, Click, or Rich, and a front end opens no provider and runs no engine cleanup but through it, which [`tests/test_architecture.py`](tests/test_architecture.py) enforces; it is internal, with no library promise. What remains:
+
+- The callbacks are shaped by what the CLI needs. A TUI or a GUI may need them reshaped, such as a run that shows its plan apart from confirming it, or progress that is not a context manager; align them when the second front end lands.
+- The CLI still words every subject (`cli/subjects.py`), builds the report models (`reports.py`), and turns a failure into a code and advice (`failures.py`); its table views, JSON output, exit statuses, and error codes stay its contract. The application layer's refusals still advise the CLI's commands, such as `scorch auth login`; each front end words its own advice.
+- What the CLI's views read without changing anything, such as a setting's value, the saved workspaces, and where a workspace's credentials are, the CLI's commands read through the application's file functions themselves, and they resolve the request timeout from `--timeout` and `config.yaml`; a second front end would want these as application functions too.
+- A cleanup command runs two event loops, one that signs in and one for the run; a front end with one loop decides how a stop during renewal ends. A stop ends a wait for the configuration directory or the OS keychain only where the front end gives the scope for it, and only a wait that returns to Python when the signal arrives: a keychain backend that waits inside native code finishes its wait first, as the save of a renewed sign-in does on purpose.
+- The library guide gains the application layer beside the engine and providers, for scripts that want saved workspaces and credentials without the CLI, once its interface is settled.
+
+Open questions:
+
+- Confirmation. [Safety contract 1](AGENTS.md#safety-contracts) requires a change subcommand without `--preview` and the change's word typed in capitals, or `--no-confirm`. A GUI needs an equivalent that is just as deliberate, such as typing the word into a dialog, and the contract must say what counts for every front end rather than for the command line only.
+- Error codes. The CLI gives every code its exit status, and the application layer names the codes of its own refusals; decide whether a GUI shows the same codes and advice or only the provider's meaning, and where the advice's wording lives when it names CLI commands.
+- Install weight. If it matters, make Typer and Rich an optional extra (`scorch[cli]`), so a GUI or a script that embeds the library does not pull them in. It is a packaging change, separate from the package layout.
+
+## Front ends: a TUI and a GUI
+
+Each is a package beside `scorch.cli`, such as `scorch.tui` and `scorch.gui`, built on the application layer's flows and their callbacks, which [what remains of separating the application](#separating-the-application-from-the-cli) may reshape for it. Each is an optional extra, `scorch[tui]` and `scorch[gui]`, and the architecture rule that no library package imports a front end covers it.
+
+**TUI: [Textual](https://textual.textualize.io/).** It is built on Rich, which the CLI already uses, so today's plan and result views can be shown inside its widgets while native screens replace them, and Scorch's palette maps onto a Textual theme. It runs on asyncio, as the engine and providers do, so its workers await the application layer directly; only blocking work, such as the keychain, needs a thread worker. It works over SSH, where approving a sign-in on another device and pasting the address back carries over as it is. Textual releases often and has changed its API between versions, so pin it. Tests drive the app headlessly with `App.run_test()` and cover screens with snapshot tests. Alternatives considered: urwid (lower level, no Rich), prompt_toolkit (better suited to improving the CLI's own interactive prompts), and curses (too low level).
+
+**GUI: Qt through [PySide6](https://doc.qt.io/qtforpython-6/), with Qt Widgets.** PySide6 is LGPL, which an MIT-licensed application can depend on; PyQt is GPL or commercial, so a GUI using it would have to be GPL. Widgets cover what Scorch needs, forms with password fields for secrets, table views for plans and results, dialogs, and progress, all in Python. Qt Quick is for touch and animated interfaces and splits the UI between QML and Python. [Kirigami](https://develop.kde.org/frameworks/kirigami/) builds on Qt Quick for KDE's guidelines and Plasma, but comes from the distribution's KDE packages or a Flatpak runtime rather than pip, and is hard to ship on Windows and macOS: choose it only for a KDE- or Linux-first app distributed as a Flatpak. The engine runs on a worker thread with its own event loop; progress reaches the UI as Qt signals, and cancelling calls `loop.call_soon_threadsafe(task.cancel)`, so the engine's accounting stays exact. Sharing one loop through `QtAsyncio` would be simpler once it is mature, but a blocking call would then freeze the window. A browser sign-in opens the address with `QDesktopServices.openUrl`, and the provider's own loopback listener receives the answer. Tests use `pytest-qt`. Desktop bundles come from `pyside6-deploy`, PyInstaller, or Briefcase, and a Flatpak on Linux.
+
+What holds for both:
+
+- Confirmation. A change starts only after the user types the change's word, such as `DELETE`, in a dialog that shows the plan's summary and warnings: never on a default button or an empty Enter. The wording of [safety contract 1](AGENTS.md#safety-contracts) for front ends other than the command line is the [application layer's](#separating-the-application-from-the-cli) open question.
+- Privacy. Message text and file names appear in the plan's views only, never in the framework's logs or developer consoles, saved state, or anything the app writes, with a test as the CLI has.
+- Cancellation. Ctrl-C, a Cancel button, or closing the window cancels the run's task, so known outcomes are kept and nothing is replayed ([safety contract 7](AGENTS.md#safety-contracts)); Textual's default Ctrl-C binding quits, so it becomes cancel the run, then confirm quitting.
+- Scripting stays the CLI's. Both front ends are for people; JSON output and exit statuses remain the CLI's contract.
+- Concurrent runs, one per workspace alias, such as a window per workspace. Refuse a second run on an alias that is already running, before it signs in. The configuration directory's lock is reentrant per process (`directory_lock` counts its holders by path, not by thread), so runs on worker threads in one process would not exclude each other: guard it per thread, or run every run on one shared event loop. Each run keeps its own confirmation, with its own plan and typed word, and its own cancel, which ends that run only. Runs on one workspace's credentials share its rate limits, so their waits add up; show progress per run, and combined only as a sum of the runs' own counts.
+- Python 3.14. Check that the chosen framework's current release supports it before starting.
 
 ## Checking what Slack's provider assumes
 
@@ -137,14 +174,9 @@ Slack's provider judges a change uncertain unless Slack's answer proves it was r
 
 Either changes how outcomes are classified, so each needs the maintainer's decision first.
 
-## Warning when the account can delete other people's messages
+## Rights to delete others' messages in one channel
 
-A service may let an administrator's credentials delete what other people wrote, as Slack does for a workspace's admins and owners. For an ordinary member the service refuses such a change itself; for an administrator, confirming every candidate as the person's own is the only thing between a wrong search hit and someone else's message. Scorch should say so before it changes anything:
-
-- A provider reports the fact with the identity it verifies, such as Slack's `is_admin` and `is_owner` from `users.info`; it stays unknown where the service does not say, and the engine and the CLI never ask a service themselves.
-- The plan and the `DELETE` prompt then carry a warning, and the JSON report a field, in the way a provider's limitations are stated today. A run without a terminal is not stopped by it.
-- Open questions: whether a browser session and a Slack app report the role alike; whether workspace settings that let members delete others' messages exist and can be read; and whether an administrator should confirm once more or only be warned.
-- Any later choice to skip confirming candidates for ordinary members depends on this fact, and must never apply to an account that has, or may have, these rights.
+A plan warns when the account may delete what other people wrote, from what the provider says of the account as a whole. Zulip can also grant that right in one channel (`can_delete_any_message_group` on a channel), which the identity does not report, and Slack may have workspace settings that let members delete others' messages. Read such rights per selected channel during discovery, warn only for the channels where they apply, and settle whether an administrator should confirm once more or only be warned.
 
 ## Slack app tokens Scorch refuses or outlives
 
@@ -169,7 +201,7 @@ A Ctrl-C while a provider waits out a rate limit inside a change, or while it re
 
 ## Keychain entries left behind
 
-`config --credential-store` on a machine where the keychain is out of reach, such as over SSH without D-Bus, cannot delete the old entry, and the record it rewrites no longer names it; the warning names it instead, for deleting by hand. Keep such locators in `credentials.yaml` and delete them the next time a keychain is usable, which needs a field in the credentials file format and care that a locator still in use by another record is never deleted.
+`config set credential-store` on a machine where the keychain is out of reach, such as over SSH without D-Bus, cannot delete the old entry, and the record it rewrites no longer names it; the warning names it instead, for deleting by hand. Keep such locators in `credentials.yaml` and delete them the next time a keychain is usable, which needs a field in the credentials file format and care that a locator still in use by another record is never deleted.
 
 ## Slack canvases and lists
 
@@ -184,20 +216,12 @@ The README lists both as [untested](README.md#os-support). Run the test suite an
 
 ## More providers
 
-Shared code is written for any chat service, but only one provider proves it. A second one shows where the boundary leaks: by the [conventions' test](docs/conventions.md#provider-neutrality), adding it must need no change to a general document or shared module beyond the places providers are listed. Candidates:
+Each further provider shows where the boundary still leaks: by the [conventions' test](docs/conventions.md#provider-neutrality), adding it must need no change to a general document or shared module beyond the places providers are listed. Candidates:
 
-- **Zulip, Mattermost, and Rocket.Chat.** Each can run in a container, so its live suite gets a disposable server instead of a hosted workspace.
+- **Mattermost and Rocket.Chat.** Each can run in a container, as Zulip's does, so its live suite gets a disposable server instead of a hosted workspace.
 - **Discord.** Its official API acts as a bot rather than as a person, so the design note must first answer whether it lets someone delete their own history with credentials it supports for that.
 
 Each starts with the design note [adding a provider](docs/design/adding-a-provider.md#how-one-is-added) asks for, and nothing of it ships before it is complete.
-
-## The provider contract before a second provider
-
-Some rules of the provider contract hold for Slack's provider but are not shaped or checked for others yet. Settle them before a second provider is added:
-
-- **`list_messages` is required of every provider.** `ChatProvider` includes it, and file and reaction discovery check for it too, so a service with only files or reactions would have to implement a method it cannot serve. Move it into a read protocol of its own, as files and reactions have.
-- **Cancellation inside a task group.** `CleanupCancelledError` subclasses `asyncio.CancelledError` and is raised for a Ctrl-C as well, so a library caller that runs `apply()` in a `TaskGroup` sees the group end without an error, and finds the partial result only through the task's own `result()`. Decide whether that is right and document it.
-- **Rules kept by convention.** A provider must never notify an observer after a request that may have changed something, must make each change in a single write, and must never return an empty share list when it could not read the shares. Shared tests that every provider runs, beside the conformance checks `conforms()` makes, would check them.
 
 ## Scopes larger than a search returns
 
@@ -206,10 +230,6 @@ A service's search can cap its results, as Slack's does at about 10,000, and Sco
 ## Raising the uv version automatically
 
 The uv version every CI job installs is written in `ci.yml` and again in `release.yml`, and is raised by hand because Dependabot does not update it. Keep it in one place both workflows read, and have an automated pull request propose each new version, after the same waiting period as the other dependencies.
-
-## The unattempted count in report files
-
-Reading a report accepts a result without its `unattempted` count, while the [CLI reference](docs/cli.md#results) describes the count as always present. Decide which is right: require it, and remove the tolerance and the test for it, or document it as optional. No released version wrote a report without it, and `scorch report FILE` would read reports with the same model.
 
 ## Repository housekeeping
 

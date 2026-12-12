@@ -10,23 +10,29 @@ from scorch.cleanup import MessageCleanup
 from scorch.errors import RefusedInputError
 from scorch.providers import registry
 from scorch.providers.base import ChatProvider
-from scorch.providers.capabilities import ProviderCapability
 from scorch.providers.models import (
-    NO_HINTS,
+    ALL_DATES,
     Channel,
-    DateHints,
     DeleteOutcome,
+    File,
     Identity,
     Limitation,
     Message,
     RedactionOutcome,
+    TimeBounds,
 )
 from scorch.providers.registration import Registration
 from scorch.providers.selector_help import SelectorHelp
-from scorch.providers.sign_in import BrowserAuth, CredentialField
+from scorch.providers.sign_in import (
+    BrowserApproval,
+    CredentialField,
+    EnteredValues,
+    SignInMethod,
+)
 from tests.support.builtins import builtin_names
 from tests.support.items import message
 from tests.support.registry import (
+    build_registration,
     recording,
     register_builtins,
     unreachable_authorize,
@@ -38,7 +44,6 @@ from tests.support.secrets import COOKIE, TOKEN, assert_sanitized
 
 class AlternateProvider:
     name = "alternate"
-    capabilities: frozenset[ProviderCapability] = frozenset()
     limitations: tuple[Limitation, ...] = ()
 
     async def get_identity(self) -> Identity:
@@ -57,7 +62,7 @@ class AlternateProvider:
         identity: Identity,
         channels: Sequence[Channel],
         *,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
     ) -> list[Message]:
         return []
 
@@ -74,7 +79,9 @@ async def test_registry_explicit_alternate_provider_and_sorted_names():
         events.append("factory")
         return recording(AlternateProvider(), events)
 
-    registry.register_provider(Registration(name="alternate", factory=factory))
+    registry.register_provider(
+        build_registration("alternate", AlternateProvider, factory=factory)
+    )
     assert registry.provider_names() == tuple(sorted(("alternate", *builtin_names())))
     manager = registry.create_provider("alternate", credentials, timeout=7)
     assert events == ["factory"]
@@ -100,8 +107,9 @@ async def test_registry_rejects_mismatched_provider_name_and_closes_context(
     provider.name = returned_name
     events = []
     registry.register_provider(
-        Registration(
-            name="alternate",
+        build_registration(
+            "alternate",
+            AlternateProvider,
             factory=lambda credentials, timeout: recording(provider, events),
         )
     )
@@ -121,7 +129,7 @@ async def test_registry_rejects_mismatched_provider_name_and_closes_context(
 def test_a_registration_refuses_invalid_names(name):
     factory = MagicMock()
     with pytest.raises(ValidationError):
-        Registration(name=name, factory=factory)
+        build_registration(name, AlternateProvider, factory=factory)
     factory.assert_not_called()
 
 
@@ -129,7 +137,9 @@ def test_a_registration_refuses_invalid_names(name):
 def test_registry_rejects_duplicate_without_overriding_builtin(builtin):
     factory = MagicMock()
     with pytest.raises(RefusedInputError):
-        registry.register_provider(Registration(name=builtin, factory=factory))
+        registry.register_provider(
+            build_registration(builtin, AlternateProvider, factory=factory)
+        )
     factory.assert_not_called()
     with pytest.raises(RefusedInputError):
         registry.create_provider(builtin, {})
@@ -137,8 +147,7 @@ def test_registry_rejects_duplicate_without_overriding_builtin(builtin):
 
 def test_every_builtin_provider_is_registered(monkeypatch):
     builtins = [
-        Registration(name=name, factory=unreachable_factory)
-        for name in ("second", "first")
+        build_registration(name, AlternateProvider) for name in ("second", "first")
     ]
     register_builtins(monkeypatch, builtins)
     assert registry.provider_names() == ("first", "second")
@@ -146,7 +155,7 @@ def test_every_builtin_provider_is_registered(monkeypatch):
 
 
 def test_two_builtins_with_one_name_are_refused(monkeypatch):
-    twice = [Registration(name="same", factory=unreachable_factory)] * 2
+    twice = [build_registration("same", AlternateProvider)] * 2
     with pytest.raises(RefusedInputError, match="already registered"):
         register_builtins(monkeypatch, twice)
 
@@ -163,7 +172,9 @@ def test_registry_unknown_name_is_sanitized():
 )
 def test_registry_validates_timeout_before_custom_factory(timeout):
     factory = MagicMock()
-    registry.register_provider(Registration(name="alternate", factory=factory))
+    registry.register_provider(
+        build_registration("alternate", AlternateProvider, factory=factory)
+    )
     with pytest.raises(RefusedInputError):
         registry.create_provider("alternate", {}, timeout=timeout)
     factory.assert_not_called()
@@ -171,32 +182,48 @@ def test_registry_validates_timeout_before_custom_factory(timeout):
 
 # A valid part of every kind; each case below makes one of them invalid.
 _VALID_PARTS: dict[str, object] = {
+    "display_name": "Example",
+    "provider_class": AlternateProvider,
     "factory": unreachable_factory,
-    "credential_fields": (CredentialField(key="api_key", label="API key"),),
-    "browser_auth": BrowserAuth(
-        fields=(), authorize=unreachable_authorize, refresh=unreachable_refresh
+    "sign_in": (
+        SignInMethod(
+            name="app",
+            summary="Approve the app.",
+            flow=BrowserApproval(
+                fields=(), authorize=unreachable_authorize, refresh=unreachable_refresh
+            ),
+        ),
+        SignInMethod(
+            name="api-key",
+            summary="Paste the key.",
+            flow=EnteredValues(fields=(CredentialField(key="api_key", label="Key"),)),
+        ),
     ),
-    "selector_help": SelectorHelp(display_name="Example", literals="References."),
+    "selector_help": SelectorHelp(literals="References."),
 }
+
+
+_SIGN_IN = _VALID_PARTS["sign_in"]
+assert isinstance(_SIGN_IN, tuple)
 
 
 @pytest.mark.parametrize(
     ("part", "value"),
     [
+        ("display_name", "private\nname"),
+        ("display_name", None),
+        ("provider_class", "private-invalid-class"),
         ("factory", "private-invalid-factory"),
-        ("credential_fields", [CredentialField(key="key", label="Key")]),
-        ("credential_fields", ("private-invalid-field",)),
-        ("credential_fields", ({"key": "private-key", "label": "Key"},)),
-        (
-            "credential_fields",
-            (
-                CredentialField(key="key", label="Key"),
-                CredentialField(key="key", label="Duplicate"),
-            ),
-        ),
-        ("browser_auth", "private-invalid-hook"),
+        ("sign_in", list(_SIGN_IN)),
+        ("sign_in", ("private-invalid-method",)),
+        ("sign_in", ({"name": "private-method", "summary": "S."},)),
+        ("sign_in", (_SIGN_IN[0], _SIGN_IN[0])),
         ("selector_help", "private-invalid-metadata"),
         ("selector_help", {}),
+        ("platform_limits", ["Runs are slow."]),
+        ("platform_limits", "private-invalid-limits"),
+        ("platform_limits", (None,)),
+        ("platform_limits", ("private-limit\nsuffix",)),
     ],
 )
 def test_a_registration_refuses_an_invalid_part_without_echoing_it(part, value):
@@ -229,14 +256,12 @@ async def test_cleanup_uses_operations_only_provider_inside_factory_context():
     target = message("opaque-message", "opaque/channel", author="opaque-user")
 
     class CleanupProvider(AlternateProvider):
-        capabilities: frozenset[ProviderCapability] = frozenset({"message_delete"})
-
         async def list_messages(
             self,
             identity: Identity,
             channels: Sequence[Channel],
             *,
-            hints: DateHints = NO_HINTS,
+            bounds: TimeBounds = ALL_DATES,
         ) -> list[Message]:
             events.append("list")
             return [target]
@@ -246,8 +271,9 @@ async def test_cleanup_uses_operations_only_provider_inside_factory_context():
             return "deleted"
 
     registry.register_provider(
-        Registration(
-            name="alternate",
+        build_registration(
+            "alternate",
+            CleanupProvider,
             factory=lambda credentials, timeout: recording(CleanupProvider(), events),
         )
     )
@@ -264,23 +290,15 @@ def test_registry_rejects_nonmapping_credentials():
         registry.create_provider(builtin_names()[0], cast("Mapping[str, str]", []))
 
 
-class _DeclaresRedaction(AlternateProvider):
-    """Declares redaction but implements nothing to make it."""
-
-    capabilities = frozenset({"message_redact"})
-
-
-class _RedactsWithoutDeclaring(AlternateProvider):
-    """Implements redaction without declaring it: it stays unused, never refused."""
+class _Redacts(AlternateProvider):
+    """Implements redaction, which ``AlternateProvider`` does not."""
 
     async def redact_message(self, message: Message) -> RedactionOutcome:
-        raise AssertionError("an undeclared change is never made")
+        raise AssertionError("never called")
 
 
 class _RedactsWithOtherParameters(AlternateProvider):
-    """Declares redaction, written against another version of the interface."""
-
-    capabilities = frozenset({"message_redact"})
+    """Redacts, written against another version of the interface."""
 
     async def redact_message(self, message: Message, reason: str) -> RedactionOutcome:
         raise AssertionError("a mismatched change is never made")
@@ -298,12 +316,6 @@ class _CoreWithOtherParameters(AlternateProvider):
 
     async def resolve_channels(self, include: Sequence[str]) -> list[Channel]:  # ty: ignore[incompatible-method-override]
         raise AssertionError("a mismatched core method is never called")
-
-
-class _BrokenCapabilities(AlternateProvider):
-    @property
-    def capabilities(self) -> frozenset[ProviderCapability]:  # ty: ignore[incompatible-property-override]
-        raise RuntimeError("PRIVATE_DETAIL")
 
 
 class _LimitationsAsText(AlternateProvider):
@@ -333,13 +345,22 @@ class _BrokenName(AlternateProvider):
         raise RuntimeError("PRIVATE_DETAIL")
 
 
-def _open(provider) -> AbstractAsyncContextManager[ChatProvider]:
+def _open(
+    provider, *, registered: type | None = None
+) -> AbstractAsyncContextManager[ChatProvider]:
+    """Open ``provider`` from a registration of its own class, or of
+    ``registered``."""
+
     @asynccontextmanager
     async def context() -> AsyncGenerator[ChatProvider]:
         yield provider
 
     registry.register_provider(
-        Registration(name="alternate", factory=lambda credentials, timeout: context())
+        build_registration(
+            "alternate",
+            registered or type(provider),
+            factory=lambda credentials, timeout: context(),
+        )
     )
     return registry.create_provider("alternate", {})
 
@@ -347,36 +368,24 @@ def _open(provider) -> AbstractAsyncContextManager[ChatProvider]:
 @pytest.mark.parametrize(
     ("provider", "says"),
     [
-        (_DeclaresRedaction(), "does not support message_redact, which it declares"),
-        (
-            _RedactsWithOtherParameters(),
-            "does not support message_redact, which it declares",
-        ),
-        (_BrokenCapabilities(), "Invalid provider capabilities"),
         (_LimitationsAsText(), "Invalid provider limitations"),
         (_BrokenLimitations(), "Invalid provider limitations"),
         (_MissingLimitations(), "Invalid provider limitations"),
         (_BrokenName(), "does not match its registration"),
     ],
 )
-async def test_a_provider_that_cannot_make_a_declared_change_is_refused_on_open(
-    provider, says
-):
+async def test_a_provider_with_unreadable_metadata_is_refused_on_open(provider, says):
     with pytest.raises(RefusedInputError, match=says) as caught:
         async with _open(provider):
             pytest.fail("A provider with a broken declaration must not be yielded.")
     assert "PRIVATE_DETAIL" not in str(caught.value)
 
 
-async def test_an_implemented_but_undeclared_change_opens_and_stays_unused():
-    async with _open(_RedactsWithoutDeclaring()) as provider:
-        assert provider.capabilities == frozenset()
-
-
 @pytest.mark.parametrize(
     ("provider", "interface"),
     [
         (_ListsFilesWithOtherParameters(), "FileLister"),
+        (_RedactsWithOtherParameters(), "MessageRedactor"),
         (_CoreWithOtherParameters(), "ChatProvider"),
     ],
 )
@@ -387,3 +396,59 @@ async def test_a_method_with_other_parameters_is_refused_on_open(provider, inter
     ):
         async with _open(provider):
             pytest.fail("A mismatched provider must not be yielded.")
+
+
+class _Unrelated:
+    """Implements what ``AlternateProvider`` does, without being one."""
+
+    name = "alternate"
+    limitations: tuple[Limitation, ...] = ()
+    get_identity = AlternateProvider.get_identity
+    resolve_channels = AlternateProvider.resolve_channels
+
+
+# A subclass that implements more than the registered class, and a look-alike.
+@pytest.mark.parametrize("provider", [_Redacts(), _Unrelated()])
+async def test_a_provider_unlike_its_registered_class_is_refused_on_open(provider):
+    # What an application reads from the registration, such as the cleanups
+    # it offers, would otherwise differ from what a run can do.
+    with pytest.raises(RefusedInputError, match="does not match its registration"):
+        async with _open(provider, registered=AlternateProvider):
+            pytest.fail("A provider unlike its registration must not be yielded.")
+
+
+class _DeletesAndRedacts(AlternateProvider):
+    async def delete_message(self, message: Message) -> DeleteOutcome:
+        raise AssertionError("never called")
+
+    async def redact_message(self, message: Message, reason: str) -> RedactionOutcome:
+        raise AssertionError("a mismatched change is never offered")
+
+
+class _Unlisted(_Unrelated):
+    """Lists nothing."""
+
+
+class _DeletesWithoutListing(AlternateProvider):
+    async def delete_file(self, file: File) -> DeleteOutcome:
+        raise AssertionError("never called")
+
+
+@pytest.mark.parametrize(
+    ("provider_class", "cleanups"),
+    [
+        # One change that conforms; the redaction is written against another
+        # version of the interface.
+        (_DeletesAndRedacts, {"messages": frozenset({"message_delete"})}),
+        (_Redacts, {"messages": frozenset({"message_redact"})}),
+        # Files can be deleted, but not listed.
+        (_DeletesWithoutListing, {"messages": frozenset()}),
+        # Nothing listed.
+        (_Unlisted, {}),
+    ],
+)
+def test_a_registration_offers_the_cleanups_its_class_lists_and_changes(
+    provider_class, cleanups
+):
+    registration = build_registration("example", provider_class)
+    assert registration.cleanups() == cleanups

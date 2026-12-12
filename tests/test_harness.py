@@ -59,15 +59,15 @@ def test_test_modules_do_not_import_other_test_modules():
 
 
 def test_shared_suites_reach_providers_only_through_the_registry():
-    # The engine and CLI suites and the shared support register the neutral
-    # fake; a built-in provider's own modules, SDK, and test support stay in
-    # its suite and its own support module.
+    # The engine, application, and CLI suites and the shared support register
+    # the neutral fake; a built-in provider's own modules, SDK, and test
+    # support stay in its suite and its own support module.
     root = Path(__file__).parent
     supports = [f"tests.support.{name}" for name in builtin_names()]
     forbidden = (*provider_modules(), *supports)
     shared = [
         entry
-        for suite in ("cleanup", "cli", "support")
+        for suite in ("application", "cleanup", "cli", "support")
         for entry in imports_in(root / suite, base=root.parent)
         if entry.path.stem not in builtin_names()
     ]

@@ -15,6 +15,7 @@ from tests.support.cli_cleanup import (
     CONFIG_PATH,
     RedactingCleanupProvider,
     Served,
+    assert_untouched,
     message,
     serve,
     workspace_provider,
@@ -28,13 +29,14 @@ from tests.support.providers import (
     deletion,
     redaction,
 )
+from tests.support.reports import unwrapped
 from tests.support.secrets import (
     MESSAGE_TEXT,
     assert_private,
 )
 
 FIRST, SECOND = "opaque:1/α", "opaque:2/α"
-FALLBACK = ("--delete", "--redact-on-failure")
+FALLBACK = ("delete", "--redact-on-failure")
 CONSENT_NOTICE = "Redaction edits content; it is not erasure"
 
 
@@ -51,26 +53,28 @@ def _refuse_deletion(provider: RedactingCleanupProvider, *message_ids: str) -> N
         )
 
 
-def _run(workspace_cli: CliHarness, *flags: str, **options):
-    return workspace_cli.run("messages", *flags, **options)
+def _run(workspace_cli: CliHarness, *args: str, **options):
+    """Run ``messages`` with ``args``, its subcommand first."""
+    return workspace_cli.run("messages", *args, **options)
 
 
-def _apply(workspace_cli: CliHarness, *flags: str, **options):
-    return workspace_cli.run("messages", *flags, "--no-confirm", **options)
+def _apply(workspace_cli: CliHarness, *args: str, **options):
+    """Run a ``messages`` change, its subcommand first, without asking."""
+    return workspace_cli.run("messages", *args, "--no-confirm", **options)
 
 
 # Previews and consent.
 
 
 @pytest.mark.parametrize("verbose", [False, True])
-def test_a_fallback_flag_without_its_action_is_a_policy_only_preview(
+def test_a_preview_of_a_fallback_is_read_only(
     *, workspace_cli, served: Served, provider, verbose
 ):
     flags = ["--verbose"] if verbose else []
-    result = _apply(workspace_cli, "--redact-on-failure", *flags)
+    result = _run(workspace_cli, *FALLBACK, "--preview", *flags)
     assert result.exit_code == 0, result.output
     assert provider.changes == []
-    # A preview is read-only: the fallback flag is recorded, not displayed.
+    # A preview is read-only: the fallback is recorded, not displayed.
     assert "Action" not in result.stdout
     assert REDACTION_TEXT not in result.stdout
     assert CONSENT_NOTICE not in result.stdout
@@ -83,21 +87,21 @@ CONSENTS = [
     pytest.param(
         FALLBACK,
         "Delete; redact content if deletion is refused",
-        "Type DELETE to delete these messages, with content redaction if "
-        "deletion is refused",
+        "Type DELETE to delete these messages in fake/work, with content redaction "
+        "if deletion is refused",
         id="delete-or-redact",
     ),
     pytest.param(
-        ("--redact",),
+        ("redact",),
         "Redact content only; never delete",
-        "Type DELETE to redact these messages without deleting them",
+        "Type REDACT to redact these messages in fake/work without deleting them",
         id="redact",
     ),
     pytest.param(
-        ("--redact", "--delete-on-failure"),
+        ("redact", "--delete-on-failure"),
         "Redact content; permanently delete messages that cannot be edited",
-        "Type DELETE to redact these messages, and to permanently delete any that "
-        "cannot be edited",
+        "Type REDACT to redact these messages in fake/work, and to permanently "
+        "delete any that cannot be edited",
         id="redact-or-delete",
     ),
 ]
@@ -125,7 +129,7 @@ def test_the_consent_states_the_policy_and_lists_messages_once_before_the_prompt
 
 @pytest.mark.parametrize("answer", ["no\n", "apply\n", ""])
 @pytest.mark.parametrize(
-    "flags", [FALLBACK, ("--redact",), ("--redact", "--delete-on-failure")]
+    "flags", [FALLBACK, ("redact",), ("redact", "--delete-on-failure")]
 )
 def test_refusing_the_consent_never_changes_anything(
     *, terminal: Terminal, workspace_cli, served: Served, provider, answer, flags
@@ -141,6 +145,19 @@ def test_refusing_the_consent_never_changes_anything(
     assert_private(result)
 
 
+@pytest.mark.parametrize("flags", [("redact",), ("redact", "--delete-on-failure")])
+def test_delete_does_not_confirm_a_redaction(
+    *, terminal: Terminal, workspace_cli, served: Served, provider, flags
+):
+    # The word to type is the subcommand's: a habit of typing DELETE never
+    # confirms an edit, nor a deletion it falls back to.
+    terminal.stdin = True
+    result = _run(workspace_cli, *flags, input="DELETE\n")
+    assert result.exit_code == 1, result.output
+    assert "Type REDACT" in result.stderr
+    assert provider.changes == []
+
+
 def test_a_confirmed_fallback_deletes_then_redacts_the_refused_message(
     *, terminal: Terminal, workspace_cli, served: Served, provider
 ):
@@ -149,10 +166,9 @@ def test_a_confirmed_fallback_deletes_then_redacts_the_refused_message(
     result = _run(workspace_cli, *FALLBACK, input="DELETE\n")
     assert result.exit_code == 0, result.output
     assert provider.changes == [deletion(FIRST), redaction(FIRST), deletion(SECOND)]
-    assert result.stdout.count("Cleanup result") == 1
-    summary = " ".join(result.stdout.split())
-    assert "Deleted 1 · Redacted 1 · Already gone 0 · Failed 0" in summary
-    assert "Processed 2 of 2 eligible" in summary
+    assert result.stdout.count("✓ Finished") == 1
+    summary = unwrapped(result.stdout)
+    assert "Deleted 1 · Redacted 1 · of 2 eligible" in summary
     # The result repeats neither the plan nor its notices.
     for absent in ("Action", REDACTION_TEXT, CONSENT_NOTICE, "eligible messages"):
         assert absent not in result.stdout
@@ -163,7 +179,7 @@ def test_a_confirmed_fallback_deletes_then_redacts_the_refused_message(
 def test_redact_mode_never_attempts_deletion(
     *, workspace_cli, served: Served, provider, output_format
 ):
-    result = _apply(workspace_cli, "--redact", output_format=output_format)
+    result = _apply(workspace_cli, "redact", output_format=output_format)
     assert result.exit_code == 0, result.output
     assert provider.changes == [redaction(FIRST), redaction(SECOND)]
     if output_format == "json":
@@ -181,8 +197,9 @@ def test_redact_mode_never_attempts_deletion(
     else:
         assert "Redaction plan" in result.stderr
         assert "Permanent deletion" not in result.stderr
-        # A count the action cannot produce is left out.
-        assert result.stdout.count("\nRedacted 2 · Already gone 0 · Failed 0") == 1
+        # Only the counts that happened are shown.
+        assert result.stdout.count("│  Redacted 2 · of 2 eligible ") == 1
+        assert "Deleted" not in result.stdout
     assert_private(result)
 
 
@@ -197,7 +214,7 @@ def test_redact_mode_does_not_need_deletion(
     workspace_cli, isolated_registry: None, redact_only: RedactOnlyProvider
 ):
     served = serve(redact_only)
-    result = _apply(workspace_cli, "--redact", output_format="json")
+    result = _apply(workspace_cli, "redact", output_format="json")
     assert result.exit_code == 0, result.output
     data = json_output(result)
     assert data["result"]["redacted"] == 2
@@ -207,12 +224,12 @@ def test_redact_mode_does_not_need_deletion(
 
 
 @pytest.mark.parametrize(
-    "flags", [FALLBACK, ("--redact",), ("--redact", "--delete-on-failure")]
+    "flags", [FALLBACK, ("redact",), ("redact", "--delete-on-failure")]
 )
-def test_redaction_needs_the_declared_capability(
-    workspace_cli, served: Served, provider, flags
+def test_redaction_needs_a_provider_that_redacts(
+    workspace_cli, isolated_registry, flags
 ):
-    provider.capabilities = provider.capabilities - {"message_redact"}
+    provider = serve(workspace_provider()).provider
     result = _apply(workspace_cli, *flags, output_format="json")
     assert result.exit_code == 2, result.output
     error = json_output(result)["error"]
@@ -225,9 +242,9 @@ def test_redaction_needs_the_declared_capability(
     assert_private(result)
 
 
-def test_a_preview_needs_no_change_capability(workspace_cli, served: Served, provider):
-    provider.capabilities = provider.capabilities - {"message_redact"}
-    result = _run(workspace_cli, "--redact-on-failure", output_format="json")
+def test_a_preview_needs_no_change_capability(workspace_cli, isolated_registry):
+    provider = serve(workspace_provider()).provider
+    result = _run(workspace_cli, *FALLBACK, "--preview", output_format="json")
     assert result.exit_code == 0, result.output
     assert provider.listings != []
 
@@ -239,7 +256,7 @@ def test_redaction_is_off_by_default_even_for_a_capable_provider(
     workspace_cli, served: Served, provider
 ):
     _refuse_deletion(provider, FIRST)
-    result = _apply(workspace_cli, "--delete", output_format="json")
+    result = _apply(workspace_cli, "delete", output_format="json")
     assert result.exit_code == 1, result.output
     data = json_output(result)
     assert data["action"] == "delete"
@@ -273,48 +290,42 @@ def test_redaction_never_follows_an_unclassified_or_fatal_refusal(
 
 
 @pytest.mark.parametrize("output_format", ["table", "json"])
-@pytest.mark.parametrize("skip_confirmation", [False, True])
 @pytest.mark.parametrize(
-    ("flags", "fragment"),
+    ("args", "code", "fragment"),
     [
-        (["--delete", "--redact"], "mutually exclusive"),
-        (["--redact", "--redact-on-failure"], "mutually exclusive"),
-        (["--delete", "--delete-on-failure"], "cannot be combined with --delete"),
-        (["--redact-on-failure", "--delete-on-failure"], "cannot be combined with"),
+        (
+            ["delete", "--delete-on-failure"],
+            "usage_error",
+            "is an option of messages redact, not of messages delete",
+        ),
+        (
+            ["redact", "--redact-on-failure"],
+            "usage_error",
+            "is an option of messages delete, not of messages redact",
+        ),
+        (["delete", "--preview", "--no-confirm"], "invalid_options", "choose one"),
+        (["redact", "--no-confirm", "--preview"], "invalid_options", "choose one"),
     ],
 )
-def test_conflicting_action_flags_fail_before_reading_the_configuration(
-    *,
-    workspace_cli,
-    served: Served,
-    provider,
-    output_format,
-    skip_confirmation,
-    flags,
-    fragment,
+def test_contradicting_options_fail_before_reading_the_configuration(
+    *, workspace_cli, served: Served, output_format, args, code, fragment
 ):
+    # Each fallback is an option of the subcommand it modifies only, and a
+    # preview has nothing to confirm.
     # Without a configuration file, any later step would fail differently.
     CONFIG_PATH.unlink()
-    confirm = ["--no-confirm"] if skip_confirmation else []
     result = _run(
-        workspace_cli,
-        "--after",
-        "2023-01-01",
-        *flags,
-        *confirm,
-        output_format=output_format,
+        workspace_cli, *args, "--after", "2023-01-01", output_format=output_format
     )
     assert result.exit_code == 2, result.output
     if output_format == "json":
         error = json_output(result)["error"]
-        assert error["code"] == "invalid_options"
+        assert error["code"] == code
         message = error["message"]
     else:
         message = " ".join(result.stderr.split())
     assert fragment in message
-    assert served.calls == []
-    assert served.opened == 0
-    assert provider.log == []
+    assert_untouched(served)
     assert_private(result)
 
 
@@ -324,7 +335,7 @@ def test_messages_that_cannot_be_edited_are_left_out_of_redaction(
     # As in an archived channel of some services: deletion works there,
     # editing does not.
     provider.messages[0] = provider.messages[0].model_copy(update={"editable": False})
-    result = _apply(workspace_cli, "--redact", output_format="json")
+    result = _apply(workspace_cli, "redact", output_format="json")
     assert result.exit_code == 0, result.output
     data = json_output(result)
     # A count of Scorch's own, not a limitation the provider declared.
@@ -332,7 +343,9 @@ def test_messages_that_cannot_be_edited_are_left_out_of_redaction(
     assert "limitations" not in data
     assert provider.changes == [redaction(SECOND)]
     assert data["result"]["redacted"] == data["eligible"] == 1
-    preview = json_output(_run(workspace_cli, output_format="json"))
+    preview = json_output(
+        _run(workspace_cli, "delete", "--preview", output_format="json")
+    )
     assert "not_editable" not in preview
 
 
@@ -343,7 +356,7 @@ def test_delete_on_failure_deletes_messages_whose_edit_is_refused(
         "edit_window_closed", outcome="refused", fallback="delete"
     )
     result = _apply(
-        workspace_cli, "--redact", "--delete-on-failure", output_format="json"
+        workspace_cli, "redact", "--delete-on-failure", output_format="json"
     )
     assert result.exit_code == 0, result.output
     data = json_output(result)
@@ -391,7 +404,7 @@ def test_an_empty_redaction_run_asks_nothing_and_changes_nothing(
         assert "result" not in data
     else:
         assert "Type DELETE" not in result.output
-        assert "Cleanup result" not in result.stdout
+        assert "Finished" not in result.stdout
         assert "Nothing to change: no messages qualify." in result.stdout
     assert provider.changes == []
 
@@ -459,13 +472,14 @@ def test_a_stopped_fallback_shows_its_counts_and_failures(
     flags = ["--verbose"] if verbose else []
     result = _apply(workspace_cli, *FALLBACK, *flags)
     assert result.exit_code == 1, result.output
-    summary = " ".join(result.stdout.split())
-    assert result.stdout.count("Cleanup stopped early") == 1
-    assert "Deleted 0 · Redacted 1 · Already gone 0 · Failed 1" in summary
-    assert "Processed 2 of 3 eligible · 1 not attempted" in summary
-    assert "Why they failed: 1 request_failed" in summary
-    assert "Remaining messages were not attempted." in summary
-    assert "may already have changed a message; there is no rollback." in summary
+    summary = unwrapped(result.stdout)
+    assert result.stdout.count("⚠ Stopped before finishing") == 1
+    assert "Redacted 1 · Failed 1 · Not attempted 1 · of 3 eligible" in summary
+    assert (
+        "1 failed request has an unknown outcome (request_failed): the message "
+        "may already have been deleted or redacted. Nothing was rolled back."
+    ) in summary
+    assert "Why they failed" not in summary
     # The failed message is named by its ID only in a verbose result.
     assert (SECOND in result.stdout) == verbose
     assert FIRST not in result.stdout
@@ -479,7 +493,7 @@ def test_a_stopped_redact_mode_keeps_its_counts_and_never_deletes(
 ):
     provider.messages.append(message(3))
     provider.replies[redaction(SECOND)] = error
-    result = _apply(workspace_cli, "--redact", output_format="json")
+    result = _apply(workspace_cli, "redact", output_format="json")
     assert result.exit_code == 1, result.output
     data = json_output(result)
     assert data["stopped"] is True
@@ -492,9 +506,9 @@ def test_a_stopped_redact_mode_keeps_its_counts_and_never_deletes(
 
 
 TEARDOWN_RUNS = [
-    pytest.param(("--redact",), None, {"redacted": 2}, id="redact"),
+    pytest.param(("redact",), None, {"redacted": 2}, id="redact"),
     pytest.param(
-        ("--redact",),
+        ("redact",),
         redaction(SECOND),
         {"redacted": 1, "failed": 1},
         id="redact-cancelled",

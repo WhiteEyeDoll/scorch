@@ -18,7 +18,8 @@ from typing import Literal
 import pytest
 
 from scorch.cli.commands.cleanup import execution
-from scorch.cli.failures import CONNECTION_CLOSE_FAILED
+from scorch.cli.failures import CONNECTION_CLOSE_FAILED, DISPLAY_CLOSE_FAILED
+from scorch.cli.failures import Failure as CliFailure
 from scorch.cli.progress import ChangeDisplay
 from scorch.cli.subjects import subject_named
 from scorch.errors import ChatError, ProviderError
@@ -29,13 +30,14 @@ from tests.support.cli_cleanup import (
     Item,
     Served,
     apply_change,
+    assert_unexpected_error,
     changed,
     every_command,
     observer_failed,
 )
 from tests.support.cli_harness import assert_error, json_output
 from tests.support.providers import cancel_in_flight
-from tests.support.reports import failure_reasons
+from tests.support.reports import failure_reasons, unwrapped
 from tests.support.secrets import (
     COOKIE,
     MESSAGE_TEXT,
@@ -110,8 +112,8 @@ def _expected(execution: Execution) -> dict[str, object]:
     return {"deleted": 0, "failed": 1, "failures": 1}
 
 
-def _close_note(result) -> bool:
-    return CLOSE_ERROR["message"] in " ".join(result.stdout.split())
+def _close_note(result, error: CliFailure = CONNECTION_CLOSE_FAILED) -> bool:
+    return error.message in unwrapped(result.stdout)
 
 
 # Provider-context teardown.
@@ -133,17 +135,12 @@ def test_a_preview_teardown_failure_is_sanitized_without_inventing_results(
     served.on_exit = _failing("raw")
     if discovery_failed:
         provider.listing_error = ProviderError("discovery_failed")
-    result = workspace_cli.run(command.name, output_format=output_format)
+    result = workspace_cli.run(*command.line(), output_format=output_format)
     assert result.exit_code == 1, result.output
     assert served.opened == served.closed == 1
-    message = (
-        f"{subject_named(command.name).label} failed due to an unexpected error "
-        "(RuntimeError)."
+    assert_unexpected_error(
+        result, output_format, command=command, error_type="RuntimeError"
     )
-    assert_error(result, output_format, code="unexpected_error", message=message)
-    if output_format != "json":
-        assert result.stdout == ""
-    assert_private(result)
 
 
 @every_command
@@ -152,7 +149,7 @@ def test_a_cancelled_preview_teardown_is_a_cancellation(
     *, workspace_cli, served: Served, items, command: CommandSubject, failure: Failure
 ):
     served.on_exit = _failing(failure)
-    result = workspace_cli.run(command.name, output_format="json")
+    result = workspace_cli.run(*command.line(), output_format="json")
     assert result.exit_code == 1, result.output
     assert json_output(result)["error"] == {
         "code": "cancelled",
@@ -173,7 +170,7 @@ def test_a_refused_confirmation_with_a_failed_teardown_changes_nothing(
 ):
     terminal.stdin = True
     served.on_exit = _failing("raw")
-    result = workspace_cli.run(command.name, command.change_flag, input="")
+    result = workspace_cli.run(command.name, command.change, input="")
     assert result.exit_code == 1, result.output
     assert result.stdout == ""
     # The refusal is the outcome; the teardown failure after it changes nothing.
@@ -237,11 +234,12 @@ def test_a_provider_teardown_failure_is_shown_with_the_result(
     _end(execution, provider, command, items[0])
     result = apply_change(workspace_cli, command)
     assert result.exit_code == 1, result.output
-    heading = "Cleanup stopped early" if execution == "stopped" else "Cleanup result"
-    assert result.stdout.count(heading) == 1
+    title = "⚠ Stopped before finishing" if execution == "stopped" else "✓ Finished"
+    assert result.stdout.count(title) == 1
     deleted = _expected(execution)["deleted"]
-    assert f"{command.done_label} {deleted}" in result.stdout
-    assert ("2 not attempted" in result.stdout) == (execution == "stopped")
+    # A count of zero is left out.
+    assert (f"{command.done_label} {deleted}" in result.stdout) == bool(deleted)
+    assert ("Not attempted 2" in result.stdout) == (execution == "stopped")
     assert _close_note(result)
     # The run reports the failure on its result; it does not fail as a whole.
     assert "failed:" not in result.stderr
@@ -266,6 +264,16 @@ def test_an_empty_change_with_a_failed_teardown_fails_like_a_preview(
 # The event loop's own finalization, after the command's body returned.
 
 
+# How the event loop's shutdown fails: an interrupt, Ctrl-C's or a stop's,
+# or a defect.
+type ShutdownFailure = Literal["sigint", "sigterm", "sighup", "raw"]
+_SIGNALS = {
+    "sigint": signal.SIGINT,
+    "sigterm": signal.SIGTERM,
+    "sighup": signal.SIGHUP,
+}
+
+
 class _Runner:
     """Fails the event loop's executor shutdown, after the run, as told.
 
@@ -276,7 +284,7 @@ class _Runner:
         self,
         served: Served,
         provider: CleanupProvider,
-        failure: Literal["sigint", "raw"],
+        failure: ShutdownFailure,
     ) -> None:
         self.shutdowns: list[tuple[int, int]] = []
         runner = self
@@ -286,11 +294,15 @@ class _Runner:
                 super().shutdown(wait=wait, cancel_futures=cancel_futures)
                 if wait:
                     runner.shutdowns.append((len(provider.changes), served.closed))
-                    if failure == "sigint":
-                        # asyncio.run has restored the default SIGINT handler.
-                        os.kill(os.getpid(), signal.SIGINT)
-                    else:
+                    if failure == "raw":
                         fail("raw")
+                    else:
+                        # asyncio.run has restored the default SIGINT handler,
+                        # which a stop is handed to as well.
+                        sent = _SIGNALS[failure]
+                        # Unhandled, a stop would end the test run.
+                        assert signal.getsignal(sent) != signal.SIG_DFL
+                        os.kill(os.getpid(), sent)
 
         async def on_exit() -> None:
             # The loop shuts down its default executor as it finalizes.
@@ -302,7 +314,7 @@ class _Runner:
 
 
 @every_command
-@pytest.mark.parametrize("failure", ["sigint", "raw"])
+@pytest.mark.parametrize("failure", ["sigint", "sigterm", "sighup", "raw"])
 @pytest.mark.parametrize("execution", ["complete", "stopped", "cancelled"])
 def test_runner_finalization_keeps_every_known_outcome(
     *,
@@ -311,7 +323,7 @@ def test_runner_finalization_keeps_every_known_outcome(
     provider: CleanupProvider,
     items,
     command: CommandSubject,
-    failure: Literal["sigint", "raw"],
+    failure: ShutdownFailure,
     execution: Execution,
 ):
     runner = _Runner(served, provider, failure)
@@ -321,9 +333,10 @@ def test_runner_finalization_keeps_every_known_outcome(
     assert runner.shutdowns == [(attempted, 1)]
     assert result.exit_code == 1, result.output
     report = json_output(result)
-    # A second Ctrl-C after an interrupted apply is the same interruption, not
-    # a teardown failure: the report keeps "interrupted" and adds no error.
-    same_interruption = execution == "cancelled" and failure == "sigint"
+    # A second Ctrl-C or stop after an interrupted apply is the same
+    # interruption, not a teardown failure: the report keeps "interrupted"
+    # and adds no error.
+    same_interruption = execution == "cancelled" and failure != "raw"
     assert report.get("error") == (None if same_interruption else CLOSE_ERROR)
     assert report.get("stopped", False) == (execution != "complete")
     assert report.get("interrupted", False) == (execution == "cancelled")
@@ -350,7 +363,7 @@ def test_a_clean_runner_finalization_adds_nothing(
         assert "stopped" not in report
         assert "error" not in report
     else:
-        assert result.stdout.count("Cleanup result") == 1
+        assert result.stdout.count("✓ Finished") == 1
         assert not _close_note(result)
     assert len(provider.changes) == 3
 
@@ -367,7 +380,7 @@ def test_a_runner_finalization_failure_is_shown_with_the_result(
     result = apply_change(workspace_cli, command)
     assert result.exit_code == 1, result.output
     # Every item was reached: the normal result, and the teardown's warning.
-    assert result.stdout.count("✓ Cleanup result") == 1
+    assert result.stdout.count("✓ Finished") == 1
     assert f"{command.done_label} 3" in result.stdout
     assert _close_note(result)
     assert_private(result)
@@ -396,7 +409,7 @@ def test_runner_finalization_before_apply_invents_no_result(
     provider: CleanupProvider,
     items,
     command: CommandSubject,
-    failure: Literal["sigint", "raw"],
+    failure: ShutdownFailure,
     phase: str,
 ):
     runner = _Runner(served, provider, failure)
@@ -405,8 +418,9 @@ def test_runner_finalization_before_apply_invents_no_result(
     elif phase == "verification":
         # The engine checks the account again right before its first change.
         provider.on_identity = _identity_fails_on(2, "cancelled")
-    args = [] if phase == "preview" else [command.change_flag, "--no-confirm"]
-    result = workspace_cli.run(command.name, *args, output_format="json")
+    result = workspace_cli.run(
+        *command.line(apply=phase != "preview"), output_format="json"
+    )
     assert result.exit_code == 1, result.output
     assert runner.shutdowns == [(0, 1)]
     assert served.opened == served.closed == 1
@@ -460,9 +474,14 @@ def test_a_progress_teardown_failure_keeps_results_before_the_provider_closes(
     assert result.exit_code == 1, result.output
     assert served.opened == served.closed == progress.closed == 1
     assert len(provider.changes) == 3
-    assert result.stdout.count("✓ Cleanup result") == 1
+    assert result.stdout.count("✓ Finished") == 1
     assert f"{command.done_label} 3" in result.stdout
-    assert _close_note(result)
+    # The display's failure is an output failure; a failure closing the
+    # connection is still told as that.
+    assert _close_note(
+        result,
+        DISPLAY_CLOSE_FAILED if provider_failure is None else CONNECTION_CLOSE_FAILED,
+    )
     assert_private(result)
 
 
@@ -482,7 +501,7 @@ def test_a_stopped_run_keeps_its_failures_through_a_progress_teardown_failure(
     assert result.exit_code == 1, result.output
     assert "Failed 1" in result.stdout
     assert failure_reasons(result.stdout) == ["1 original_failure"]
-    assert _close_note(result)
+    assert _close_note(result, DISPLAY_CLOSE_FAILED)
     assert_private(result)
 
 
@@ -503,8 +522,8 @@ def test_a_stop_without_failures_survives_a_teardown_failure(
     assert result.exit_code == 1, result.output
     assert served.opened == served.closed == 1
     assert f"{command.done_label} 1" in result.stdout
-    assert "Failed 0" in result.stdout
-    assert "2 not attempted" in result.stdout
+    assert "Failed" not in result.stdout
+    assert "Not attempted 2" in result.stdout
     assert _close_note(result)
     assert_private(result)
 
@@ -552,6 +571,8 @@ async def _send(sent: signal.Signals) -> None:
     """Send a real signal and wait as a request would, so the cancellation its
     handler asks for arrives here. asyncio runs a SIGTERM or SIGHUP handler
     on the loop's next iteration, so this waits a few."""
+    # Unhandled, a stop would end the test run.
+    assert signal.getsignal(sent) not in (signal.SIG_DFL, signal.SIG_IGN)
     signal.raise_signal(sent)
     for _ in range(3):
         await asyncio.sleep(0)
@@ -596,7 +617,7 @@ def test_an_interrupting_signal_during_apply_keeps_the_known_outcomes(
         failure = report["result"]["failures"][0]
         assert (failure["code"], failure["uncertain"]) == ("interrupted", True)
     else:
-        assert result.stdout.count("Cleanup interrupted") == 1
+        assert result.stdout.count("⚠ Interrupted before finishing") == 1
         assert not _close_note(result)
     assert_private(result)
 

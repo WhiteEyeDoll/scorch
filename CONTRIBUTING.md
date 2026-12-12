@@ -4,10 +4,15 @@ Scorch deletes people's chat history, so a change is judged first on whether it 
 
 ## Set up
 
-You need Python 3.14 or newer and [uv](https://docs.astral.sh/uv/). From the repository root:
+You need Python 3.14 or newer and [uv](https://docs.astral.sh/uv/). From the repository root, install the locked environment:
 
 ```sh
 uv sync --locked
+```
+
+Then run the test suite:
+
+```sh
 uv run pytest
 ```
 

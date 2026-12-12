@@ -30,7 +30,7 @@ def channel_report(*channels: Channel) -> str:
 def test_table_displays_message_text_and_multiline_unicode_literally():
     text = "[bold]Literal markup[/bold]\nSecond line: ääkköset 👋"
     output = rendered(message_report(sent(text), verbose=True), verbose=True)
-    assert "text" in output
+    assert "Text" in output
     assert "[bold]Literal markup[/bold]" in output
     assert "Second line: ääkköset 👋" in output
 
@@ -42,7 +42,7 @@ def test_message_table_names_each_message_by_its_own_channel():
     # IDs stay in the JSON report; the table shows channel, send time, and text.
     rows = table_rows(output, "✉ Messages")
     assert rows == [
-        ["channel", "sent_at", "text"],
+        ["Channel", "Sent at", "Text"],
         ["private-testing", "2026-01-01 00:00:00Z", "body"],
         ["general", "2026-01-01 00:00:00Z", "body"],
     ]
@@ -115,7 +115,7 @@ def test_only_a_verbose_plan_lists_message_text(verbose, result):
     output = rendered(report, verbose=verbose)
     listed = verbose and not result
     assert (MESSAGE_TEXT in output) == listed
-    assert ("sent_at" in output) == listed
+    assert ("Sent at" in output) == listed
     # The table never names a message by its ID.
     assert "1.0" not in output
     # A result does not repeat the plan.

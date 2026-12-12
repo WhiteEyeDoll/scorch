@@ -3,12 +3,14 @@ from datetime import UTC, date, datetime
 import pytest
 
 from scorch.errors import ProviderError
+from scorch.providers.capabilities import CHANGES
+from scorch.providers.conformance import implements
 from scorch.providers.models import (
     Channel,
-    DateHints,
     Identity,
 )
 from scorch.providers.slack.provider import SlackProvider
+from tests.support.items import excluding
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
     CHANNEL,
@@ -23,16 +25,15 @@ from tests.support.slack import (
     mock_client,
     sdk_response,
     search_hit,
+    search_request,
 )
 
 
-def test_slack_declares_exactly_its_supported_message_mutations():
-    assert SlackProvider(mock_client()).capabilities == {
-        "message_delete",
-        "message_redact",
-        "file_delete",
-        "reaction_delete",
-    }
+def test_slack_makes_every_change_scorch_makes_but_deleting_scheduled_messages():
+    # Slack has no public way to read or delete a message scheduled in its app.
+    provider = SlackProvider(mock_client())
+    made = {change for change in CHANGES if implements(provider, change)}
+    assert made == set(CHANGES) - {"scheduled_message_delete"}
 
 
 async def test_identity_mapping_and_caller_owned_session():
@@ -100,18 +101,14 @@ async def test_dm_search_target_and_authoritative_metadata_exact_utc_time():
     found = await provider.list_messages(
         IDENTITY,
         [Channel(id="D123", name="other")],
-        hints=DateHints(before=date(2024, 1, 2)),
+        bounds=excluding(before=date(2024, 1, 2)),
     )
     assert channels[0].id == "D123"
     assert found[0].id == timestamp
     assert found[0].created_at == datetime(2024, 1, 1, 23, 59, 59, 999999, tzinfo=UTC)
     assert found[0].text == "authoritative"
     client.search_messages.assert_awaited_once_with(
-        query="from:<@U123> in:<@U456> before:2024-01-03",
-        sort="timestamp",
-        sort_dir="asc",
-        count=100,
-        page=1,
+        **search_request("from:<@U123> in:<@U456> before:2024-01-03")
     )
     assert await provider.delete_message(found[0]) == "deleted"
     client.chat_delete.assert_awaited_once_with(channel="D123", ts=timestamp)

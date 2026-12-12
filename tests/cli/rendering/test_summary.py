@@ -6,8 +6,9 @@ import pytest
 from rich.text import Text
 
 from scorch.cleanup import MessagePlan, TimeBounds
+from scorch.providers.models import Channel
 from tests.support.fake import FAKE
-from tests.support.items import GENERAL, ME
+from tests.support.items import ME
 from tests.support.reports import (
     message_report,
     rendered,
@@ -34,7 +35,7 @@ def test_summary_panel_groups_context_and_shows_friendly_date_range(apply):
     assert f"User           {ME.user_id}" in output
     assert "Dates          Until 2026-01-02 00:00 UTC" in output
     assert "Scope          1 eligible message in 1 channel" in output
-    assert "Include        room/general" in output
+    assert "Include 1 entry · 1 as written" in unwrapped(output)
     # Without exclusions there is no Exclude row.
     assert "Exclude" not in output
     if apply:
@@ -65,6 +66,20 @@ def test_rolling_retention_shows_exact_end_and_preserves_it_in_json(apply, width
     assert document["end"] == "2026-10-06T12:34:56.123456+00:00"
     assert document["older_than"] == "30d"
     assert "start" not in document
+
+
+@pytest.mark.parametrize("width", [80, 140])
+def test_a_rolling_start_is_shown_with_its_duration_and_reported(width):
+    start = datetime(2026, 10, 6, 12, 34, 56, 1, tzinfo=UTC)
+    report = message_report(bounds=TimeBounds(start=start), newer_than="2h")
+    text = unwrapped(rendered(report, width=width))
+    assert "Newer than 2h · From 2026-10-06 12:34:56 UTC · no upper limit" in text
+    document = report.model_dump(mode="json")
+    assert (document["newer_than"], document["start"]) == (
+        "2h",
+        "2026-10-06T12:34:56.000001+00:00",
+    )
+    assert "older_than" not in document
 
 
 @pytest.mark.parametrize("width", [80, 140])
@@ -116,34 +131,57 @@ def test_limits_are_shown_to_the_second_and_reported_exactly(width):
 
 
 @pytest.mark.parametrize("apply", [False, True])
-@pytest.mark.parametrize("width", [45, 80, 140])
-def test_selector_rows_escape_literal_controls_and_keep_resolved_scope(apply, width):
+# Wide enough for the longest entry, which a narrower table folds.
+@pytest.mark.parametrize("width", [80, 140])
+def test_selected_by_cells_escape_literal_controls_and_keep_resolved_scope(
+    apply, width
+):
     include = (
         "set:public_channels",
         "[bold]project*[/bold]\x1b[2J",
         "!keep\u202eabc\u202c\ud800",
     )
     exclude = ("[red]protected[/red]\r\x00:fire:",)
+    channels = tuple(Channel(id=f"C{index}", name=f"c{index}") for index in (1, 2, 3))
     plan = MessagePlan(
-        provider=FAKE, identity=ME, channels=(GENERAL,), messages=(sent(),)
+        provider=FAKE,
+        identity=ME,
+        channels=channels,
+        messages=tuple(
+            sent(identifier=f"{index}.0", channel=channel.id)
+            for index, channel in enumerate(channels)
+        ),
     )
-    report = report_of(plan, apply=apply, include=include, exclude=exclude)
+    report = report_of(
+        plan,
+        apply=apply,
+        include=include,
+        exclude=exclude,
+        selected_by={
+            channel.id: reference
+            for channel, reference in zip(channels, include, strict=True)
+        },
+    )
     output = rendered(report, width=width)
     compact = "".join(output.replace("│", "").split())
-    assert "Include" in output
-    assert "Exclude" in output
+    assert "Include 3 entries · 3 as written" in unwrapped(output)
+    assert "Exclude 1 entry · 1 as written" in unwrapped(output)
     assert "set:public_channels" in compact
     assert r"[bold]project*[/bold]\x1b[2J" in compact
     assert r"!keep\u202eabc\u202c\ud800" in compact
-    assert r"[red]protected[/red]\r\x00:fire:" in compact
+    # An exclusion selects nothing, so no cell names it.
+    assert "protected" not in output
     assert MESSAGE_TEXT not in output
     for control in ("\x1b", "\r", "\x00", "\u202e", "\u202c", "\ud800"):
         assert control not in output
     assert all(Text(line).cell_len <= width for line in output.splitlines())
     # The report keeps the selectors exactly for the view, which escapes
     # them; JSON never holds them.
-    assert (report.include, report.exclude) == (include, exclude)
-    assert not {"include", "exclude"} & set(report.model_dump(mode="json"))
+    assert tuple(entry.reference for entry in report.include or ()) == include
+    assert tuple(entry.reference for entry in report.exclude or ()) == exclude
+    document = report.model_dump(mode="json")
+    assert not {"include", "exclude"} & set(document)
+    assert all("selected_by" not in channel for channel in document["channels"])
 
 
 def test_summary_panel_formats_all_dates_and_large_counts():

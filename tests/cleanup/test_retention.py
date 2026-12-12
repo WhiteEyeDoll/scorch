@@ -1,7 +1,7 @@
-"""Time bounds: the model's rules, the provider's date hints, exact limits.
+"""Time bounds: the model's rules, what a provider receives, exact limits.
 
 test_subjects.py checks that apply refuses narrowed bounds and items outside
-them. Here: what the model refuses, the hints a provider gets, limits exact to
+them. Here: what the model refuses, the bounds a provider gets, limits exact to
 the microsecond, and bounds a caller changed after validation, once per
 subject. How the CLI's dates and times become bounds is in
 tests/cli/test_date_limits.py.
@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from scorch.cleanup import CleanupProgress, TimeBounds
 from scorch.errors import ChatError
-from scorch.providers.models import DateHints, File, Message, Reaction
+from scorch.providers.models import File, Message, Reaction
 from tests.support.items import noon
 from tests.support.providers import Bypass, bypass_validation
 from tests.support.subjects import Plan, Subject, changes, planned, subjects
@@ -145,73 +145,20 @@ async def test_apply_accepts_an_exact_cutoff_given_in_another_time_zone(subject)
 
 @pytest.mark.parametrize("filter_dates", [False, True])
 @pytest.mark.parametrize(
-    ("limits", "hints"),
+    "limits",
     [
-        pytest.param({"end": CUTOFF}, DateHints(before=date(2025, 1, 3)), id="end"),
+        pytest.param({"end": CUTOFF}, id="end"),
+        pytest.param({"end": START}, id="end-at-midnight"),
         pytest.param(
-            {"end": START}, DateHints(before=date(2025, 1, 2)), id="end-at-midnight"
+            {"end": datetime(2025, 1, 2, 0, 30, tzinfo=PLUS_TWO)}, id="end-local"
         ),
+        pytest.param({"end": datetime.max.replace(tzinfo=UTC)}, id="end-max"),
+        pytest.param({"end": datetime.min.replace(tzinfo=UTC)}, id="end-min"),
+        pytest.param({"start": CUTOFF}, id="start"),
         pytest.param(
-            {"end": START + MICROSECOND},
-            DateHints(before=date(2025, 1, 3)),
-            id="end-just-after-midnight",
+            {"start": datetime(2025, 1, 2, 1, tzinfo=PLUS_TWO)}, id="start-local"
         ),
-        # Rounding follows the UTC day and time, not the local calendar.
-        pytest.param(
-            {"end": datetime(2025, 1, 2, 0, 30, tzinfo=PLUS_TWO)},
-            DateHints(before=date(2025, 1, 2)),
-            id="end-local-day-after",
-        ),
-        pytest.param(
-            {"end": datetime(2025, 1, 2, 2, tzinfo=PLUS_TWO)},
-            DateHints(before=date(2025, 1, 2)),
-            id="end-utc-midnight",
-        ),
-        pytest.param(
-            {"end": datetime(2025, 12, 31, 23, 59, tzinfo=UTC)},
-            DateHints(before=date(2026, 1, 1)),
-            id="end-year-end",
-        ),
-        pytest.param(
-            {"end": datetime(9999, 12, 31, tzinfo=UTC)},
-            DateHints(before=date.max),
-            id="end-last-day",
-        ),
-        # No later day exists: only an unbounded request is a safe superset.
-        pytest.param(
-            {"end": datetime.max.replace(tzinfo=UTC)}, DateHints(), id="end-max"
-        ),
-        pytest.param(
-            {"end": datetime.min.replace(tzinfo=UTC)},
-            DateHints(before=date.min),
-            id="end-min",
-        ),
-        # The day before the start's own day ends at or before the start.
-        pytest.param(
-            {"start": START}, DateHints(after=date(2025, 1, 1)), id="start-midnight"
-        ),
-        pytest.param(
-            {"start": CUTOFF}, DateHints(after=date(2025, 1, 1)), id="start-in-day"
-        ),
-        pytest.param(
-            {"start": datetime(2025, 1, 2, 1, tzinfo=PLUS_TWO)},
-            DateHints(after=date(2024, 12, 31)),
-            id="start-local-day-after",
-        ),
-        pytest.param(
-            {"start": datetime(1, 1, 2, tzinfo=UTC)},
-            DateHints(after=date.min),
-            id="start-second-day",
-        ),
-        # No earlier day exists: only an unbounded request is a safe superset.
-        pytest.param(
-            {"start": datetime.min.replace(tzinfo=UTC)}, DateHints(), id="start-min"
-        ),
-        pytest.param(
-            {"start": START, "end": datetime(2025, 1, 3, tzinfo=UTC)},
-            DateHints(before=date(2025, 1, 3), after=date(2025, 1, 1)),
-            id="start-end",
-        ),
+        pytest.param({"start": datetime.min.replace(tzinfo=UTC)}, id="start-min"),
         # Both limits may fall on the same UTC date.
         pytest.param(
             {
@@ -220,14 +167,13 @@ async def test_apply_accepts_an_exact_cutoff_given_in_another_time_zone(subject)
                     2025, 1, 2, 6, 30, tzinfo=timezone(timedelta(hours=5, minutes=30))
                 ),
             },
-            DateHints(before=date(2025, 1, 3), after=date(2025, 1, 1)),
             id="same-day",
         ),
     ],
 )
 @subjects
-async def test_limits_are_exact_and_the_provider_hints_never_narrower(
-    subject, limits, hints, filter_dates
+async def test_limits_are_exact_and_the_provider_receives_them(
+    subject, limits, filter_dates
 ):
     bounds = TimeBounds(**limits)
     # Either side of each limit: the lower one is included, the upper excluded.
@@ -247,11 +193,13 @@ async def test_limits_are_exact_and_the_provider_hints_never_narrower(
         at(subject, key, instant) for key, (instant, _) in enumerate(present, 1)
     )
     expected = [str(key) for key, (_, included) in enumerate(present, 1) if included]
-    # A provider that filters by the hints must still return every candidate.
-    provider.honour_hints = filter_dates
+    # A provider that reads only inside the bounds must still return every
+    # candidate.
+    provider.honour_bounds = filter_dates
     engine = subject.engine(provider)
     plan = await engine.discover(["C1"], bounds=bounds)
-    assert [listing.hints for listing in provider.listings] == [hints]
+    # The provider receives the exact limits.
+    assert [listing.bounds for listing in provider.listings] == [bounds]
     assert [
         subject.key(item) for item in getattr(plan, subject.items_field)
     ] == expected

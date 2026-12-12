@@ -66,7 +66,8 @@ def test_runner_passes_its_options_through(
 ):
     monkeypatch.setenv(runner.ACKNOWLEDGEMENT, "1")
     _run(
-        calls, "--workspace", "app", "--tag", "abc", "--keep", "--setup-workspace", "s"
+        calls,
+        *("--workspace", "app", "--tag", "abc", "--keep", "--setup-workspace", "s"),
     )
     _run(calls, "--workspace", "app")
     passed, plain = calls.commands

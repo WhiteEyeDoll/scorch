@@ -10,9 +10,14 @@ from slack_sdk.errors import SlackApiError
 from scorch.errors import ProviderError
 from scorch.providers.events import observe_rate_limits
 from scorch.providers.slack import session as slack_session
-from tests.providers.slack.transport.support import BODY, CLIENT_TIMEOUT, server
-from tests.support.secrets import AUTHORIZATION_CODE, REFRESH_TOKEN
-from tests.support.slack import RecordedWaits
+from tests.providers.slack.transport.support import (
+    BODY,
+    CLIENT_TIMEOUT,
+    local_client,
+    server,
+)
+from tests.support.slack import AUTHORIZATION_CODE, REFRESH_TOKEN
+from tests.support.wire import RecordedWaits
 
 
 @pytest.fixture
@@ -78,11 +83,7 @@ async def test_read_only_get_retains_aiohttp_stale_connection_retry():
             return web.Response()
         return web.json_response({"ok": True})
 
-    async with (
-        server(handler) as base_url,
-        slack_session.open_client(retries=False) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(handler, retries=False) as client:
         response = await client.api_call("auth.test", http_verb="GET")
         assert response["ok"] is True
     assert calls == ["GET", "GET"]
@@ -105,11 +106,7 @@ async def test_only_explicit_429_retries_have_three_attempt_budget(
             {"ok": False, "error": "ratelimited"}, status=429, headers=headers
         )
 
-    async with (
-        server(handler) as base_url,
-        slack_session.open_client(wait=waits) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(handler, wait=waits) as client:
         with pytest.raises(SlackApiError):
             await client.chat_delete(channel="C123", ts="1700000000.000001")
     assert len(calls) == 4
@@ -131,11 +128,7 @@ async def test_invalid_or_over_budget_deadline_never_retries_or_shortens(
         headers = {} if deadline is None else {"Retry-After": deadline}
         return web.json_response({"ok": False}, status=429, headers=headers)
 
-    async with (
-        server(handler) as base_url,
-        slack_session.open_client(wait=waits) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(handler, wait=waits) as client:
         with pytest.raises(SlackApiError):
             await client.auth_test()
     assert len(calls) == 1
@@ -158,11 +151,7 @@ async def test_duplicate_retry_after_is_not_an_unambiguous_deadline(
             headers=[("Retry-After", value) for value in deadlines],
         )
 
-    async with (
-        server(handler) as base_url,
-        slack_session.open_client(wait=waits) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(handler, wait=waits) as client:
         with pytest.raises(ProviderError, match="slack_ambiguous_retry_after"):
             await client.auth_test()
     assert len(calls) == 1
@@ -191,11 +180,7 @@ async def test_429_recovers_but_one_use_or_non_429_ratelimit_does_not(
         assert "Cookie" not in request.headers
         return web.json_response({"ok": True})
 
-    async with (
-        server(handler) as base_url,
-        slack_session.open_client(retries=retries, wait=waits) as client,
-    ):
-        client.base_url = base_url
+    async with local_client(handler, retries=retries, wait=waits) as client:
         if expected == 2:
             await client.api_call(
                 "oauth.v2.access", http_verb="POST", data={"code": AUTHORIZATION_CODE}

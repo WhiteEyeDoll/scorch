@@ -9,7 +9,12 @@ import asyncio
 
 import pytest
 
-from scorch.cleanup import CleanupCancelledError, MessageAction, MessageCleanup
+from scorch.cleanup import (
+    CleanupCancelledError,
+    CleanupInterruptedError,
+    MessageAction,
+    MessageCleanup,
+)
 from scorch.cleanup.models import CleanupProgressStatus
 from scorch.errors import ProviderError
 from scorch.models import Record
@@ -59,11 +64,8 @@ CASES = [
         calls=(deletion("a"), deletion("b"), redaction("b")),
         statuses=(
             "starting",
-            "deleting",
-            "deleted",
-            "deleting",
-            "redacting",
-            "cancelled",
+            *("deleting", "deleted"),
+            *("deleting", "redacting", "cancelled"),
         ),
         outcomes=(1, 0, 1),
     ),
@@ -74,11 +76,8 @@ CASES = [
         calls=(redaction("a"), redaction("b"), deletion("b")),
         statuses=(
             "starting",
-            "redacting",
-            "redacted",
-            "redacting",
-            "deleting",
-            "cancelled",
+            *("redacting", "redacted"),
+            *("redacting", "deleting", "cancelled"),
         ),
         outcomes=(0, 1, 1),
     ),
@@ -115,12 +114,18 @@ async def test_an_interrupted_change_counts_one_uncertain_operation(
         if event.status == "cancelled" and observer_error is not None:
             raise observer_error("private observer token")
 
-    with pytest.raises(CleanupCancelledError) as caught:
+    # A Ctrl-C stays an interrupt, unless the observer's own cancellation
+    # ends the run first; a cancellation stays a cancellation.
+    interrupted = kind == "keyboard" and observer_error is not asyncio.CancelledError
+    expected = CleanupInterruptedError if interrupted else CleanupCancelledError
+    with pytest.raises(expected) as caught:
         await MessageCleanup(provider).apply(
             message_plan(provider, action=case.action), on_progress=observe
         )
     result = caught.value.result
-    assert isinstance(caught.value, asyncio.CancelledError)
+    assert isinstance(
+        caught.value, KeyboardInterrupt if interrupted else asyncio.CancelledError
+    )
     assert not isinstance(caught.value, Exception)
     assert (result.deleted, result.redacted, result.failed) == case.outcomes
     assert [(failure.code, failure.uncertain) for failure in result.failures] == [

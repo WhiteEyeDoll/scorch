@@ -1,79 +1,52 @@
 """Factory and authentication registration owned by the Slack integration."""
 
-from collections.abc import AsyncGenerator, Awaitable, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
-from pydantic import Field
-
-from scorch.errors import ChatError, RefusedInputError
-from scorch.models import Record
+from scorch.errors import RefusedInputError
 from scorch.providers.base import ChatProvider
 from scorch.providers.registration import Registration
-from scorch.providers.sign_in import BrowserAuth, CredentialField
+from scorch.providers.sign_in import (
+    BrowserApproval,
+    CredentialField,
+    EnteredValues,
+    SignInMethod,
+)
 from scorch.providers.slack import oauth
-from scorch.providers.slack.errors import adapter_error, transport_failure
+from scorch.providers.slack.errors import refused_input
 from scorch.providers.slack.provider import SlackProvider
 from scorch.providers.slack.selector_help import SELECTOR_HELP
-from scorch.providers.slack.session import open_client
-from scorch.values import has_controls
-
-
-async def _sanitized[T](operation: Awaitable[T]) -> T:
-    """Translate a session entry or exit failure, which may contain credentials."""
-    try:
-        return await operation
-    except ChatError:
-        raise
-    except Exception as error:  # noqa: BLE001 - Sanitization boundary: session failures may contain credentials.
-        raise transport_failure(error) from None
-
-
-class SessionCredentials(Record):
-    """What a Slack session sends: the token, and the ``d`` cookie a browser
-    token needs, None when there is none; both kept out of the repr."""
-
-    token: str = Field(repr=False)
-    cookie: str | None = Field(default=None, repr=False)
+from scorch.providers.slack.session import SlackCredentials, open_client
+from scorch.providers.values import credential_text, optional_credential_text
 
 
 @asynccontextmanager
 async def _open(
-    credentials: SessionCredentials, timeout: float
+    credentials: SlackCredentials, timeout: float
 ) -> AsyncGenerator[ChatProvider]:
-    session = open_client(credentials.token, cookie=credentials.cookie, timeout=timeout)
-    client = await _sanitized(session.__aenter__())
-    try:
+    async with open_client(credentials, timeout=timeout) as client:
         yield SlackProvider(client)
-    finally:
-        # Only the session's own failures are sanitized here. Exceptions raised
-        # by the consumer propagate unchanged; the CLI sanitizes its own output.
-        await _sanitized(session.__aexit__(None, None, None))
 
 
-def validate_credentials(credentials: Mapping[str, str]) -> SessionCredentials:
+def validate_credentials(credentials: Mapping[str, str]) -> SlackCredentials:
     """The token and the ``d`` cookie the saved credentials hold, checked."""
-    token = credentials.get("token")
-    if not isinstance(token, str) or has_controls(token):
-        raise RefusedInputError("Credentials must contain a nonempty valid token.")
-    cookie = credentials.get("cookie")
+    token = credential_text(credentials, "token")
+    cookie = optional_credential_text(credentials, "cookie")
     # A semicolon would start another cookie in the Cookie header.
-    if "cookie" in credentials and (
-        not isinstance(cookie, str) or has_controls(cookie) or ";" in cookie
-    ):
+    if cookie is not None and ";" in cookie:
         raise RefusedInputError(
             "The cookie must be the raw d cookie value, not a Cookie header."
         )
-    token = token.strip()
-    cookie = (cookie.strip() or None) if isinstance(cookie, str) else None
-    if not token or (_browser_token(token) and cookie is None):
+    if _browser_token(token) and cookie is None:
         raise RefusedInputError(
-            "Invalid Slack credentials; browser tokens require a matching d cookie."
+            "A Slack browser-session token (xoxc-) needs its matching d cookie."
         )
     # A bot token acts as the app, so it can neither find nor change the
-    # user's own messages; auth.test refuses one without this prefix.
+    # user's own messages; auth.test refuses one without this prefix. The
+    # refusal is the input's, worded, coded, and meaning as auth.test's is.
     if token.startswith("xoxb-"):
-        raise adapter_error("bot_token_unsupported")
-    return SessionCredentials(token=token, cookie=cookie)
+        raise refused_input("bot_token_unsupported")
+    return SlackCredentials(token=token, cookie=cookie)
 
 
 def create(
@@ -88,39 +61,71 @@ def _browser_token(token: str) -> bool:
     return token.startswith("xoxc-")
 
 
-def needs_cookie(credentials: Mapping[str, str]) -> bool:
-    """Whether the entered token is a browser-session token, so a cookie is asked."""
-    return _browser_token(credentials.get("token", "").strip())
-
-
 # What the registry adds for Slack.
 REGISTRATION = Registration(
     name="slack",
+    display_name="Slack",
+    provider_class=SlackProvider,
     factory=create,
     selector_help=SELECTOR_HELP,
-    credential_fields=(
-        CredentialField(
-            key="token",
-            label="Slack token (xoxp-… app token or xoxc-… browser token)",
+    platform_limits=(
+        (
+            "A set or pattern can cover hundreds of channels, and a run then "
+            "takes longer than for a few names or IDs; narrow it, or the dates, "
+            "to keep runs short."
         ),
-        CredentialField(
-            key="cookie",
-            label="Browser session cookie: the value of the d cookie (xoxd-…)",
-            prompt_when=needs_cookie,
+        (
+            "With a browser session, reactions are found by reading each "
+            "channel's history in the date range, which is slow across many "
+            "channels; keep the channels few and the dates short."
+        ),
+        (
+            "Archived channels stay in scope, where Slack deletes your messages "
+            "but refuses to edit them; exclude set:archived to leave them out."
         ),
     ),
-    browser_auth=BrowserAuth(
-        fields=(
-            CredentialField(key="client_id", label="Slack app client ID", secret=False),
-            CredentialField(
-                key="redirect_uri",
-                label="Registered localhost redirect URI",
-                required=False,
-                secret=False,
+    sign_in=(
+        SignInMethod(
+            name="app",
+            summary=(
+                "Approve Scorch's Slack app in a browser; the sign-in renews "
+                "itself, and Slack supports it."
+            ),
+            flow=BrowserApproval(
+                fields=(
+                    CredentialField(
+                        key="client_id", label="Slack app client ID", secret=False
+                    ),
+                    CredentialField(
+                        key="redirect_uri",
+                        label="Registered localhost redirect URI",
+                        required=False,
+                        secret=False,
+                    ),
+                ),
+                authorize=oauth.authorize,
+                start_pasted=oauth.PastedAuthorization,
+                refresh=oauth.refresh,
             ),
         ),
-        authorize=oauth.authorize,
-        start_pasted=oauth.PastedAuthorization,
-        refresh=oauth.refresh,
+        SignInMethod(
+            name="browser-session",
+            summary=(
+                "Paste the token (xoxc-) and d cookie a Slack web browser session "
+                "uses; it needs no app, but Slack does not support this use."
+            ),
+            flow=EnteredValues(
+                fields=(
+                    CredentialField(
+                        key="token", label="Browser session token (xoxc-…)"
+                    ),
+                    CredentialField(
+                        key="cookie",
+                        label="Browser session cookie: the value of the d cookie "
+                        "(xoxd-…)",
+                    ),
+                )
+            ),
+        ),
     ),
 )

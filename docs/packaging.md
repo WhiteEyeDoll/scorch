@@ -17,10 +17,15 @@ In the commands below, `VERSION` stands for the version in `pyproject.toml`, whi
 
 ## Install the command with uv
 
-With [uv](https://docs.astral.sh/uv/) and Git installed:
+With [uv](https://docs.astral.sh/uv/) and Git installed, install the command from the repository:
 
 ```sh
 uv tool install --python 3.14 git+https://github.com/WhiteEyeDoll/scorch.git
+```
+
+Check that it runs:
+
+```sh
 scorch --help
 ```
 
@@ -32,30 +37,65 @@ To install a tagged version, add `@TAG` to the address, such as `git+https://git
 
 ## Install the command with pipx
 
-With pipx installed and its application directory on `PATH`:
+With pipx installed and its application directory on `PATH`, install the wheel:
 
 ```sh
 pipx install --python python3.14 ./dist/scorch-VERSION-py3-none-any.whl
+```
+
+Check that it runs:
+
+```sh
 scorch --help
 ```
 
 ## Install the library in a virtual environment
 
-With pip, never into the system Python:
+With pip, never into the system Python. Create the environment:
 
 ```sh
 python3.14 -m venv .venv-scorch
+```
+
+Install the wheel into it:
+
+```sh
 .venv-scorch/bin/python -m pip install ./dist/scorch-VERSION-py3-none-any.whl
+```
+
+Check that its dependencies agree:
+
+```sh
 .venv-scorch/bin/python -m pip check
+```
+
+Check that the command runs:
+
+```sh
 .venv-scorch/bin/scorch --help
 ```
 
-With uv:
+With uv, create the environment:
 
 ```sh
 uv venv --python 3.14 .venv-scorch
+```
+
+Install the wheel into it:
+
+```sh
 uv pip install --python .venv-scorch/bin/python ./dist/scorch-VERSION-py3-none-any.whl
+```
+
+Check that its dependencies agree:
+
+```sh
 uv pip check --python .venv-scorch/bin/python
+```
+
+Check that the command runs:
+
+```sh
 .venv-scorch/bin/scorch --help
 ```
 
@@ -63,13 +103,13 @@ In an environment that is already active, `python -m pip install` with the wheel
 
 ## Shell completion
 
-Tab completion completes Scorch's commands and options, such as `scorch con` to `config` and `config --cl` to `--clear-include` or `--clear-exclude`. It does not complete channel or workspace names. To set it up, run this once in the shell you want it for:
+Tab completion completes Scorch's commands and options, such as `scorch con` to `config`, and `config`'s keys, such as `config set cr` to `config set credential-store`. For `config remove include` and `config remove exclude` it offers the entries saved in `config.yaml` for the selected workspace, read from the file alone. It does not complete workspace names or the service's channels. To set it up, run this once in the shell you want it for:
 
 ```sh
 scorch --install-completion
 ```
 
-It detects the shell it runs in and ignores a shell named after it. The new completion applies in terminals opened afterwards. As Typer 0.29.2, which provides it, writes them:
+It detects the shell it runs in and ignores a shell named after it. The new completion applies in terminals opened afterwards. As Typer 0.29.3, which provides it, writes them:
 
 | Shell      | Completion script                         | Loaded by                                                     |
 | ---------- | ----------------------------------------- | ------------------------------------------------------------- |
@@ -117,14 +157,24 @@ The check installs each archive with pip, checks dependency health, runs the com
 
 ## Verify a release
 
-A GitHub release's wheel and source archive come with a `SHA256SUMS` file and a signed build-provenance attestation, which records that a run of this repository's release workflow on the tagged commit produced them. With the [GitHub CLI](https://cli.github.com/) and the downloaded files in the current directory:
+A GitHub release's wheel and source archive come with a `SHA256SUMS` file and a signed build-provenance attestation, which records that a run of this repository's release workflow on the tagged commit produced them. With the [GitHub CLI](https://cli.github.com/) and the downloaded files in the current directory, check the files against `SHA256SUMS`:
 
 ```sh
 sha256sum --check SHA256SUMS
+```
+
+Verify the wheel's attestation:
+
+```sh
 gh attestation verify scorch-VERSION-py3-none-any.whl \
   --repo WhiteEyeDoll/scorch \
   --signer-workflow WhiteEyeDoll/scorch/.github/workflows/release.yml \
   --source-ref refs/tags/vVERSION
+```
+
+Verify the source archive's:
+
+```sh
 gh attestation verify scorch-VERSION.tar.gz \
   --repo WhiteEyeDoll/scorch \
   --signer-workflow WhiteEyeDoll/scorch/.github/workflows/release.yml \
@@ -135,13 +185,18 @@ Each `gh attestation verify` must report a verified attestation; install nothing
 
 ## Container
 
-The [`Containerfile`](../Containerfile) at the repository root builds an image from your checkout with the locked runtime dependencies only. No image is published: you build it by hand. CI builds one only to check that it still builds and that `scorch --version` runs in it without a network. With Podman:
+The [`Containerfile`](../Containerfile) at the repository root builds an image from your checkout with the locked runtime dependencies only. No image is published: you build it by hand. CI builds one only to check that it still builds and that `scorch --version` runs in it without a network. With Podman, build the image:
 
 ```sh
 podman build -t scorch .
+```
+
+Run it with your configuration directory, here to preview a cleanup:
+
+```sh
 podman run --rm -it --userns=keep-id:uid=1000,gid=1000 \
   -v ~/.config/scorch:/home/scorch/.config/scorch:Z \
-  scorch --workspace work messages --older-than 30d
+  scorch --workspace work messages delete --older-than 30d --preview
 ```
 
 - With Docker, build with `docker build -f Containerfile -t scorch .`. Podman reads [`.containerignore`](../.containerignore), which lets only the package sources, `pyproject.toml`, `uv.lock`, the README, and the licence into the build context. Docker does not read that file; the image still holds only what the `Containerfile` copies.
@@ -150,34 +205,54 @@ podman run --rm -it --userns=keep-id:uid=1000,gid=1000 \
 - Arguments after the image name go to `scorch`; without any, it prints the help.
 - The configuration directory must exist on the host before the first run: Podman refuses to mount a missing one (`statfs … no such file or directory`). Create it with `mkdir -p -m 700 ~/.config/scorch`.
 - The image runs as a user with the fixed UID 1000. Rootless Podman maps that to a different host user unless you pass `--userns=keep-id:uid=1000,gid=1000`. Without it, the private configuration files cannot be read through the mount, and Scorch says `--config-dir must be a directory you can read`. With Docker, run as your own user instead: `--user "$(id -u):$(id -g)"`.
-- A container has no OS keychain, so the workspace's credentials must be in the file store. A sign-in inside the container saves there on its own; for a workspace signed in on the host with the keychain, run `scorch --workspace work config --credential-store file` on the host first.
-- Use `-it` for anything that prompts: `auth`, `config` without options, and runs you confirm with `DELETE`. Unattended runs, such as from a timer, leave out `-it`, need `--no-confirm`, and print JSON without a terminal, exactly as on the host.
+- A container has no OS keychain, so the workspace's credentials must be in the file store. A sign-in inside the container saves there on its own; for a workspace signed in on the host with the keychain, run `scorch --workspace work config set credential-store file` on the host first.
+- Use `-it` for anything that prompts: `auth login` and `auth reset`, unless they are given every value and the method needs no approval in the browser, a bare `config`, and runs you confirm by typing `DELETE` or another subcommand's name. Unattended runs, such as from a timer, leave out `-it`, need `--no-confirm`, and print JSON without a terminal, exactly as on the host.
 
 ### Signing in and setting up in the container
 
 You can do everything in the container, without installing Scorch on the host. A shell function keeps the commands as short as on the host; the example signs in to Slack:
 
+Create the configuration directory:
+
 ```sh
 mkdir -p -m 700 ~/.config/scorch
+```
 
+Define a shell function that runs the container with it:
+
+```sh
 scorch-container() {
   podman run --rm -it --userns=keep-id:uid=1000,gid=1000 \
     -v ~/.config/scorch:/home/scorch/.config/scorch:Z \
     scorch "$@"
 }
-
-# Sign in: approve the Slack app on any device, then paste back the address.
-scorch-container --provider slack --workspace work auth --no-browser
-
-# Choose the channels and exclusions, answering the prompts.
-scorch-container --workspace work config
-
-# Check the sign-in, then preview.
-scorch-container --workspace work auth --check
-scorch-container --workspace work messages --older-than 30d
 ```
 
-- Plain `auth` cannot open a browser from the container and stops, suggesting `--no-browser`, when the provider can approve on another device, or `--manual`. For Slack, [headless machines](providers/slack/sign-in.md#headless-machines) walks through the approval and the address to paste back.
-- To paste credentials instead, such as a Slack [browser session](providers/slack/sign-in.md#browser-session-sign-in)'s token and cookie, use `auth --manual`. Each provider's [sign-in guide](providers/README.md) says which methods it offers.
+Sign in: approve the Slack app on any device, then paste back the address.
+
+```sh
+scorch-container --workspace work auth login --provider slack --no-browser
+```
+
+Choose the channels and exclusions, answering the prompts.
+
+```sh
+scorch-container --workspace work config
+```
+
+Check the sign-in:
+
+```sh
+scorch-container --workspace work auth check
+```
+
+Then preview:
+
+```sh
+scorch-container --workspace work messages delete --older-than 30d --preview
+```
+
+- Plain `auth login` cannot open a browser from the container and stops, suggesting the method's `--no-browser` when the provider can approve on another device, and its other sign-in methods. For Slack, [headless machines](providers/slack/sign-in.md#headless-machines) walks through the approval and the address to paste back.
+- To paste credentials instead, such as a Slack [browser session](providers/slack/sign-in.md#browser-session-sign-in)'s token and cookie, use `auth login --method browser-session`. Each provider's [sign-in guide](providers/README.md) says which methods it offers.
 - Everything is saved in the mounted directory on the host, so the next container run, or Scorch installed on the host, uses the same sign-in and settings.
 - Add the function to your shell's startup file to keep it. For Docker, change `podman` to `docker` and the `--userns` option to `--user "$(id -u):$(id -g)"`.

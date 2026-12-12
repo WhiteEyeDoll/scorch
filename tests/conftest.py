@@ -11,7 +11,7 @@ import pytest
 import typer.rich_utils
 from syrupy.assertion import SnapshotAssertion
 
-from scorch.cli import credentials
+from scorch.application import credentials
 from tests.support import registry
 from tests.support.keychain import FakeKeychain
 from tests.support.snapshots import TextSnapshot
@@ -80,11 +80,38 @@ def no_scorch_variables() -> Iterator[None]:
         yield
 
 
+@pytest.fixture(autouse=True)
+def no_proxy_variables() -> Iterator[None]:
+    """Keep the developer's proxy settings out of every test.
+
+    The local-server tests talk to loopback addresses, which a proxy the
+    environment names would otherwise be asked to reach; a test of proxies
+    sets its own. A private MonkeyPatch keeps this out of the shared
+    fixture's teardown order, like the terminal fixture above.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+            patch.delenv(name, raising=False)
+            patch.delenv(name.lower(), raising=False)
+        yield
+
+
 def _never(reason: str) -> Callable[..., Never]:
     def forbidden(*args: object, **kwargs: object) -> Never:
         pytest.fail(reason)
 
     return forbidden
+
+
+@pytest.fixture(autouse=True)
+def no_pager() -> Iterator[None]:
+    """Start no pager: ``cat`` names none, so long tables print straight
+    through instead of reaching the developer's pager after a key read. A test
+    of paging sets its own ``PAGER``.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PAGER", "cat")
+        yield
 
 
 @pytest.fixture(autouse=True)

@@ -1,19 +1,29 @@
 import pytest
 
-from tests.support import cli_cleanup
 from tests.support.cli_cleanup import (
     CleanupProvider,
     Served,
     add_files,
     add_reactions,
+    no_network,
+    served,
+    tty_errors,
+    workspace_cli,
     workspace_provider,
 )
 from tests.support.cli_harness import CliHarness
 
-workspace_cli = cli_cleanup.workspace_cli
-no_network = cli_cleanup.no_network
-served = cli_cleanup.served
-tty_errors = cli_cleanup.tty_errors
+# The suite's fixtures: those it shares with the pin suite, which take
+# ``provider``, and its own.
+__all__ = [
+    "no_network",
+    "provider",
+    "served",
+    "tty_errors",
+    "with_files",
+    "with_reactions",
+    "workspace_cli",
+]
 
 
 @pytest.fixture

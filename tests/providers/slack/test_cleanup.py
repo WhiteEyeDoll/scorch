@@ -7,11 +7,14 @@ import pytest
 from scorch.cleanup import (
     CleanupCancelledError,
     CleanupStoppedError,
+    IneligibleCount,
     MessageCleanup,
+    MessageRequest,
     TimeBounds,
 )
 from scorch.errors import ChatError
 from scorch.providers.models import Identity
+from scorch.providers.slack.message_discovery import NOT_USER_CONTENT
 from scorch.providers.slack.provider import SlackProvider
 from tests.support.secrets import assert_sanitized
 from tests.support.slack import (
@@ -20,6 +23,7 @@ from tests.support.slack import (
     THIRD,
     ObserverAbortError,
     api_error,
+    assert_nothing_changed,
     auth_test,
     discovery_client,
     history_response,
@@ -84,8 +88,7 @@ async def test_utc_limits_filter_verified_history_and_replies(
         ] == (timestamps)
     else:
         client.conversations_replies.assert_not_awaited()
-    client.chat_delete.assert_not_awaited()
-    client.chat_update.assert_not_awaited()
+    assert_nothing_changed(client)
 
 
 async def test_exact_instant_retention_does_not_drop_same_day_candidates():
@@ -108,6 +111,9 @@ async def test_search_without_subtype_cannot_make_system_notice_eligible():
 
     plan = await MessageCleanup(SlackProvider(client)).discover(["C123"])
     assert [item.id for item in plan.messages] == [SECOND]
+    assert plan.ineligible_reasons == (
+        IneligibleCount(reason=NOT_USER_CONTENT, count=1),
+    )
     client.chat_delete.assert_not_awaited()
 
 
@@ -284,7 +290,11 @@ async def test_ambiguous_or_fatal_delete_stops_without_edit_fallback(error):
 
     cleanup = MessageCleanup(SlackProvider(client))
     with pytest.raises(CleanupStoppedError) as caught:
-        await cleanup.apply(await cleanup.discover(["C123"], action="delete_or_redact"))
+        await cleanup.apply(
+            await cleanup.discover(
+                ["C123"], request=MessageRequest(action="delete_or_redact")
+            )
+        )
     result = caught.value.result
     assert (result.eligible, result.deleted, result.failed) == (3, 1, 1)
     assert client.chat_delete.await_count == 2
@@ -298,7 +308,9 @@ async def test_only_explicit_delete_refusal_can_fall_back_to_redaction():
 
     cleanup = MessageCleanup(SlackProvider(client))
     result = await cleanup.apply(
-        await cleanup.discover(["C123"], action="delete_or_redact")
+        await cleanup.discover(
+            ["C123"], request=MessageRequest(action="delete_or_redact")
+        )
     )
     assert (result.deleted, result.redacted, result.failed) == (0, 1, 0)
     client.chat_delete.assert_awaited_once()

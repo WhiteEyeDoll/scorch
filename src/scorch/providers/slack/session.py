@@ -7,15 +7,13 @@ are not eligible for that implicit retry. Do not use GET for mutations.
 
 import asyncio
 import logging
-import re
-from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager, suppress
+from collections.abc import AsyncGenerator, Generator
+from contextlib import asynccontextmanager, contextmanager
 from http import HTTPStatus
 from types import SimpleNamespace
-from urllib.request import getproxies, proxy_bypass
 
 import aiohttp
-from pydantic import TypeAdapter, ValidationError
+from pydantic import Field
 from slack_sdk.http_retry.async_handler import AsyncRetryHandler
 from slack_sdk.http_retry.request import HttpRequest
 from slack_sdk.http_retry.response import HttpResponse
@@ -23,25 +21,11 @@ from slack_sdk.http_retry.state import RetryState
 from slack_sdk.web.async_client import AsyncWebClient
 from yarl import URL
 
-from scorch.providers.events import (
-    ExceptionName,
-    RateLimitWait,
-    RequestOperation,
-    RequestTrace,
-    notify_rate_limit,
-    notify_request,
-    requests_observed,
-)
-from scorch.providers.slack.errors import adapter_error
+from scorch.models import Record
+from scorch.providers.events import RATE_LIMITS, Wait, trace_request, wait_out
+from scorch.providers.slack.errors import adapter_error, transport_failure
+from scorch.providers.transport import RedirectRefusedError, environment_proxy
 from scorch.providers.values import DEFAULT_TIMEOUT, validate_timeout
-
-# The longest Retry-After delay, in seconds, that Scorch waits out.
-_LONGEST_DELAY = 60
-# The status codes HTTP defines; anything else is not traced as one.
-_STATUS_CODES = range(100, 600)
-
-# How the adapter waits out a delay Slack asked for; tests pass one that records.
-type Wait = Callable[[float], Awaitable[None]]
 
 
 def _retry_delay(response: HttpResponse | None) -> int | None:
@@ -52,24 +36,14 @@ def _retry_delay(response: HttpResponse | None) -> int | None:
     for name, entry in response.headers.items():
         if name.lower() == "retry-after":
             values.extend(entry if isinstance(entry, list) else [entry])
-    return _single_delay(values)
-
-
-def _single_delay(values: Sequence[str]) -> int | None:
-    """The one Retry-After delay of at most 60 seconds, or None."""
-    if len(values) != 1:
-        return None
-    (value,) = values
-    # Never truncate a server deadline to our wait budget. Missing, ambiguous or
-    # malformed deadlines also fail closed rather than risking an early replay.
-    if not re.fullmatch(r"[0-9]{1,2}", value) or int(value) > _LONGEST_DELAY:
-        return None
-    return int(value)
+    # Slack writes its waits in HTTP's whole seconds. Missing, ambiguous, or
+    # malformed deadlines fail closed rather than risking an early replay.
+    return RATE_LIMITS.header(values)
 
 
 class _RateLimitRetryHandler(AsyncRetryHandler):
     def __init__(self, wait: Wait) -> None:
-        super().__init__(max_retry_count=3)
+        super().__init__(max_retry_count=RATE_LIMITS.waits)
         self._wait = wait
 
     async def _can_retry_async(
@@ -93,17 +67,8 @@ class _RateLimitRetryHandler(AsyncRetryHandler):
         delay = _retry_delay(response)
         if error is not None or delay is None:
             return
-        try:
-            notify_rate_limit(RateLimitWait(seconds=delay))
-            await self._wait(delay)
-        except BaseException:
-            # Cancellation boundary: clearing the countdown must not replace
-            # the original failure, even cancellation or a partially completed
-            # start notification. Never replay here.
-            with suppress(BaseException):
-                notify_rate_limit(RateLimitWait())
-            raise
-        notify_rate_limit(RateLimitWait())
+        # A wait that fails or is cancelled raises here, so nothing is sent again.
+        await wait_out(delay, self._wait)
         state.increment_current_attempt()
         state.next_attempt_requested = True
 
@@ -113,18 +78,9 @@ async def _environment_proxy(
 ) -> aiohttp.ClientResponse:
     # trust_env also enables .netrc origin auth, even alongside a Bearer header.
     # Select only environment proxies here, without loading implicit credentials.
-    # Keep bare IPv6 entries working, but retain brackets when adding the
-    # effective port so a different IPv6 address cannot masquerade as host:port.
-    if (
-        request.proxy is None
-        and request.url.host is not None
-        and not (
-            proxy_bypass(request.url.host)
-            or proxy_bypass(f"{request.url.host_subcomponent}:{request.url.port}")
-        )
-    ):
-        value = getproxies().get(request.url.scheme)
-        if value:
+    if request.proxy is None:
+        value = environment_proxy(str(request.url))
+        if value is not None:
             proxy = URL(value)
             request.proxy = proxy.with_user(None)
             request.proxy_auth = aiohttp.BasicAuth.from_url(proxy)
@@ -139,7 +95,7 @@ async def _reject_redirect(
     # This public trace fires before aiohttp constructs/sends a follow-up request.
     # Never include the URL, Location, headers or body in the exception.
     _record_trace(context, params.url, status=params.response.status)
-    raise adapter_error("slack_redirect_rejected")
+    raise RedirectRefusedError
 
 
 async def _reject_ambiguous_retry_after(
@@ -156,22 +112,10 @@ async def _reject_ambiguous_retry_after(
         raise adapter_error("slack_ambiguous_retry_after")
 
 
-_OPERATION = TypeAdapter[str](RequestOperation)
-_FAILURE = TypeAdapter[str](ExceptionName)
-
-
-def _named(names: TypeAdapter[str], value: str) -> str:
-    """``value`` if it is one of ``names``, else "unknown"."""
-    try:
-        return names.validate_python(value)
-    except ValidationError:
-        return "unknown"
-
-
 def _operation(url: URL) -> str:
     """The method a Web API URL's last path segment names, such as
-    search.messages, or "unknown"; nothing else of the URL is read."""
-    return _named(_OPERATION, url.path.rpartition("/")[2])
+    search.messages; nothing else of the URL is read."""
+    return url.path.rpartition("/")[2]
 
 
 async def _trace_start(
@@ -184,11 +128,7 @@ async def _trace_start(
 
 
 def _elapsed(context: SimpleNamespace) -> float:
-    return max(0.0, asyncio.get_running_loop().time() - context.started)
-
-
-def _failure_name(error: BaseException) -> str:
-    return _named(_FAILURE, type(error).__name__)
+    return asyncio.get_running_loop().time() - context.started
 
 
 def _record_trace(
@@ -196,31 +136,24 @@ def _record_trace(
     url: URL,
     *,
     status: int | None = None,
-    failure: str | None = None,
+    failure: BaseException | None = None,
     retry_after: int | None = None,
 ) -> None:
-    """Pass one ended request to the request observer, when one is installed.
+    """Trace one ended request.
 
     It runs inside aiohttp's request (aiohttp 3.14: a hook's exception becomes
-    the request's own, or replaces the one it was handling), so it raises
-    nothing: a confirmed change must never turn into an unknown outcome.
+    the request's own, or replaces the one it was handling), which is why
+    ``trace_request`` never raises: a confirmed change must never turn into an
+    unknown outcome.
     """
     context.traced = True
-    if not requests_observed():
-        return
-    try:
-        trace = RequestTrace(
-            operation=_operation(url),
-            seconds=_elapsed(context),
-            status=status,
-            failure=failure,
-            retry_after=retry_after,
-        )
-    except ValidationError:
-        # Trace boundary: a record that cannot be built is left out, never
-        # raised into the request it describes.
-        return
-    notify_request(trace)
+    trace_request(
+        _operation(url),
+        seconds=_elapsed(context),
+        status=status,
+        failure=failure,
+        retry_after=retry_after,
+    )
 
 
 async def _trace_end(
@@ -234,9 +167,9 @@ async def _trace_end(
     _record_trace(
         context,
         params.url,
-        status=status if status in _STATUS_CODES else None,
+        status=status,
         retry_after=(
-            _single_delay(params.response.headers.getall("Retry-After", []))
+            RATE_LIMITS.header(params.response.headers.getall("Retry-After", []))
             if status == HTTPStatus.TOO_MANY_REQUESTS
             else None
         ),
@@ -251,36 +184,43 @@ async def _trace_exception(
     # A request whose answer was traced, then refused by a later hook (such as
     # an ambiguous Retry-After), is not traced twice.
     if not context.traced:
-        _record_trace(context, params.url, failure=_failure_name(params.exception))
+        _record_trace(context, params.url, failure=params.exception)
 
 
-@asynccontextmanager
-async def open_client(
-    token: str | None = None,
-    *,
-    cookie: str | None = None,
-    timeout: float = DEFAULT_TIMEOUT,
-    retries: bool = True,
-    wait: Wait = asyncio.sleep,
-) -> AsyncGenerator[AsyncWebClient]:
-    """Yield the official SDK client with a lazily owned aiohttp session.
+class SlackCredentials(Record):
+    """What a Slack session sends: the token, and the ``d`` cookie a browser
+    token needs, None when there is none; both kept out of the repr. Checked
+    where they are entered (registration)."""
 
-    Disable retries for one-use OAuth posts. The timeout is per HTTP attempt;
-    enabled 429 retries allow at most three additional waits of at most 60s.
-    Environment proxies/NO_PROXY are honored, but .netrc credentials are not used.
-    Proxy authentication must be explicit in the proxy URL.
-    """
-    # create_provider checked it already; this client is also opened directly,
-    # for the OAuth posts and by library callers, so it checks again.
-    timeout = validate_timeout(timeout, label="Slack timeout")
+    token: str = Field(repr=False)
+    cookie: str | None = Field(default=None, repr=False)
+
+
+@contextmanager
+def _sanitized() -> Generator[None]:
+    """Translate a failure to open or close the session, which may contain
+    credentials, into ``request_failed`` named by its kind."""
+    try:
+        yield
+    except Exception as error:  # noqa: BLE001 - Sanitization boundary: session failures may contain credentials.
+        raise transport_failure(error) from None
+
+
+def _private_logger() -> logging.Logger:
+    """A disabled logger for the SDK client: SDK debug records include
+    cookies, request data, and response bodies."""
     # An unregistered logger cannot inherit root/slack_sdk DEBUG configuration.
-    # SDK debug records otherwise include cookies, request data and response bodies.
     logger = logging.Logger(  # noqa: LOG001 - intentionally not globally registered.
         "scorch.slack.session.private", level=logging.CRITICAL + 1
     )
     logger.disabled = True
     logger.propagate = False
     logger.addHandler(logging.NullHandler())
+    return logger
+
+
+def _session(timeout: float) -> aiohttp.ClientSession:
+    """The aiohttp session behind a client, with Scorch's safeguards."""
     trace = aiohttp.TraceConfig()
     trace.on_request_start.append(_trace_start)
     trace.on_request_redirect.append(_reject_redirect)
@@ -288,21 +228,59 @@ async def open_client(
     trace.on_request_end.append(_trace_end)
     trace.on_request_end.append(_reject_ambiguous_retry_after)
     trace.on_request_exception.append(_trace_exception)
-    async with aiohttp.ClientSession(
-        timeout=aiohttp.ClientTimeout(total=float(timeout)),
+    return aiohttp.ClientSession(
+        timeout=aiohttp.ClientTimeout(total=timeout),
         cookie_jar=aiohttp.DummyCookieJar(),
         trust_env=False,
         middlewares=[_environment_proxy],
         trace_configs=[trace],
-    ) as session:
-        client = AsyncWebClient(
-            token=token,
-            headers={} if cookie is None else {"Cookie": f"d={cookie}"},
-            session=session,
-            logger=logger,
-            retry_handlers=[_RateLimitRetryHandler(wait)] if retries else [],
-        )
-        # The SDK eagerly reads HTTPS_PROXY even for HTTP, ignoring NO_PROXY.
-        # Let the session middleware select a proxy per scheme and bypass.
-        client.proxy = None
+    )
+
+
+@asynccontextmanager
+async def open_client(
+    credentials: SlackCredentials | None = None,
+    *,
+    timeout: float = DEFAULT_TIMEOUT,
+    retries: bool = True,
+    wait: Wait = asyncio.sleep,
+) -> AsyncGenerator[AsyncWebClient]:
+    """Yield the official SDK client with a lazily owned aiohttp session,
+    signed in with ``credentials``, or with none for the OAuth posts.
+
+    Disable retries for one-use OAuth posts. The timeout is per HTTP attempt;
+    enabled 429 retries wait within ``RATE_LIMITS``: at most three additional
+    waits of at most 60s.
+    Environment proxies/NO_PROXY are honored, but .netrc credentials are not used.
+    Proxy authentication must be explicit in the proxy URL.
+
+    A failure to open or close the session is ``request_failed``, without
+    anything it said; an exception raised inside the context is the
+    caller's, and passes through unchanged while the session still closes.
+    """
+    # create_provider checked it already; this client is also opened directly,
+    # for the OAuth posts and by library callers, so it checks again.
+    timeout = validate_timeout(timeout, label="Slack timeout")
+    with _sanitized():
+        session = _session(timeout)
+    try:
+        with _sanitized():
+            client = AsyncWebClient(
+                token=None if credentials is None else credentials.token,
+                headers=(
+                    {}
+                    if credentials is None or credentials.cookie is None
+                    else {"Cookie": f"d={credentials.cookie}"}
+                ),
+                session=session,
+                logger=_private_logger(),
+                retry_handlers=[_RateLimitRetryHandler(wait)] if retries else [],
+            )
+            # The SDK eagerly reads HTTPS_PROXY even for HTTP, ignoring
+            # NO_PROXY. Let the session middleware select a proxy per scheme
+            # and bypass.
+            client.proxy = None
         yield client
+    finally:
+        with _sanitized():
+            await session.close()

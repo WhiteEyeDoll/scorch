@@ -61,8 +61,24 @@ def render_result(result: Result, *, replacements: dict[str, str] | None = None)
 
 
 def steady_duration(rendered: str) -> str:
-    """``rendered`` with every run's duration as zero, its only varying value."""
+    """``rendered`` with every run's duration, and each phase's, as zero,
+    its only varying values."""
     rendered = re.sub(
         r'"duration_seconds": [0-9.]+', '"duration_seconds": 0.0', rendered
     )
-    return re.sub(r"Time taken: [0-9.]+ seconds", "Time taken: 0.00 seconds", rendered)
+    rendered = re.sub(
+        r"^Time by phase: .*$",
+        lambda line: re.sub(r"[0-9.]+ s\b", "0.0 s", line.group()),
+        rendered,
+        flags=re.MULTILINE,
+    )
+    return re.sub(r"Time taken: [0-9.]+ seconds( ─+)?", _zero_time_taken, rendered)
+
+
+def _zero_time_taken(match: re.Match[str]) -> str:
+    """The time taken as zero; in a panel's bottom edge, the edge keeps its
+    length."""
+    zero = "Time taken: 0.00 seconds"
+    if match.group(1) is None:
+        return zero
+    return f"{zero} {'─' * (len(match.group()) - len(zero) - 1)}"

@@ -1,0 +1,40 @@
+exit code: 1
+--- stdout ---
+
+╭─ ✗ Finished with failures ───────────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│  Deleted 2 · Failed 1 · of 3 eligible                                                            │
+│                                                                                                  │
+│  Why they failed:                                                                                │
+│    1 cant_delete_message                                                                         │
+│                                                                                                  │
+╰─ Time taken: 0.00 seconds ───────────────────────────────────────────────────────────────────────╯
+--- stderr ---
+Discovering eligible messages…
+
+╭─ 🔥 SCORCH · Deletion plan ──────────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│  Configuration  fake/work                                                                        │
+│  Workspace      team · ws                                                                        │
+│  User           alice · me                                                                       │
+│                                                                                                  │
+│  Dates          All dates                                                                        │
+│  Include        3 entries · 3 as written                                                         │
+│  Messages       Sent in these channels, and those you scheduled to be sent there                 │
+│                                                                                                  │
+│  Scope          3 eligible messages in 1 channel · 1 scheduled · dated 2023-11-14 – 2023-11-15   │
+│                                                                                                  │
+│  Action         Delete; redact content if deletion is refused · scheduled messages are only      │
+│                 deleted                                                                          │
+│  Marker         Message content redacted by its author using Scorch.                             │
+│  Warning        Redaction edits content; it is not erasure. Original content may remain in       │
+│                 retained history, exports, uploads, or other users’ quotes/replies.              │
+│                                                                                                  │
+╰─ ⚠ Deletion with content-redaction fallback · review this scope ─────────────────────────────────╯
+
+# Channels
+╭──────────────────────────┬────────────┬──────────────────────────────────────┬───────────────────╮
+│ Name                     │ ID         │ Selected by                          │             Count │
+├──────────────────────────┼────────────┼──────────────────────────────────────┼───────────────────┤
+│ general                  │ C1         │ general                              │                 3 │
+╰──────────────────────────┴────────────┴──────────────────────────────────────┴───────────────────╯

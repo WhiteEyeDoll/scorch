@@ -5,16 +5,17 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
-from scorch.cli import main as cli_main
-from scorch.cli.codes import EXIT_STATUS
-from scorch.cli.config import (
+from scorch.application.config import (
     load_config,
 )
-from scorch.cli.failures import report_error
+from scorch.cli import main as cli_main
+from scorch.cli.codes import EXIT_STATUS
+from scorch.cli.failures import Failure, report_failure
 from tests.support.cli_harness import ConfigDirCli, Terminal, json_output
 from tests.support.fake import FAKE, register_fake
+from tests.support.providers import FakeProvider
 from tests.support.registry import unreachable_factory
-from tests.support.setup import replace_config_with_workspace
+from tests.support.setup import replace_config_with_workspace, saved_files
 
 
 @pytest.fixture
@@ -25,7 +26,7 @@ def unformatted_cli(
     isolated_registry: None,
 ) -> ConfigDirCli:
     # A prompt would cancel, as no run gives input; nothing may sign in.
-    register_fake(unreachable_factory)
+    register_fake(unreachable_factory, provider_class=FakeProvider)
     # No default format: these tests exercise terminal detection itself.
     return ConfigDirCli(monkeypatch, config_dir=tmp_path, default_output_format=None)
 
@@ -46,7 +47,7 @@ def test_the_output_format_is_detected_only_when_not_chosen(
     terminal.stdout = stdout
     seed_fake_config(unformatted_cli.config_dir)
     flags = [] if mode is None else [f"--output-format={mode}"]
-    result = unformatted_cli.invoke([*flags, "config", "--clear-exclude"])
+    result = unformatted_cli.invoke([*flags, "config", "add", "exclude", "random"])
     assert result.exit_code == 0, result.output
     # Detection picks the table only when both streams are a terminal.
     if mode == "table" or (mode in (None, "auto") and stdin and stdout):
@@ -57,60 +58,33 @@ def test_the_output_format_is_detected_only_when_not_chosen(
 
 
 @pytest.mark.parametrize("mode", [None, "auto", "json"])
-@pytest.mark.parametrize("existing", [False, True])
-def test_json_config_asks_nothing(*, unformatted_cli, terminal, mode, existing):
+def test_json_config_asks_nothing(*, unformatted_cli, terminal, mode):
     flags = [] if mode is None else ["--output-format", mode]
     if mode == "json":
         terminal.stdin = terminal.stdout = True
-    if existing:
-        seed_fake_config(unformatted_cli.config_dir)
-        command = ["config", "--timeout", "7"]
-    else:
-        command = [
-            "--provider",
-            FAKE,
-            "--workspace",
-            "work",
-            "config",
-            "--include",
-            "general",
-            "--timeout",
-            "7",
-        ]
+    seed_fake_config(unformatted_cli.config_dir)
+    command = ["--workspace", "work", "config", "add", "include", "random"]
     result = unformatted_cli.invoke([*flags, *command])
     assert result.exit_code == 0, result.output
-    assert json_output(result) == {
-        "version": 1,
-        "provider": FAKE,
-        "workspace": "work",
-        "status": "configured",
-        "include": ["general"],
-        "timeout": 7,
-        "credential_store": "auto",
-        "directory": str(unformatted_cli.config_dir),
-        "next_step": "auth",
-    }
-    assert load_config(unformatted_cli.config_file).providers[FAKE].workspaces[
-        "work"
-    ].include == ("general",)
+    document = json_output(result)
+    assert (document["status"], document["next_step"]) == (
+        "configured",
+        "auth",
+    )
+    saved = load_config(unformatted_cli.config_file).providers[FAKE].workspaces
+    assert "random" in saved["work"].include
 
 
-@pytest.mark.parametrize(
-    ("flags", "message"),
-    [
-        ([], "--provider"),
-        (["--provider", FAKE, "--workspace", "work"], "--include"),
-    ],
-)
-def test_json_config_missing_flags_fails_without_prompting(
-    unformatted_cli, flags, message
-):
-    result = unformatted_cli.invoke([*flags, "config"])
+def test_json_config_of_an_unsaved_workspace_fails_without_prompting(unformatted_cli):
+    # A bare config of a saved workspace without channels, which JSON mode
+    # leaves as they are, is test_config_exclusions.py's.
+    before = saved_files(unformatted_cli.config_dir)
+    result = unformatted_cli.invoke(["config"])
     assert result.exit_code == 2
     payload = json_output(result)
     assert payload["error"]["code"] == "invalid_configuration"
-    assert message in payload["error"]["message"]
-    assert not unformatted_cli.config_file.exists()
+    assert "scorch auth login" in payload["error"]["message"]
+    assert saved_files(unformatted_cli.config_dir) == before
 
 
 @pytest.mark.parametrize("mode", [None, "auto", "json"])
@@ -118,11 +92,11 @@ def test_json_auth_never_enters_browser_or_prompts(unformatted_cli, terminal, mo
     flags = [] if mode is None else ["--output-format", mode]
     if mode == "json":
         terminal.stdin = terminal.stdout = True
-    result = unformatted_cli.invoke([*flags, "auth"])
+    result = unformatted_cli.invoke([*flags, "auth", "login"])
     assert result.exit_code == 2
     payload = json_output(result)
-    assert payload["error"]["code"] == "interactive_auth_required"
-    assert "--check" in payload["error"]["message"]
+    assert payload["error"]["code"] == "input_required"
+    assert "--workspace" in payload["error"]["message"]
     assert not unformatted_cli.config_file.exists()
 
 
@@ -132,7 +106,7 @@ def test_an_invalid_output_format_is_a_json_usage_error_without_its_value(
     # The value cannot choose the format, so detection does: no terminal, JSON.
     # Other usage errors are in tests/cli/test_usage_privacy.py.
     result = unformatted_cli.invoke(
-        ["--output-format", "private-credential", "auth", "--check"]
+        ["--output-format", "private-credential", "auth", "check"]
     )
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == "usage_error"
@@ -144,16 +118,17 @@ def test_an_invalid_output_format_is_a_json_usage_error_without_its_value(
 @pytest.mark.parametrize(
     "args",
     [
-        ["--invalid", "--output-format", "json", "auth"],
+        ["--invalid", "--output-format", "json", "auth", "login"],
         ["--invalid", "private-credential", "--output-format=json", "messages"],
-        ["--timeout", "private-credential", "--output-format", "json", "auth"],
-        ["--output-format=json", "--timeout", "private-credential", "auth"],
+        ["--timeout", "private-credential", "--output-format", "json", "auth", "login"],
+        ["--output-format=json", "--timeout", "private-credential", "auth", "login"],
         [
-            "--provider",
+            "--workspace",
             "--output-format=table",
             "--output-format",
             "json",
             "auth",
+            "check",
             "--unknown",
         ],
     ],
@@ -181,8 +156,10 @@ def test_help_stays_human_readable_in_json_mode(unformatted_cli, args):
 def test_no_arguments_still_shows_human_help():
     # Literally no arguments, so not even the fixture's --config-dir.
     result = CliRunner().invoke(cli_main.app, [])
-    assert "Usage:" in result.output
-    assert "Commands" in result.output
+    # The same help as --help: asking what Scorch does is not an error.
+    assert result.exit_code == 0, result.output
+    assert result.stdout == CliRunner().invoke(cli_main.app, ["--help"]).stdout
+    assert "Commands" in result.stdout
 
 
 def test_help_leaves_out_the_tab_completion_options_it_still_takes():
@@ -199,7 +176,7 @@ def test_help_leaves_out_the_tab_completion_options_it_still_takes():
     assert "Unknown option" not in result.output
 
 
-@pytest.mark.parametrize("command", [["config"], ["auth", "--check"]])
+@pytest.mark.parametrize("command", [["config"], ["auth", "check"]])
 def test_json_setup_validation_errors_never_echo_raw_values(unformatted_cli, command):
     unformatted_cli.config_file.write_text(
         "version: 1\ntimeout: private-credential\n"
@@ -213,10 +190,15 @@ def test_json_setup_validation_errors_never_echo_raw_values(unformatted_cli, com
 
 
 @pytest.mark.parametrize("mode", ["table", "json"])
-def test_report_error_streams_exit_code_and_terminal_sanitization(capsys, mode):
+def test_report_failure_streams_exit_code_and_terminal_sanitization(capsys, mode):
     message = "[bold]Failure[/bold]\x1b[2J\r\u202e"
     with pytest.raises(typer.Exit) as caught:
-        report_error(mode, "service_failed", message, provider_code="request_failed")
+        report_failure(
+            mode,
+            Failure(
+                code="service_failed", message=message, provider_code="request_failed"
+            ),
+        )
     assert caught.value.exit_code == EXIT_STATUS["service_failed"]
     captured = capsys.readouterr()
     if mode == "json":
@@ -241,13 +223,14 @@ def test_report_error_streams_exit_code_and_terminal_sanitization(capsys, mode):
 def test_a_table_on_an_ascii_stream_replaces_what_it_cannot_encode(
     tmp_path, isolated_registry
 ):
-    register_fake(unreachable_factory)
+    register_fake(unreachable_factory, provider_class=FakeProvider)
+    replace_config_with_workspace(tmp_path, FAKE, "w")
     result = CliRunner(charset="ascii").invoke(
         cli_main.app,
         [
-            *("--config-dir", str(tmp_path), "--provider", FAKE, "--workspace", "w"),
+            *("--config-dir", str(tmp_path), "--workspace", "w"),
             *("--output-format", "table", "config"),
-            *("--include", "café"),
+            *("add", "include", "café"),
         ],
     )
     assert result.exit_code == 0, result.exception

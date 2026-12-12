@@ -1,42 +1,36 @@
-"""Disposable test data: messages, shapes, thread replies, uploads, and reactions.
+"""Slack's part of seeding disposable test data: its shapes, and the requests
+that create each item.
 
-Slack's live tests seed their channels with this, and ``create_test_data.py``
-is a command over it. Every item is one creation, sent once and in order. A
-manifest on disk records each request before it is sent and what it created
-once Slack answers: a run that stops shows what may exist, and nothing is ever
-sent twice. Nothing here edits or deletes data it did not create in the same
-run.
+Slack's live tests seed their channels with ``SlackSeeder``, and
+``integration.create_test_data`` opens one through ``SEEDING``;
+``integration.seeding`` keeps the manifest and the order of the items.
 """
 
-import json
-import os
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
-from functools import partial
-from pathlib import Path
+from collections.abc import Awaitable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from typing import Annotated, Literal
 
-from pydantic import (
-    MISSING,
-    AfterValidator,
-    Field,
-    JsonValue,
-    StrictBool,
-    ValidationError,
-)
+from pydantic import MISSING, Field, JsonValue, StrictBool, ValidationError
 from slack_sdk.web.async_client import AsyncWebClient
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
-from scorch.cli.config import write_private_atomically
-from scorch.errors import ChatError
-from scorch.models import Record
-from scorch.providers.models import Identity
+from integration.seeding import (
+    ChannelCount,
+    CommonShape,
+    OwnSeeder,
+    Posted,
+    ProviderSeeding,
+    SeededChannel,
+    SeedError,
+    Uploaded,
+    require_distinct,
+)
+from scorch.models import Array, Record
 from scorch.providers.slack.boundary import ok_response
 from scorch.providers.slack.channel_resolution import resolve_channels
+from scorch.providers.slack.identity import get_identity
 from scorch.providers.slack.payloads import (
-    Array,
     ChannelId,
-    Count,
     FileId,
     SlackPayload,
     SlackTimestamp,
@@ -45,230 +39,45 @@ from scorch.providers.slack.payloads import (
 from scorch.providers.slack.registration import validate_credentials
 from scorch.providers.slack.selectors import parse_selection
 from scorch.providers.slack.session import open_client
-from scorch.providers.slack.validation import CHANNEL_ID, valid_emoji_name
+from scorch.providers.slack.validation import (
+    CHANNEL_ID,
+    valid_channel_name,
+    valid_emoji_name,
+)
 from scorch.values import Choice
 
-# Opens an SDK client for a sign-in's credentials, with a request timeout.
-type Connect = Callable[
-    [Mapping[str, str], float], AbstractAsyncContextManager[AsyncWebClient]
-]
-
-
-@asynccontextmanager
-async def connect(
-    credentials: Mapping[str, str], timeout: float
-) -> AsyncGenerator[AsyncWebClient]:
-    """The SDK client for saved credentials, opened as Scorch opens its own."""
-    checked = validate_credentials(credentials)
-    async with open_client(
-        checked.token, cookie=checked.cookie, timeout=timeout
-    ) as client:
-        yield client
-
-
-class SeedError(ChatError):
-    """Seeding refused or stopped; the message is safe to show."""
-
-
-type ItemKind = Literal["message", "reply", "shape", "file", "reaction"]
 # Every shape, in the order a channel receives them.
-type Shape = Literal[
-    "nonlatin",
-    "mrkdwn",
-    "long",
-    "emoji",
-    "mentions",
-    "link",
-    "blocks",
-    "attachments",
-    "edited",
-    "pinned",
-    "me_message",
-]
+type Shape = (
+    Literal[
+        "nonlatin", "mrkdwn", "blocks", "attachments", "edited", "pinned", "me_message"
+    ]
+    | CommonShape
+)
 SHAPES = Choice[Shape](Shape).values
 # A second request on a created shape.
 type FollowUp = Literal["edit", "pin"]
-_FOLLOW_UPS: Mapping[Shape, FollowUp] = {"edited": "edit", "pinned": "pin"}
+_FOLLOW_UPS: Mapping[str, FollowUp] = {"edited": "edit", "pinned": "pin"}
 # Shapes that only add text to the message.
-_TEXT_SHAPES: Mapping[Shape, str] = {
+_TEXT_SHAPES: Mapping[str, str] = {
     "nonlatin": "非ラテン文字 ääkkösiä Кириллица",
     "mrkdwn": "*bold* _italic_ ~strike~ `code`\n> quote\n• bullet",
     "long": "lorem ipsum " * 290,
     "emoji": ":fire: :wave: 🔥🧯",
 }
 
-type Positive = Annotated[int, Field(gt=0)]
+
+def connect(
+    credentials: Mapping[str, str], timeout: float
+) -> AbstractAsyncContextManager[AsyncWebClient]:
+    """The SDK client for saved credentials, opened as Scorch opens its own."""
+    return open_client(validate_credentials(credentials), timeout=timeout)
 
 
-def _emoji(name: str) -> str:
-    if not valid_emoji_name(name):
-        raise ValueError("Not an emoji name.")
-    return name
-
-
-type EmojiName = Annotated[str, AfterValidator(_emoji)]
-
-
-class ChannelCount(Record):
-    """How many numbered messages one channel reference receives."""
-
-    channel: str
-    count: Positive
-
-
-class SeededChannel(Record):
-    """A resolved channel and how many numbered messages it receives."""
-
-    channel_id: ChannelId
-    name: str
-    count: Positive
-
-
-class SeedPlan(Record):
-    """What each channel receives besides its numbered messages."""
-
-    shapes: bool = False
-    # Replies under the channel's first numbered message.
-    threads: Count = 0
-    files: Count = 0
-    # Reactions added to every numbered message.
-    reactions: tuple[EmojiName, ...] = ()
-
-    def total(self, channels: Sequence[SeededChannel]) -> int:
-        """How many items this plan creates in ``channels``."""
-        return sum(
-            channel.count * (1 + len(self.reactions))
-            + (len(SHAPES) if self.shapes else 0)
-            + self.threads
-            + self.files
-            for channel in channels
-        )
-
-
-class Posted(Record):
-    """A created message: its exact Slack timestamp and its author."""
-
-    timestamp: SlackTimestamp
-    user_id: UserId
-
-
-class SeedItem(Record):
-    """One creation; unset fields are left out of the manifest.
-
-    A pending item is what is about to be sent; its confirmed copy adds what
-    Slack answered (the author and timestamp, or the file ID).
-    """
-
-    kind: ItemKind
-    channel_id: ChannelId
-    number: int
-    text: str
-    # A reply's thread.
-    thread: SlackTimestamp | None = None
-    shape: Shape | None = None
-    filename: str | None = None
-    # A created message's timestamp; for a reaction, its message's.
-    timestamp: SlackTimestamp | None = None
-    user_id: UserId | None = None
-    file_id: FileId | None = None
-    # A second request on the created shape. While it is pending, the record
-    # repeats the created message, so it is never taken for an unconfirmed one.
-    follow_up: FollowUp | None = None
-
-    def posted(self, answer: Posted) -> SeedItem:
-        return self.model_copy(
-            update={"timestamp": answer.timestamp, "user_id": answer.user_id}
-        )
-
-    def uploaded(self, file_id: str) -> SeedItem:
-        return self.model_copy(update={"file_id": file_id})
-
-
-class ManifestData(Record):
-    """What one run was asked to create, and how far it got."""
-
-    batch: str
-    workspace: str
-    team_id: str
-    user_id: str
-    channels: tuple[SeededChannel, ...]
-    plan: SeedPlan
-    requested: int
-    confirmed: tuple[SeedItem, ...] = ()
-    pending: SeedItem | None = None
-    status: Literal["posting", "complete", "stopped"] = "posting"
-
-
-class Manifest:
-    """The run's manifest file, rewritten before each request and after its answer.
-
-    Each write is a private atomic replacement. ``data`` changes only once its
-    write succeeded, so an answer not yet on disk is never counted as
-    confirmed, and the pending request stays recorded instead.
-    """
-
-    def __init__(self, path: Path, data: ManifestData) -> None:
-        """Create the manifest; an existing file, or a link, is never replaced."""
-        path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-        except FileExistsError:
-            raise SeedError(
-                "Manifest already exists; choose a new path. It was not overwritten."
-            ) from None
-        self.path = path
-        self.data = data
-        self._write(data)
-
-    def _write(self, data: ManifestData) -> None:
-        text = json.dumps(
-            data.model_dump(mode="json", exclude_none=True),
-            indent=2,
-            ensure_ascii=False,
-        )
-        write_private_atomically(self.path, f"{text}\n", prefix=".scorch-seed-")
-        self.data = data
-
-    def _update(self, **changes: object) -> None:
-        # Every value is an already validated item or tuple of them.
-        self._write(self.data.model_copy(update=changes))
-
-    async def send[Answer](
-        self,
-        pending: SeedItem,
-        request: Callable[[], Awaitable[Answer]],
-        confirmed: Callable[[Answer], SeedItem] | None = None,
-    ) -> Answer:
-        """Record ``pending``, send ``request`` once, then record what it created.
-
-        ``confirmed`` completes the item from Slack's answer; without it, the
-        pending item is recorded as it is.
-        """
-        self._update(pending=pending)
-        answer = await request()
-        item = pending if confirmed is None else confirmed(answer)
-        self._update(confirmed=(*self.data.confirmed, item), pending=None)
-        return answer
-
-    async def follow_up(
-        self, step: FollowUp, request: Callable[[], Awaitable[None]]
-    ) -> None:
-        """Record ``step`` on the last created item, send it once, record it done."""
-        created = self.data.confirmed[-1]
-        self._update(
-            pending=created.model_copy(update={"user_id": None, "follow_up": step})
-        )
-        await request()
-        self._update(
-            confirmed=(
-                *self.data.confirmed[:-1],
-                created.model_copy(update={"follow_up": step}),
-            ),
-            pending=None,
-        )
-
-    def finish(self, status: Literal["complete", "stopped"]) -> None:
-        self._update(status=status)
+def channel_reference(reference: str) -> str | None:
+    """A channel's name, without its optional ``#``, or its ID; None for a
+    set, a pattern, or anything else."""
+    name = reference.strip().removeprefix("#")
+    return name if valid_channel_name(name) else None
 
 
 # --- Slack's answers ------------------------------------------------------------
@@ -351,25 +160,26 @@ def _attachments(text: str) -> list[dict[str, object]]:
     return [{"color": "#ed822e", "title": "attached", "text": f"{text} attachment"}]
 
 
-class SlackSeeder:
+class SlackSeeder(OwnSeeder[AsyncWebClient]):
     """Slack's creation requests, over a caller-owned SDK client."""
 
-    def __init__(self, client: AsyncWebClient, identity: Identity) -> None:
-        self.client = client
-        self.identity = identity
+    shapes: Sequence[str] = SHAPES
+    follow_ups: Mapping[str, str] = _FOLLOW_UPS
+
+    @classmethod
+    async def open(cls, client: AsyncWebClient) -> SlackSeeder:
+        """A seeder posting as the account ``client`` signs in as."""
+        return cls(client, await get_identity(client))
 
     async def resolve(self, requested: Sequence[ChannelCount]) -> list[SeededChannel]:
         """Each reference's channel, which must be joined and unarchived."""
-        channels = await resolve_channels(
+        selected = await resolve_channels(
             self.client,
             parse_selection([entry.channel for entry in requested]),
             team_id=self.identity.workspace_id,
         )
-        if len({channel.id for channel in channels}) != len(requested):
-            raise SeedError(
-                "Two channel references resolve to the same channel; use one pair "
-                "per channel."
-            )
+        channels = selected.items
+        require_distinct(requested, (channel.id for channel in channels))
         seeded = []
         for entry in requested:
             matches = [
@@ -385,11 +195,7 @@ class SlackSeeder:
                 )
             channel = matches[0]
             await self._require_joined(channel.id)
-            seeded.append(
-                SeededChannel(
-                    channel_id=channel.id, name=channel.name, count=entry.count
-                )
-            )
+            seeded.append(SeededChannel.of(channel, entry))
         return seeded
 
     async def _require_joined(self, channel_id: str) -> None:
@@ -408,9 +214,10 @@ class SlackSeeder:
             )
 
     async def post_message(
-        self, channel_id: str, text: str, *, thread: str | None = None
+        self, channel_id: str, text: str, *, reply_to: str | None = None
     ) -> Posted:
-        return await self._post(channel_id, _Message(text=text), thread=thread)
+        """A message, or a reply in the thread of the message ``reply_to``."""
+        return await self._post(channel_id, _Message(text=text), thread=reply_to)
 
     async def _post(
         self, channel_id: str, message: _Message, *, thread: str | None = None
@@ -435,9 +242,10 @@ class SlackSeeder:
         )
         if not answer.confirms(channel_id):
             raise SeedError("Invalid posted message response; outcome is ambiguous.")
-        return Posted(timestamp=answer.ts, user_id=answer.message.user)
+        return Posted(message_id=answer.ts, user_id=answer.message.user)
 
-    async def post_shape(self, channel_id: str, shape: Shape, text: str) -> Posted:
+    async def post_shape(self, channel: SeededChannel, shape: str, text: str) -> Posted:
+        channel_id = channel.channel_id
         if shape == "me_message":
             answer = await _answer(
                 self.client.chat_meMessage(channel=channel_id, text=text),
@@ -447,10 +255,10 @@ class SlackSeeder:
             if answer.channel != channel_id:
                 raise SeedError("Invalid me-message response; outcome is ambiguous.")
             # Slack's answer names no author; the client's account posted it.
-            return Posted(timestamp=answer.ts, user_id=self.identity.user_id)
+            return Posted(message_id=answer.ts, user_id=self.identity.user_id)
         return await self._post(channel_id, self._shaped(channel_id, shape, text))
 
-    def _shaped(self, channel_id: str, shape: Shape, text: str) -> _Message:
+    def _shaped(self, channel_id: str, shape: str, text: str) -> _Message:
         match shape:
             case "mentions":
                 return _Message(
@@ -465,26 +273,28 @@ class SlackSeeder:
         return _Message(text=text if extra is None else f"{text} {extra}")
 
     async def finish_shape(
-        self, channel_id: str, step: FollowUp, timestamp: str, *, text: str
+        self, channel_id: str, step: str, message_id: str, *, text: str
     ) -> None:
         if step == "pin":
             await ok_response(
-                self.client.pins_add(channel=channel_id, timestamp=timestamp)
+                self.client.pins_add(channel=channel_id, timestamp=message_id)
             )
             return
         edited = await _answer(
             self.client.chat_update(
-                channel=channel_id, ts=timestamp, text=f"{text} (edited)"
+                channel=channel_id, ts=message_id, text=f"{text} (edited)"
             ),
             _Created,
             "edit",
         )
-        if (edited.channel, edited.ts) != (channel_id, timestamp):
+        if (edited.channel, edited.ts) != (channel_id, message_id):
             raise SeedError("Invalid edit response; outcome is ambiguous.")
 
     async def upload_file(
         self, channel_id: str, filename: str, content: str, *, comment: str
-    ) -> str:
+    ) -> Uploaded:
+        """One upload shared in the channel with ``comment``; the SDK's helper
+        makes several requests for it."""
         answer = await _answer(
             self.client.files_upload_v2(
                 channel=channel_id,
@@ -496,174 +306,20 @@ class SlackSeeder:
             _UploadAnswer,
             "file upload",
         )
-        return answer.files[0].id
+        return Uploaded(file_id=answer.files[0].id)
 
-    async def add_reaction(self, channel_id: str, timestamp: str, name: str) -> None:
+    async def add_reaction(self, channel_id: str, message_id: str, name: str) -> None:
         await ok_response(
             self.client.reactions_add(
-                channel=channel_id, timestamp=timestamp, name=name
+                channel=channel_id, timestamp=message_id, name=name
             )
         )
 
 
-# --- Creation ------------------------------------------------------------------
-
-
-class _Poster:
-    """Creates one manifest's items through a seeder, recording each request."""
-
-    def __init__(
-        self,
-        seeder: SlackSeeder,
-        manifest: Manifest,
-        progress: Callable[[int, int], None] | None,
-    ) -> None:
-        self.seeder = seeder
-        self.manifest = manifest
-        self.batch = manifest.data.batch
-        self.plan = manifest.data.plan
-        self._progress = progress
-
-    def progress(self) -> None:
-        if self._progress is not None:
-            data = self.manifest.data
-            self._progress(len(data.confirmed), data.requested)
-
-    async def post(
-        self, pending: SeedItem, request: Callable[[], Awaitable[Posted]]
-    ) -> str:
-        """Create one message; its timestamp, once its author is the expected one."""
-        posted = await self.manifest.send(pending, request, pending.posted)
-        if posted.user_id != self.manifest.data.user_id:
-            raise SeedError(
-                "A posted message had an unexpected author; stopped after recording it."
-            )
-        self.progress()
-        return posted.timestamp
-
-    async def messages(self, channel: SeededChannel) -> str:
-        """The numbered messages and their reactions; the first one's timestamp."""
-        channel_id = channel.channel_id
-        timestamps = []
-        for number in range(1, channel.count + 1):
-            text = (
-                f"Scorch cleanup test {number:03d}/{channel.count} | "
-                f"{self.batch} | disposable test message"
-            )
-            pending = SeedItem(
-                kind="message", channel_id=channel_id, number=number, text=text
-            )
-            timestamp = await self.post(
-                pending, partial(self.seeder.post_message, channel_id, text)
-            )
-            timestamps.append(timestamp)
-            for name in self.plan.reactions:
-                reaction = SeedItem(
-                    kind="reaction",
-                    channel_id=channel_id,
-                    number=number,
-                    text=name,
-                    timestamp=timestamp,
-                )
-                await self.manifest.send(
-                    reaction,
-                    partial(self.seeder.add_reaction, channel_id, timestamp, name),
-                )
-                self.progress()
-        return timestamps[0]
-
-    async def shapes(self, channel: SeededChannel) -> None:
-        channel_id = channel.channel_id
-        for number, shape in enumerate(SHAPES, start=1):
-            text = f"Scorch shape {shape} | {self.batch} | disposable test message"
-            pending = SeedItem(
-                kind="shape",
-                channel_id=channel_id,
-                number=number,
-                text=text,
-                shape=shape,
-            )
-            timestamp = await self.post(
-                pending, partial(self.seeder.post_shape, channel_id, shape, text)
-            )
-            step = _FOLLOW_UPS.get(shape)
-            if step is not None:
-                await self.manifest.follow_up(
-                    step,
-                    partial(
-                        self.seeder.finish_shape, channel_id, step, timestamp, text=text
-                    ),
-                )
-
-    async def replies(self, channel: SeededChannel, *, thread: str) -> None:
-        channel_id = channel.channel_id
-        count = self.plan.threads
-        for number in range(1, count + 1):
-            text = (
-                f"Scorch thread reply {number:03d}/{count} | {self.batch} | "
-                "disposable test message"
-            )
-            pending = SeedItem(
-                kind="reply",
-                channel_id=channel_id,
-                number=number,
-                text=text,
-                thread=thread,
-            )
-            await self.post(
-                pending,
-                partial(self.seeder.post_message, channel_id, text, thread=thread),
-            )
-
-    async def files(self, channel: SeededChannel) -> None:
-        channel_id = channel.channel_id
-        count = self.plan.files
-        for number in range(1, count + 1):
-            filename = f"{self.batch}-{number:03d}.txt"
-            text = f"Scorch test file {number:03d}/{count} | {self.batch}"
-            pending = SeedItem(
-                kind="file",
-                channel_id=channel_id,
-                number=number,
-                text=text,
-                filename=filename,
-            )
-            await self.manifest.send(
-                pending,
-                partial(
-                    self.seeder.upload_file,
-                    channel_id,
-                    filename,
-                    f"{text}\n",
-                    comment=text,
-                ),
-                pending.uploaded,
-            )
-            self.progress()
-
-
-async def post_items(
-    seeder: SlackSeeder,
-    manifest: Manifest,
-    *,
-    progress: Callable[[int, int], None] | None = None,
-) -> None:
-    """Create every planned item in order, one recorded request at a time.
-
-    ``progress`` receives the confirmed and requested counts after each item.
-    """
-    poster = _Poster(seeder, manifest, progress)
-    try:
-        for channel in manifest.data.channels:
-            first = await poster.messages(channel)
-            if poster.plan.shapes:
-                await poster.shapes(channel)
-            await poster.replies(channel, thread=first)
-            await poster.files(channel)
-    except BaseException:
-        # Uncertain-outcome boundary: the pending request may already have
-        # created its item. It stays recorded, and nothing after it is sent.
-        with suppress(OSError):
-            manifest.finish("stopped")
-        raise
-    manifest.finish("complete")
+# What the test-data command needs of Slack (integration/create_test_data.py).
+SEEDING = ProviderSeeding[AsyncWebClient](
+    connect=connect,
+    seeder=SlackSeeder.open,
+    channel=channel_reference,
+    emoji=valid_emoji_name,
+)

@@ -1,0 +1,36 @@
+exit code: 1
+--- stdout ---
+
+╭─ ✗ Finished with failures ───────────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│  Failed 1 · of 1 eligible                                                                        │
+│                                                                                                  │
+│  Why they failed:                                                                                │
+│    1 cant_delete_message                                                                         │
+│                                                                                                  │
+╰─ Time taken: 0.00 seconds ───────────────────────────────────────────────────────────────────────╯
+--- stderr ---
+Discovering eligible messages…
+
+╭─ 🔥 SCORCH · Deletion plan ──────────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│  Configuration  fake/work                                                                        │
+│  Workspace      team · ws                                                                        │
+│  User           alice · me                                                                       │
+│                                                                                                  │
+│  Dates          All dates                                                                        │
+│  Include        3 entries · 3 as written                                                         │
+│  Messages       Scheduled · your messages scheduled to be sent in these channels, not sent yet   │
+│                                                                                                  │
+│  Scope          1 eligible message in 1 channel · to be sent 2023-11-15 – 2023-11-15             │
+│                                                                                                  │
+│  Action         Delete messages only; no redaction fallback                                      │
+│                                                                                                  │
+╰─ ⚠ Permanent deletion · review this scope ───────────────────────────────────────────────────────╯
+
+# Channels
+╭──────────────────────────┬────────────┬──────────────────────────────────────┬───────────────────╮
+│ Name                     │ ID         │ Selected by                          │             Count │
+├──────────────────────────┼────────────┼──────────────────────────────────────┼───────────────────┤
+│ general                  │ C1         │ general                              │                 1 │
+╰──────────────────────────┴────────────┴──────────────────────────────────────┴───────────────────╯

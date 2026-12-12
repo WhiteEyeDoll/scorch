@@ -1,24 +1,10 @@
-"""Slack's live tests: the target for the run, and a fresh channel per test."""
-
-from collections.abc import Iterator
+"""Slack's live tests, which run only for a Slack alias."""
 
 import pytest
 
-from integration.slack.target import SlackTarget
-from integration.support import LiveRun
+from integration.support import require_provider
 
 
-@pytest.fixture(scope="session")
-def live(live_run: LiveRun) -> Iterator[SlackTarget]:
-    target = SlackTarget(live_run)
-    try:
-        yield target
-    finally:
-        target.close()
-
-
-@pytest.fixture
-def channel(live: SlackTarget, request: pytest.FixtureRequest) -> str:
-    """A fresh public channel named after the test."""
-    suffix = request.node.name.replace("test_", "").replace("_", "-")[:30]
-    return live.create_channel(suffix)
+@pytest.fixture(autouse=True)
+def slack_only(live_provider: str | None) -> None:
+    require_provider(live_provider, "slack")

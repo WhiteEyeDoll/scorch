@@ -8,15 +8,24 @@ on the subject.
 
 from collections.abc import Mapping
 
-from scorch.cleanup import FileFailure, MessageFailure, ReactionFailure
+from scorch.cleanup import (
+    FileFailure,
+    FileShareFailure,
+    MessageFailure,
+    ReactionFailure,
+)
 from scorch.cleanup.models import AnyFailure
 from scorch.cli.render.widgets import compact_timestamp, human_size
-from scorch.cli.reports import CleanupReport
+from scorch.cli.reports import CleanupReport, FileEntry
 from scorch.models import Record
-from scorch.providers.models import File, Message, OpaqueId, Reaction
+from scorch.providers.models import File, FileShare, Message, OpaqueId, Reaction
 
 # Written for a person: IDs and full ISO timestamps stay in the JSON report,
 # and the channel list above already maps channel names to IDs.
+
+# After a scheduled message's time, which is when it is to be sent, and its
+# ID in a failure's row.
+_SCHEDULED = " (scheduled)"
 
 
 class MessageRow(Record):
@@ -53,9 +62,11 @@ class ReactionRow(Record):
 class FailureRow(Record):
     """A failed item's row: its identifiers, then what went wrong.
 
-    One run has one kind of item, so a kind column would only repeat; each
-    kind sets only its own identifiers. ``reason`` and ``outcome`` are columns
-    only when the table needs them, and empty in a row without one.
+    Each kind of item sets only its own identifiers; the table shows every
+    identifier some row has, so a file run's failed files and failed shares
+    share one table, each row empty where its kind has no such identifier.
+    ``reason`` and ``outcome`` are columns only when the table needs them,
+    and empty in a row without one.
     """
 
     channel_id: OpaqueId | None = None
@@ -75,11 +86,17 @@ def _message_rows(report: CleanupReport, names: Mapping[str, str]) -> list[ItemR
     return [
         MessageRow(
             channel=names.get(message.channel_id, message.channel_id),
-            sent_at=compact_timestamp(message.created_at),
+            sent_at=compact_timestamp(message.created_at)
+            + (_SCHEDULED if message.scheduled else ""),
             text=message.text or "",
         )
         for message in report.messages or ()
     ]
+
+
+def _share_text(file: FileEntry, channel_id: str, names: Mapping[str, str]) -> str:
+    name = names.get(channel_id, channel_id)
+    return f"{name} (taken out)" if channel_id in file.remove_from else name
 
 
 def _file_rows(report: CleanupReport, names: Mapping[str, str]) -> list[ItemRow]:
@@ -90,7 +107,22 @@ def _file_rows(report: CleanupReport, names: Mapping[str, str]) -> list[ItemRow]
             size="—" if file.size is None else human_size(file.size),
             uploaded_at=compact_timestamp(file.created_at),
             channels=", ".join(
-                names.get(channel_id, channel_id) for channel_id in file.channel_ids
+                [
+                    *(
+                        _share_text(file, channel_id, names)
+                        for channel_id in file.channel_ids
+                    ),
+                    *(
+                        [f"{file.hidden_shares:,} where you cannot see"]
+                        if file.hidden_shares
+                        else []
+                    ),
+                    *(
+                        [f"{file.unsent_shares:,} in messages not sent yet"]
+                        if file.unsent_shares
+                        else []
+                    ),
+                ]
             )
             or "—",
         )
@@ -121,7 +153,7 @@ def item_rows(report: CleanupReport, names: Mapping[str, str]) -> list[ItemRow]:
             return _reaction_rows(report, names)
 
 
-def item_text(item: Message | File | Reaction) -> str:
+def item_text(item: Message | File | FileShare | Reaction) -> str:
     """The item's content as the progress line shows it while it is changed."""
     match item:
         case Message():
@@ -130,6 +162,8 @@ def item_text(item: Message | File | Reaction) -> str:
             return f":{item.name}: {item.text}".rstrip()
         case File():
             return f"{item.id} {item.name}".rstrip()
+        case FileShare():
+            return f"{item.file.id} {item.file.name}".rstrip()
 
 
 def failure_row(
@@ -140,13 +174,23 @@ def failure_row(
         case MessageFailure():
             return FailureRow(
                 channel_id=failure.channel_id,
-                message_id=failure.message_id,
+                message_id=failure.message_id
+                + (_SCHEDULED if failure.scheduled else ""),
                 code=failure.code,
                 reason=reason,
                 outcome=outcome,
             )
         case FileFailure():
             return FailureRow(
+                file_id=failure.file_id,
+                code=failure.code,
+                reason=reason,
+                outcome=outcome,
+            )
+        case FileShareFailure():
+            return FailureRow(
+                channel_id=failure.channel_id,
+                message_id=failure.message_id,
                 file_id=failure.file_id,
                 code=failure.code,
                 reason=reason,

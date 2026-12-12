@@ -8,7 +8,7 @@ engine's protocol checks see the same shape as with a real provider.
 
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable, Sequence
-from datetime import UTC, date, datetime, time
+from datetime import UTC, datetime
 from typing import Literal, NoReturn, cast
 
 from pydantic import BaseModel
@@ -16,39 +16,49 @@ from pydantic import BaseModel
 from scorch.cleanup import CleanupProgress, MessageAction, MessagePlan, TimeBounds
 from scorch.errors import ProviderError
 from scorch.models import Record
-from scorch.providers.capabilities import CHANGE_PROTOCOLS, ProviderCapability
 from scorch.providers.events import (
     DiscoveryNote,
     DiscoveryNoteKind,
     notify_discovery_note,
 )
 from scorch.providers.models import (
-    NO_HINTS,
+    ALL_DATES,
     Channel,
     ChannelReference,
-    DateHints,
     DeleteOutcome,
     File,
     FileScope,
+    FileShare,
     Identity,
     Limitation,
     Message,
+    OpaqueId,
     Reaction,
     RedactionOutcome,
+    ReferenceKind,
+    RemovalOutcome,
 )
-from scorch.values import Choice
 from tests.support import items
 from tests.support.fake import FAKE
 
-type ListOperation = Literal["list_messages", "list_files", "list_reactions"]
+type ListOperation = Literal[
+    "list_messages", "list_scheduled_messages", "list_files", "list_reactions"
+]
 type ChangeOperation = Literal[
-    "delete_message", "redact_message", "delete_file", "delete_reaction"
+    "delete_message",
+    "redact_message",
+    "delete_scheduled_message",
+    "delete_file",
+    "remove_file_share",
+    "delete_reaction",
 ]
 type Operation = (
-    Literal["get_identity", "resolve_channels"] | ListOperation | ChangeOperation
+    Literal["get_identity", "resolve_channels", "resolve_exclusions"]
+    | ListOperation
+    | ChangeOperation
 )
-type Item = Message | File | Reaction
-type ChangeOutcome = DeleteOutcome | RedactionOutcome
+type Item = Message | File | FileShare | Reaction
+type ChangeOutcome = DeleteOutcome | RedactionOutcome | RemovalOutcome
 # What a change answers. An exception is raised; a coroutine function runs
 # inside the provider await, so it can suspend or cancel the running task; any
 # other value, including a str or None that is no outcome, is returned as is,
@@ -61,20 +71,19 @@ type Reply = (
 class Call(Record):
     """One provider call, in call order.
 
-    ``target`` is the changed item's ID (a reaction's message ID) or the
-    channel ID of a one-channel listing; ``reaction`` is the removed emoji.
+    ``target`` is the changed item's ID (a reaction's message ID, a file
+    share's file ID) or the channel ID of a one-channel listing;
+    ``reaction`` is the removed emoji, and ``message`` the message a removed
+    file share was held by.
     """
 
     operation: Operation
     target: str | None = None
     reaction: str | None = None
+    message: str | None = None
 
 
 GET_IDENTITY = Call(operation="get_identity")
-# Every change a provider can declare.
-ALL_CAPABILITIES: frozenset[ProviderCapability] = frozenset(
-    Choice[ProviderCapability](ProviderCapability).values
-)
 RESOLVE_CHANNELS = Call(operation="resolve_channels")
 
 
@@ -90,8 +99,16 @@ def redaction(message_id: str) -> Call:
     return Call(operation="redact_message", target=message_id)
 
 
+def scheduled_deletion(message_id: str) -> Call:
+    return Call(operation="delete_scheduled_message", target=message_id)
+
+
 def file_deletion(file_id: str) -> Call:
     return Call(operation="delete_file", target=file_id)
+
+
+def share_removal(file_id: str, message_id: str) -> Call:
+    return Call(operation="remove_file_share", target=file_id, message=message_id)
 
 
 def reaction_removal(message_id: str, name: str = "fire") -> Call:
@@ -106,11 +123,11 @@ class Resolution(Record):
 
 
 class Listing(Record):
-    """The arguments of one listing call: its channels, hints, and flags."""
+    """The arguments of one listing call: its channels, time bounds, and flags."""
 
     operation: ListOperation
     channel_ids: tuple[str, ...]
-    hints: DateHints = NO_HINTS
+    bounds: TimeBounds = ALL_DATES
     scan: bool = False
     # A file listing's scope; its orphaned part is logged with no channels.
     files_scope: FileScope | None = None
@@ -135,29 +152,19 @@ async def cancel_in_flight() -> NoReturn:
     raise AssertionError("unreachable")
 
 
-def _midnight(day: date) -> datetime:
-    return datetime.combine(day, time.min, tzinfo=UTC)
-
-
-def _within_hints(created_at: datetime, hints: DateHints) -> bool:
-    # As loose as a provider may be: the whole ``after`` day is still returned.
-    return (hints.before is None or created_at < _midnight(hints.before)) and (
-        hints.after is None or created_at > _midnight(hints.after)
-    )
-
-
-class FakeProvider:
-    """An in-memory, read-only ``ChatProvider`` that logs every call in order.
+class CoreProvider:
+    """An in-memory, read-only ``ChatProvider`` that logs every call in order,
+    and lists nothing: what a provider must implement, and no more.
 
     Unless told otherwise it signs in as items.py's ``ME`` and holds GENERAL.
-    ``resolve_channels`` keeps the channels whose ID or name is included and
-    subtracts those whose ID or name is excluded. A listing returns the stored
+    ``resolve_channels`` keeps the channels an inclusion ``selects``, by ID
+    or name, and subtracts those an exclusion selects. A listing returns the stored
     items of the listed channels, every stored item when ``overshare`` is set
-    (the engine owns the final scope), and with ``honour_hints`` only items
-    inside the date hints. ``notes`` are sent as discovery notes whenever
-    their channel is listed. ``capabilities`` start as exactly the change
-    protocols the class implements; tests may replace them. ``limitations``
-    start as none; a fake class or a test may declare some.
+    (the engine owns the final scope), and with ``honour_bounds`` only items
+    inside the time bounds it received. ``notes`` are sent as discovery notes
+    whenever their channel is listed. What it lists and changes is what its
+    class implements, through the mixins below. ``limitations`` start as
+    none; a fake class or a test may declare some.
     """
 
     limitations: tuple[Limitation, ...] = ()
@@ -182,7 +189,7 @@ class FakeProvider:
         self.file_versions: dict[str, list[File]] = {}
         self.notes: dict[str, list[DiscoveryNoteKind]] = {}
         self.overshare = False
-        self.honour_hints = False
+        self.honour_bounds = False
         self.replies: dict[Call, Reply] = {}
         self.resolution_error: BaseException | None = None
         # Raised by every listing after it is logged.
@@ -196,13 +203,11 @@ class FakeProvider:
         ) = None
         # Runs inside ``get_identity`` before it answers; it may raise.
         self.on_identity: Callable[[], None] | None = None
-        self.capabilities: frozenset[ProviderCapability] = frozenset(
-            capability
-            for capability, protocol in CHANGE_PROTOCOLS.items()
-            if isinstance(self, protocol)
-        )
         self.log: list[Call] = []
         self.resolutions: list[Resolution] = []
+        # The latest resolution's channels, each with the position of the
+        # first inclusion that selected it (``InclusionMatching``).
+        self.first_inclusions_found: dict[str, int] = {}
         self.listings: list[Listing] = []
         self._changes: list[_Change] = []
 
@@ -237,37 +242,27 @@ class FakeProvider:
         )
         if self.resolution_error is not None:
             raise self.resolution_error
-        included = set(include)
-        excluded = set(exclude)
+        found: dict[str, int] = {}
+        for channel in self.channels:
+            positions = [
+                position
+                for position, reference in enumerate(include)
+                if self.selects(channel, reference)
+            ]
+            if positions and not any(
+                self.selects(channel, reference) for reference in exclude
+            ):
+                found[channel.id] = positions[0]
+        self.first_inclusions_found = found
         return [
             channel
             for channel in self.channels
-            if {channel.id, channel.name} & included
-            and not {channel.id, channel.name} & excluded
+            if channel.id in self.first_inclusions_found
         ]
 
-    async def list_messages(
-        self,
-        identity: Identity,
-        channels: Sequence[Channel],
-        *,
-        hints: DateHints = NO_HINTS,
-    ) -> list[Message]:
-        """Lists channel by channel, logging one listing for each."""
-        found: list[Message] = []
-        for channel in channels:
-            listing = Listing(
-                operation="list_messages", channel_ids=(channel.id,), hints=hints
-            )
-            self._listed(listing)
-            found.extend(
-                message
-                for message in self.messages
-                if self._returns(
-                    message.channel_id == channel.id, message.created_at, listing
-                )
-            )
-        return found
+    def selects(self, channel: Channel, reference: ChannelReference) -> bool:
+        """Whether ``reference`` selects ``channel``: by its ID or name."""
+        return reference in {channel.id, channel.name}
 
     def _listed(self, listing: Listing) -> None:
         one_channel = listing.operation in {"list_messages", "list_files"}
@@ -282,15 +277,22 @@ class FakeProvider:
             )
         )
         self.listings.append(listing)
+        names = {channel.id: channel.name for channel in self.channels}
         for channel_id in listing.channel_ids:
             for kind in self.notes.get(channel_id, ()):
-                notify_discovery_note(DiscoveryNote(kind=kind, channel_id=channel_id))
+                notify_discovery_note(
+                    DiscoveryNote(
+                        kind=kind,
+                        channel_id=channel_id,
+                        channel_name=names.get(channel_id),
+                    )
+                )
         if self.listing_error is not None:
             raise self.listing_error
 
     def _returns(self, in_scope: bool, created_at: datetime, listing: Listing) -> bool:
         return (in_scope or self.overshare) and (
-            not self.honour_hints or _within_hints(created_at, listing.hints)
+            not self.honour_bounds or listing.bounds.contains(created_at)
         )
 
     async def _change(self, call: Call, item: Item, default: ChangeOutcome) -> object:
@@ -302,6 +304,35 @@ class FakeProvider:
         if reply is None or isinstance(reply, str):
             return reply
         return await reply()
+
+
+class FakeProvider(CoreProvider):
+    """``CoreProvider`` that lists its messages, the usual shared fake."""
+
+    async def list_messages(
+        self,
+        identity: Identity,
+        channels: Sequence[Channel],
+        *,
+        bounds: TimeBounds = ALL_DATES,
+    ) -> list[Message]:
+        """Lists channel by channel, logging one listing for each; scheduled
+        messages are left to ``ScheduledListing``."""
+        found: list[Message] = []
+        for channel in channels:
+            listing = Listing(
+                operation="list_messages", channel_ids=(channel.id,), bounds=bounds
+            )
+            self._listed(listing)
+            found.extend(
+                message
+                for message in self.messages
+                if not message.scheduled
+                and self._returns(
+                    message.channel_id == channel.id, message.created_at, listing
+                )
+            )
+        return found
 
 
 class MessageDeleting(FakeProvider):
@@ -317,14 +348,46 @@ class MessageRedacting(FakeProvider):
         return cast("RedactionOutcome", reply)
 
 
-class FileListing(FakeProvider):
+class ScheduledListing(CoreProvider):
+    async def list_scheduled_messages(
+        self,
+        identity: Identity,
+        channels: Sequence[Channel],
+        *,
+        bounds: TimeBounds = ALL_DATES,
+    ) -> list[Message]:
+        """The scheduled ones of its messages, in one listing of every
+        channel."""
+        listing = Listing(
+            operation="list_scheduled_messages",
+            channel_ids=tuple(channel.id for channel in channels),
+            bounds=bounds,
+        )
+        self._listed(listing)
+        return [
+            message
+            for message in self.messages
+            if message.scheduled
+            and self._returns(
+                message.channel_id in listing.channel_ids, message.created_at, listing
+            )
+        ]
+
+
+class ScheduledDeleting(CoreProvider):
+    async def delete_scheduled_message(self, message: Message) -> DeleteOutcome:
+        reply = await self._change(scheduled_deletion(message.id), message, "deleted")
+        return cast("DeleteOutcome", reply)
+
+
+class FileListing(CoreProvider):
     async def list_files(
         self,
         identity: Identity,
         channels: Sequence[Channel],
         *,
         files_scope: FileScope,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
     ) -> list[File]:
         """Lists channel by channel, logging one listing for each; the orphans
         of ``files_scope`` are logged as one listing more, with no channels."""
@@ -333,7 +396,7 @@ class FileListing(FakeProvider):
             listing = Listing(
                 operation="list_files",
                 channel_ids=(),
-                hints=hints,
+                bounds=bounds,
                 files_scope=files_scope,
             )
             self._listed(listing)
@@ -346,7 +409,7 @@ class FileListing(FakeProvider):
             listing = Listing(
                 operation="list_files",
                 channel_ids=(channel.id,),
-                hints=hints,
+                bounds=bounds,
                 files_scope=files_scope,
             )
             self._listed(listing)
@@ -363,25 +426,61 @@ class FileListing(FakeProvider):
         return found
 
 
-class FileDeleting(FakeProvider):
+class FileDeleting(CoreProvider):
     async def delete_file(self, file: File) -> DeleteOutcome:
         reply = await self._change(file_deletion(file.id), file, "deleted")
         return cast("DeleteOutcome", reply)
 
 
-class ReactionListing(FakeProvider):
+class FileShareRemoving(CoreProvider):
+    async def remove_file_share(self, share: FileShare) -> RemovalOutcome:
+        reply = await self._change(
+            share_removal(share.file.id, share.message.message_id), share, "removed"
+        )
+        return cast("RemovalOutcome", reply)
+
+
+class ExclusionResolving(CoreProvider):
+    """Resolves exclusions by channel ID or name, as ``resolve_channels``
+    subtracts them; an exclusion may match nothing."""
+
+    async def resolve_exclusions(
+        self, exclude: Sequence[ChannelReference]
+    ) -> list[Channel]:
+        self.log.append(Call(operation="resolve_exclusions"))
+        excluded = set(exclude)
+        return [
+            channel
+            for channel in self.channels
+            if {channel.id, channel.name} & excluded
+        ]
+
+
+class InclusionMatching(CoreProvider):
+    """Says which inclusion of its latest resolution selected each channel."""
+
+    async def first_inclusions(
+        self, channels: Sequence[Channel]
+    ) -> dict[OpaqueId, int]:
+        found = self.first_inclusions_found
+        return {
+            channel.id: found[channel.id] for channel in channels if channel.id in found
+        }
+
+
+class ReactionListing(CoreProvider):
     async def list_reactions(
         self,
         identity: Identity,
         channels: Sequence[Channel],
         *,
-        hints: DateHints = NO_HINTS,
+        bounds: TimeBounds = ALL_DATES,
         scan: bool = False,
     ) -> list[Reaction]:
         listing = Listing(
             operation="list_reactions",
             channel_ids=tuple(channel.id for channel in channels),
-            hints=hints,
+            bounds=bounds,
             scan=scan,
         )
         self._listed(listing)
@@ -396,7 +495,7 @@ class ReactionListing(FakeProvider):
         ]
 
 
-class ReactionRemoving(FakeProvider):
+class ReactionRemoving(CoreProvider):
     async def delete_reaction(self, reaction: Reaction) -> DeleteOutcome:
         reply = await self._change(
             reaction_removal(reaction.message_id, reaction.name),
@@ -406,7 +505,7 @@ class ReactionRemoving(FakeProvider):
         return cast("DeleteOutcome", reply)
 
 
-class LiteralResolving(FakeProvider):
+class LiteralResolving(CoreProvider):
     """Resolves references through ``resolution``; one without it is not found.
 
     ``pin_calls`` holds every call's references, copied when received.
@@ -422,6 +521,22 @@ class LiteralResolving(FakeProvider):
             raise ProviderError("channel_not_found")
         return [self.resolution[reference] for reference in references]
 
+    async def reference_kinds(
+        self, references: Sequence[ChannelReference]
+    ) -> list[ReferenceKind]:
+        """A reference ``resolution`` answers with None is a set when it
+        starts ``set:`` and a pattern otherwise, and one it answers with the
+        channel of that ID is an ID; any other is a name."""
+        return [self._reference_kind(reference) for reference in references]
+
+    def _reference_kind(self, reference: ChannelReference) -> ReferenceKind:
+        if reference not in self.resolution:
+            return "name"
+        channel = self.resolution[reference]
+        if channel is None:
+            return "set" if reference.startswith("set:") else "pattern"
+        return "id" if channel.id == reference else "name"
+
 
 class DeleteOnlyProvider(MessageDeleting):
     """Deletes messages and cannot redact them."""
@@ -431,12 +546,31 @@ class DeletingRedactingProvider(MessageDeleting, MessageRedacting):
     """Deletes and redacts messages."""
 
 
+def in_general(*messages: Message) -> DeletingRedactingProvider:
+    """A provider that deletes and redacts, holding my ``messages`` in
+    #general."""
+    return DeletingRedactingProvider(
+        identity=items.ME, channels=[items.GENERAL], messages=list(messages)
+    )
+
+
+class SchedulingProvider(
+    MessageDeleting, MessageRedacting, ScheduledListing, ScheduledDeleting
+):
+    """Deletes and redacts messages, and lists and deletes scheduled ones."""
+
+
 class RedactOnlyProvider(MessageRedacting):
     """Redacts messages and cannot delete them."""
 
 
 class FileProvider(FileListing, FileDeleting):
     """Lists and deletes files; it has no message operations."""
+
+
+class ShareRemovingFileProvider(FileProvider, FileShareRemoving, ExclusionResolving):
+    """Lists and deletes files, takes them out of channels, and resolves
+    exclusions; it has no message operations."""
 
 
 class ReactionProvider(ReactionListing, ReactionRemoving):
@@ -485,6 +619,7 @@ class ProgressCounts(Record):
     processed: int = 0
     deleted: int = 0
     redacted: int = 0
+    removed: int = 0
     already_gone: int = 0
     failed: int = 0
 
@@ -494,6 +629,7 @@ def progress_counts(progress: CleanupProgress) -> ProgressCounts:
         processed=progress.processed,
         deleted=progress.deleted,
         redacted=progress.redacted,
+        removed=progress.removed,
         already_gone=progress.already_gone,
         failed=progress.failed,
     )
@@ -506,7 +642,11 @@ def assert_progress_invariants(
         assert type(event) is CleanupProgress
         assert event.eligible == eligible
         assert event.processed == (
-            event.deleted + event.redacted + event.already_gone + event.failed
+            event.deleted
+            + event.redacted
+            + event.removed
+            + event.already_gone
+            + event.failed
         )
         assert 0 <= event.processed <= event.eligible
         assert all(
@@ -516,6 +656,7 @@ def assert_progress_invariants(
                 event.processed,
                 event.deleted,
                 event.redacted,
+                event.removed,
                 event.already_gone,
                 event.failed,
             )

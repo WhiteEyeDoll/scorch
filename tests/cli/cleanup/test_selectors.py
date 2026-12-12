@@ -1,4 +1,4 @@
-"""Channel selectors and exclusions, as every cleanup command takes them.
+"""Selectors and exclusions, as every cleanup command takes them.
 
 Saved exclusions survive an --include override and per-run exclusions only
 add to them; a scope without inclusions never means every channel; the
@@ -14,17 +14,20 @@ from scorch.errors import RefusedInputError
 from scorch.providers.models import Channel, DeleteOutcome
 from tests.support.cli_cleanup import (
     CONFIG_PATH,
+    MESSAGES,
     CleanupProvider,
     CommandSubject,
     ExpandingSelectors,
+    assert_untouched,
     every_command,
     merge_workspace_settings,
+    save_remote_workspace,
     serve_as,
     workspace_provider,
 )
 from tests.support.cli_harness import json_output
 from tests.support.providers import Resolution
-from tests.support.reports import unwrapped
+from tests.support.reports import table_rows, unwrapped
 from tests.support.secrets import (
     MESSAGE_TEXT,
     TOKEN,
@@ -73,15 +76,11 @@ def test_per_run_exclusions_add_to_saved_ones_even_with_an_include_override(
     items = _stock_everywhere(provider, command)
     include = ["gen*"] if override else ["set:public_channels"]
     result = workspace_cli.run(
-        command.name,
-        *(["--include", "gen*"] if override else []),
-        "--exclude",
-        " C3 ",
-        "--exclude",
-        "C3",
-        # Neither the selectors nor --no-confirm alone authorize a change.
-        *([command.change_flag] if apply else []),
-        "--no-confirm",
+        *command.line(
+            *(["--include", "gen*"] if override else []),
+            *("--exclude", " C3 ", "--exclude", "C3"),
+            apply=apply,
+        ),
         output_format="json",
     )
     assert result.exit_code == 0, result.output
@@ -126,18 +125,19 @@ def test_the_report_keeps_the_selectors_as_given_to_the_provider(
 ):
     mutating = serve_as("custom", workspace_provider(_MutatesArguments))
     command.stock_keys(mutating.provider, "K1")
-    merge_workspace_settings(
-        provider="custom",
-        credentials={"api_key": TOKEN},
-        include=["general"],
-        exclude=["protected"],
-    )
-    result = workspace_cli.run("--provider", "custom", command.name)
+    save_remote_workspace(include=["general"], exclude=["protected"])
+    result = workspace_cli.run(*command.line(), workspace="remote")
     assert result.exit_code == 0, result.output
     plain = unwrapped(result.stdout)
-    # The table shows the lists as typed, whatever the provider did to them.
-    assert "Include general" in plain
-    assert "Exclude protected" in plain
+    # The plan counts the lists, and names the inclusion that selected the
+    # channel, as typed, whatever the provider did to them.
+    assert "Include 1 entry · 1 as written Exclude 1 entry · 1 as written" in plain
+    assert table_rows(result.stdout, "# Channels")[1] == [
+        "general",
+        "C1",
+        "general",
+        "1",
+    ]
     assert_private(result)
 
 
@@ -150,6 +150,7 @@ def test_references_stay_opaque_to_the_cli(workspace_cli, isolated_registry, ove
     ]
     merge_workspace_settings(
         provider="opaque",
+        workspace="remote",
         credentials={"api_key": TOKEN},
         include=["!room:example.org"],
         exclude=["!protected:example.org"],
@@ -161,14 +162,14 @@ def test_references_stay_opaque_to_the_cli(workspace_cli, isolated_registry, ove
     )
     flags = [flag for reference in include for flag in ("--include", reference)]
     result = workspace_cli.run(
-        "--provider",
-        "opaque",
-        "messages",
-        *(flags if override else []),
-        "--exclude",
-        "!runtime:example.org",
-        "--exclude",
-        "first,second",
+        *MESSAGES.line(
+            *(flags if override else []),
+            "--exclude",
+            "!runtime:example.org",
+            "--exclude",
+            "first,second",
+        ),
+        workspace="remote",
         output_format="json",
     )
     assert result.exit_code == 0, result.output
@@ -194,46 +195,43 @@ def test_exclusions_never_stand_in_for_a_missing_scope(
     merge_workspace_settings(include=[], exclude=["C2"])
     _stock_everywhere(provider, command)
     result = workspace_cli.run(
-        command.name,
-        *include,
-        "--exclude",
-        "C3",
-        command.change_flag,
-        "--no-confirm",
+        *command.line(*include, "--exclude", "C3", apply=True),
         output_format="json",
     )
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == code
-    assert not served.calls
-    assert provider.log == []
+    assert_untouched(served)
     assert_private(result)
 
 
 @every_command
 @pytest.mark.parametrize("reference", ["", "   "])
 def test_a_blank_exclusion_is_refused_not_read_as_clearing_them(
-    *, workspace_cli, served, provider, command: CommandSubject, reference
+    *, workspace_cli, served, command: CommandSubject, reference
 ):
     merge_workspace_settings(exclude=["C2"])
     original = CONFIG_PATH.read_bytes()
     result = workspace_cli.run(
-        command.name, "--exclude", reference, output_format="json"
+        *command.line("--exclude", reference),
+        output_format="json",
     )
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == "invalid_options"
-    assert not served.calls
-    assert provider.log == []
+    assert_untouched(served)
     assert CONFIG_PATH.read_bytes() == original
     assert_private(result)
 
 
 @every_command
 def test_a_run_cannot_clear_the_saved_exclusions(
-    workspace_cli, served, provider, command: CommandSubject
+    workspace_cli, served, command: CommandSubject
 ):
     merge_workspace_settings(exclude=["C2"])
     original = CONFIG_PATH.read_bytes()
-    result = workspace_cli.run(command.name, "--clear-exclude", output_format="json")
+    result = workspace_cli.run(
+        *command.line("--clear-exclude"),
+        output_format="json",
+    )
     assert result.exit_code == 2, result.output
     assert json_output(result)["error"]["code"] == "usage_error"
     assert CONFIG_PATH.read_bytes() == original
@@ -255,13 +253,7 @@ def test_a_failed_resolution_is_an_error_and_changes_nothing(
     _stock_everywhere(provider, command)
     provider.resolution_error = error
     result = workspace_cli.run(
-        command.name,
-        "--include",
-        "gen*",
-        "--exclude",
-        "saved*",
-        command.change_flag,
-        "--no-confirm",
+        *command.line("--include", "gen*", "--exclude", "saved*", apply=True),
         output_format="json",
     )
     assert result.exit_code != 0, result.output
@@ -280,11 +272,7 @@ def test_exclusions_that_remove_the_whole_scope_stop_the_run(
     merge_workspace_settings(include=["set:public_channels"], exclude=["C1", "C3"])
     _stock_everywhere(provider, command)
     result = workspace_cli.run(
-        command.name,
-        "--exclude",
-        "C2",
-        command.change_flag,
-        "--no-confirm",
+        *command.line("--exclude", "C2", apply=True),
         output_format="json",
     )
     assert result.exit_code == 2, result.output
@@ -326,11 +314,13 @@ def test_the_scope_is_fixed_once_the_run_is_confirmed(
     merge_workspace_settings(include=["gen*"], exclude=["C2"])
     first, second = command.stock_keys(provider, "K1", "K2")
     provider.replies[command.change_of(first)] = _widen_scope(provider, command)
-    result = workspace_cli.run(command.name, command.change_flag, input="DELETE\n")
+    result = workspace_cli.run(
+        command.name, command.change, input=f"{command.confirm}\n"
+    )
     assert result.exit_code == 0, result.output
     plan = unwrapped(result.stderr)
-    assert "Include gen*" in plan
-    assert "Exclude C2" in plan
+    assert "Include 1 entry · 1 as written Exclude 1 entry · 1 as written" in plan
+    assert table_rows(result.stderr, "# Channels")[1] == ["general", "C1", "gen*", "2"]
     assert f"2 eligible {command.name}" in plan
     assert "C99" not in result.output
     assert provider.changes == [command.change_of(first), command.change_of(second)]

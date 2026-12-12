@@ -8,17 +8,29 @@ much as one at the top of a module.
 import ast
 from collections.abc import Iterable
 from pathlib import Path
+from typing import TypeIs
 
 import scorch
 from scorch.models import Record
 
 
+def _dotted(relative: Path) -> str:
+    """The module a ``.py`` file is, by its path from the import root."""
+    parts = relative.with_suffix("").parts
+    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+
+
 class Imported(Record):
-    """One module name a file imports, and the line that imports it."""
+    """One module or name a file imports, and the line that imports it."""
 
     path: Path
     line: int
     module: str
+
+    @property
+    def importer(self) -> str:
+        """The module of the file that imports it."""
+        return _dotted(self.path)
 
     def __str__(self) -> str:
         return f"{self.path}:{self.line}: {self.module}"
@@ -39,28 +51,61 @@ def _from_module(node: ast.ImportFrom, package: list[str]) -> str:
 
 
 def imports_in(directory: Path, *, base: Path) -> list[Imported]:
-    """Every module each ``.py`` file under ``directory`` imports, in file order.
+    """Every module or name each ``.py`` file under ``directory`` imports, in
+    file order.
 
     ``base`` is the directory imports are resolved from, such as ``src``.
-    ``from a import b`` records both ``a`` and ``a.b``, since ``b`` may be a
-    module of its own.
+    ``from a import b`` records ``a.b``, since ``b`` may be a module of its
+    own; it is inside ``a``, so a check of ``a`` sees it too.
     """
     found: list[Imported] = []
     for path in sorted(directory.rglob("*.py")):
+        relative = path.relative_to(base)
         package = _package(path, base)
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):
-                modules = [alias.name for alias in node.names]
+                found += [
+                    Imported(path=relative, line=node.lineno, module=alias.name)
+                    for alias in node.names
+                ]
             elif isinstance(node, ast.ImportFrom):
                 module = _from_module(node, package)
-                modules = [module, *(f"{module}.{alias.name}" for alias in node.names)]
-            else:
-                continue
-            found += [
-                Imported(path=path.relative_to(base), line=node.lineno, module=module)
-                for module in modules
-            ]
+                found += [
+                    Imported(
+                        path=relative, line=node.lineno, module=f"{module}.{alias.name}"
+                    )
+                    for alias in node.names
+                ]
     return found
+
+
+# The functions that import a module by a name computed at run time, which no
+# import statement shows.
+_DYNAMIC = frozenset({"__import__", "import_module"})
+
+
+def _dynamic(node: ast.AST) -> TypeIs[ast.ImportFrom | ast.Call]:
+    """Whether ``node`` calls one of the functions that import by a computed
+    name, or takes one by its name, which could then call it under another."""
+    if isinstance(node, ast.ImportFrom):
+        return any(alias.name in _DYNAMIC for alias in node.names)
+    if not isinstance(node, ast.Call):
+        return False
+    called = node.func
+    if isinstance(called, ast.Attribute):
+        return called.attr in _DYNAMIC
+    return isinstance(called, ast.Name) and called.id in _DYNAMIC
+
+
+def dynamic_imports(directory: Path, *, base: Path) -> list[str]:
+    """Every call under ``directory`` that imports a module by a computed
+    name, and every import of a function that does, as ``path:line``."""
+    return [
+        f"{path.relative_to(base)}:{node.lineno}"
+        for path in sorted(directory.rglob("*.py"))
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if _dynamic(node)
+    ]
 
 
 def within(module: str, packages: Iterable[str]) -> bool:
@@ -76,11 +121,12 @@ def reaching(imports: Iterable[Imported], packages: Iterable[str]) -> list[str]:
     return [str(entry) for entry in imports if within(entry.module, packages)]
 
 
+def modules_in(directory: Path, *, base: Path) -> list[str]:
+    """Every module under ``directory``, by its dotted name from ``base``."""
+    return [_dotted(path.relative_to(base)) for path in sorted(directory.rglob("*.py"))]
+
+
 def scorch_modules() -> list[str]:
     """Every module of the installed ``scorch`` package, by its dotted name."""
     root = Path(scorch.__file__).parent
-    names = []
-    for path in sorted(root.rglob("*.py")):
-        parts = path.relative_to(root.parent).with_suffix("").parts
-        names.append(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
-    return names
+    return modules_in(root, base=root.parent)

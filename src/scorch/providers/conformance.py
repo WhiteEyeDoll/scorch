@@ -1,5 +1,6 @@
-"""Whether a provider is what it declares: its name, capabilities, and
-limitations read safely, and its methods callable the way Scorch calls them.
+"""Whether a provider is what it declares: its name and limitations read
+safely, and its methods callable the way Scorch calls them, which is what
+makes it support a read or a change.
 
 Providers are pluggable through the public registry, so each check here reads
 a provider as an untyped object and never lets its errors through.
@@ -7,22 +8,23 @@ a provider as an untyped object and never lets its errors through.
 
 import inspect
 from collections.abc import Sequence
+from functools import partial
 from inspect import Parameter, Signature
 from typing import TypeIs, get_protocol_members
 
 from pydantic import TypeAdapter, ValidationError
 
 from scorch.models import STRICT_ADAPTER_CONFIG
-from scorch.providers.capabilities import CHANGE_PROTOCOLS, ProviderCapability
-from scorch.providers.models import Limitation, ProviderName
-from scorch.values import Choice
+from scorch.providers.capabilities import (
+    CHANGES,
+    SUBJECT_LISTERS,
+    ProviderCapability,
+)
+from scorch.providers.models import Limitation, ProviderName, SubjectName
 
 _POSITIONAL = (Parameter.POSITIONAL_ONLY, Parameter.POSITIONAL_OR_KEYWORD)
-_CAPABILITIES = Choice[ProviderCapability](ProviderCapability)
 _NAME = TypeAdapter[str](ProviderName, config=STRICT_ADAPTER_CONFIG)
 
-# The refusal of capabilities that are malformed or cannot be read.
-INVALID_CAPABILITIES = "Invalid provider capabilities."
 # The refusal of limitations that are malformed or cannot be read.
 INVALID_LIMITATIONS = "Invalid provider limitations."
 
@@ -38,31 +40,6 @@ def declared_name(provider: object) -> ProviderName | None:
         return _NAME.validate_python(name)
     except ValidationError:
         return None
-
-
-def declared_capabilities(provider: object) -> frozenset[ProviderCapability] | None:
-    """``provider``'s declared capabilities, each read as its
-    ``ProviderCapability``; None when they are not a ``frozenset`` of members
-    or cannot be read.
-
-    Providers are pluggable through the public registry, so a broken one must
-    not leak a private error or pass off malformed metadata as a declaration.
-    """
-    # The members as Scorch spells them, never the provider's own objects.
-    members: set[ProviderCapability] = set()
-    try:
-        capabilities = getattr(provider, "capabilities")  # noqa: B009 - Typed as object.
-        if not isinstance(capabilities, frozenset):
-            return None
-        # A frozenset subclass can raise while it is iterated.
-        for capability in capabilities:
-            member = _CAPABILITIES.find(capability)
-            if member is None:
-                return None
-            members.add(member)
-    except Exception:  # noqa: BLE001 - Sanitization boundary: provider metadata may raise private errors.
-        return None
-    return frozenset(members)
 
 
 def declared_limitations(provider: object) -> tuple[Limitation, ...] | None:
@@ -90,7 +67,30 @@ def declared_limitations(provider: object) -> tuple[Limitation, ...] | None:
 
 def implements(provider: object, capability: ProviderCapability) -> bool:
     """Whether ``provider`` implements ``capability``'s protocol (``conforms``)."""
-    return conforms(provider, CHANGE_PROTOCOLS[capability])
+    return conforms(provider, CHANGES[capability].protocol)
+
+
+def supported_changes(
+    provider_class: type,
+) -> dict[SubjectName, frozenset[ProviderCapability]]:
+    """The changes ``provider_class`` implements, by subject, for each
+    subject whose items it can list, which a preview needs; a subject it
+    cannot list is left out, and one it can only preview has none.
+
+    Read from the class, so no provider is constructed; the registry refuses
+    a provider whose class is not the one registered.
+    """
+    supported: dict[SubjectName, frozenset[ProviderCapability]] = {}
+    for subject, lister in SUBJECT_LISTERS.items():
+        changes = frozenset(
+            capability
+            for capability, change in CHANGES.items()
+            if change.subject == subject
+            and _conforms(provider_class, change.protocol, unbound=True)
+        )
+        if _conforms(provider_class, lister, unbound=True):
+            supported[subject] = changes
+    return supported
 
 
 def conforms[P](provider: object, protocol: type[P]) -> TypeIs[P]:
@@ -105,9 +105,19 @@ def conforms[P](provider: object, protocol: type[P]) -> TypeIs[P]:
     compares them for typed code. A method whose signature cannot be read does
     not conform. Attributes are not checked here.
     """
+    return _conforms(provider, protocol, unbound=False)
+
+
+def _conforms(target: object, protocol: type, *, unbound: bool) -> bool:
+    """``conforms`` for a provider, or, ``unbound``, for its class, whose
+    methods take the instance first."""
     try:
         return all(
-            _conforming(getattr(provider, name, None), _parameters(protocol, name))
+            _conforming(
+                getattr(target, name, None),
+                _parameters(protocol, name),
+                unbound=unbound,
+            )
             for name in get_protocol_members(protocol)
             if inspect.isfunction(getattr(protocol, name, None))
         )
@@ -125,10 +135,14 @@ def _parameters(protocol: type, name: str) -> list[Parameter]:
     return list(inspect.signature(getattr(protocol, name)).parameters.values())[1:]
 
 
-def _conforming(method: object, expected: Sequence[Parameter]) -> bool:
+def _conforming(
+    method: object, expected: Sequence[Parameter], *, unbound: bool
+) -> bool:
     if not inspect.iscoroutinefunction(method):
         return False
-    actual = inspect.signature(method)
+    # A class's method is called on an instance, which fills its first
+    # parameter.
+    actual = inspect.signature(partial(method, None) if unbound else method)
     required = [
         parameter for parameter in expected if parameter.default is Parameter.empty
     ]

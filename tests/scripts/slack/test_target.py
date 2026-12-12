@@ -3,6 +3,7 @@
 import json
 import os
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -12,28 +13,30 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_slack_response import AsyncSlackResponse
 
 from integration import directory
-from integration.slack.seeding import SeedPlan
-from integration.slack.target import CliRun, SlackTarget
+from integration.cli import CliRun
+from integration.seeding import SeedPlan
+from integration.slack.target import SlackTarget
 from integration.support import LiveRun
+from scorch.application.config import ConfigError
+from scorch.application.credentials import RecordedAccount
 from scorch.cleanup.models import CleanupResult
-from scorch.cli.config import ConfigError
-from scorch.cli.credentials import RecordedAccount
 from scorch.cli.reports import (
     ChannelEntry,
     CleanupReport,
     CodedMessage,
     ErrorDocument,
-    PinEntry,
     PinReport,
+    PinState,
     SetupReport,
 )
 from scorch.errors import ProviderError
 from scorch.models import Record
 from scorch.providers.models import Identity
+from tests.scripts.support import suite_directory
 from tests.support.setup import write_credentials
 from tests.support.slack import sdk_response
 
-from .support import IDENTITY, FakeSlack, suite_directory
+from .support import IDENTITY, FakeSlack
 
 TESTED = "xoxp-tested"
 SETUP = "xoxp-setup"
@@ -49,7 +52,7 @@ def _sign_in(path: Path, alias: str, token: str, *, renewing: bool = False) -> N
         else {"token": token},
         provider="slack",
         workspace=alias,
-        method="browser" if renewing else "manual",
+        method="app" if renewing else "browser-session",
         account=RecordedAccount(user_id="U123", workspace_id="T123"),
         expires_at=datetime.now(UTC) + timedelta(seconds=700) if renewing else None,
     )
@@ -60,7 +63,7 @@ def suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     path = suite_directory(
-        tmp_path / "scorch-integration", "tested", "setup", include="general"
+        tmp_path / "scorch-integration", "slack", "tested", "setup", include="general"
     )
     _sign_in(path, "tested", TESTED)
     _sign_in(path, "setup", SETUP, renewing=True)
@@ -83,11 +86,8 @@ def _target(slack: FakeSlack, suite: Path, *, setup: str | None = None) -> Slack
 
 @pytest.fixture
 def target(slack: FakeSlack, suite: Path) -> Iterator[SlackTarget]:
-    live = _target(slack, suite)
-    try:
+    with closing(_target(slack, suite)) as live:
         yield live
-    finally:
-        live.close()
 
 
 def _released(suite: Path) -> bool:
@@ -229,10 +229,18 @@ def test_the_cli_runs_against_the_tested_alias_in_json_mode(
     target: SlackTarget, suite: Path
 ):
     # Both read only the saved configuration: no sign-in, no request.
-    shown = target.cli("config", "--show")
+    shown = target.cli("config", "show")
     assert shown.exit_code == 0, shown
     assert (shown.setup().workspace, shown.setup().directory) == ("tested", suite)
-    run = target.cli("messages", "--before", "2026-01-02", "--older-than", "1d")
+    run = target.cli(
+        "messages",
+        "delete",
+        "--preview",
+        "--before",
+        "2026-01-02",
+        "--older-than",
+        "1d",
+    )
     assert run.exit_code == 2, run
     assert run.error().code == "invalid_dates"
 
@@ -242,7 +250,7 @@ def test_the_developer_s_scorch_variables_never_reach_the_cli(
 ):
     # Read by every command; the CLI would refuse it.
     monkeypatch.setenv("SCORCH_TIMEOUT", "not-a-number")
-    shown = target.cli("config", "--show")
+    shown = target.cli("config", "show")
     assert shown.exit_code == 0, shown
     assert os.environ["SCORCH_TIMEOUT"] == "not-a-number"
 
@@ -265,9 +273,11 @@ def test_each_document_is_read_into_its_own_model(suite: Path):
         workspace="tested",
         status="unchanged",
         identity=IDENTITY,
-        pins=(PinEntry(list="include", reference="general", result="dynamic"),),
+        pins=(PinState(list="include", result="dynamic"),),
     )
-    assert _printed(pins).pin() == pins
+    # JSON gives the account by ID alone; its labels are the table's.
+    unlabelled = IDENTITY.model_copy(update={"user": None, "workspace": None})
+    assert _printed(pins).pin() == pins.model_copy(update={"identity": unlabelled})
     error = CodedMessage(code="invalid_configuration", message="No configuration.")
     assert _printed(ErrorDocument(error=error)).error() == error
 
@@ -317,7 +327,7 @@ def test_only_a_policy_refusal_skips_a_rename(
     slack.client.conversations_rename.side_effect = SlackApiError("refused", refusal)
     with pytest.raises(PermissionError if refused else ProviderError):
         target.rename_channel(channel, "moved")
-    assert target.channel_name(channel) == "scorch-it-t1-renamed"
+    assert channel.name == "scorch-it-t1-renamed"
 
 
 def test_a_group_dm_is_opened_with_two_other_people(
